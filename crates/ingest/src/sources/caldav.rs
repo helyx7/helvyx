@@ -1,0 +1,291 @@
+//! Read one CalDAV calendar (Nextcloud, Fastmail, DavMail…) over HTTPS Basic Auth.
+//!
+//! The address is the calendar collection itself: there is no discovery. The
+//! login is sent to that host only (redirects are refused) and never appears
+//! in an error. The DAV helpers are shared with [`super::webdav`].
+
+use anyhow::{Context, Result, bail};
+use chrono_tz::Tz;
+use quick_xml::Reader;
+use quick_xml::events::{BytesRef, Event};
+use reqwest::{Method, StatusCode, Url};
+use serde::Deserialize;
+use std::time::Duration;
+
+use super::ics::{MAX_ICS_BYTES, client, describe, event_items, read_bounded};
+use super::{Fetched, SourceFetcher};
+
+/// Settings shared by CalDAV and WebDAV. No `Debug`: it holds a password.
+#[derive(Deserialize)]
+pub struct DavCfg {
+    pub url: String,
+    pub username: String,
+    pub password: String,
+    #[serde(default)]
+    pub category: Option<String>,
+}
+
+/// An authenticated connection to one DAV host.
+pub(super) struct Dav<'a> {
+    cfg: &'a DavCfg,
+    client: reqwest::Client,
+    pub base: Url,
+    label: &'static str,
+}
+
+impl<'a> Dav<'a> {
+    pub fn connect(
+        cfg: &'a DavCfg,
+        allow_private: bool,
+        timeout: Duration,
+        label: &'static str,
+    ) -> Result<Self> {
+        let base =
+            Url::parse(&cfg.url).map_err(|_| anyhow::anyhow!("adresse du {label} invalide"))?;
+        // Basic Auth over plain HTTP would show the password to the network. Loopback
+        // never leaves the machine (local DavMail), and still needs `allow_private`.
+        let loopback = match base.host() {
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            _ => false,
+        };
+        if base.scheme() != "https" && !(base.scheme() == "http" && loopback) {
+            bail!("adresse invalide : https:// est obligatoire pour envoyer un mot de passe");
+        }
+        let client = client(
+            &base,
+            allow_private,
+            timeout,
+            reqwest::redirect::Policy::none(),
+        )?;
+        Ok(Self {
+            cfg,
+            client,
+            base,
+            label,
+        })
+    }
+
+    /// Send one request; only `expected` is accepted. `url` must be on the host of `base`.
+    pub async fn send(
+        &self,
+        method: &str,
+        url: Url,
+        xml: Option<&'static str>,
+        expected: StatusCode,
+        max: usize,
+    ) -> Result<Vec<u8>> {
+        let label = self.label;
+        if url.origin() != self.base.origin() {
+            bail!("{label} : adresse vers un autre site refusée");
+        }
+        let method = Method::from_bytes(method.as_bytes()).context("DAV method")?;
+        let mut request = self
+            .client
+            .request(method, url)
+            .basic_auth(&self.cfg.username, Some(&self.cfg.password));
+        if let Some(xml) = xml {
+            request = request
+                .header("Depth", "1")
+                .header("Content-Type", "application/xml; charset=utf-8")
+                .body(xml);
+        }
+        let resp = request
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("{label} injoignable : {}", describe(&e)))?;
+        let status = resp.status();
+        if status.is_redirection() {
+            bail!("{label} : redirection refusée");
+        }
+        if status != expected {
+            bail!("le {label} a répondu {status}");
+        }
+        read_bounded(resp, max, label).await
+    }
+}
+
+/// Character or predefined entity (`&#13;`, `&amp;`); empty for an unknown one:
+/// entities declared by the document are never expanded.
+pub(super) fn reference(r: &BytesRef<'_>) -> String {
+    if let Ok(Some(ch)) = r.resolve_char_ref() {
+        return ch.to_string();
+    }
+    quick_xml::escape::resolve_predefined_entity(&r.xml10_content())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Every `calendar-data` of a multistatus answer, one after the other.
+fn calendar_data(xml: &str) -> Result<String> {
+    let mut reader = Reader::from_str(xml);
+    let mut out = String::new();
+    let mut inside = false;
+    let mut multistatus = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                "multistatus" => multistatus = true,
+                "calendar-data" => inside = true,
+                _ => {}
+            },
+            Ok(Event::Empty(e)) if e.local_name().as_ref() == "multistatus" => multistatus = true,
+            Ok(Event::End(e)) if e.local_name().as_ref() == "calendar-data" => {
+                inside = false;
+                out.push('\n');
+            }
+            Ok(Event::Text(t)) if inside => out.push_str(&t.xml10_content()),
+            Ok(Event::CData(t)) if inside => out.push_str(&t.xml10_content()),
+            Ok(Event::GeneralRef(r)) if inside => out.push_str(&reference(&r)),
+            Ok(_) => {}
+            Err(_) => bail!("réponse du serveur CalDAV illisible"),
+        }
+    }
+    if !multistatus {
+        bail!("réponse du serveur CalDAV illisible");
+    }
+    Ok(out)
+}
+
+const QUERY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><C:calendar-data/></D:prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"/></C:comp-filter></C:filter></C:calendar-query>"#;
+
+pub struct CalDav {
+    cfg: DavCfg,
+    tz: Tz,
+    allow_private: bool,
+}
+
+impl CalDav {
+    pub fn from_config(raw: &str, tz: Tz, allow_private: bool) -> Result<Self> {
+        Ok(Self {
+            cfg: serde_json::from_str(raw)
+                .map_err(|_| anyhow::anyhow!("configuration CalDAV illisible"))?,
+            tz,
+            allow_private,
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl SourceFetcher for CalDav {
+    fn kind(&self) -> &'static str {
+        "caldav"
+    }
+
+    async fn fetch(&self) -> Result<Fetched> {
+        let dav = Dav::connect(
+            &self.cfg,
+            self.allow_private,
+            Duration::from_secs(45),
+            "serveur CalDAV",
+        )?;
+        let bytes = dav
+            .send(
+                "REPORT",
+                dav.base.clone(),
+                Some(QUERY),
+                StatusCode::MULTI_STATUS,
+                MAX_ICS_BYTES,
+            )
+            .await?;
+        let calendar = calendar_data(&String::from_utf8_lossy(&bytes))?;
+        Ok(event_items(
+            &calendar,
+            self.tz,
+            self.cfg.category.as_deref(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::ics::fake;
+    use super::*;
+
+    const ANSWER: &str = r#"<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">
+<d:response><d:href>/cal/1.ics</d:href><d:propstat><d:prop><cal:calendar-data>BEGIN:VCALENDAR&#13;
+BEGIN:VEVENT&#13;
+UID:a&#13;
+SUMMARY:Maths &amp; physique&#13;
+DTSTART:20990501T080000Z&#13;
+RRULE:FREQ=WEEKLY;COUNT=2&#13;
+END:VEVENT&#13;
+END:VCALENDAR</cal:calendar-data></d:prop></d:propstat></d:response>
+<d:response><d:href>/cal/2.ics</d:href><d:propstat><d:prop><cal:calendar-data><![CDATA[BEGIN:VCALENDAR
+BEGIN:VEVENT
+UID:b
+SUMMARY:Dentiste
+DTSTART;VALUE=DATE:20990502
+END:VEVENT
+END:VCALENDAR]]></cal:calendar-data></d:prop></d:propstat></d:response>
+</d:multistatus>"#;
+
+    fn source(base: &str) -> CalDav {
+        let cfg = serde_json::json!({
+            "url": format!("{base}/cal/"), "username": "alice", "password": "SECRET",
+            "category": "Perso",
+        });
+        CalDav::from_config(&cfg.to_string(), chrono_tz::UTC, true).unwrap()
+    }
+
+    #[tokio::test]
+    async fn report_answer_becomes_events() {
+        let (base, seen) = fake::server(vec![fake::http("207 Multi-Status", ANSWER)]);
+        let items = source(&base).fetch().await.unwrap().items.unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, "Maths & physique");
+        assert_eq!(items[0].event_uid.as_deref(), Some("a"));
+        assert!(
+            items[0]
+                .raw
+                .as_deref()
+                .unwrap()
+                .contains("FREQ=WEEKLY;COUNT=2")
+        );
+        assert_eq!(items[0].category.as_deref(), Some("Perso"));
+        assert!(items[1].all_day);
+        let request = seen.lock().unwrap()[0].to_ascii_lowercase();
+        assert!(request.starts_with("report /cal/ "), "{request}");
+        assert!(request.contains("depth: 1") && request.contains("authorization: basic "));
+        assert!(request.contains("calendar-query"));
+    }
+
+    #[tokio::test]
+    async fn failures_never_show_the_login_and_redirects_are_not_followed() {
+        let moved = "HTTP/1.1 301 Moved\r\nLocation: /ailleurs/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        for (reply, code) in [
+            (fake::http("401 Unauthorized", "SECRET"), "http_auth"),
+            (moved.to_string(), "redirect"),
+            (fake::http("200 OK", "<html/>"), "http_other"),
+            (fake::http("207 Multi-Status", "<html/>"), "unknown"),
+        ] {
+            let (base, seen) = fake::server(vec![reply]);
+            let error = source(&base).fetch().await.unwrap_err().to_string();
+            assert_eq!(helvyx_core::syncerr::explain(&error).code, code, "{error}");
+            assert!(!error.contains("SECRET") && !error.contains("alice"));
+            assert_eq!(seen.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn passwords_need_https_and_private_hosts_are_refused() {
+        let fetch = |url: &str, allow: bool| {
+            let cfg = serde_json::json!({ "url": url, "username": "a", "password": "b" });
+            let source = CalDav::from_config(&cfg.to_string(), chrono_tz::UTC, allow).unwrap();
+            async move { source.fetch().await.unwrap_err().to_string() }
+        };
+        assert!(
+            fetch("http://cloud.example.ch/", true)
+                .await
+                .contains("https")
+        );
+        assert!(
+            fetch("https://10.0.0.5/", false)
+                .await
+                .contains("privée refusée")
+        );
+    }
+}

@@ -275,8 +275,110 @@ async fn fetch(pool: &SqlitePool, id: i64) -> Result<Event, AppError> {
 pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<i64>,
-) -> Result<Json<EventView>, AppError> {
-    Ok(Json(series_view(&fetch(&state.pool, id).await?)))
+) -> Result<Json<EventDetail>, AppError> {
+    let event = series_view(&fetch(&state.pool, id).await?);
+    let linked_notes = sqlx::query_as(
+        "SELECT id, title, category, updated_at FROM notes WHERE event_id = ?
+         ORDER BY pinned DESC, julianday(updated_at) DESC, id DESC",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    let linked_documents = sqlx::query_as(
+        "SELECT d.id, d.title AS filename, d.mime, d.size AS size_bytes, i.category
+         FROM event_documents l JOIN documents d ON d.id = l.document_id
+         LEFT JOIN items i ON i.id = d.item_id
+         WHERE l.event_id = ? ORDER BY julianday(l.created_at) DESC, d.id DESC",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(EventDetail {
+        event,
+        linked_notes,
+        linked_documents,
+    }))
+}
+
+/// `GET /api/events/{id}`: the event and what is linked to it.
+#[derive(Serialize)]
+pub struct EventDetail {
+    #[serde(flatten)]
+    event: EventView,
+    linked_notes: Vec<LinkedNote>,
+    linked_documents: Vec<LinkedDocument>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct LinkedNote {
+    id: i64,
+    title: String,
+    category: String,
+    updated_at: String,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct LinkedDocument {
+    id: i64,
+    filename: String,
+    mime: Option<String>,
+    size_bytes: i64,
+    category: Option<String>,
+}
+
+/// An event that was not deleted for good.
+pub(crate) async fn exists(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE id = ? AND purged = 0)")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+}
+
+pub(crate) async fn document_exists(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM documents WHERE id = ?)")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkDocument {
+    document_id: i64,
+}
+
+/// Link a document to an event. Linking twice is fine.
+pub async fn link_document(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    body: Result<Json<LinkDocument>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Value>, AppError> {
+    let Json(req) =
+        body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    if !exists(&state.pool, id).await? || !document_exists(&state.pool, req.document_id).await? {
+        return Err(AppError::not_found());
+    }
+    sqlx::query("INSERT OR IGNORE INTO event_documents (event_id, document_id) VALUES (?, ?)")
+        .bind(id)
+        .bind(req.document_id)
+        .execute(&state.pool)
+        .await?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Remove the link only: the document itself stays.
+pub async fn unlink_document(
+    State(state): State<AppState>,
+    Path((id, doc_id)): Path<(i64, i64)>,
+) -> Result<StatusCode, AppError> {
+    sqlx::query("DELETE FROM event_documents WHERE event_id = ? AND document_id = ?")
+        .bind(id)
+        .bind(doc_id)
+        .execute(&state.pool)
+        .await?;
+    let _ = state.tx.send("refresh".into());
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn linked_tasks(

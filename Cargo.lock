@@ -1003,6 +1003,8 @@ dependencies = [
  "helvyx-notify",
  "hex",
  "mime_guess",
+ "percent-encoding",
+ "quick-xml",
  "reqwest",
  "serde",
  "serde_json",

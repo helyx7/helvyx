@@ -5,6 +5,7 @@
 //! calendar id). They are stored in `sources.config` only and never leave
 //! this module except through [`url_hint`] (host only).
 
+use helvyx_core::{config::Config, models::Source};
 use serde::Serialize;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -79,21 +80,17 @@ pub fn clean_category(raw: Option<&str>) -> Result<Option<String>, SourceError> 
     Ok(Some(cat))
 }
 
-/// Validate a feed URL. Accepts `https://` and `webcal://` (stored as
+/// Validate a feed URL. Accepts `https://` and `webcal(s)://` (stored as
 /// `https://`). Plain `http://` is refused: the token would travel in clear.
 pub fn normalize_ics_url(raw: &str, allow_private: bool) -> Result<String, SourceError> {
     let raw = raw.trim();
     if raw.is_empty() {
-        return Err(invalid("colle l'adresse du calendrier (https://…)"));
+        return Err(invalid("colle l'adresse de la source (https://…)"));
     }
     if raw.len() > 4096 {
         return Err(invalid("adresse trop longue"));
     }
-    let candidate = match raw.strip_prefix("webcal://") {
-        Some(rest) => format!("https://{rest}"),
-        None => raw.to_string(),
-    };
-    let parsed = url::Url::parse(&candidate)
+    let parsed = url::Url::parse(&crate::sources::ics::fetch_url(raw))
         .map_err(|_| invalid("adresse invalide : elle doit commencer par https://"))?;
     if parsed.scheme() != "https" {
         return Err(invalid(
@@ -105,6 +102,183 @@ pub fn normalize_ics_url(raw: &str, allow_private: bool) -> Result<String, Sourc
     }
     crate::sources::ics::check_public_url(&parsed, allow_private).map_err(SourceError::Invalid)?;
     Ok(parsed.to_string())
+}
+
+/// A CalDAV or WebDAV folder address: always ends with `/` (servers redirect
+/// otherwise, and redirects are refused), no login inside, no query.
+fn normalize_dav_url(raw: &str, allow_private: bool) -> Result<String, SourceError> {
+    let mut url = url::Url::parse(&normalize_ics_url(raw, allow_private)?)
+        .map_err(|_| invalid("adresse invalide"))?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(invalid(
+            "mets l'identifiant et le mot de passe dans leurs champs, pas dans l'adresse",
+        ));
+    }
+    url.set_query(None);
+    url.set_fragment(None);
+    if !url.path().ends_with('/') {
+        let path = format!("{}/", url.path());
+        url.set_path(&path);
+    }
+    Ok(url.to_string())
+}
+
+/// Settings typed by the user; each kind reads its own fields.
+/// No `Debug`: it holds a password.
+#[derive(Default, serde::Deserialize)]
+pub struct SourceInput {
+    pub url: Option<String>,
+    pub path: Option<String>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub category: Option<String>,
+}
+
+/// Validate the settings of one kind. Returns the JSON stored in
+/// `sources.config` and the field that identifies the source (for duplicates).
+fn checked_config(
+    kind: &str,
+    input: &SourceInput,
+    allow_private: bool,
+    roots: Option<&[PathBuf]>,
+) -> Result<(serde_json::Value, &'static str), SourceError> {
+    let category = clean_category(input.category.as_deref())?;
+    let url = input.url.as_deref().unwrap_or_default();
+    match kind {
+        "ics" | "rss" => {
+            let url = normalize_ics_url(url, allow_private)?;
+            Ok((
+                serde_json::json!({ "url": url, "category": category }),
+                "url",
+            ))
+        }
+        "caldav" | "webdav" => {
+            let url = normalize_dav_url(url, allow_private)?;
+            let username = input.username.as_deref().unwrap_or_default().trim();
+            let password = input.password.as_deref().unwrap_or_default();
+            if username.is_empty() || password.is_empty() {
+                return Err(invalid(
+                    "l'identifiant et le mot de passe sont obligatoires",
+                ));
+            }
+            if username.len() > 320 || password.len() > 1024 {
+                return Err(invalid("identifiant ou mot de passe trop long"));
+            }
+            // Basic Auth separates the two with the first colon.
+            if username.contains(':') {
+                return Err(invalid("l'identifiant ne peut pas contenir « : »"));
+            }
+            Ok((
+                serde_json::json!({
+                    "url": url, "username": username, "password": password, "category": category,
+                }),
+                "url",
+            ))
+        }
+        "local" => {
+            let path = resolve_local_path(input.path.as_deref().unwrap_or_default(), roots)?;
+            Ok((
+                serde_json::json!({ "path": path.to_string_lossy(), "category": category }),
+                "path",
+            ))
+        }
+        _ => Err(invalid(
+            "type de source inconnu (ics, rss, caldav, webdav ou local)",
+        )),
+    }
+}
+
+/// Answer of `POST /api/sources/test`. Never holds an address or a login.
+#[derive(Debug, Serialize)]
+pub struct TestReport {
+    pub ok: bool,
+    pub count: usize,
+    pub sample_titles: Vec<String>,
+    pub latency_ms: u64,
+    pub message: String,
+    pub detail: Option<String>,
+}
+
+/// Longest time a source test may take, whatever the kind.
+const TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Read a source once without storing anything. `Err` only when the settings
+/// themselves are refused; a source that fails is a report with `ok: false`.
+pub async fn test_source(
+    cfg: &Config,
+    kind: &str,
+    input: &SourceInput,
+) -> Result<TestReport, SourceError> {
+    let (config, _) = checked_config(
+        kind,
+        input,
+        cfg.sources.allow_private_ics,
+        Some(&cfg.sources.local_roots),
+    )?;
+    let source = Source {
+        id: 0,
+        kind: kind.to_string(),
+        name: String::new(),
+        config: config.to_string(),
+        enabled: 1,
+        schedule_hours: 0,
+        last_sync_at: None,
+        last_status: None,
+        last_error: None,
+        unreadable_note: None,
+        created_at: String::new(),
+        http_etag: None,
+        http_last_modified: None,
+        color: None,
+    };
+    let fetcher = crate::sources::fetcher(cfg, &source).map_err(SourceError::Internal)?;
+    let started = std::time::Instant::now();
+    let result = match tokio::time::timeout(TEST_TIMEOUT, fetcher.probe()).await {
+        Ok(result) => result,
+        Err(_) => Err(anyhow::anyhow!("source injoignable : délai dépassé")),
+    };
+    let latency_ms = started.elapsed().as_millis() as u64;
+    Ok(match result {
+        Ok(fetched) => {
+            let items = fetched.items.unwrap_or_default();
+            TestReport {
+                ok: true,
+                count: items.len(),
+                sample_titles: items
+                    .iter()
+                    .take(5)
+                    .map(|i| i.title.chars().take(120).collect())
+                    .collect(),
+                latency_ms,
+                message: match items.len() {
+                    0 => "Connexion réussie, mais la source est vide.".into(),
+                    1 => "Connexion réussie : 1 élément trouvé.".into(),
+                    n => format!("Connexion réussie : {n} éléments trouvés."),
+                },
+                detail: (fetched.unreadable > 0)
+                    .then(|| format!("{} élément(s) illisible(s)", fetched.unreadable)),
+            }
+        }
+        Err(e) => {
+            let friendly = helvyx_core::syncerr::explain(&e.to_string());
+            TestReport {
+                ok: false,
+                count: 0,
+                sample_titles: Vec::new(),
+                latency_ms,
+                message: match (friendly.code, kind) {
+                    ("http_auth", "caldav" | "webdav") => {
+                        "Identifiant ou mot de passe refusé. Vérifie-les ; avec la double \
+                         authentification, crée un mot de passe d’application."
+                            .into()
+                    }
+                    ("unknown", _) => "La source ne peut pas être lue : regarde le détail.".into(),
+                    _ => format!("{} {}", friendly.message, friendly.action),
+                },
+                detail: Some(friendly.detail),
+            }
+        }
+    })
 }
 
 /// Resolve a folder. With `roots`, the canonical path must be one of the
@@ -178,6 +352,24 @@ async fn insert(
     row.map(|r| r.0).ok_or(SourceError::Duplicate(0))
 }
 
+/// Validate and store a source of any kind.
+pub async fn add(
+    pool: &SqlitePool,
+    name: &str,
+    kind: &str,
+    input: &SourceInput,
+    allow_private: bool,
+    roots: Option<&[PathBuf]>,
+) -> Result<i64, SourceError> {
+    let name = clean_name(name)?;
+    let (config, key) = checked_config(kind, input, allow_private, roots)?;
+    let value = config[key].as_str().unwrap_or_default();
+    if let Some(id) = existing(pool, kind, key, value).await? {
+        return Err(SourceError::Duplicate(id));
+    }
+    insert(pool, kind, &name, config.to_string()).await
+}
+
 pub async fn add_ics(
     pool: &SqlitePool,
     name: &str,
@@ -185,14 +377,12 @@ pub async fn add_ics(
     category: Option<&str>,
     allow_private: bool,
 ) -> Result<i64, SourceError> {
-    let name = clean_name(name)?;
-    let category = clean_category(category)?;
-    let url = normalize_ics_url(url, allow_private)?;
-    if let Some(id) = existing(pool, "ics", "url", &url).await? {
-        return Err(SourceError::Duplicate(id));
-    }
-    let config = serde_json::json!({ "url": url, "category": category }).to_string();
-    insert(pool, "ics", &name, config).await
+    let input = SourceInput {
+        url: Some(url.into()),
+        category: category.map(Into::into),
+        ..Default::default()
+    };
+    add(pool, name, "ics", &input, allow_private, None).await
 }
 
 pub async fn add_local(
@@ -202,15 +392,12 @@ pub async fn add_local(
     category: Option<&str>,
     roots: Option<&[PathBuf]>,
 ) -> Result<i64, SourceError> {
-    let name = clean_name(name)?;
-    let category = clean_category(category)?;
-    let path = resolve_local_path(path, roots)?;
-    let path = path.to_string_lossy().to_string();
-    if let Some(id) = existing(pool, "local", "path", &path).await? {
-        return Err(SourceError::Duplicate(id));
-    }
-    let config = serde_json::json!({ "path": path, "category": category }).to_string();
-    insert(pool, "local", &name, config).await
+    let input = SourceInput {
+        path: Some(path.into()),
+        category: category.map(Into::into),
+        ..Default::default()
+    };
+    add(pool, name, "local", &input, false, roots).await
 }
 
 /// Delete a source and (by cascade) its items, events, documents and tasks.
@@ -294,6 +481,9 @@ pub fn kind_label(kind: &str) -> &'static str {
     match kind {
         "ics" => "Calendrier ICS",
         "local" => "Dossier",
+        "rss" => "Flux RSS",
+        "caldav" => "Agenda CalDAV",
+        "webdav" => "Dossier WebDAV",
         "graph" => "Microsoft 365",
         _ => "Source",
     }
@@ -349,7 +539,9 @@ fn to_view(r: SourceRow) -> SourceView {
     let cfg: serde_json::Value = serde_json::from_str(&r.config).unwrap_or_default();
     let category = cfg["category"].as_str().map(str::to_string);
     let location = match r.kind.as_str() {
-        "ics" => cfg["url"].as_str().map(url_hint).unwrap_or_default(),
+        "ics" | "rss" | "caldav" | "webdav" => {
+            cfg["url"].as_str().map(url_hint).unwrap_or_default()
+        }
         "local" => cfg["path"].as_str().unwrap_or_default().to_string(),
         _ => String::new(),
     };
@@ -577,5 +769,56 @@ mod tests {
             remove(&pool, id).await,
             Err(SourceError::NotFound)
         ));
+    }
+
+    #[tokio::test]
+    async fn dav_password_is_stored_but_never_shown() {
+        let pool = pool().await;
+        let mut input = SourceInput {
+            url: Some("https://cloud.ex.ch/dav/cal?x=1#y".into()),
+            username: Some("alice".into()),
+            ..Default::default()
+        };
+        let missing = add(&pool, "Cloud", "caldav", &input, false, None).await;
+        assert!(matches!(missing, Err(SourceError::Invalid(_))));
+        input.password = Some("SECRET".into());
+        let id = add(&pool, "Cloud", "caldav", &input, false, None)
+            .await
+            .unwrap();
+        let (config,): (String,) = sqlx::query_as("SELECT config FROM sources WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(
+            config.contains("https://cloud.ex.ch/dav/cal/\""),
+            "{config}"
+        );
+        // The password survives a change of category.
+        update(&pool, id, None, Some(Some("École")), None, None)
+            .await
+            .unwrap();
+        let (config,): (String,) = sqlx::query_as("SELECT config FROM sources WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(config.contains("SECRET"));
+        let json = serde_json::to_string(&list_views(&pool).await.unwrap()).unwrap();
+        assert!(
+            !json.contains("SECRET") && !json.contains("alice"),
+            "{json}"
+        );
+        assert!(json.contains("cloud.ex.ch/…"), "{json}");
+
+        for bad in [
+            "http://cloud.ex.ch/dav/",
+            "https://a:b@cloud.ex.ch/dav/",
+            "https://192.168.1.2/dav/",
+        ] {
+            input.url = Some(bad.into());
+            let r = add(&pool, "X", "webdav", &input, false, None).await;
+            assert!(matches!(r, Err(SourceError::Invalid(_))), "{bad}");
+        }
     }
 }

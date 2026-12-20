@@ -1,6 +1,7 @@
 //! Notes (#26): Markdown notes with tags, pinning, full-text search, a
 //! sanitized preview (the docs viewer's renderer) and section settings.
 
+use crate::tasks::{clean_category, nullable};
 use crate::{AppError, AppState, documents_view};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -13,6 +14,31 @@ use std::collections::HashSet;
 const MAX_BODY: usize = 200_000;
 const MAX_TAGS: usize = 20;
 const SETTINGS_KEY: &str = "notes_settings";
+
+/// Note columns with the titles of the linked event and document.
+/// An event deleted for good stays as a tombstone (`purged`): its title is not shown.
+const NOTE_SELECT: &str = "SELECT n.*,
+    (SELECT e.title FROM events e WHERE e.id = n.event_id AND e.purged = 0) AS event_title,
+    (SELECT d.title FROM documents d WHERE d.id = n.document_id) AS document_title
+    FROM notes n";
+
+async fn check_links(
+    pool: &sqlx::SqlitePool,
+    event_id: Option<i64>,
+    document_id: Option<i64>,
+) -> Result<(), AppError> {
+    if let Some(id) = event_id
+        && !crate::events::exists(pool, id).await?
+    {
+        return Err(AppError::bad("événement lié introuvable"));
+    }
+    if let Some(id) = document_id
+        && !crate::events::document_exists(pool, id).await?
+    {
+        return Err(AppError::bad("document lié introuvable"));
+    }
+    Ok(())
+}
 
 /// Lowercase, trimmed, no `#`, 1-40 chars, unique, at most 20.
 fn clean_tags(raw: Vec<String>) -> Result<Vec<String>, AppError> {
@@ -80,6 +106,8 @@ pub struct ListQuery {
     q: Option<String>,
     tag: Option<String>,
     sort: Option<String>,
+    event_id: Option<i64>,
+    category: Option<String>,
 }
 
 pub async fn list(
@@ -103,16 +131,27 @@ pub async fn list(
     });
     let fts = fts.filter(|s| !s.is_empty());
     let tag = q.tag.as_deref().map(|t| t.trim().to_lowercase());
+    let category = q
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty());
     let mut notes: Vec<Note> = sqlx::query_as(&format!(
-        "SELECT n.* FROM notes n
+        "{NOTE_SELECT}
          WHERE (? IS NULL OR n.id IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?))
            AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(n.tags) WHERE value = ?))
+           AND (? IS NULL OR n.event_id = ?)
+           AND (? IS NULL OR n.category = ?)
          ORDER BY {order} LIMIT 500"
     ))
     .bind(&fts)
     .bind(&fts)
     .bind(&tag)
     .bind(&tag)
+    .bind(q.event_id)
+    .bind(q.event_id)
+    .bind(category)
+    .bind(category)
     .fetch_all(&state.pool)
     .await?;
     if sort == "title" {
@@ -147,6 +186,8 @@ pub struct NoteReq {
     pinned: bool,
     item_id: Option<i64>,
     document_id: Option<i64>,
+    event_id: Option<i64>,
+    category: Option<String>,
 }
 
 pub async fn create(
@@ -156,8 +197,11 @@ pub async fn create(
     clean_body(&req.body_md)?;
     let title = clean_title(req.title.as_deref().unwrap_or(""))?;
     let tags = serde_json::to_string(&clean_tags(req.tags)?).map_err(AppError::internal)?;
+    let category = clean_category(req.category)?.unwrap_or_default();
+    check_links(&state.pool, req.event_id, req.document_id).await?;
     let id = sqlx::query(
-        "INSERT INTO notes (item_id, document_id, title, body_md, tags, pinned) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO notes (item_id, document_id, title, body_md, tags, pinned, event_id, category)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(req.item_id)
     .bind(req.document_id)
@@ -165,6 +209,8 @@ pub async fn create(
     .bind(&req.body_md)
     .bind(tags)
     .bind(req.pinned)
+    .bind(req.event_id)
+    .bind(category)
     .execute(&state.pool)
     .await?
     .last_insert_rowid();
@@ -174,7 +220,7 @@ pub async fn create(
 }
 
 async fn load(state: &AppState, id: i64) -> Result<Note, AppError> {
-    sqlx::query_as("SELECT * FROM notes WHERE id = ?")
+    sqlx::query_as(&format!("{NOTE_SELECT} WHERE n.id = ?"))
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -187,6 +233,13 @@ pub struct NotePatch {
     body_md: Option<String>,
     tags: Option<Vec<String>>,
     pinned: Option<bool>,
+    /// `null` removes the link (or the category); absent leaves it unchanged.
+    #[serde(default, deserialize_with = "nullable")]
+    event_id: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "nullable")]
+    document_id: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "nullable")]
+    category: Option<Option<String>>,
 }
 
 pub async fn update(
@@ -205,15 +258,29 @@ pub async fn update(
         .map(|t| serde_json::to_string(&t))
         .transpose()
         .map_err(AppError::internal)?;
+    let category = p
+        .category
+        .map(clean_category)
+        .transpose()?
+        .map(Option::unwrap_or_default);
+    check_links(&state.pool, p.event_id.flatten(), p.document_id.flatten()).await?;
     let done = sqlx::query(
         "UPDATE notes SET title = coalesce(?, title), body_md = coalesce(?, body_md),
          tags = coalesce(?, tags), pinned = coalesce(?, pinned),
+         event_id = CASE WHEN ? THEN ? ELSE event_id END,
+         document_id = CASE WHEN ? THEN ? ELSE document_id END,
+         category = coalesce(?, category),
          updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
     )
     .bind(title)
     .bind(&p.body_md)
     .bind(tags)
     .bind(p.pinned)
+    .bind(p.event_id.is_some())
+    .bind(p.event_id.flatten())
+    .bind(p.document_id.is_some())
+    .bind(p.document_id.flatten())
+    .bind(category)
     .bind(id)
     .execute(&state.pool)
     .await?;

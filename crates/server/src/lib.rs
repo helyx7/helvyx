@@ -33,11 +33,12 @@ use helvyx_core::task::{
     Snooze, TaskAction, TaskRefusal, TaskStatus, UnknownSnooze, postponed_due, transition,
 };
 use helvyx_ingest::Engine;
-use helvyx_ingest::manage::{self, SourceError, SourceView};
+use helvyx_ingest::manage::{self, SourceError, SourceInput, SourceView};
 use helvyx_notify::Notifier;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, watch};
@@ -289,6 +290,11 @@ pub fn router(state: AppState) -> Router {
                 .delete(events::delete),
         )
         .route("/api/events/{id}/tasks", get(events::linked_tasks))
+        .route("/api/events/{id}/documents", post(events::link_document))
+        .route(
+            "/api/events/{id}/documents/{doc_id}",
+            delete(events::unlink_document),
+        )
         .route("/api/tasks", get(tasks::list).post(tasks::create))
         .route("/api/tasks/tags", get(tasks::tags))
         .route(
@@ -326,6 +332,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/sources", get(list_sources).post(create_source))
         .route("/api/sources/folders", get(source_folders))
+        .route("/api/sources/test", post(test_source))
         .route(
             "/api/sources/{id}",
             patch(update_source).delete(delete_source),
@@ -1157,6 +1164,16 @@ async fn list_documents(
         .push_bind(q.limit.unwrap_or(1000).clamp(1, 5000));
     qb.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
     let rows: Vec<Document> = qb.build_query_as().fetch_all(&state.pool).await?;
+    let links: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT l.document_id, l.event_id FROM event_documents l
+         JOIN events e ON e.id = l.event_id WHERE e.purged = 0 ORDER BY l.event_id",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let mut event_ids: HashMap<i64, Vec<i64>> = HashMap::new();
+    for (document, event) in links {
+        event_ids.entry(document).or_default().push(event);
+    }
     let library = state.enrichment.library();
     let documents = rows
         .into_iter()
@@ -1168,6 +1185,10 @@ async fn list_documents(
                 map.insert("module".into(), json!(extra.module));
                 map.insert("module_label".into(), json!(extra.module_label));
                 map.insert("related".into(), json!(extra.related));
+                map.insert(
+                    "event_ids".into(),
+                    json!(event_ids.remove(&document.id).unwrap_or_default()),
+                );
             }
             value
         })
@@ -1438,6 +1459,11 @@ struct CreateSourceReq {
     url: Option<String>,
     #[serde(default)]
     path: Option<String>,
+    /// CalDAV and WebDAV only. Stored with the source, never returned or logged.
+    #[serde(default)]
+    username: Option<String>,
+    #[serde(default)]
+    password: Option<String>,
     #[serde(default)]
     category: Option<String>,
     /// Run a first sync right away (default true).
@@ -1450,31 +1476,22 @@ async fn create_source(
     body: Result<Json<CreateSourceReq>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
-    let id = match req.kind.as_str() {
-        "ics" => {
-            let url = req.url.as_deref().unwrap_or_default();
-            manage::add_ics(
-                &state.pool,
-                &req.name,
-                url,
-                req.category.as_deref(),
-                state.cfg.sources.allow_private_ics,
-            )
-            .await?
-        }
-        "local" => {
-            let path = req.path.as_deref().unwrap_or_default();
-            manage::add_local(
-                &state.pool,
-                &req.name,
-                path,
-                req.category.as_deref(),
-                Some(&state.cfg.sources.local_roots),
-            )
-            .await?
-        }
-        _ => return Err(AppError::bad("type de source inconnu (ics ou local)")),
+    let input = SourceInput {
+        url: req.url,
+        path: req.path,
+        username: req.username,
+        password: req.password,
+        category: req.category,
     };
+    let id = manage::add(
+        &state.pool,
+        &req.name,
+        &req.kind,
+        &input,
+        state.cfg.sources.allow_private_ics,
+        Some(&state.cfg.sources.local_roots),
+    )
+    .await?;
     // Never log the URL: only id and kind.
     tracing::info!("source #{id} ({}) added from the web UI", req.kind);
     let _ = state.tx.send("refresh".into());
@@ -1505,6 +1522,25 @@ async fn create_source(
     Ok((
         StatusCode::CREATED,
         Json(json!({ "source": view, "sync": sync })),
+    ))
+}
+
+#[derive(Deserialize)]
+struct TestSourceReq {
+    kind: String,
+    config: SourceInput,
+}
+
+/// Try a source before adding it: one bounded read, nothing is stored.
+/// A refused setting is a 400; a source that does not answer is `ok: false`.
+async fn test_source(
+    State(state): State<AppState>,
+    body: Result<Json<TestSourceReq>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<manage::TestReport>, AppError> {
+    // The rejection text could quote the body, password included.
+    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    Ok(Json(
+        manage::test_source(&state.cfg, &req.kind, &req.config).await?,
     ))
 }
 

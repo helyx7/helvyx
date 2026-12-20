@@ -54,6 +54,11 @@ async fn json_of(r: Response<Body>) -> Value {
 
 /// Logged-in app with no notes; returns the router and the session cookie.
 async fn setup(temp: &TestDir) -> (axum::Router, String) {
+    let (app, cookie, _) = setup_with_pool(temp).await;
+    (app, cookie)
+}
+
+async fn setup_with_pool(temp: &TestDir) -> (axum::Router, String, sqlx::SqlitePool) {
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
     cfg.notifications.desktop = false;
@@ -63,6 +68,7 @@ async fn setup(temp: &TestDir) -> (axum::Router, String) {
     auth::create_user(&state.pool, "u", "test-password-123")
         .await
         .unwrap();
+    let pool = state.pool.clone();
     let app = router(state);
     let login = send(
         &app,
@@ -79,7 +85,7 @@ async fn setup(temp: &TestDir) -> (axum::Router, String) {
         .next()
         .unwrap()
         .to_string();
-    (app, cookie)
+    (app, cookie, pool)
 }
 
 async fn note(app: &axum::Router, cookie: &str, title: &str, body: &str) -> i64 {
@@ -195,4 +201,113 @@ async fn resolve_finds_notes_by_name_and_caps_long_names() {
     )
     .await;
     assert!(json_of(r).await["match"].is_null());
+}
+
+#[tokio::test]
+async fn events_documents_and_notes_are_linked() {
+    let temp = TestDir::new();
+    let (app, cookie, pool) = setup_with_pool(&temp).await;
+    let call = |method: &'static str, uri: String, body: Option<Value>| {
+        let (app, cookie) = (app.clone(), cookie.clone());
+        async move { send(&app, method, &uri, Some(&cookie), body).await }
+    };
+    let event = json_of(
+        call(
+            "POST",
+            "/api/events".into(),
+            Some(json!({"title":"Dentiste","start_at":"2099-05-01T08:00:00Z"})),
+        )
+        .await,
+    )
+    .await["id"]
+        .as_i64()
+        .unwrap();
+    sqlx::query("INSERT INTO documents (id, title, path, mime, sha256, size) VALUES (7, 'ordonnance.pdf', 'blobs/x', 'application/pdf', 'x', 12)")
+        .execute(&pool).await.unwrap();
+
+    // Note with links, filters, then links removed by null.
+    let created = json_of(
+        call(
+            "POST",
+            "/api/notes".into(),
+            Some(
+                json!({"title":"Questions","event_id":event,"document_id":7,"category":" Santé "}),
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(created["event_title"], "Dentiste", "{created}");
+    assert_eq!(created["document_title"], "ordonnance.pdf");
+    assert_eq!(created["category"], "Santé");
+    let note_id = created["id"].as_i64().unwrap();
+    note(&app, &cookie, "Autre", "").await;
+    for (query, count) in [
+        (format!("event_id={event}"), 1),
+        ("category=Sant%C3%A9".into(), 1),
+        ("category=X".into(), 0),
+        ("category=".into(), 2),
+    ] {
+        let list = json_of(call("GET", format!("/api/notes?{query}"), None).await).await;
+        assert_eq!(list["notes"].as_array().unwrap().len(), count, "{query}");
+    }
+    for bad in [json!({"event_id": 999}), json!({"document_id": 999})] {
+        let r = call("PATCH", format!("/api/notes/{note_id}"), Some(bad)).await;
+        assert_eq!(r.status(), 400);
+    }
+
+    // Document link: idempotent, shown on both sides, removable.
+    let links = format!("/api/events/{event}/documents");
+    for _ in 0..2 {
+        let r = call("POST", links.clone(), Some(json!({"document_id": 7}))).await;
+        assert_eq!(json_of(r).await, json!({"ok": true}));
+    }
+    let r = call("POST", links.clone(), Some(json!({"document_id": 999}))).await;
+    assert_eq!(r.status(), 404);
+    let detail = json_of(call("GET", format!("/api/events/{event}"), None).await).await;
+    assert_eq!(detail["title"], "Dentiste");
+    assert_eq!(detail["linked_notes"][0]["id"], note_id);
+    assert_eq!(detail["linked_notes"][0]["category"], "Santé");
+    assert_eq!(
+        detail["linked_documents"],
+        json!([{"id":7,"filename":"ordonnance.pdf","mime":"application/pdf","size_bytes":12,"category":null}])
+    );
+    let docs = json_of(call("GET", "/api/documents".into(), None).await).await;
+    assert_eq!(docs[0]["event_ids"], json!([event]));
+    let r = call("DELETE", format!("{links}/7"), None).await;
+    assert_eq!(r.status(), 204);
+    let docs = json_of(call("GET", "/api/documents".into(), None).await).await;
+    assert_eq!(docs[0]["event_ids"], json!([]));
+
+    // Absent fields stay, null unlinks, and a deleted event leaves its note alive.
+    let uri = format!("/api/notes/{note_id}");
+    let kept = json_of(call("PATCH", uri.clone(), Some(json!({"title":"Q"}))).await).await;
+    assert_eq!(
+        (&kept["event_id"], &kept["category"]),
+        (&json!(event), &json!("Santé"))
+    );
+    let cleared = json_of(
+        call(
+            "PATCH",
+            uri.clone(),
+            Some(json!({"document_id":null,"category":null})),
+        )
+        .await,
+    )
+    .await;
+    assert!(cleared["document_id"].is_null() && cleared["document_title"].is_null());
+    assert_eq!(cleared["category"], "");
+    call("POST", links, Some(json!({"document_id": 7}))).await;
+    sqlx::query("DELETE FROM events WHERE id = ?")
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let list = json_of(call("GET", "/api/notes?q=Q".into(), None).await).await;
+    assert!(list["notes"][0]["event_id"].is_null(), "{list}");
+    let (left,): (i64,) = sqlx::query_as("SELECT count(*) FROM event_documents")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
 }

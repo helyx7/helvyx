@@ -128,6 +128,7 @@ pub fn sanitizer() -> ammonia::Builder<'static> {
         .add_tag_attributes("th", &["align"])
         .add_tag_attributes("input", &["type", "checked", "disabled"])
         .add_tag_attributes("span", &["data-wikilink"])
+        .add_tag_attributes("pre", &["data-lang"])
         .add_tag_attributes("div", &["data-callout"])
         .add_tag_attributes("details", &["data-callout", "open"])
         .add_allowed_classes("span", &["doc-wikilink", "is-image", "is-missing", "tag"])
@@ -226,8 +227,13 @@ pub fn render_markdown(source: &str, known: Option<&HashSet<String>>) -> String 
                         Some(colored) => colored,
                         None => escape_html(code),
                     };
+                    let attr = if lang.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" data-lang=\"{}\"", escape_html(lang))
+                    };
                     events.push(Event::Html(
-                        format!("<pre><code>{body}</code></pre>\n").into(),
+                        format!("<pre{attr}><code>{body}</code></pre>\n").into(),
                     ));
                     fence = None;
                 }
@@ -1568,6 +1574,13 @@ mod tests {
             html.contains("MOVE 1") && !html.contains("tok-kw\">MOVE"),
             "{html}"
         );
+        // The language is on the block for the page's copy header; no fence language, no attribute.
+        assert!(html.contains("<pre data-lang=\"rust\"><code>"), "{html}");
+        assert!(html.contains("<pre data-lang=\"cobol\"><code>"), "{html}");
+        assert!(html.contains("<pre><code>plain"), "{html}");
+        let h = render_markdown("```a\"onclick=\"x()\nhi\n```\n\n<button>no</button>", None);
+        assert!(h.contains("data-lang=\"a&quot;onclick=&quot;x()\""), "{h}");
+        assert!(!h.contains("<button"), "{h}");
         // A hand-written span with another class or a style is stripped.
         let h = render_markdown(
             "<span class=\"evil\" style=\"x:y\">a</span> <span class=\"tok-kw\" onclick=\"x()\">b</span>",
