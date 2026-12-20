@@ -44,7 +44,7 @@
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helvyx-shell-v25";
+  const PWA_CACHE_VERSION = "helvyx-shell-v26";
 
   const icons = {
     helvyx: '<svg viewBox="8 8 48 48" aria-hidden="true"><path fill="#f2f2f2" d="M12 12H20V24A4 4 0 0 0 24 28H40A12 12 0 0 1 52 40V52H44V40A4 4 0 0 0 40 36H24A12 12 0 0 1 12 24Z"/><path fill="#ff5268" d="M44 12H52V29.42A16 16 0 0 0 44 24.51ZM20 52H12V34.58A16 16 0 0 0 20 39.49Z"/></svg>',
@@ -747,6 +747,7 @@
     });
     root.querySelector("[data-more]").addEventListener("click", openMoreMenu);
     setupPullToRefresh(root.querySelector(".app-main"));
+    sectionObserver.observe(document.getElementById("pageView"), { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
     setupSheetDrag(document.getElementById("moreDialog"));
     document.getElementById("pageView").addEventListener("animationend", (event) => {
       if (event.target === event.currentTarget) event.target.classList.remove(...VIEW_ENTER);
@@ -957,6 +958,65 @@
   }));
 
   const PHONE = window.matchMedia("(max-width: 800px)");
+
+  // Back gesture: each opened layer (dialog, sheet, open note or document, settings section) is one history
+  // entry, so Android's back gesture or the browser's Back closes it instead of leaving the app.
+  const backLayers = [];
+  let backSkip = 0;
+  function pushBackLayer(close) {
+    const layer = { close };
+    backLayers.push(layer);
+    history.pushState({ helvyxLayer: backLayers.length }, "");
+    return () => { // the layer closed by itself: drop its history entry
+      const index = backLayers.indexOf(layer);
+      if (index < 0) return;
+      backLayers.splice(index, 1);
+      backSkip += 1;
+      history.back();
+    };
+  }
+  window.addEventListener("popstate", () => {
+    if (backSkip) { backSkip -= 1; return; }
+    backLayers.pop()?.close();
+  });
+
+  // Every modal dialog: a visible Retour button on the phone, and a history entry.
+  const nativeShowModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function showModal() {
+    nativeShowModal.call(this);
+    if (!this.querySelector(":scope [data-phone-back]")) {
+      const back = document.createElement("button");
+      back.type = "button";
+      back.className = "btn btn-quiet phone-back";
+      back.dataset.phoneBack = "";
+      back.textContent = "Retour";
+      back.addEventListener("click", () => this.close());
+      const head = this.querySelector(".sheet-head, .dialog-head, .task-form-head, .palette-head");
+      (head || this.firstElementChild || this).prepend(back);
+    }
+    const drop = pushBackLayer(() => { if (this.open) this.close(); });
+    this.addEventListener("close", drop, { once: true });
+  };
+
+  // An open note, document or settings section of the current page: the same history entry, while its
+  // own Back button is visible (phone and narrow layouts only).
+  let sectionLayer = null;
+  const sectionBack = () => [...document.querySelectorAll("#pageView .notes-layout.has-active .note-back, #pageView .settings-layout.is-open .settings-back")].find((button) => button.offsetParent);
+  function syncSectionLayer() {
+    const back = sectionBack();
+    if (back && !sectionLayer) {
+      sectionLayer = pushBackLayer(() => { sectionLayer = null; sectionBack()?.click(); });
+    } else if (!back && sectionLayer) {
+      const drop = sectionLayer;
+      sectionLayer = null;
+      drop();
+    }
+  }
+  let sectionFrame = 0;
+  const sectionObserver = new MutationObserver(() => {
+    cancelAnimationFrame(sectionFrame);
+    sectionFrame = requestAnimationFrame(syncSectionLayer);
+  });
 
   // Phone bottom sheets: pull the top of the sheet down to close it.
   function setupSheetDrag(sheet) {
@@ -1250,6 +1310,80 @@
     return '<span class="tag">À faire</span>';
   }
 
+  // Where a task or event came from, from its item and source kinds (see tasks.rs / events.rs).
+  const ORIGIN_LABELS = { mail: "Mail", moodle: "Moodle", ics: "ICS", obsidian: "Obsidian", rss: "RSS", folder: "Dossier", webdav: "WebDAV", manual: "Manuel", source: "Source" };
+  function originKey(entry) {
+    if (!entry.item_id) return "manual";
+    const name = fold(String(entry.source_name || ""));
+    if (["mail", "message"].includes(entry.item_kind)) return "mail";
+    if (name.includes("moodle") || entry.item_kind === "assignment") return "moodle";
+    if (entry.source_kind === "local") return /obsidian|vault|coffre/.test(name) || entry.item_kind === "note" ? "obsidian" : "folder";
+    if (entry.source_kind === "rss") return "rss";
+    if (entry.source_kind === "ics" || entry.source_kind === "caldav") return "ics";
+    if (entry.source_kind === "webdav") return "webdav";
+    return "source";
+  }
+  // A chip, not inside another button: the click opens the origin panel (captured before the row's own click).
+  function originChip(entry, type) {
+    const key = originKey(entry);
+    const name = entry.source_name ? ` · ${entry.source_name}` : "";
+    return `<button type="button" class="origin-chip is-${key}" data-origin="${type}:${Number(entry.id)}" title="Provenance : ${esc(ORIGIN_LABELS[key] + name)}" aria-label="Provenance : ${esc(ORIGIN_LABELS[key] + name)}">${esc(ORIGIN_LABELS[key])}</button>`;
+  }
+
+  // Origin panel: what the task or event was made from (mail: subject, sender, date, link, preview).
+  async function openOrigin(type, id) {
+    try {
+      const list = type === "task" ? state.allTasks || [...(state.taskIndex?.values?.() || [])] : state.events || [];
+      let entry = list.find((candidate) => Number(candidate.id) === Number(id));
+      if (!entry || entry.source_kind === undefined) {
+        const fresh = await api(`/api/${type === "task" ? "tasks" : "events"}/${Number(id)}`);
+        entry = fresh.task || fresh;
+      }
+      const key = originKey(entry);
+      const detail = entry.item_id ? await api(`/api/items/${Number(entry.item_id)}`) : null;
+      const item = detail?.item;
+      const mail = key === "mail";
+      const when = item ? (item.start_at || item.due_at || item.created_at) : entry.created_at;
+      const fact = (label, value) => (value ? `<div class="origin-fact"><dt>${label}</dt><dd>${value}</dd></div>` : "");
+      const preview = item ? stripMarkdown(item.summary || item.body_md || "").slice(0, 600) : "";
+      const dialog = document.createElement("dialog");
+      dialog.className = "item-dialog origin-dialog";
+      dialog.innerHTML = `<div class="dialog-panel">
+        <header class="dialog-head"><div><p class="origin-kicker"><span class="origin-chip is-${key}">${esc(ORIGIN_LABELS[key])}</span>${type === "task" ? "Tâche" : "Événement"} · provenance</p><h2>${esc(item?.title || entry.title)}</h2></div>
+          <button class="btn btn-icon btn-quiet" type="button" data-close aria-label="Fermer">${icons.close}<span>Fermer</span></button></header>
+        <div class="dialog-body">
+          ${item ? `<dl class="origin-facts">
+            ${fact(mail ? "Objet" : "Titre", esc(item.title))}
+            ${fact(mail ? "De" : "Auteur", item.author ? esc(item.author) : "")}
+            ${fact(mail ? "Reçu" : "Date", when ? esc(formatDate(when, { weekday: "long" })) : "")}
+            ${fact("Source", esc(detail.source?.name || entry.source_name || ORIGIN_LABELS[key]))}
+            ${fact("Type", esc(kindLabel(item.kind)))}
+            ${fact("Lien", item.url ? sourceLink(item.url) : "")}
+          </dl>
+          ${preview ? `<h3 class="panel-title">Aperçu</h3><p class="origin-preview">${esc(preview)}</p>` : ""}
+          <div class="settings-actions"><button class="btn" type="button" data-origin-item>${icons.documents}<span>Voir l’élément complet</span></button></div>`
+          : `<p class="panel-description">Ajouté à la main dans Helvyx${entry.created_at ? ` le ${esc(formatDate(entry.created_at, { weekday: "long" }))}` : ""}. Aucune source externe.</p>`}
+        </div>
+      </div>`;
+      document.body.appendChild(dialog);
+      dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
+      dialog.querySelector("[data-origin-item]")?.addEventListener("click", () => { dialog.close(); openItem(item.id); });
+      dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+      removeDialogOnClose(dialog);
+      dialog.showModal();
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+  document.addEventListener("click", (event) => {
+    const chip = event.target.closest?.("[data-origin]");
+    if (!chip) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const [type, id] = chip.dataset.origin.split(":");
+    openOrigin(type, Number(id));
+  }, true);
+
   // One line of plain text for collapsed previews: the Markdown markers go, the words stay.
   function stripMarkdown(text) {
     return String(text ?? "")
@@ -1356,7 +1490,7 @@
       <div class="task-copy">
         <button class="task-title" type="button" onclick="HelvyxUI.openTaskDetail(${id})">${esc(task.title)}</button>
         ${descriptionBlock(task.description, "", `task-${id}`)}
-        <div class="task-meta">${taskTag(task)}${priorityTag(task)}${due}${task.category ? `<span>${esc(task.category)}</span>` : ""}${checklistBadge(task)}</div>
+        <div class="task-meta">${originChip(task, "task")}${taskTag(task)}${priorityTag(task)}${due}${task.category ? `<span>${esc(task.category)}</span>` : ""}${checklistBadge(task)}</div>
         ${actions}
       </div>
     </article>`;
@@ -1372,7 +1506,7 @@
       <div class="event-copy">
         <div class="event-title">${esc(event.title)}</div>
         ${descriptionBlock(event.description, eventFallback(event, time), `event-${Number(event.id)}`)}
-        <div class="event-meta">${event.location ? `${esc(event.location)} · ` : ""}${esc(event.category || "Calendrier")}${event.module ? ` · Module ${esc(event.module)}` : ""}</div>
+        <div class="event-meta">${originChip(event, "event")} ${event.location ? `${esc(event.location)} · ` : ""}${esc(event.category || "Calendrier")}${event.module ? ` · Module ${esc(event.module)}` : ""}</div>
         ${event.note_excerpt ? `<div class="event-note"><span class="event-note-label">${esc(event.note_title || "Note liée")}</span><span>${esc(event.note_excerpt)}</span></div>` : ""}
       </div>
       <button class="btn btn-small ${linked ? "btn-quiet" : ""}" type="button" ${linked ? "disabled" : `onclick="HelvyxUI.createTaskFromEvent(${Number(event.id)})"`}>${linked ? "Tâche liée" : "Créer une tâche"}</button>
@@ -2064,7 +2198,7 @@
           : `<button class="task-mark" type="button" aria-label="Marquer « ${esc(task.title)} » comme terminée" onclick="HelvyxUI.taskAction(${id},'complete',this,'list')">${icons.check}</button>`}
         <button class="task-card-title" type="button" onclick="HelvyxUI.openTaskDetail(${id})">${esc(task.title)}</button>
       </div>
-      <div class="task-card-meta">${priorityMark(task)}${due}${isOverdue(task) ? '<span class="tag is-overdue">À décider</span>' : ""}${task.status === "late" ? '<span class="tag is-late">Gardée en retard</span>' : ""}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="Tâche récurrente">${icons.sync}<span class="visually-hidden">Récurrente</span></span>` : ""}</div>
+      <div class="task-card-meta">${originChip(task, "task")}${priorityMark(task)}${due}${isOverdue(task) ? '<span class="tag is-overdue">À décider</span>' : ""}${task.status === "late" ? '<span class="tag is-late">Gardée en retard</span>' : ""}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="Tâche récurrente">${icons.sync}<span class="visually-hidden">Récurrente</span></span>` : ""}</div>
       ${cardLabels(task)}
       ${done ? "" : `<details class="move-menu">
         <summary title="Déplacer">${icons.more}<span class="visually-hidden">Déplacer « ${esc(task.title)} »</span></summary>
@@ -2527,6 +2661,40 @@
     </section>`;
   }
 
+  // One editor for tasks and events: same sheet, head, sections and foot (same CSS classes); each type
+  // brings its own fields. `data-kind` on the dialog says which one is open.
+  function editorSheet({ id, kind, status, title, body, foot }) {
+    document.getElementById(id)?.remove();
+    const sheet = document.createElement("dialog");
+    sheet.id = id;
+    sheet.className = "sheet editor-sheet";
+    sheet.dataset.kind = kind;
+    sheet.setAttribute("aria-labelledby", `${id}Title`);
+    sheet.innerHTML = `<form class="sheet-panel editor-form" novalidate>
+      <header class="sheet-head">
+        <div class="sheet-head-copy"><p class="sheet-status">${status}</p>${title}</div>
+        <button class="btn btn-icon btn-quiet" type="button" data-close aria-label="Fermer">${icons.close}<span>Fermer</span></button>
+      </header>
+      <div class="sheet-body">${body}</div>
+      <footer class="sheet-foot">${foot}</footer>
+    </form>`;
+    document.body.appendChild(sheet);
+    setupSheetDrag(sheet);
+    sheet.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => sheet.close()));
+    sheet.addEventListener("click", (event) => { if (event.target === sheet) sheet.close(); });
+    removeDialogOnClose(sheet);
+    const field = sheet.querySelector("textarea.sheet-title");
+    if (field) {
+      const autoHeight = () => { field.style.height = "auto"; field.style.height = `${field.scrollHeight}px`; };
+      field.addEventListener("input", autoHeight);
+      field.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); field.blur(); } });
+      sheet.addEventListener("editor-shown", autoHeight);
+    }
+    return sheet;
+  }
+  // The sheet's danger menu (« Retirer ou supprimer »), shared by both types.
+  const editorDanger = (buttons) => (buttons ? `<details class="row-more sheet-danger"><summary>${icons.more}<span>Retirer ou supprimer</span></summary><div class="move-menu-list">${buttons}</div></details>` : "");
+
   async function openTaskDetail(id) {
     const removing = new Map(); // checklist items hidden until their undo window ends
     let task = (state.allTasks || []).find((entry) => Number(entry.id) === Number(id));
@@ -2542,21 +2710,13 @@
     state.tagList = await optionalApi("/api/tasks/tags").catch(() => state.tagList || []) || [];
     const caps = state.taskCaps || taskCaps([task]);
     const editable = task.status === "open" || task.status === "late";
-    document.getElementById("taskSheet")?.remove();
-    const sheet = document.createElement("dialog");
-    sheet.id = "taskSheet";
-    sheet.className = "sheet";
-    sheet.setAttribute("aria-labelledby", "taskSheetTitle");
-    sheet.innerHTML = `<form class="sheet-panel" id="taskSheetForm" novalidate>
-      <header class="sheet-head">
-        <div class="sheet-head-copy">
-          <p class="sheet-status">${taskTag(task)}${task.managed_by_source ? '<span class="tag is-quiet">Importée d’une source</span>' : ""}</p>
-          <label class="visually-hidden" for="taskSheetTitle">Titre</label>
-          <textarea id="taskSheetTitle" name="title" rows="1" maxlength="240" class="sheet-title" ${editable ? "" : "readonly"}>${esc(task.title)}</textarea>
-        </div>
-        <button class="btn btn-icon btn-quiet" type="button" data-close aria-label="Fermer">${icons.close}<span>Fermer</span></button>
-      </header>
-      <div class="sheet-body">
+    const sheet = editorSheet({
+      id: "taskSheet",
+      kind: "task",
+      status: `${originChip(task, "task")}${taskTag(task)}${task.managed_by_source ? '<span class="tag is-quiet">Importée d’une source</span>' : ""}`,
+      title: `<label class="visually-hidden" for="taskSheetTitle">Titre</label>
+          <textarea id="taskSheetTitle" name="title" rows="1" maxlength="240" class="sheet-title" ${editable ? "" : "readonly"}>${esc(task.title)}</textarea>`,
+      body: `
         ${editable ? "" : '<p class="field-hint">Cette tâche est terminée ou retirée : ses détails sont en lecture seule.</p>'}
         <section class="sheet-section">
           <h3>Échéance</h3>
@@ -2593,20 +2753,16 @@
           <p class="field-hint">Quand tu termines une tâche répétée, la suivante est créée avec la prochaine date.</p></section>` : ""}
         <p class="form-error" id="taskSheetError" role="alert"></p>
         <p class="save-status" id="taskSheetStatus" role="status" aria-live="polite">Chaque modification s’enregistre automatiquement.</p>
-      </div>
-      <footer class="sheet-foot">
+      `,
+      foot: `
         <div class="sheet-foot-main">
           ${editable ? `<button class="btn" type="button" data-sheet-action="complete">${icons.check}<span>Terminée</span></button>` : `<button class="btn" type="button" data-sheet-action="reopen">${icons.sync}<span>Rouvrir</span></button>`}
           ${editable && isOverdue(task) ? '<button class="btn" type="button" data-sheet-action="keep_overdue">Garder en retard</button><button class="btn btn-quiet" type="button" data-sheet-reschedule>Reporter</button>' : ""}
         </div>
-        <details class="row-more sheet-danger"><summary>${icons.more}<span>Retirer ou supprimer</span></summary><div class="move-menu-list">
-          ${editable ? '<button type="button" class="task-dismiss" data-sheet-action="dismiss">Retirer de Helvyx<small>La source reste intacte.</small></button>' : ""}
-          <button type="button" class="source-remove" data-sheet-action="delete">Mettre à la corbeille<small>Restaurable pendant 30 jours.</small></button>
-        </div></details>
-      </footer>
-    </form>`;
-    document.body.appendChild(sheet);
-    setupSheetDrag(sheet);
+        ${editorDanger(`${editable ? '<button type="button" class="task-dismiss" data-sheet-action="dismiss">Retirer de Helvyx<small>La source reste intacte.</small></button>' : ""}
+          <button type="button" class="source-remove" data-sheet-action="delete">Mettre à la corbeille<small>Restaurable pendant 30 jours.</small></button>`)}
+      `,
+    });
     const form = sheet.querySelector("form");
     const status = sheet.querySelector("#taskSheetStatus");
     const error = sheet.querySelector("#taskSheetError");
@@ -2634,9 +2790,6 @@
     };
     const saveDue = () => patch(duePatch(form.elements.due_date.value, form.elements.due_time.value));
     const title = form.elements.title;
-    const autoHeight = () => { title.style.height = "auto"; title.style.height = `${title.scrollHeight}px`; };
-    title.addEventListener("input", autoHeight);
-    title.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); title.blur(); } });
     form.addEventListener("change", (event) => {
       const field = event.target;
       if (field.name === "title") {
@@ -2808,16 +2961,13 @@
       sheet.close();
       taskAction(task.id, action, null, "list");
     }));
-    sheet.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => sheet.close()));
-    sheet.addEventListener("click", (event) => { if (event.target === sheet) sheet.close(); });
-    removeDialogOnClose(sheet);
     sheet.addEventListener("close", async () => {
       await saving;
       if (changed) refresh({ quiet: true });
     }, { once: true });
     sheet.showModal();
     syncGliders(sheet);
-    autoHeight();
+    sheet.dispatchEvent(new Event("editor-shown"));
     title.focus();
     title.setSelectionRange(title.value.length, title.value.length);
   }
@@ -3330,7 +3480,6 @@
       ? (lastDay && !sameDay(lastDay, occStart(event)) ? `Jusqu’au ${new Intl.DateTimeFormat("fr-CH", { weekday: "short", day: "numeric", month: "short" }).format(lastDay)}` : "Journée")
       : `${timeLabel(occStart(event))}${occEnd(event) ? `–${timeLabel(occEnd(event))}` : ""}`;
     const linked = event.item_id && linkedItems.has(event.item_id);
-    const manual = event.editable === true || event.manual === true;
     const undecided = state.pastEventIds.has(Number(event.id));
     return `<article data-pattern="${categoryPattern("meeting", event.category)}" class="event-card ${event.hidden ? "is-hidden" : ""} ${undecided ? "is-overdue" : ""}" style="--hue:${hue}" data-event-id="${Number(event.id)}">
       <button class="event-card-main" type="button" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
@@ -3339,7 +3488,7 @@
         <span class="event-card-meta"><span class="category-dot" aria-hidden="true"></span>${esc(event.category || "Calendrier")}${event.location ? ` · ${esc(event.location)}` : ""}</span>
         ${event.note ? `<span class="event-card-note">${esc(event.note)}</span>` : ""}
       </button>
-      <span class="event-card-flags">${undecided ? '<span class="tag is-overdue">À décider</span>' : ""}${manual ? '<span class="tag is-quiet">Manuel</span>' : ""}${event.hidden ? '<span class="tag is-quiet">Masqué</span>' : ""}${linked ? '<span class="tag is-done">Tâche liée</span>' : ""}</span>
+      <span class="event-card-flags">${undecided ? '<span class="tag is-overdue">À décider</span>' : ""}${originChip(event, "event")}${event.hidden ? '<span class="tag is-quiet">Masqué</span>' : ""}${linked ? '<span class="tag is-done">Tâche liée</span>' : ""}</span>
     </article>`;
   }
 
@@ -3427,7 +3576,6 @@
       ${chips}
       <div class="agenda agenda-${mode}">${allCalendarsHidden ? `<section class="panel">${emptyHtml("Tous les agendas sont masqués.", "Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.", "Tout afficher", () => showAllCalendars())}</section>` : body || `<section class="panel">${emptyHtml("Rien de prévu cette semaine.", "Les calendriers Moodle et Outlook apparaissent après leur synchronisation.", "Ajouter une tâche", () => openTaskComposer())}</section>`}</div>`;
     hydrateMarkdown(page);
-    bindAgendaSwipe(page);
     if (state.focusEvent) {
       const id = state.focusEvent;
       state.focusEvent = null;
@@ -3435,27 +3583,6 @@
       if (card) highlightRow(card);
       openEventDialog(id);
     }
-  }
-
-  // Phone agenda: a horizontal swipe moves one week, like the arrows. Mostly-vertical moves still scroll the page.
-  function bindAgendaSwipe(page) {
-    const agenda = page.querySelector(".agenda");
-    if (!agenda || !window.matchMedia("(max-width: 800px)").matches) return;
-    let start = null;
-    agenda.addEventListener("touchstart", (event) => {
-      const touch = event.touches.length === 1 ? event.touches[0] : null;
-      start = touch && !event.target.closest(".calendar-filter-list, .task-board, .chart-scroll, .doc-sheet-wrap, pre, table") ? { x: touch.clientX, y: touch.clientY } : null;
-    }, { passive: true });
-    agenda.addEventListener("touchcancel", () => { start = null; }, { passive: true });
-    agenda.addEventListener("touchend", (event) => {
-      if (!start) return;
-      const touch = event.changedTouches[0];
-      const dx = touch.clientX - start.x;
-      const dy = touch.clientY - start.y;
-      start = null;
-      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 2) return;
-      shiftAgenda(dx < 0 ? 1 : -1);
-    }, { passive: true });
   }
 
   function shiftAgenda(direction) {
@@ -3491,58 +3618,73 @@
     const creating = !event;
     const editable = creating || event.editable === true;
     const linked = event && event.item_id && (state.allTasks || []).some((task) => task.item_id === event.item_id);
-    document.getElementById("eventDialog")?.remove();
-    const dialog = document.createElement("dialog");
-    dialog.id = "eventDialog";
-    dialog.setAttribute("aria-labelledby", "eventDialogTitle");
     const base = state.agendaWeek && creating ? new Date(state.agendaWeek) : startOfDay(0);
     const start = event ? event.start_at : combineDue(isoDate(base), "10:00");
     const end = event?.end_at || (event ? null : combineDue(isoDate(base), "11:00"));
     const lastAllDay = event?.all_day && end ? isoDate(addDays(new Date(end), -1)) : "";
-    const ro = editable ? "" : "disabled";
     const field = (label, html, wide = false) => `<label class="form-field${wide ? " is-wide" : ""}">${label}${html}</label>`;
     const color = event?.color || "";
-    dialog.innerHTML = `<form class="task-form event-form" novalidate>
-      <header class="task-form-head"><div><h2 id="eventDialogTitle">${creating ? "Nouvel événement" : esc(event.title)}</h2>
-        <p>${creating ? "Ajouté à la main, modifiable à tout moment." : editable ? "Ajouté à la main." : `Synchronisé (${esc(event.category || "calendrier")}) : la source reste la référence. Tu peux le masquer, l’annoter, choisir un rappel et une couleur.`}</p></div>
-        <button class="btn btn-icon btn-quiet" type="button" data-close aria-label="Fermer">${icons.close}<span>Fermer</span></button></header>
-      ${editable ? field("Titre", `<input name="title" maxlength="200" required value="${esc(event?.title || "")}" placeholder="Ex. Révision avec Léa">`) : `<p class="event-summary">${icons.clock}${esc(relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, new Date()))}${event.location ? ` · ${icons.pin}${esc(event.location)}` : ""}</p>`}
-      ${editable ? `<div class="form-grid">
-        ${field("Date", `<input name="date" type="date" value="${dateInputValue(start)}">`)}
-        <label class="form-field switch-field"><span>Journée entière</span><span class="switch"><input type="checkbox" role="switch" name="all_day" ${event?.all_day ? "checked" : ""}><span class="visually-hidden">Journée entière</span></span></label>
-        ${field("Début", `<input name="start" type="time" value="${event?.all_day ? "09:00" : timeInputValue(start)}">`)}
-        ${field("Fin", `<input name="end" type="time" value="${end && !event?.all_day ? timeInputValue(end) : ""}">`)}
-      </div>
-      <label class="form-field all-day-end" ${event?.all_day ? "" : "hidden"}>Dernier jour<input name="last_day" type="date" value="${lastAllDay}"></label>
-      <div class="form-grid">
-        ${field("Lieu", `<input name="location" maxlength="120" value="${esc(event?.location || "")}">`)}
-        ${field("Catégorie", `<input name="category" maxlength="40" list="eventCategories" value="${esc(event?.category || "")}">`)}
-      </div>
-      <datalist id="eventCategories">${allCategories().map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
-      ${field("Répétition", `<select name="rrule">${EVENT_REPEAT.map(([value, label]) => `<option value="${value}" ${String(event?.rrule || "").split(";").slice(0, 1).join("") === value ? "selected" : ""}>${label}</option>`).join("")}${event?.rrule && !EVENT_REPEAT.some(([value]) => value === event.rrule) ? `<option value="${esc(event.rrule)}" selected>Personnalisée</option>` : ""}</select>`)}
-      ${field("Description", `<textarea name="description" rows="2" maxlength="2000">${esc(event?.description || "")}</textarea>`)}` : ""}
-      <div class="form-grid">
-        ${field("Rappel", `<select name="reminder_minutes">${REMINDERS.map(([value, label]) => `<option value="${value}" ${String(event?.reminder_minutes ?? "") === value ? "selected" : ""}>${label}</option>`).join("")}</select>`)}
-        <fieldset class="form-field color-field"><legend>Couleur</legend><div class="color-swatches">
-          <label title="Automatique (catégorie)"><input type="radio" name="color" value="" ${color ? "" : "checked"}><span class="swatch is-auto">A</span></label>
-          ${EVENT_COLORS.map((hex) => `<label title="${hex}"><input type="radio" name="color" value="${hex}" ${color.toLowerCase() === hex ? "checked" : ""}><span class="swatch" style="--swatch:${hex}"></span></label>`).join("")}
-        </div></fieldset>
-      </div>
-      <div class="form-field is-wide event-note-field"><span>Note personnelle</span>
-        <div class="note-tabs" role="tablist" aria-label="Lire ou modifier la note"><button type="button" role="tab" data-note-tab="preview">Lire</button><button type="button" role="tab" data-note-tab="write">Modifier</button></div>
-        <textarea name="note" rows="3" maxlength="1000" aria-label="Note personnelle" placeholder="Lieu, matériel, à préparer… (Markdown)">${esc(event?.note || "")}</textarea>
-        <div class="obsidian-doc doc-rendered" data-note-preview></div>
-      </div>
-      ${event ? '<section class="event-links" data-links aria-label="Documents et notes liés"></section>' : ""}
-      <p class="form-error" role="alert"></p>
-      <div class="form-actions event-actions">
-        ${event && !linked ? `<button class="btn" type="button" data-event-task>${icons.add}<span>Créer une tâche</span></button>` : ""}
-        ${event && !editable ? `<button class="btn btn-quiet" type="button" data-event-hide>${event.hidden ? "Ne plus masquer" : "Masquer"}</button>` : ""}
-        ${event && editable ? '<button class="btn btn-quiet source-remove" type="button" data-event-delete>Mettre à la corbeille</button>' : ""}
-        <button class="btn btn-primary" type="submit">${icons.check}<span>${creating ? "Ajouter" : "Enregistrer"}</span></button>
-      </div>
-    </form>`;
-    document.body.appendChild(dialog);
+    const status = event
+      ? `${originChip(event, "event")}${editable ? "" : '<span class="tag is-quiet">Synchronisé</span>'}${event.recurring ? '<span class="tag is-quiet">Répété</span>' : ""}${event.hidden ? '<span class="tag is-quiet">Masqué</span>' : ""}`
+      : '<span class="tag">Nouvel événement</span>';
+    const dialog = editorSheet({
+      id: "eventDialog",
+      kind: "event",
+      status,
+      title: editable
+        ? `<label class="visually-hidden" for="eventDialogTitle">Titre</label><textarea id="eventDialogTitle" name="title" rows="1" maxlength="200" required class="sheet-title" placeholder="Ex. Révision avec Léa">${esc(event?.title || "")}</textarea>`
+        : `<h2 class="sheet-title" id="eventDialogTitle">${esc(event.title)}</h2>`,
+      body: `
+        ${editable ? "" : `<p class="field-hint">Synchronisé (${esc(event.category || "calendrier")}) : la source reste la référence. Tu peux le masquer, l’annoter, choisir un rappel et une couleur.</p>`}
+        <section class="sheet-section">
+          <h3>Quand</h3>
+          ${editable ? `<div class="form-grid">
+            ${field("Date", `<input name="date" type="date" value="${dateInputValue(start)}">`)}
+            <label class="form-field switch-field"><span>Journée entière</span><span class="switch"><input type="checkbox" role="switch" name="all_day" ${event?.all_day ? "checked" : ""}><span class="visually-hidden">Journée entière</span></span></label>
+            ${field("Début", `<input name="start" type="time" value="${event?.all_day ? "09:00" : timeInputValue(start)}">`)}
+            ${field("Fin", `<input name="end" type="time" value="${end && !event?.all_day ? timeInputValue(end) : ""}">`)}
+          </div>
+          <label class="form-field all-day-end" ${event?.all_day ? "" : "hidden"}>Dernier jour<input name="last_day" type="date" value="${lastAllDay}"></label>`
+          : `<p class="event-summary">${icons.clock}${esc(relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, new Date()))}${event.location ? ` · ${icons.pin}${esc(event.location)}` : ""}</p>`}
+        </section>
+        ${editable ? `<section class="sheet-section">
+          <div class="form-grid">
+            ${field("Lieu", `<input name="location" maxlength="120" value="${esc(event?.location || "")}">`)}
+            ${field("Catégorie", `<input name="category" maxlength="40" list="eventCategories" value="${esc(event?.category || "")}" placeholder="Sans catégorie" autocomplete="off">`)}
+          </div>
+          <datalist id="eventCategories">${allCategories().map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
+        </section>
+        <section class="sheet-section">
+          ${field("Répétition", `<select name="rrule">${EVENT_REPEAT.map(([value, label]) => `<option value="${value}" ${String(event?.rrule || "").split(";").slice(0, 1).join("") === value ? "selected" : ""}>${label}</option>`).join("")}${event?.rrule && !EVENT_REPEAT.some(([value]) => value === event.rrule) ? `<option value="${esc(event.rrule)}" selected>Personnalisée</option>` : ""}</select>`)}
+        </section>
+        <section class="sheet-section">
+          ${field("Description", `<textarea name="description" rows="2" maxlength="2000">${esc(event?.description || "")}</textarea>`)}
+        </section>` : ""}
+        <section class="sheet-section">
+          <div class="form-grid">
+            ${field("Rappel", `<select name="reminder_minutes">${REMINDERS.map(([value, label]) => `<option value="${value}" ${String(event?.reminder_minutes ?? "") === value ? "selected" : ""}>${label}</option>`).join("")}</select>`)}
+            <fieldset class="form-field color-field"><legend>Couleur</legend><div class="color-swatches">
+              <label title="Automatique (catégorie)"><input type="radio" name="color" value="" ${color ? "" : "checked"}><span class="swatch is-auto">A</span></label>
+              ${EVENT_COLORS.map((hex) => `<label title="${hex}"><input type="radio" name="color" value="${hex}" ${color.toLowerCase() === hex ? "checked" : ""}><span class="swatch" style="--swatch:${hex}"></span></label>`).join("")}
+            </div></fieldset>
+          </div>
+        </section>
+        <section class="sheet-section event-note-field">
+          <div class="sheet-md-head"><h3>Note personnelle</h3>
+            <div class="note-tabs" role="tablist" aria-label="Lire ou modifier la note"><button type="button" role="tab" data-note-tab="preview">Lire</button><button type="button" role="tab" data-note-tab="write">Modifier</button></div></div>
+          <textarea name="note" rows="3" maxlength="1000" aria-label="Note personnelle" placeholder="Lieu, matériel, à préparer… (Markdown)">${esc(event?.note || "")}</textarea>
+          <div class="obsidian-doc doc-rendered sheet-md-preview" data-note-preview></div>
+        </section>
+        ${event ? '<section class="sheet-section event-links" data-links aria-label="Documents et notes liés"></section>' : ""}
+        <p class="form-error" role="alert"></p>`,
+      foot: `
+        <div class="sheet-foot-main">
+          <button class="btn btn-primary" type="submit">${icons.check}<span>${creating ? "Ajouter" : "Enregistrer"}</span></button>
+          ${event && !linked ? `<button class="btn" type="button" data-event-task>${icons.add}<span>Créer une tâche</span></button>` : ""}
+        </div>
+        ${editorDanger(event ? `${editable ? "" : `<button type="button" class="task-dismiss" data-event-hide>${event.hidden ? "Ne plus masquer" : "Masquer"}<small>Reste dans la source, caché dans Helvyx.</small></button>`}
+          ${editable ? '<button type="button" class="source-remove" data-event-delete>Mettre à la corbeille<small>Restaurable pendant 30 jours.</small></button>' : ""}` : "")}`,
+    });
     const form = dialog.querySelector("form");
     const errorBox = form.querySelector(".form-error");
     const allDay = form.elements.all_day;
@@ -3555,9 +3697,6 @@
     allDay?.addEventListener("change", syncAllDay);
     syncAllDay();
     form.addEventListener("input", () => { form.dataset.dirty = "1"; });
-    dialog.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => dialog.close()));
-    dialog.addEventListener("click", (click) => { if (click.target === dialog) dialog.close(); });
-    removeDialogOnClose(dialog);
     const noteTab = bindEventNote(form);
     if (event) bindEventLinks(dialog, event);
     const send = async (path, options, message) => {
@@ -3643,6 +3782,7 @@
     });
     dialog.showModal();
     syncGliders(dialog);
+    dialog.dispatchEvent(new Event("editor-shown"));
     noteTab(form.elements.note.value.trim() ? "preview" : "write");
     (form.elements.title || form.querySelector('[data-note-tab][aria-selected="true"]'))?.focus();
   }

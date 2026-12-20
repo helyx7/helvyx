@@ -3050,3 +3050,32 @@ details[open]:has(> .move-menu-list)::details-content { transition: opacity 180m
 
 @media (prefers-reduced-motion: reduce) { :is(.more-tile, .more-action) { transform: none !important; } }
 html.reduce-motion :is(.more-tile, .more-action) { transform: none !important; }
+
+/* ---------- v4: phone Back button on every opened layer ---------- */
+.phone-back { display: none; }
+@media (max-width: 800px) {
+  :is(.sheet-head, .dialog-head, .task-form-head, .palette-head):has(> .phone-back) { flex-wrap: wrap; }
+  .phone-back { display: inline-flex; flex: 0 0 auto; order: -1; align-items: center; justify-self: start; align-self: flex-start; gap: 8px; width: auto; min-height: var(--tap); margin-inline-start: calc(var(--space-3) * -1); padding-inline: var(--space-3); }
+  :is(.sheet-head, .dialog-head, .task-form-head, .palette-head) > .phone-back { margin-inline-end: 100%; } /* alone on its row */
+  .phone-back::before { content: ""; width: 7px; height: 7px; border-inline-start: 1.5px solid currentColor; border-block-end: 1.5px solid currentColor; transform: rotate(45deg); }
+}
+
+/* ---------- v4: origin chip (where a task or event came from) + origin panel ---------- */
+.origin-chip { --origin: var(--muted); display: inline-flex; align-items: center; gap: 5px; min-height: 22px; padding: 2px 9px; border: 1px solid color-mix(in srgb, var(--origin) 45%, transparent); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--origin) 12%, transparent); color: var(--text-soft); font: inherit; font-size: var(--fs-2xs); font-weight: 650; line-height: 1.2; white-space: nowrap; cursor: pointer; }
+.origin-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--origin); }
+button.origin-chip:hover { border-color: var(--origin); color: var(--text); }
+button.origin-chip:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 2px; }
+.origin-chip.is-mail { --origin: hsl(205 80% 62%); }
+.origin-chip.is-moodle { --origin: hsl(28 90% 58%); }
+.origin-chip.is-ics { --origin: hsl(185 65% 50%); }
+.origin-chip.is-obsidian { --origin: hsl(270 70% 70%); }
+.origin-chip.is-rss { --origin: hsl(42 90% 55%); }
+.origin-chip.is-folder, .origin-chip.is-webdav { --origin: hsl(150 50% 52%); }
+.origin-chip.is-manual { --origin: var(--faint); }
+@media (pointer: coarse) { button.origin-chip { min-height: 32px; padding-inline: 12px; } }
+.origin-kicker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); color: var(--muted); font-size: var(--fs-xs); }
+.origin-facts { display: grid; gap: var(--space-2); margin: 0 0 var(--space-4); }
+.origin-fact { display: grid; grid-template-columns: minmax(64px, 96px) minmax(0, 1fr); gap: var(--space-3); }
+.origin-fact dt { color: var(--muted); font-size: var(--fs-xs); font-weight: 650; }
+.origin-fact dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.origin-preview { margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-sunken); color: var(--text-soft); white-space: pre-line; overflow-wrap: anywhere; }
