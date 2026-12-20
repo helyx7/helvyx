@@ -12,6 +12,8 @@ colors:
   line: "rgba(255, 232, 220, 0.08)"
   line-strong: "rgba(255, 224, 206, 0.15)"
   control-line: "rgba(255, 220, 202, 0.40)"
+  field-line: "#7c6f69"
+  faint: "#988b84"
   ink: "#faf6f3"
   ink-2: "#d8cdc6"
   ink-3: "#9a8d86"
@@ -71,7 +73,8 @@ typography:
 rounded:
   xs: "6px"
   sm: "10px"
-  md: "16px"
+  md: "14px"
+  base: "16px"
   lg: "24px"
   pill: "999px"
 spacing:
@@ -114,7 +117,7 @@ components:
     height: "44px"
   panel:
     backgroundColor: "{colors.surface}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.base}"
     padding: "clamp(16px, 1.3vw, 26px)"
   tag:
     backgroundColor: "{colors.surface-soft}"
@@ -171,7 +174,9 @@ A warm near-black ground with a single heat accent. All values are `:root` token
 - **Surface** (#0d0b0c), **Surface Raised** (#161214), **Surface Soft** (#090809), **Surface Sunken** (#070607): panels, raised elements, tags and counters, and input wells.
 - **Surface Hover** (#211a1d) and **Surface Active** (#2c2226): hover and the selected item.
 - **Line** (`--line`, rgb 255 232 220 at 8%) and **Line Strong** (`--line-strong`, rgb 255 224 206 at 15%): panel borders and stronger separators.
-- **Control Line** (`--control-line`, rgb 255 220 202 at 40%): the outline of inputs, selects, switches and the task checkbox. It passes WCAG 1.4.11 (3:1 minimum): 3.13:1 to 3.22:1 on these surfaces.
+- **Control Line** (`--control-line`, rgb 255 220 202 at 40%): control outlines other than form fields; 3.13:1 to 3.22:1 on these surfaces.
+- **Field Line** (`--field-line` #7c6f69): the outline of inputs, selects, switches and the task checkbox; 3.18:1 to 4.21:1 on these surfaces (WCAG 1.4.11, 3:1 minimum).
+- **Faint** (`--faint` #988b84): the lowest level for readable text; 4.66:1 to 6.17:1 on these surfaces (AA, 4.5:1 minimum).
 - **Ink** (`--ink` #faf6f3), **Ink 2** (`--ink-2` #d8cdc6), **Ink 3** (`--ink-3` #9a8d86): primary, secondary and muted text.
 
 ### Status
@@ -244,7 +249,8 @@ Soft-rounded everywhere; no square corners. Radii do not grow at 4K; only type a
 | --- | --- | --- |
 | `--radius-xs` | 6px | checkbox, small chips |
 | `--radius-sm` | 10px | buttons, inputs, filters, nav items |
-| `--radius` | 16px | panels, cards, callouts, code blocks |
+| `--radius-md` | 14px | callouts, code blocks, list cards |
+| `--radius` | 16px | panels, cards |
 | `--radius-lg` | 24px | dialogs, sheets, login panel |
 | `--radius-pill` | 999px | tags, counters, `#mobileAddBtn` |
 
@@ -310,7 +316,7 @@ Four tiers, all with a 10px radius (`#mobileAddBtn` is a pill). The minimum heig
 - Pill shape, 12px text (the floor), a Line Strong border on Surface Soft. Status variants use a tinted fill with a matching border (overdue/error, late/pending, done/good).
 
 ### Inputs
-- A Surface Sunken well, a Control Line border and a 10px radius. Text is at least 16px so iOS does not zoom.
+- A Surface Sunken well, a Field Line border and a 10px radius. Text is at least 16px so iOS does not zoom.
 - Focus: the border turns Accent with a 3px warm glow.
 - Selects use an inline SVG chevron. Time and date inputs follow the dark color scheme.
 
