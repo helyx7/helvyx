@@ -20,6 +20,7 @@
     pastEvents: null, // inbox of past events (null: endpoint missing on this server)
     pastEventIds: new Set(),
     focusTask: null,
+    openComposer: false, // /?action=new-task: open the task form once the app is shown
     quietRefresh: false,
     pendingAction: null,
     refreshSeq: 0,
@@ -43,7 +44,7 @@
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helvyx-shell-v21";
+  const PWA_CACHE_VERSION = "helvyx-shell-v22";
 
   const icons = {
     helvyx: '<svg viewBox="8 8 48 48" aria-hidden="true"><path fill="#f2f2f2" d="M12 12H20V24A4 4 0 0 0 24 28H40A12 12 0 0 1 52 40V52H44V40A4 4 0 0 0 40 36H24A12 12 0 0 1 12 24Z"/><path fill="#ff5268" d="M44 12H52V29.42A16 16 0 0 0 44 24.51ZM20 52H12V34.58A16 16 0 0 0 20 39.49Z"/></svg>',
@@ -193,13 +194,19 @@
     }
     node.classList.add("is-visible");
     if (node.showPopover && !toastOpen(node)) node.showPopover();
+    node.classList.remove("is-counting");
+    if (action) {
+      node.style.setProperty("--toast-ms", `${UNDO_DELAY}ms`);
+      void node.offsetWidth; // restarts the countdown when one undo toast replaces another
+      node.classList.add("is-counting");
+    }
     clearTimeout(state.toastTimer);
     state.toastTimer = setTimeout(() => {
       hideToastNode(node);
       // Expired: the action button leaves the DOM, so it cannot be reached by keyboard while hidden.
       if (action) {
         node.querySelector(".toast-action")?.remove();
-        node.classList.remove("has-action");
+        node.classList.remove("has-action", "is-counting");
         if (pendingUndo === pending) commitPendingUndo();
       }
     }, action ? UNDO_DELAY : 3400);
@@ -549,6 +556,7 @@
           </div>
           <span class="topbar-actions">
             <button class="btn btn-icon btn-quiet" type="button" onclick="HelvyxUI.openPalette()" aria-label="Rechercher">${icons.search}<span>Rechercher</span></button>
+            <button class="btn btn-icon btn-quiet mobile-sync-btn" id="mobileSyncBtn" type="button" onclick="HelvyxUI.syncAll(this)" aria-label="Synchroniser">${icons.sync}<span>Synchroniser</span></button>
             <button class="btn btn-primary btn-small" id="topbarPrimary" type="button" onclick="HelvyxUI.primaryAction()">${icons.add}<span>Nouvelle tâche</span></button>
           </span>
         </header>
@@ -578,9 +586,15 @@
     });
     root.querySelector("[data-more]").addEventListener("click", openMoreMenu);
     setupPullToRefresh(root.querySelector(".app-main"));
+    setupFabTuck(root.querySelector(".app-main"), root.querySelector(".quick-fab"));
+    setupSheetDrag(document.getElementById("moreDialog"));
+    document.getElementById("pageView").addEventListener("animationend", (event) => {
+      if (event.target === event.currentTarget) event.target.classList.remove(...VIEW_ENTER);
+    });
     document.getElementById("taskComposer").addEventListener("cancel", () => {});
     if (!state.networkListeners) {
       bindShortcuts();
+      setupKeyboardFit();
       setInterval(() => { if (document.visibilityState === "visible") tickClock(); }, 30000);
       document.addEventListener("focusout", flushPendingRefresh);
       document.addEventListener("close", flushPendingRefresh, true); // <dialog> close does not bubble
@@ -594,7 +608,12 @@
       state.networkListeners = true;
     }
 
+    delete root.dataset.currentView; // opening the app is not a view switch: no transition
     navigate(state.view || "today");
+    if (state.openComposer) {
+      state.openComposer = false;
+      openTaskComposer();
+    }
     checkUnsentAction();
     if (state.timer) clearInterval(state.timer);
     state.timer = setInterval(() => {
@@ -624,6 +643,7 @@
     const show = (px) => {
       indicator.style.setProperty("--pull", `${px}px`);
       indicator.style.setProperty("--ratio", String(Math.min(1, px / threshold)));
+      indicator.classList.toggle("is-ready", px >= threshold);
     };
     // A scrollable element under the finger (textarea, code block, list) keeps its own gesture.
     const insideInnerScroller = (target) => {
@@ -669,6 +689,7 @@
 
   async function pullToRefresh(indicator) {
     state.ptrBusy = true;
+    indicator.classList.remove("is-ready");
     indicator.classList.add("is-loading");
     indicator.style.setProperty("--pull", "48px"); // parks the indicator where a completed pull left it
     indicator.style.setProperty("--ratio", "1");
@@ -690,10 +711,111 @@
     }
   }
 
+  // A dialog built on demand leaves the DOM once its CSS exit motion is over (220 ms at most).
+  function removeDialogOnClose(dialog) {
+    dialog.addEventListener("close", async () => {
+      await Promise.race([
+        Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished)),
+        new Promise((resolve) => setTimeout(resolve, 220)),
+      ]);
+      if (!dialog.open) dialog.remove();
+    }, { once: true });
+  }
+
+  // Phone add button: out of the way while reading down, back on the first scroll up.
+  function setupFabTuck(main, fab) {
+    let last = 0;
+    main.addEventListener("scroll", () => {
+      const top = main.scrollTop;
+      if (top < 24 || top < last) fab.classList.remove("is-tucked");
+      else if (top > last && top > 48) fab.classList.add("is-tucked");
+      last = top;
+    }, { passive: true });
+  }
+
+  const PHONE = window.matchMedia("(max-width: 800px)");
+
+  // Phone bottom sheets: pull the top of the sheet down to close it.
+  function setupSheetDrag(sheet) {
+    let startX = null;
+    let startY = null;
+    let drag = 0;
+    const reset = () => {
+      startY = null;
+      drag = 0;
+      sheet.classList.remove("is-dragging");
+      sheet.style.removeProperty("--sheet-drag");
+    };
+    sheet.addEventListener("touchstart", (event) => {
+      reset();
+      const touch = event.touches[0];
+      const onHandle = touch.clientY - sheet.getBoundingClientRect().top <= 48 || event.target.closest(".sheet-head, .dialog-head");
+      const scrolled = sheet.scrollTop > 0 || sheet.querySelector(".sheet-body")?.scrollTop > 0;
+      if (!PHONE.matches || event.touches.length !== 1 || !onHandle || scrolled) return;
+      startX = touch.clientX;
+      startY = touch.clientY;
+    }, { passive: true });
+    // Not passive: while the sheet follows the finger, the page must not scroll or bounce.
+    sheet.addEventListener("touchmove", (event) => {
+      if (startY === null) return;
+      if (event.touches.length !== 1) return reset();
+      const dx = event.touches[0].clientX - startX;
+      const dy = event.touches[0].clientY - startY;
+      if (!sheet.classList.contains("is-dragging")) {
+        if (Math.hypot(dx, dy) < 6) return; // still a tap
+        if (dy <= Math.abs(dx)) return reset(); // sideways or upward: not ours
+        sheet.classList.add("is-dragging");
+      }
+      if (event.cancelable) event.preventDefault();
+      drag = Math.max(0, dy);
+      sheet.style.setProperty("--sheet-drag", `${drag}px`);
+    }, { passive: false });
+    sheet.addEventListener("touchend", () => {
+      const dismiss = drag > 90;
+      if (dismiss) {
+        if (sheet.contains(document.activeElement)) document.activeElement.blur(); // fires "change", so a field being edited is saved
+        sheet.close();
+      }
+      reset();
+    }, { passive: true });
+    sheet.addEventListener("touchcancel", reset, { passive: true });
+  }
+
+  // Phone: --kb-offset is the height the on-screen keyboard covers while a bottom sheet is open, 0 otherwise.
+  function setupKeyboardFit() {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => {
+      const open = PHONE.matches && document.querySelector("dialog.sheet[open], dialog.more-options[open]");
+      const covered = open ? Math.max(0, Math.round(window.innerHeight - viewport.height * viewport.scale)) : 0;
+      document.documentElement.style.setProperty("--kb-offset", `${covered}px`);
+    };
+    viewport.addEventListener("resize", update);
+    document.addEventListener("focusin", update); // a sheet can open with the keyboard already up: no resize then
+    document.addEventListener("close", update, true); // <dialog> close does not bubble
+  }
+
+  // View switch asked by the user: the class goes on with the new content, not on the old view while it loads.
+  // Background refreshes never come here, so they never animate.
+  const VIEW_ENTER = ["view-enter", "view-enter-left", "view-enter-right"];
+  let viewEnterObserver = null;
+  function animateViewSwitch(from, to) {
+    const page = document.getElementById("pageView");
+    viewEnterObserver?.disconnect();
+    page.classList.remove(...VIEW_ENTER);
+    const step = Math.sign(VIEWS.indexOf(to) - VIEWS.indexOf(from));
+    viewEnterObserver = new MutationObserver((_, observer) => {
+      observer.disconnect();
+      page.classList.add(step > 0 ? "view-enter-right" : step < 0 ? "view-enter-left" : "view-enter");
+    });
+    viewEnterObserver.observe(page, { childList: true });
+  }
+
   function navigate(view) {
     if (view === "more") return openMoreMenu();
     commitPendingAction();
     closeDocument(); // the document viewer belongs to the Documents view
+    if (root.dataset.currentView) animateViewSwitch(root.dataset.currentView, view);
     state.view = view;
     root.dataset.currentView = view;
     // With problems pending, Réglages opens on État du hub (the dot's target).
@@ -902,12 +1024,30 @@
     return '<span class="tag">À faire</span>';
   }
 
+  // One line of plain text for collapsed previews: the Markdown markers go, the words stay.
+  function stripMarkdown(text) {
+    return String(text ?? "")
+      .replace(/^[ \t]*(```|~~~).*$/gm, "")
+      .replace(/^[ \t]*([-*_][ \t]*){3,}$/gm, "")
+      .replace(/^[ \t]*(>[ \t]?)+/gm, "")
+      .replace(/(>[ \t]*)?\[![\w-]+\][+-]?[ \t]*/g, "")
+      .replace(/^[ \t]*(#{1,6}|([-*+]|\d+[.)])([ \t]+\[[ xX]\])?)[ \t]+/gm, "")
+      .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, target, alias) => alias || target)
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/(__|~~|==)(?=\S)(.+?)\1/g, "$2")
+      .replace(/\*\*|`+/g, "")
+      .replace(/(^|[^\w*])([*_])(?=\S)([^*_\n]+?)\2(?![\w*])/gm, "$1$3")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
   // Markdown from items and descriptions shows as plain text until it is opened; then the server renders it
-  // (same sanitizer as the notes preview). A description nobody opens costs no request.
+  // (same sanitizer as the notes preview). A long description nobody opens costs no request.
   // Last rendered HTML per source text, so a live refresh that leaves the body unchanged sends no request.
   const markdownCache = new Map();
   async function hydrateMarkdown(root) {
     for (const el of root.querySelectorAll("[data-md]")) {
+      if (el.closest("details.desc:not([open])")) continue;
       el.removeAttribute("data-md");
       const source = el.textContent;
       try {
@@ -917,7 +1057,7 @@
           if (markdownCache.size >= 100) markdownCache.delete(markdownCache.keys().next().value);
           markdownCache.set(source, html);
         }
-        el.innerHTML = html;
+        if (el.textContent === source) el.innerHTML = html; // the text may have changed while the server rendered it
       } catch { /* keep the plain text */ }
     }
   }
@@ -926,13 +1066,17 @@
   }, true);
 
   // Description of a task or event. Blank runs are collapsed; long text is clamped to 2 lines behind a native
-  // <details> until expanded. With no text, a quiet one-line fallback built from fields the row already has.
+  // <details> until expanded. Short Markdown is rendered in place (hydrateMarkdown). With no text, a quiet one-line fallback built from fields the row already has.
   // key ("task-3", "event-7") lets an opened description stay open across live refreshes.
   function descriptionBlock(text, fallback = "", key = "") {
     const value = String(text ?? "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
     if (!value) return fallback ? `<p class="desc is-fallback">${esc(fallback)}</p>` : "";
-    if (value.length <= 140 && !value.includes("\n")) return `<p class="desc">${esc(value)}</p>`;
-    const preview = value.replace(/\s+/g, " ");
+    const preview = stripMarkdown(value);
+    if (value.length <= 140) {
+      // "prose" gives the rendered HTML normal white-space
+      if (preview !== value.replace(/\s+/g, " ")) return `<div class="desc prose doc-rendered" data-md>${esc(value)}</div>`;
+      if (!value.includes("\n")) return `<p class="desc">${esc(value)}</p>`;
+    }
     return `<details class="desc" data-desc-key="${esc(key)}"><summary><span class="desc-preview">${esc(preview)}</span><span class="desc-toggle is-more">Lire la suite</span><span class="desc-toggle is-less">Réduire</span></summary><div class="doc-rendered" data-md>${esc(value)}</div></details>`;
   }
 
@@ -1013,7 +1157,7 @@
     return `<article class="item-row" role="button" tabindex="0" onclick="HelvyxUI.openItem(${Number(item.id)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();HelvyxUI.openItem(${Number(item.id)})}">
       <div class="item-copy">
         <div class="item-title">${esc(item.title)}</div>
-        ${compact ? "" : `<div class="item-summary">${esc(item.summary || item.body_md || "Aucun aperçu disponible.").slice(0, 170)}</div>`}
+        ${compact ? "" : `<div class="item-summary">${esc(stripMarkdown((item.summary || item.body_md || "").slice(0, 1000)).slice(0, 170) || "Aucun aperçu disponible.")}</div>`}
         <div class="item-meta">
           <span class="tag">${esc(item.category || "À trier")}</span>
           <span class="tag">${esc(kindLabel(item.kind))}</span>
@@ -1147,7 +1291,6 @@
 
       <div class="today-grid">
         <div class="today-primary">
-          ${weekGraphPanel(stats?.days || [], now, "wg-mobile")}
           ${towerPanel([...needsDecision, ...[...dueToday].sort((a, b) => new Date(a.due_at) - new Date(b.due_at)), ...doneToday], now)}
           <section class="panel is-clear decide-block" aria-labelledby="reviewHeading">
             <header class="panel-header">
@@ -1158,6 +1301,7 @@
             ${pastEventsBlock(pastEvents)}
             ${decideTotal ? "" : `<div class="empty-state all-clear"><span class="all-clear-mark" aria-hidden="true">${icons.check}</span><strong>Rien à rattraper.</strong><p>Toutes tes échéances passées ont une suite. Profites-en.</p></div>`}
           </section>
+          ${weekGraphPanel(stats?.days || [], now, "wg-mobile")}
 
           ${dayTimeline(todayEvents, [...dueToday, ...doneToday], linkedItemIds, now)}
 
@@ -1210,6 +1354,7 @@
           </section>
         </aside>
       </div>`;
+    hydrateMarkdown(page);
     focusTaskRow();
   }
 
@@ -1943,6 +2088,7 @@
       (a.status === "done") - (b.status === "done")
       || String(a.due_at || "9999").localeCompare(String(b.due_at || "9999")));
     target.innerHTML = ordered.map((task, i) => taskRow(task, "list", i + 1)).join("");
+    hydrateMarkdown(target);
     hidePendingRows();
   }
 
@@ -1964,6 +2110,7 @@
     const pending = state.pendingAction;
     document.querySelectorAll("#pageView [data-task-id]").forEach((row) => {
       row.hidden = Boolean(pending && Number(row.dataset.taskId) === pending.id);
+      row.classList.remove("is-completing");
     });
   }
 
@@ -2020,7 +2167,10 @@
   function deferTaskAction(id, action) {
     commitPendingAction();
     state.pendingAction = { id, action, timer: setTimeout(() => commitPendingAction(), UNDO_DELAY) };
-    hidePendingRows();
+    const rows = action === "complete" ? document.querySelectorAll(`#pageView .task-row[data-task-id="${id}"]`) : [];
+    rows.forEach((row) => row.classList.add("is-completing"));
+    if (rows.length) setTimeout(hidePendingRows, 150); // lets the row fade (--duration-fast) before it goes
+    else hidePendingRows();
     toast(TASK_MESSAGES[action], {
       label: "Annuler",
       run: () => {
@@ -2196,7 +2346,13 @@
         ${caps.tags ? `<section class="sheet-section"><label class="form-field">Étiquettes<input name="tags" maxlength="200" value="${esc(taskTags(task).join(", "))}" placeholder="stage, oral" autocomplete="off" ${editable ? "" : "disabled"}></label>
           ${editable && (state.tagList || []).length ? `<div class="tag-suggestions" aria-label="Étiquettes fréquentes">${state.tagList.slice(0, 8).map((entry) => `<button type="button" data-add-tag="${esc(entry.tag)}">#${esc(entry.tag)}</button>`).join("")}</div>` : ""}
           <p class="field-hint">Sépare les étiquettes par des virgules.</p></section>` : ""}
-        ${caps.description ? `<section class="sheet-section"><label class="form-field">Notes<textarea name="description" rows="4" maxlength="4000" placeholder="Détails, liens, étapes…">${esc(task.description || "")}</textarea></label></section>` : ""}
+        ${caps.description ? `<section class="sheet-section">
+          <div class="sheet-md-head"><h3>Notes</h3><div class="segmented" role="group" aria-label="Lire ou modifier">
+            <button type="button" data-desc-tab="read" aria-pressed="${Boolean(task.description?.trim())}">Lire</button>
+            <button type="button" data-desc-tab="write" aria-pressed="${!task.description?.trim()}">Modifier</button>
+          </div></div>
+          <div class="doc-rendered sheet-md-preview" data-md ${task.description?.trim() ? "" : "hidden"}>${esc(task.description || "")}</div>
+          <textarea name="description" rows="4" maxlength="4000" aria-label="Notes" placeholder="Détails, liens, étapes…" ${task.description?.trim() ? "hidden" : ""}>${esc(task.description || "")}</textarea></section>` : ""}
         ${caps.checklist ? checklistEditor(task, removing) : ""}
         ${caps.recurrence ? `<section class="sheet-section"><label class="form-field">Répétition<select name="recurrence" ${editable ? "" : "disabled"}>
           ${recurrenceOptions(task.recurrence)}
@@ -2218,6 +2374,7 @@
       </footer>
     </form>`;
     document.body.appendChild(sheet);
+    setupSheetDrag(sheet);
     const form = sheet.querySelector("form");
     const status = sheet.querySelector("#taskSheetStatus");
     const error = sheet.querySelector("#taskSheetError");
@@ -2271,6 +2428,19 @@
       }
     });
     form.addEventListener("submit", (event) => event.preventDefault());
+    hydrateMarkdown(sheet);
+    sheet.querySelectorAll("[data-desc-tab]").forEach((button) => button.addEventListener("click", () => {
+      const read = button.dataset.descTab === "read";
+      const field = form.elements.description;
+      const preview = sheet.querySelector(".sheet-md-preview");
+      sheet.querySelectorAll("[data-desc-tab]").forEach((tab) => tab.setAttribute("aria-pressed", String(tab === button)));
+      preview.hidden = !read;
+      field.hidden = read;
+      if (!read) return field.focus();
+      preview.textContent = field.value.trim() || "Rien à afficher pour l’instant.";
+      preview.toggleAttribute("data-md", Boolean(field.value.trim()));
+      hydrateMarkdown(sheet);
+    }));
     sheet.querySelectorAll("[data-add-tag]").forEach((button) => button.addEventListener("click", () => {
       const field = form.elements.tags;
       const tags = field.value.split(",").map((tag) => tag.trim()).filter(Boolean);
@@ -2320,7 +2490,7 @@
       }
       ids.forEach((id) => removing.delete(id));
       changed = true;
-      if (sheet.isConnected) { rerenderChecklist(); status.textContent = "Élément supprimé."; } else refresh();
+      if (sheet.open) { rerenderChecklist(); status.textContent = "Élément supprimé."; } else refresh();
     };
     const bindChecklist = () => {
       const list = sheet.querySelector("#checklistItems");
@@ -2408,9 +2578,9 @@
     }));
     sheet.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => sheet.close()));
     sheet.addEventListener("click", (event) => { if (event.target === sheet) sheet.close(); });
+    removeDialogOnClose(sheet);
     sheet.addEventListener("close", async () => {
       await saving;
-      sheet.remove();
       if (changed) refresh({ quiet: true });
     }, { once: true });
     sheet.showModal();
@@ -3022,6 +3192,7 @@
       ${calendarFilterBar(calendarFilters(events))}
       ${chips}
       <div class="agenda agenda-${mode}">${allCalendarsHidden ? `<section class="panel">${emptyHtml("Tous les agendas sont masqués.", "Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.", "Tout afficher", () => showAllCalendars())}</section>` : body || `<section class="panel">${emptyHtml("Rien de prévu cette semaine.", "Les calendriers Moodle et Outlook apparaissent après leur synchronisation.", "Ajouter une tâche", () => openTaskComposer())}</section>`}</div>`;
+    hydrateMarkdown(page);
     bindAgendaSwipe(page);
     if (state.focusEvent) {
       const id = state.focusEvent;
@@ -3039,7 +3210,7 @@
     let start = null;
     agenda.addEventListener("touchstart", (event) => {
       const touch = event.touches.length === 1 ? event.touches[0] : null;
-      start = touch && !event.target.closest(".calendar-filter-list, .task-board, .chart-scroll, .doc-sheet-wrap, pre") ? { x: touch.clientX, y: touch.clientY } : null;
+      start = touch && !event.target.closest(".calendar-filter-list, .task-board, .chart-scroll, .doc-sheet-wrap, pre, table") ? { x: touch.clientX, y: touch.clientY } : null;
     }, { passive: true });
     agenda.addEventListener("touchcancel", () => { start = null; }, { passive: true });
     agenda.addEventListener("touchend", (event) => {
@@ -3147,7 +3318,7 @@
     form.addEventListener("input", () => { form.dataset.dirty = "1"; });
     dialog.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => dialog.close()));
     dialog.addEventListener("click", (click) => { if (click.target === dialog) dialog.close(); });
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    removeDialogOnClose(dialog);
     const send = async (path, options, message) => {
       errorBox.textContent = "";
       try {
@@ -3253,12 +3424,9 @@
       document.body.appendChild(dialog);
       hydrateMarkdown(dialog);
       dialog.addEventListener("click", (event) => {
-        if (event.target === dialog) {
-          dialog.close();
-          dialog.remove();
-        }
+        if (event.target === dialog) dialog.close();
       });
-      dialog.addEventListener("close", () => dialog.remove(), { once: true });
+      removeDialogOnClose(dialog);
       dialog.showModal();
     } catch (failure) {
       toast(failure.message);
@@ -3488,7 +3656,7 @@
     }));
     dialog.querySelector("[data-cancel]").addEventListener("click", () => dialog.close());
     dialog.addEventListener("submit", () => { if (input.value) inboxAct("plan", { due_date: input.value }, ids); });
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    removeDialogOnClose(dialog);
     dialog.showModal();
     input.focus();
   }
@@ -3573,6 +3741,7 @@
       dialog.innerHTML = `<div class="sheet-panel"><div class="sheet-body">${inboxPreview(item, true)}</div>
         <div class="inbox-sheet-foot"><button class="btn btn-quiet" type="button" data-close>Fermer</button></div></div>`;
       document.body.appendChild(dialog);
+      setupSheetDrag(dialog);
       hydrateMarkdown(dialog);
       dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
       dialog.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
@@ -3580,7 +3749,7 @@
         dialog.close();
         if (b.dataset.act === "plan") inboxPlan([id]); else inboxAct(b.dataset.act, {}, [id]);
       }));
-      dialog.addEventListener("close", () => dialog.remove(), { once: true });
+      removeDialogOnClose(dialog);
       dialog.showModal();
       if (item.status === "new") api("/api/inbox/action", { method: "POST", body: JSON.stringify({ ids: [item.id], action: "read" }) }).then(() => loadInboxCount()).catch(() => {});
     };
@@ -3993,7 +4162,7 @@
   }
 
   function noteExcerpt(body) {
-    return (body || "").replace(/[#*_`>\[\]-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 110);
+    return stripMarkdown((body || "").slice(0, 1000)).slice(0, 110);
   }
 
   function requeueNoteFields(id, patch) {
@@ -4949,9 +5118,11 @@
   // button is optional: Ctrl+R / F5 call it without one (the toast carries the progress).
   async function syncAll(button = null) {
     const old = button?.innerHTML;
+    const mobile = document.getElementById("mobileSyncBtn");
+    mobile?.classList.add("is-syncing");
     if (button) {
       button.disabled = true;
-      button.textContent = "Synchronisation…";
+      if (button !== mobile) button.textContent = "Synchronisation…"; // the phone button keeps its icon, which spins
     } else {
       toast("Synchronisation lancée…");
     }
@@ -4970,6 +5141,7 @@
       if (failure.status === 409) toast("Une synchronisation tourne déjà. Helvyx actualisera les données à la fin.");
       else toast(`La synchronisation a échoué : ${failure.message}`);
     } finally {
+      mobile?.classList.remove("is-syncing");
       if (button) {
         button.disabled = false;
         button.innerHTML = old;
@@ -5271,10 +5443,12 @@
     page.innerHTML = `<div class="error-state" role="alert"><strong>Cette page n’a pas pu se charger.</strong><p>${esc(failure.message)}</p><button class="btn" type="button" onclick="HelvyxUI.refresh()">Réessayer</button></div>`;
   }
 
-  // Deep links from ntfy: /?task=<id> highlights a task on Today, /?view=<name> opens a view.
+  // Deep links from ntfy and the app shortcuts: /?task=<id> highlights a task on Today, /?view=<name> opens a view,
+  // /?action=new-task opens the task form (after the login, if there is one).
   function readDeepLink() {
     const params = new URLSearchParams(location.search);
-    if (!params.has("task") && !params.has("view") && !params.has("event")) return;
+    if (!["task", "view", "event", "action"].some((name) => params.has(name))) return;
+    state.openComposer = params.get("action") === "new-task";
     const view = params.get("view");
     const task = Number(params.get("task"));
     const event = Number(params.get("event"));
@@ -5286,7 +5460,7 @@
       state.focusTask = task;
     } else if (VIEWS.includes(view)) {
       state.view = view;
-    } else {
+    } else if (!params.has("action")) {
       state.view = "today";
     }
     history.replaceState(null, "", location.pathname + location.hash);
@@ -5468,7 +5642,7 @@
     });
     dialog.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => dialog.close()));
     dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    removeDialogOnClose(dialog);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const values = new FormData(form);
@@ -5516,10 +5690,8 @@
         <div class="form-actions"><button class="btn" value="cancel" autofocus>Annuler</button><button class="btn btn-danger" value="ok">${esc(confirmLabel)}</button></div>
       </form>`;
       document.body.appendChild(dialog);
-      dialog.addEventListener("close", () => {
-        resolve(dialog.returnValue === "ok");
-        dialog.remove();
-      }, { once: true });
+      removeDialogOnClose(dialog);
+      dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
       dialog.showModal();
     });
   }
@@ -5584,7 +5756,9 @@
   const recordAction = (record) => (record.kind === "view" ? () => navigate(record.view) : () => openTaskDetail(record.id));
 
   async function openPalette() {
-    if (document.getElementById("palette")) return;
+    const previous = document.getElementById("palette");
+    if (previous?.open) return;
+    previous?.remove(); // still playing its exit motion
     const dialog = document.createElement("dialog");
     dialog.id = "palette";
     dialog.className = "palette";
@@ -5655,7 +5829,7 @@
       if (option) run(items[Number(option.dataset.index)]);
     });
     dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    removeDialogOnClose(dialog);
     render();
     dialog.showModal();
     input.focus();
@@ -5663,7 +5837,7 @@
 
   // "?" opens this sheet; the same keys are listed for the user, so keep them in sync with bindShortcuts.
   function showShortcuts() {
-    if (document.querySelector("dialog.shortcut-sheet")) return;
+    if (document.querySelector("dialog.shortcut-sheet[open]")) return;
     const dialog = document.createElement("dialog");
     dialog.className = "shortcut-sheet";
     dialog.setAttribute("aria-labelledby", "shortcutTitle");
@@ -5691,7 +5865,7 @@
     document.body.appendChild(dialog);
     dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
     dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    removeDialogOnClose(dialog);
     dialog.showModal();
     dialog.querySelector("[data-close]").focus();
   }
@@ -5713,7 +5887,7 @@
   }
 
   async function openShutdown() {
-    if (document.querySelector("dialog.shutdown-sheet")) return;
+    if (document.querySelector("dialog.shutdown-sheet[open]")) return;
     const dialog = document.createElement("dialog");
     dialog.className = "shutdown-sheet";
     dialog.setAttribute("aria-labelledby", "shutdownTitle");
@@ -5721,7 +5895,8 @@
     document.body.appendChild(dialog);
     let moved = false;
     let busy = false;
-    dialog.addEventListener("close", () => { dialog.remove(); if (moved) refresh({ quiet: true }); }, { once: true });
+    removeDialogOnClose(dialog);
+    dialog.addEventListener("close", () => { if (moved) refresh({ quiet: true }); }, { once: true });
     dialog.showModal();
 
     let tasks;

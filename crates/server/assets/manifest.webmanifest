@@ -9,8 +9,20 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#100b0e",
-  "theme_color": "#100b0e",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "shortcuts": [
+    {
+      "name": "Nouvelle tâche",
+      "url": "/?action=new-task",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Agenda",
+      "url": "/?view=calendar",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
   "icons": [
     {
       "src": "/icon-192.png",

@@ -265,7 +265,17 @@ changer le backend.
 Le wrapper ouvre la même adresse HTTPS en plein écran, dans Chrome. Les mises à jour
 de l'interface passent par le serveur : **pas de nouvel APK** pour un changement de
 page. Il faut reconstruire l'APK seulement si change l'icône, le nom, l'identifiant
-d'application (`packageId`) ou la clé de signature.
+d'application (`packageId`), la clé de signature, les couleurs ou les raccourcis.
+
+Réglages actuels du wrapper :
+
+- barre d'état et barre de navigation en `#000000` ;
+- deux raccourcis (appui long sur l'icône) : « Nouvelle tâche » → `/?action=new-task`
+  et « Agenda » → `/?view=calendar`.
+
+Le manifeste web repris dans l'APK est celui du serveur en ligne : tant que le
+serveur n'est pas redéployé, il reflète l'ancienne version. Redéployer avant de
+construire.
 
 ### 1. Côté serveur : Digital Asset Links
 
@@ -306,6 +316,9 @@ formée est ignorée (un avertissement est écrit dans le journal, sans la valeu
 ### 4. Construire et installer
 
 1. Écrire `twa-manifest.json` (identifiant, URL `https://<hôte>/`, couleurs, icônes).
+   Pour une mise à jour, mettre un `appVersionCode` supérieur à celui de tout APK déjà
+   installé et signer avec le même keystore (même SHA-256) : l'APK s'installe alors
+   par-dessus, sans désinstaller.
 2. `bubblewrap build` → `app-release-signed.apk`.
 3. Copier l'APK sur le téléphone (via Tailscale) et l'installer en autorisant la
    source pour cette seule installation.

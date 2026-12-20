@@ -203,10 +203,19 @@ At 2560px and wider, every step is fixed one size up, for example body 19px and 
 ## Layout
 
 - **Desktop:** a fixed 220px side rail and a scrolling main column. Content fills the main column; there is no max-width cap in the code. The side gutter is clamp(16px, 3.2vw, 56px).
-- **Today grid:** a primary column and a secondary column (1.42fr / 0.88fr). Calendar days flow in 2, 3 or 4 columns, and Réglages in 2, 3 or 4.
+- **Today grid:** a primary column and a secondary column (1.45fr / 0.85fr) up to 2199px; the side panels split into two columns from 2200px. Calendar days flow in 2, 3 or 4 columns, and Réglages in 2, 3 or 4.
 - **Board (Tâches, Tableau):** five columns from 1200px, with cards and labels that wrap. From 801px to 1199px it scrolls sideways at 260px per column, with a right-edge fade that disappears at the end of the scroll.
 - **Phone (800px and narrower):** a sticky top bar and a fixed 5-tab bottom bar. Both are blurred and inset for safe areas. A single column with 16px gutters (12px at 480px and narrower).
+- **Phone Today:** Today-first. The Aujourd'hui tasks and « À décider » sit above « 7 derniers jours ». The next-event band hides « Voir l’agenda » to stay compact above the fold.
 - **Rhythm:** a 4px spacing scale. Panel and grid gaps are clamp(12px, 1.1vw, 22px).
+
+### Phone architecture
+- **Panel counters:** they sit beside the panel title, not on the right, to stay clear of the FAB.
+- **More menu:** `#moreDialog` is a bottom sheet with a grab handle.
+- **Tab bar:** in `.mobile-nav`, the active tab has a 2px Signal Red line on top and no grey box.
+- **FAB:** a 52px rounded square (14px radius) that tucks away on scroll.
+- **Top bar:** a quick-sync button.
+- **PWA:** theme and background colours are `#000000`, the manifest has app shortcuts, and the shell cache is `v22`.
 
 ## Elevation & Depth
 
@@ -223,6 +232,35 @@ The system is mostly flat with tonal layering. Panels are separated from the gro
 
 Square corners on buttons, inputs, filters and task cards, 2px on panels, 20px on dialogs and the login panel, and fully round pills for tags and counters. Radii do not grow at 4K; only type and spacing do. The task checkbox is a 24px rounded square (7px radius) with a larger invisible hit area. Dividers between rows are hairlines and are never doubled.
 
+## Motion
+
+One motion system: sober Astryx `crisp` (`tempo: 0.85`). Motion explains where something came from or went. It never decorates.
+
+### Tokens
+| Token | Value |
+| --- | --- |
+| `--duration-fast-min` | 110ms |
+| `--duration-fast` | 150ms |
+| `--duration-fast-max` | 195ms |
+| `--duration-exit` | 130ms |
+| `--ease-standard`, `--ease-entrance`, `--ease-move` | `cubic-bezier(0.24, 1, 0.4, 1)` |
+| `--ease-exit` | `cubic-bezier(0.3, 0, 0.6, 0.6)` |
+
+### Where Motion Helps
+- Opening and closing dialogs and sheets, using `@starting-style` and `allow-discrete` so both directions animate.
+- A phone sheet follows the finger and dismisses on swipe down.
+- A phone sheet stays above the keyboard: `visualViewport` sets `--kb-offset`.
+- View changes started by the user (a quiet fade with at most 8px of travel), task completion, and the undo countdown.
+
+### Where Motion Hurts
+- Zero bounce or spring overshoot.
+- Zero list stagger.
+- Zero row hover lag.
+- No transition on silent refreshes (live events, timers).
+
+### Reduce Motion
+Follows the Astryx rules, under `prefers-reduced-motion: reduce` and `html.reduce-motion`. Animated surfaces do not move. With a mouse, changes are instant. On coarse touch, dialogs, sheets and views use an opacity-only cross-fade of 200ms or less.
+
 ## Components
 
 ### Buttons
@@ -234,7 +272,7 @@ Square corners on buttons, inputs, filters and task cards, 2px on panels, 20px o
 
 ### Panels
 - **Corner style:** 2px. **Background:** flat Surface. **Border:** 1px Line.
-- **Header:** a title and a Muted description on the left, a round counter pill on the right. The counter turns salmon or amber when it carries status.
+- **Header:** a title and a Muted description on the left, a round counter pill on the right (beside the title on phone). The counter turns salmon or amber when it carries status.
 
 ### Rows (tasks, events, reminders)
 - Hairline dividers between rows and none above the first.
@@ -280,13 +318,21 @@ Square corners on buttons, inputs, filters and task cards, 2px on panels, 20px o
 ### Overview strip (signature)
 - One bordered band split into three cells: À décider, Aujourd'hui, Agenda. Each cell has a label on the left and a big tabular count on the right. Counts turn salmon for overdue and amber for today. On a phone, the count sits above the label.
 
+### Inbox sheet
+- A right-hand drawer from 801px, a bottom sheet on phone (800px and narrower).
+
+### Markdown
+- Task and event descriptions that use Markdown render through `.doc-rendered`. Collapsed previews strip the raw Markdown syntax.
+- The task detail sheet has a sober « Lire » / « Modifier » preview toggle.
+- On phone, wide tables scroll horizontally.
+
 ## Do's and Don'ts
 
 ### Do:
 - **Do** use SVG stroke icons (24-unit viewBox, 1.7 stroke, currentColor). Never use emoji or bitmaps in the UI.
 - **Do** keep every interactive target 44px or larger on touch screens.
 - **Do** respect safe-area insets on every fixed edge.
-- **Do** keep motion under 220ms and remove it under `prefers-reduced-motion`.
+- **Do** use the motion tokens and follow the Reduce Motion rules (see Motion).
 - **Do** write all UI text in French and address the user as "tu".
 
 ### Don't:
