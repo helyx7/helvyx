@@ -3,9 +3,10 @@
 Un mot, un sens. Tout nouveau mot métier passe d'abord par ce fichier, puis dans l'interface, la doc
 et le code. Les règles détaillées sont dans [domain/](domain/).
 
-**À confirmer** : le mot ou la règle attend une décision
-([#78](https://github.com/helyx7/helvyx/issues/78) ou [#81](https://github.com/helyx7/helvyx/issues/81)).
-La définition décrit alors le code actuel.
+Reporter le rappel et changer l'échéance ont deux mots distincts
+([#78](https://github.com/helyx7/helvyx/issues/78)) ; la date qui fait foi quand la source change
+est fixée par l'[ADR-016](decisions/DECISIONS.md#adr-016--échéance--la-source-garde-la-date-tant-que-lutilisateur-ne-la-change-pas)
+([#81](https://github.com/helyx7/helvyx/issues/81)).
 
 ## Les objets
 
@@ -70,27 +71,27 @@ La définition décrit alors le code actuel.
 - **Exemple** : une notification la veille de l'échéance.
 - **Ce que ce n'est pas** : l'échéance. Un rappel ne la change jamais.
 
-### Reporter le rappel
+### Me rappeler
 
-- **Interface** : « Reporter », puis « Dans 1 h », « Ce soir », « Demain 8 h » ou « Lundi 8 h » ; boutons
-  ntfy « +1 h » et « Demain 8h ». **Mot à confirmer (#78)**
+- **Interface** : « Me rappeler », puis « Dans 1 h », « Ce soir », « Demain 8 h » ou « Lundi 8 h » ; boutons
+  ntfy « +1 h » et « Demain 8h ». Ne pas écrire « Reporter » : le mot laisse croire que l'échéance bouge.
 - **Code** : action `snooze`, `snooze_until()`, `tasks.remind_at`
 - **Définition** : être prévenu plus tard, en gardant la même échéance et le lien avec la source.
 - **Exemple** : une tâche due à 17:00, reportée d'une heure à 16:30, donne un rappel à 17:30 ; son
   échéance reste 17:00.
-- **Ce que ce n'est pas** : changer l'échéance. Le message « Reportée : … » de l'interface
-  donne l'heure du rappel.
+- **Ce que ce n'est pas** : changer l'échéance. Après l'action, l'interface affiche l'heure du
+  rappel (« Rappel à … »), jamais l'échéance.
 
 ### Changer l'échéance
 
-- **Interface** : « Reporter », puis « Ou une date précise » ; la date dans la fiche de la tâche ; ou
-  le report à demain de « Clore la journée ».
-  **Mot à confirmer (#78)**
+- **Interface** : « Changer l'échéance » ; la date dans la fiche de la tâche ; ou le report à demain
+  de « Clore la journée ».
 - **Code** : action `reschedule`, ou `PATCH` de `due_at` / `due_date`
 - **Définition** : remplacer la date limite d'une tâche, qui cesse alors de suivre sa source.
 - **Exemple** : un rapport dû vendredi est maintenant dû lundi.
-- **Ce que ce n'est pas** : reporter le rappel. Si la source change ensuite de date :
-  [tasks.md](domain/tasks.md#tâche-qui-suit-sa-source), **règle à confirmer (#81)**.
+- **Ce que ce n'est pas** : « Me rappeler ». Si la source change ensuite de date, la date choisie
+  est gardée et l'élément revient dans la Boîte de réception
+  ([tasks.md](domain/tasks.md#tâche-qui-suit-sa-source)).
 
 ## Quand la date est passée
 
@@ -118,8 +119,9 @@ La définition décrit alors le code actuel.
 - **Code** : action `keep_overdue`, `tasks.status = 'late'`
 - **Définition** : décider de laisser une tâche en retard dans la liste, sans que Helvyx repose la question.
 - **Exemple** : un exercice dû hier que tu feras quand même ce week-end.
-- **Ce que ce n'est pas** : changer l'échéance, qui reste passée. Si la source change ensuite de date :
-  [tasks.md](domain/tasks.md#tâche-qui-suit-sa-source), **règle à confirmer (#81)**.
+- **Ce que ce n'est pas** : changer l'échéance, qui reste passée. Si la source repousse ensuite la
+  date dans le futur, la tâche redevient `open`
+  ([tasks.md](domain/tasks.md#tâche-qui-suit-sa-source)).
 
 ## Faire sortir quelque chose
 

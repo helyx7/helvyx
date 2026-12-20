@@ -69,9 +69,9 @@ migration 0018 ou supprimées pour de bon n'en ont pas toujours.
 | Action | Échéance (`due_at`) | Rappel (`remind_at`) | Statut | Lien avec la source |
 |---|---|---|---|---|
 | `complete` | gardée | effacé | `done` | gardé |
-| `snooze` | **gardée** | heure choisie | `late` si la tâche était `open` et en retard, sinon inchangé | **gardé** |
+| `snooze` (« Me rappeler ») | **gardée** | heure choisie | `late` si la tâche était `open` et en retard, sinon inchangé | **gardé** |
 | `cancel_reminder` | gardée | effacé | inchangé | gardé |
-| `reschedule` | remplacée, date future obligatoire | effacé | `open` | **coupé** |
+| `reschedule` (« Changer l'échéance ») | remplacée, date future obligatoire | effacé | `open` | **coupé** ; la date appartient à l'utilisateur |
 | `keep_overdue` (sans effet si déjà `late`) | gardée | effacé | `late`, refusé si la date n'est pas passée | gardé |
 | `dismiss` | gardée | effacé | `dismissed` | gardé |
 | `reopen` | gardée | effacé | `open` (depuis `done` ou `dismissed`) | **rétabli** si `origin = 'source'` et si l'élément existe encore |
@@ -89,18 +89,35 @@ demain 08:00, lundi 08:00. Les boutons ntfy « +1 h » et « Demain 8h » font c
 `origin` dit qui a créé la tâche (`source` ou `manual`) et ne change jamais.
 `managed_by_source` dit si la synchro peut encore la modifier.
 
-- La synchro met à jour titre, échéance, catégorie et étiquettes seulement si
-  `managed_by_source = 1` **et** `status = 'open'`. Une tâche `late` garde donc son lien,
-  mais ne reçoit plus la nouvelle date.
+Chaque champ a son propriétaire ([ADR-016](../decisions/DECISIONS.md#adr-016--échéance--la-source-garde-la-date-tant-que-lutilisateur-ne-la-change-pas),
+[#81](https://github.com/helyx7/helvyx/issues/81)) :
+
+- **Échéance** : `tasks.source_due_at` garde la dernière date donnée par la source. Tant que
+  `due_at` est le même instant, la date appartient à la source et suit ses changements, quel que
+  soit `managed_by_source` (tâches `origin = 'source'`, hors pierres tombales).
+- Seul un changement d'échéance par l'utilisateur (`reschedule`, `PATCH` de la date, « Clore la
+  journée ») lui donne la date. Un nouveau changement de la source est alors noté dans
+  `source_due_at`, la date de l'utilisateur est gardée, et l'élément revient dans la Boîte de
+  réception (`items.status = 'new'`) pour que le changement ne passe pas inaperçu.
+- Une nouvelle date de la source sur une tâche `late` : la tâche redevient `open` si la date est
+  dans le futur (prolongation), reste `late` sinon. Un rappel demandé (`remind_at`) est gardé.
+
+| Situation dans Helvyx | Nouvelle date de la source | Test (`crates/ingest/src/lib.rs`) |
+|---|---|---|
+| tâche jamais modifiée | appliquée | `source_date_change_applies_to_an_untouched_task` |
+| « Me rappeler », tâche pas en retard | appliquée, rappel gardé | `source_date_change_applies_after_a_reminder_snooze` |
+| échéance changée à la main | ignorée, élément remis dans la Boîte de réception | `source_date_change_keeps_a_date_the_user_changed_and_shows_it` |
+| titre, priorité, catégorie ou étiquettes modifiés | appliquée | `source_date_change_applies_after_a_title_priority_category_or_labels_edit` |
+| `late` (« Garder en retard », ou rappel après l'échéance) | appliquée ; `open` si elle est dans le futur | `source_extension_takes_a_late_task_back_to_open` |
+
+- **Titre, catégorie, étiquettes** : la synchro les met à jour seulement si
+  `managed_by_source = 1` **et** `status = 'open'`.
 - `reschedule`, ou une modification (`PATCH`) du titre, de l'échéance, de la catégorie, de
   la priorité ou des étiquettes, met `managed_by_source = 0`. Modifier la description, la
   liste de contrôle, la répétition, la durée estimée ou l'événement lié ne coupe pas le lien.
 - Une case cochée dans une note (`- [x]`) termine la tâche (`open` ou `late`) qui suit encore sa
   source. La rouvrir dans Helvyx n'est pas annulé à la synchro suivante, tant que l'élément ne
   change pas dans la note.
-
-Quelle date doit l'emporter en cas de conflit reste **à décider**
-([#81](https://github.com/helyx7/helvyx/issues/81)) : ce qui précède décrit le code actuel.
 
 ## Échéance
 

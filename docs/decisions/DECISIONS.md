@@ -293,3 +293,26 @@ unités `helvyx*.service`, chemins `/srv/helvyx`, `/etc/helvyx`, `/var/lib/helvy
 la migration serveur renomme les fichiers. La version affichée vient du fichier `VERSION`
 (quatre chiffres, voir `docs/guides/VERSIONS.md`) ; `Cargo.toml` reste en `0.0.1`.
 **Pourquoi :** décision du propriétaire du projet.
+
+## ADR-016 — Échéance : la source garde la date tant que l'utilisateur ne la change pas
+
+**Date :** 2026-12-20. **Issue :** [#81](https://github.com/helyx7/helvyx/issues/81).
+**Contexte :** un enseignant change la date d'un devoir après une action dans Helvyx. Avant,
+un seul drapeau (`managed_by_source`) décidait pour toute la tâche : mettre une priorité ou
+garder en retard bloquait aussi la date, sans rien dire.
+**Décision :** propriété par champ.
+- L'échéance appartient à la source tant que l'utilisateur ne l'a pas changée. Nouvelle colonne
+  `tasks.source_due_at` (migration 0023) : la dernière date de la source. `due_at` égal à
+  `source_due_at` (même instant, pas même texte : `…Z` et `…+00:00` coexistent) veut dire
+  « jamais changée ».
+- Seul un changement d'échéance (`reschedule`, `PATCH` de la date, « Clore la journée ») donne la
+  date à l'utilisateur. Titre, priorité, catégorie, étiquettes, « Me rappeler » et « Garder en
+  retard » ne la bloquent pas.
+- Une prolongation sur une tâche `late` la remet `open` (`TaskAction::SourceDueChange`).
+- Une date de l'utilisateur est gardée ; les deux dates sont conservées et l'élément revient dans
+  la Boîte de réception, pour que le changement ignoré soit visible.
+- Titre, catégorie et étiquettes gardent l'ancienne règle (`managed_by_source = 1` et `open`).
+**Écarté :** la source gagne toujours (écraserait un choix explicite) ; demander à chaque fois
+(bruit pour le cas courant, où l'utilisateur n'a pas touché la date) ; garder un drapeau unique.
+**Tests :** un par situation, dans `crates/ingest/src/lib.rs` (tableau dans
+[`docs/domain/tasks.md`](../domain/tasks.md#tâche-qui-suit-sa-source)).
