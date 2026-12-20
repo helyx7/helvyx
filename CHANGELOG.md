@@ -5,9 +5,12 @@ sont en haut.
 
 ## [Non publié]
 
+## [0.3.1.3] - 2026-12-20
+
 - **Navigation téléphone & responsive (#94)** : bouton « Retour » visible et gestion du geste Retour Android (`history.back()`) sur chaque dialogue, tiroir, note, document et section de réglages ; aucun balayage horizontal ; grille de priorité 2×2 sur téléphones étroits ; vérification Chromium headless `scripts/test-ux.mjs` sur 7 largeurs (320 px à 1920 px).
 - **Éditeur unifié tâches / événements & origine** : pastille d'origine (Mail, Moodle, ICS, Obsidian, RSS, Dossier, WebDAV, Manuel) avec fiche de détail de la source ; l'éditeur d'événement partage le même composant que la fiche tâche avec raccourcis rapides de date et de durée (30 min à 2 h) et interrupteur « Journée entière » compact.
 - **Interface & glossaire** : bordures pleines sobres à la place des pointillés gris (agenda, états vides, suggestions) ; pastilles « Me rappeler » dans le thème obsidienne/rouge ; cache PWA `helvyx-shell-v26`.
+- **Guide de playtest** : `docs/guides/PLAYTEST.md` (installer Helvyx, créer son compte, première source, téléphone, retour de test).
 
 ## [0.3.1.2] - 2026-12-20
 
