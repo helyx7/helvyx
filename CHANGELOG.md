@@ -3,6 +3,13 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## 0.2.0.0 — Espace Notes & Docs unifié, mouvement fluide, sources multiples et assistant
+
+- **Espace unifié** : Notes et Documents fusionnés dans une vue Obsidian commune (Notes & Docs) avec motifs discrets par catégorie, table YAML, encadrés, rétroliens cliquables et blocs de code avec bouton Copier.
+- **Liens complets** : liens directs événement / document / note (migration 0022), pastilles cliquables et aperçu Markdown dans les événements.
+- **Mouvement & ergonomie** : transitions fluides normales (150/230/280/190 ms) et menus déroulants .rollmenu animés (respect strict de la réduction des mouvements), délai de 30 s entre deux rechargements sur PC et téléphone, libellés universels.
+- **Sources & assistant** : nouveaux connecteurs RSS/Atom, CalDAV, WebDAV et amélioration ICS (webcal://, retry), route de test de source POST /api/sources/test, assistant d’installation guidé multi-fournisseurs (Obsidian, Outlook, Google Calendar, Gmail, iCloud, Proton, Moodle, DavMail, Nextcloud/WebDAV, RSS), guide docs/guides/SOURCES-GUIDE.md, cache PWA v23.
+
 ## 0.1.0.4 — Interface PC/téléphone, mouvement sobre et Markdown
 
 - **Téléphone** : tâches d’Aujourd’hui au-dessus de la ligne de flottaison, menu « Plus » en feuille basse avec poignée et fermeture au glissement, barre d’onglet actif rouge 2 px sans fond gris, bouton '+' escamotable, synchro rapide dans la barre du haut, thème PWA '#000000', raccourcis et cache 'v22'.
