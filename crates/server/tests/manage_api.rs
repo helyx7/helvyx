@@ -1354,16 +1354,25 @@ async fn overdue_push_is_not_repeated_after_a_real_snooze() {
     let notifier = &app.state.notifier;
     let due = (Utc::now() - Duration::minutes(5)).to_rfc3339();
     let id = app
-        .ok("POST", "/api/tasks", Some(json!({"title":"Rendre","due_at":due})))
+        .ok(
+            "POST",
+            "/api/tasks",
+            Some(json!({"title":"Rendre","due_at":due})),
+        )
         .await["id"]
         .as_i64()
         .unwrap();
     let before = app.ok("GET", &format!("/api/tasks/{id}"), None).await["due_at"].clone();
     assert_eq!(
-        helvyx_ingest::enqueue_due_reminders(pool, notifier, "https://h.test").await.unwrap(),
+        helvyx_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
+            .await
+            .unwrap(),
         1
     );
-    sqlx::query("UPDATE notifications SET status = 'sent'").execute(pool).await.unwrap();
+    sqlx::query("UPDATE notifications SET status = 'sent'")
+        .execute(pool)
+        .await
+        .unwrap();
     app.ok(
         "POST",
         &format!("/api/tasks/{id}/action"),
@@ -1374,7 +1383,9 @@ async fn overdue_push_is_not_repeated_after_a_real_snooze() {
     assert_eq!(t["due_at"], before);
     assert_eq!(t["status"], "late");
     assert_eq!(
-        helvyx_ingest::enqueue_due_reminders(pool, notifier, "https://h.test").await.unwrap(),
+        helvyx_ingest::enqueue_due_reminders(pool, notifier, "https://h.test")
+            .await
+            .unwrap(),
         0
     );
 }

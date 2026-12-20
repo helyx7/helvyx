@@ -544,12 +544,13 @@ impl Engine {
             if let (Some(due_at), Some(due_utc)) = (&due, item.due_at) {
                 let created_task = sqlx::query(
                     "INSERT INTO tasks
-                     (item_id, title, due_at, due_all_day, priority, category, labels, managed_by_source)
-                     SELECT ?, ?, ?, ?, 0, ?, ?, 1
+                     (item_id, title, due_at, source_due_at, due_all_day, priority, category, labels, managed_by_source)
+                     SELECT ?, ?, ?, ?, ?, 0, ?, ?, 1
                      WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE item_id = ?)",
                 )
                 .bind(id)
                 .bind(&item.title)
+                .bind(due_at)
                 .bind(due_at)
                 .bind(item.all_day as i64)
                 .bind(&category)
@@ -571,41 +572,20 @@ impl Engine {
                     .await?;
                 }
 
-                // Source-managed tasks track updated assignment text/dates
-                // until the user edits or triages them.
-                let managed_task: Option<(i64, Option<String>)> = sqlx::query_as(
-                    "SELECT id, due_at FROM tasks
-                     WHERE item_id = ? AND managed_by_source = 1 AND status = 'open'
-                     LIMIT 1",
-                )
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await?;
-                if let Some((task_id, old_due)) = managed_task
-                    && old_due.as_deref() != Some(due_at.as_str())
-                {
-                    sqlx::query(
-                        "DELETE FROM notifications
-                         WHERE status = 'pending' AND dedupe_key LIKE ?",
-                    )
-                    .bind(format!("task:{task_id}:%"))
-                    .execute(&self.pool)
+                self.follow_source_due(id, Some(due_at), item.all_day)
                     .await?;
-                }
+                // Title, category and labels follow the source until the user
+                // edits the task (managed_by_source = 0). The date has its own owner (#81).
                 sqlx::query(
-                    "UPDATE tasks SET title = ?, due_at = ?, due_all_day = ?, category = ?, labels = ?
+                    "UPDATE tasks SET title = ?, category = ?, labels = ?
                      WHERE item_id = ? AND managed_by_source = 1 AND status = 'open'
-                       AND (title IS NOT ? OR due_at IS NOT ? OR due_all_day IS NOT ? OR category IS NOT ? OR labels IS NOT ?)",
+                       AND (title IS NOT ? OR category IS NOT ? OR labels IS NOT ?)",
                 )
                 .bind(&item.title)
-                .bind(due_at)
-                .bind(item.all_day as i64)
                 .bind(&category)
                 .bind(&labels)
                 .bind(id)
                 .bind(&item.title)
-                .bind(due_at)
-                .bind(item.all_day as i64)
                 .bind(&category)
                 .bind(&labels)
                 .execute(&self.pool)
@@ -652,36 +632,85 @@ impl Engine {
                 }
             } else {
                 // A source may remove a deadline; don't leave a stale due date.
-                let managed_task: Option<(i64,)> = sqlx::query_as(
-                    "SELECT id FROM tasks
-                     WHERE item_id = ? AND managed_by_source = 1 AND status = 'open'
-                       AND due_at IS NOT NULL
-                     LIMIT 1",
-                )
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await?;
-                if let Some((task_id,)) = managed_task {
-                    sqlx::query(
-                        "DELETE FROM notifications
-                         WHERE status = 'pending' AND dedupe_key LIKE ?",
-                    )
-                    .bind(format!("task:{task_id}:%"))
-                    .execute(&self.pool)
-                    .await?;
-                }
-                sqlx::query(
-                    "UPDATE tasks SET due_at = NULL
-                     WHERE item_id = ? AND managed_by_source = 1 AND status = 'open'
-                       AND due_at IS NOT NULL",
-                )
-                .bind(id)
-                .execute(&self.pool)
-                .await?;
+                self.follow_source_due(id, None, false).await?;
             }
         }
 
         Ok((created, changed, item.title, item.due_at))
+    }
+
+    /// Which date wins (#81, ADR in `docs/decisions/DECISIONS.md`). The source owns
+    /// the due date until the user changes it: `due_at` equal to `source_due_at`
+    /// (same instant) means never changed. Editing the title, priority, category or
+    /// labels, or a snooze, does not take the date. A new source date is applied,
+    /// and moves a kept-late task back to `open` when it is in the future. A date
+    /// the user owns is kept; the new source date is stored and the item comes
+    /// back to the inbox, so the change is not silent.
+    async fn follow_source_due(
+        &self,
+        item_id: i64,
+        new_due: Option<&str>,
+        all_day: bool,
+    ) -> Result<()> {
+        let task: Option<(
+            i64,
+            TaskStatus,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        )> = sqlx::query_as(
+            "SELECT id, status, trashed_at, due_at, source_due_at FROM tasks
+                 WHERE item_id = ? AND origin = 'source' AND purged = 0 LIMIT 1",
+        )
+        .bind(item_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((task_id, status, trashed_at, due_at, source_due)) = task else {
+            return Ok(());
+        };
+        if same_instant(source_due.as_deref(), new_due) {
+            return Ok(());
+        }
+        if !same_instant(due_at.as_deref(), source_due.as_deref()) {
+            sqlx::query("UPDATE tasks SET source_due_at = ? WHERE id = ?")
+                .bind(new_due)
+                .bind(task_id)
+                .execute(&self.pool)
+                .await?;
+            if !same_instant(due_at.as_deref(), new_due) {
+                sqlx::query(
+                    "UPDATE items SET status = 'new', read_at = NULL, decided_at = NULL
+                     WHERE id = ? AND status IN ('read', 'sorted', 'archived')",
+                )
+                .bind(item_id)
+                .execute(&self.pool)
+                .await?;
+            }
+            return Ok(());
+        }
+        let state = TaskState {
+            status,
+            trashed_at,
+            due_at: new_due.map(String::from),
+        };
+        // Done or dismissed: the date follows, the status does not move.
+        let status = transition(&state, TaskAction::SourceDueChange, Utc::now()).unwrap_or(status);
+        sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE ?")
+            .bind(format!("task:{task_id}:%"))
+            .execute(&self.pool)
+            .await?;
+        sqlx::query(
+            "UPDATE tasks SET due_at = ?, source_due_at = ?, due_all_day = ?, status = ?,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+        )
+        .bind(new_due)
+        .bind(new_due)
+        .bind(all_day as i64 * new_due.is_some() as i64)
+        .bind(status)
+        .bind(task_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     async fn store_document(&self, item_id: i64, doc: IncomingDoc) -> Result<()> {
@@ -778,6 +807,21 @@ pub fn resolve_path(data_dir: &Path, rel: &str) -> PathBuf {
     data_dir.join(rel)
 }
 
+/// Two stored dates name the same moment. Dates are stored as `…Z` by the API
+/// and `…+00:00` by the sync, so text equality is not enough.
+fn same_instant(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => match (
+            DateTime::parse_from_rfc3339(a),
+            DateTime::parse_from_rfc3339(b),
+        ) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => a == b,
+        },
+        (a, b) => a == b,
+    }
+}
+
 #[cfg(test)]
 mod lock_tests {
     use super::*;
@@ -814,7 +858,7 @@ mod lock_tests {
 #[cfg(test)]
 mod trash_sync_tests {
     use super::*;
-    use chrono::TimeZone;
+    use chrono::{TimeZone, Timelike};
 
     async fn engine() -> (Engine, Source) {
         let mut cfg = Config::default();
@@ -966,6 +1010,172 @@ mod trash_sync_tests {
             .await
             .unwrap();
         assert_eq!(status, "open");
+    }
+
+    // #81: one test per row of the issue table. User actions are written the
+    // way the API writes them (`…Z` dates, see `parse_task_due`).
+
+    fn due_in(days: i64) -> IncomingItem {
+        let mut item = IncomingItem::new("as-1", "assignment", "Devoir");
+        let at = Utc::now() + chrono::Duration::days(days);
+        item.due_at = Some(at.with_nanosecond(0).unwrap());
+        item
+    }
+
+    fn api_date(item: &IncomingItem) -> String {
+        item.due_at
+            .unwrap()
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    }
+
+    async fn task_row(pool: &sqlx::SqlitePool) -> (String, String, Option<String>) {
+        sqlx::query_as("SELECT status, due_at, source_due_at FROM tasks")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    async fn run(pool: &sqlx::SqlitePool, sql: &str) {
+        sqlx::query(sql).execute(pool).await.unwrap();
+    }
+
+    fn same(a: &str, b: &IncomingItem) -> bool {
+        same_instant(Some(a), Some(&api_date(b)))
+    }
+
+    #[tokio::test]
+    async fn source_date_change_applies_to_an_untouched_task() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, due_in(5)).await.unwrap();
+        let moved = due_in(3);
+        engine.upsert(&source, moved.clone()).await.unwrap();
+        let (status, due, _) = task_row(&engine.pool).await;
+        assert_eq!(status, "open");
+        assert!(same(&due, &moved));
+    }
+
+    #[tokio::test]
+    async fn source_date_change_applies_after_a_reminder_snooze() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, due_in(5)).await.unwrap();
+        run(
+            &engine.pool,
+            "UPDATE tasks SET remind_at = '2099-01-01T08:00:00Z'",
+        )
+        .await;
+        let moved = due_in(2);
+        engine.upsert(&source, moved.clone()).await.unwrap();
+        let (status, due, _) = task_row(&engine.pool).await;
+        assert_eq!(status, "open");
+        assert!(same(&due, &moved));
+        let (remind,): (Option<String>,) = sqlx::query_as("SELECT remind_at FROM tasks")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        assert_eq!(remind.as_deref(), Some("2099-01-01T08:00:00Z"));
+    }
+
+    #[tokio::test]
+    async fn source_date_change_keeps_a_date_the_user_changed_and_shows_it() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, due_in(5)).await.unwrap();
+        let mine = api_date(&due_in(9));
+        sqlx::query("UPDATE tasks SET due_at = ?, managed_by_source = 0")
+            .bind(&mine)
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+        run(&engine.pool, "UPDATE items SET status = 'sorted'").await;
+        let moved = due_in(2);
+        engine.upsert(&source, moved.clone()).await.unwrap();
+        let (status, due, source_due) = task_row(&engine.pool).await;
+        assert_eq!((status.as_str(), due.as_str()), ("open", mine.as_str()));
+        assert!(same(&source_due.unwrap(), &moved), "both dates are kept");
+        let (item_status,): (String,) = sqlx::query_as("SELECT status FROM items")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            item_status, "new",
+            "the ignored change is back in the inbox"
+        );
+    }
+
+    #[tokio::test]
+    async fn source_date_change_applies_after_a_title_priority_category_or_labels_edit() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, due_in(5)).await.unwrap();
+        // `PATCH` of title, priority, category or labels (`content_edit`).
+        run(
+            &engine.pool,
+            "UPDATE tasks SET title = 'Mon titre', priority = 3, category = 'Urgent',
+             labels = '[\"x\"]', managed_by_source = 0",
+        )
+        .await;
+        let mut moved = due_in(1);
+        moved.title = "Titre de la source".into();
+        engine.upsert(&source, moved.clone()).await.unwrap();
+        let (status, due, _) = task_row(&engine.pool).await;
+        assert_eq!(status, "open");
+        assert!(same(&due, &moved), "the date still follows the source");
+        let (title, priority): (String, i64) = sqlx::query_as("SELECT title, priority FROM tasks")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            (title.as_str(), priority),
+            ("Mon titre", 3),
+            "the edits stay"
+        );
+    }
+
+    #[tokio::test]
+    async fn source_extension_takes_a_late_task_back_to_open() {
+        // « Garder en retard », or a snooze after the due date: both give `late`.
+        let (engine, source) = engine().await;
+        engine.upsert(&source, due_in(-2)).await.unwrap();
+        run(&engine.pool, "UPDATE tasks SET status = 'late'").await;
+        let still_past = due_in(-1);
+        engine.upsert(&source, still_past.clone()).await.unwrap();
+        let (status, due, _) = task_row(&engine.pool).await;
+        assert_eq!(status, "late", "a date still past keeps it late");
+        assert!(same(&due, &still_past));
+        let extended = due_in(4);
+        engine.upsert(&source, extended.clone()).await.unwrap();
+        let (status, due, _) = task_row(&engine.pool).await;
+        assert_eq!(status, "open");
+        assert!(same(&due, &extended));
+    }
+
+    #[tokio::test]
+    async fn a_user_date_equal_to_the_source_in_another_text_format_is_not_owned() {
+        let (engine, source) = engine().await;
+        let first = due_in(5);
+        engine.upsert(&source, first.clone()).await.unwrap();
+        // The API rewrites the same instant as `…Z`; the sync stored `…+00:00`.
+        sqlx::query("UPDATE tasks SET due_at = ?")
+            .bind(api_date(&first))
+            .execute(&engine.pool)
+            .await
+            .unwrap();
+        let moved = due_in(2);
+        engine.upsert(&source, moved.clone()).await.unwrap();
+        let (_, due, _) = task_row(&engine.pool).await;
+        assert!(same(&due, &moved));
+    }
+
+    #[tokio::test]
+    async fn a_removed_source_date_clears_an_untouched_task_only() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, due_in(5)).await.unwrap();
+        let mut none = due_in(5);
+        none.due_at = None;
+        engine.upsert(&source, none).await.unwrap();
+        let (due,): (Option<String>,) = sqlx::query_as("SELECT due_at FROM tasks")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        assert_eq!(due, None);
     }
 
     async fn uids(pool: &sqlx::SqlitePool) -> Vec<String> {

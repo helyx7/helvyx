@@ -41,6 +41,9 @@ pub enum TaskAction {
     CancelReminder,
     Dismiss,
     Reopen,
+    /// The source moved the due date of a task that follows it. The state given
+    /// to [`transition`] carries the new date (#81).
+    SourceDueChange,
     /// Out of the trash, or out of the retired tasks.
     Restore,
     /// Leaves a tombstone. Whether the user may ask for it: `trash::can_delete_for_good`.
@@ -135,6 +138,12 @@ pub fn transition(
         // The sync and the trash act on trashed tasks too.
         TaskAction::CompleteFromSource => match status {
             Open | Late => Ok(Done),
+            Done | Dismissed => Err(TaskRefusal::Inactive),
+        },
+        // A later source date takes a kept-late task out of « en retard ».
+        TaskAction::SourceDueChange => match status {
+            Late if !state.is_overdue(now) => Ok(Open),
+            Open | Late => Ok(status),
             Done | Dismissed => Err(TaskRefusal::Inactive),
         },
         TaskAction::Restore => Ok(match status {
@@ -253,7 +262,7 @@ mod tests {
     use chrono::TimeZone;
 
     const STATUSES: [TaskStatus; 4] = [Open, Late, Done, Dismissed];
-    const ACTIONS: [TaskAction; 10] = [
+    const ACTIONS: [TaskAction; 11] = [
         TaskAction::Complete,
         TaskAction::CompleteFromSource,
         TaskAction::KeepOverdue,
@@ -264,6 +273,7 @@ mod tests {
         TaskAction::Reopen,
         TaskAction::Restore,
         TaskAction::DeleteForGood,
+        TaskAction::SourceDueChange,
     ];
 
     /// No wildcard: a new variant stops the build here. Add it to the list above too.
@@ -290,6 +300,7 @@ mod tests {
                 TaskAction::Reopen => 7,
                 TaskAction::Restore => 8,
                 TaskAction::DeleteForGood => 9,
+                TaskAction::SourceDueChange => 10,
             };
             assert_eq!(position, i);
         }
@@ -394,6 +405,20 @@ mod tests {
                 false,
                 [Ok(Open), Ok(Open), REFUSED, REFUSED],
             );
+        }
+    }
+
+    #[test]
+    fn a_later_source_date_takes_a_late_task_out_of_late() {
+        for (due, late_becomes) in [(FUTURE, Open), (None, Open), (PAST, Late)] {
+            for trashed in [false, true] {
+                check(
+                    TaskAction::SourceDueChange,
+                    due,
+                    trashed,
+                    [Ok(Open), Ok(late_becomes), REFUSED, REFUSED],
+                );
+            }
         }
     }
 
