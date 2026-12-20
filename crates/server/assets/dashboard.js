@@ -5269,6 +5269,12 @@
     bindSyncSchedule();
     bindCleanup();
     bindAppearance();
+    // Phone strip: start with the open section (and its pill) on screen.
+    const nav = page.querySelector(".settings-nav");
+    if (nav && getComputedStyle(nav).flexDirection === "row") {
+      nav.querySelector('.settings-nav-item[aria-current="true"]')?.scrollIntoView({ inline: "center", block: "nearest", behavior: "instant" });
+      syncGliders(page);
+    }
   }
 
   const SYNC_INTERVALS = [[15, "15 min"], [30, "30 min"], [60, "1 h"], [120, "2 h"], [360, "6 h"], [720, "12 h"], [1440, "24 h"]];
