@@ -10,6 +10,7 @@ use reqwest::StatusCode;
 use reqwest::header::{ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED};
 use serde::Deserialize;
 use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
 
 use super::{Fetched, IncomingItem, SourceFetcher};
 
@@ -21,7 +22,7 @@ pub struct IcsCfg {
 }
 
 /// Error text without the URL (it carries the token).
-fn describe(e: &reqwest::Error) -> String {
+pub(super) fn describe(e: &reqwest::Error) -> String {
     if e.is_redirect() {
         // Our policy's message is the source of the redirect error.
         let mut src: Option<&dyn std::error::Error> = std::error::Error::source(e);
@@ -53,11 +54,15 @@ fn describe(e: &reqwest::Error) -> String {
 /// Hard cap on a downloaded calendar (invariant: bounded downloads).
 pub const MAX_ICS_BYTES: usize = 20_000_000;
 
-/// `webcal://` (Outlook, Apple) is plain HTTPS underneath.
+/// `webcal://` and `webcals://` (Outlook, Apple) are plain HTTPS underneath.
 pub fn fetch_url(url: &str) -> String {
-    match url.strip_prefix("webcal://") {
-        Some(rest) => format!("https://{rest}"),
-        None => url.to_string(),
+    match url.split_once("://") {
+        Some((scheme, rest))
+            if scheme.eq_ignore_ascii_case("webcal") || scheme.eq_ignore_ascii_case("webcals") =>
+        {
+            format!("https://{rest}")
+        }
+        _ => url.to_string(),
     }
 }
 
@@ -219,38 +224,95 @@ impl SourceFetcher for IcsFeed {
     }
 
     async fn fetch(&self) -> Result<Fetched> {
-        // The URL carries an access token: strip it from every error so it
-        // never reaches logs, `sources.last_error` or the API.
-        let url = reqwest::Url::parse(&fetch_url(&self.cfg.url))
-            .map_err(|_| anyhow::anyhow!("adresse du flux ICS invalide"))?;
-        check_public_url(&url, self.allow_private).map_err(|e| anyhow::anyhow!(e))?;
-        let mut builder = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(45))
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .redirect(redirect_policy(&url));
-        if !self.allow_private {
-            builder = builder.dns_resolver(std::sync::Arc::new(PublicOnlyResolver));
+        let feed = Feed {
+            label: "flux ICS",
+            url: &self.cfg.url,
+            allow_private: self.allow_private,
+            etag: self.etag.as_deref(),
+            last_modified: self.last_modified.as_deref(),
+            timeout: Duration::from_secs(45),
+            max_bytes: MAX_ICS_BYTES,
+        };
+        let Some(reply) = feed.download().await? else {
+            return Ok(Fetched::default());
+        };
+        let body = String::from_utf8_lossy(&reply.bytes);
+        // A login page answers 200 too: say so instead of reading zero events.
+        if !body.to_ascii_uppercase().contains("BEGIN:VCALENDAR") {
+            anyhow::bail!("flux ICS invalide : la réponse n'est pas un calendrier");
         }
-        let mut request = builder
-            .build()
-            .map_err(|e| anyhow::anyhow!("client HTTP : {}", e.without_url()))?
-            .get(url);
-        if let Some(etag) = &self.etag {
+        Ok(Fetched {
+            etag: reply.etag,
+            last_modified: reply.last_modified,
+            ..event_items(&body, self.tz, self.cfg.category.as_deref())
+        })
+    }
+}
+
+/// One conditional GET of a public feed (ICS, RSS).
+pub(super) struct Feed<'a> {
+    /// Start of every error message: « flux ICS ».
+    pub label: &'static str,
+    pub url: &'a str,
+    pub allow_private: bool,
+    pub etag: Option<&'a str>,
+    pub last_modified: Option<&'a str>,
+    pub timeout: Duration,
+    pub max_bytes: usize,
+}
+
+pub(super) struct Reply {
+    pub bytes: Vec<u8>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+/// Wait before the single retry of a transient failure.
+const RETRY_DELAY: Duration = Duration::from_millis(500);
+
+impl Feed<'_> {
+    /// `None` when the server answered 304 Not Modified. The URL carries an
+    /// access token: it is stripped from every error so it never reaches logs,
+    /// `sources.last_error` or the API.
+    pub async fn download(&self) -> Result<Option<Reply>> {
+        let label = self.label;
+        let url = reqwest::Url::parse(&fetch_url(self.url))
+            .map_err(|_| anyhow::anyhow!("adresse du {label} invalide"))?;
+        let client = client(
+            &url,
+            self.allow_private,
+            self.timeout,
+            redirect_policy(&url),
+        )?;
+        let mut request = client.get(url);
+        if let Some(etag) = self.etag {
             request = request.header(IF_NONE_MATCH, etag);
         }
-        if let Some(last_modified) = &self.last_modified {
+        if let Some(last_modified) = self.last_modified {
             request = request.header(IF_MODIFIED_SINCE, last_modified);
         }
-        let mut resp = request
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("flux ICS injoignable : {}", describe(&e)))?;
+        // A GET without a body can always be cloned.
+        let first = match request.try_clone() {
+            Some(r) => r.send().await,
+            None => anyhow::bail!("{label} : requête impossible"),
+        };
+        let transient = match &first {
+            Ok(resp) => resp.status().is_server_error(),
+            Err(e) => e.is_timeout(),
+        };
+        let sent = if transient {
+            tokio::time::sleep(RETRY_DELAY).await;
+            request.send().await
+        } else {
+            first
+        };
+        let resp = sent.map_err(|e| anyhow::anyhow!("{label} injoignable : {}", describe(&e)))?;
         let status = resp.status();
         if status == StatusCode::NOT_MODIFIED {
-            return Ok(Fetched::default());
+            return Ok(None);
         }
         if !status.is_success() {
-            anyhow::bail!("le flux ICS a répondu {status}");
+            anyhow::bail!("le {label} a répondu {status}");
         }
         let header = |name| {
             resp.headers()
@@ -260,76 +322,163 @@ impl SourceFetcher for IcsFeed {
         };
         let etag = header(ETAG);
         let last_modified = header(LAST_MODIFIED);
-        if resp
-            .content_length()
-            .is_some_and(|n| n > MAX_ICS_BYTES as u64)
-        {
-            anyhow::bail!(
-                "flux ICS trop volumineux (max {} Mo)",
-                MAX_ICS_BYTES / 1_000_000
-            );
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| anyhow::anyhow!("lecture du flux ICS : {}", e.without_url()))?
-        {
-            bytes.extend_from_slice(&chunk);
-            if bytes.len() > MAX_ICS_BYTES {
-                anyhow::bail!(
-                    "flux ICS trop volumineux (max {} Mo)",
-                    MAX_ICS_BYTES / 1_000_000
-                );
-            }
-        }
-        let body = String::from_utf8_lossy(&bytes);
-        let parsed = helvyx_core::ics::parse(&body, self.tz);
-        // Without a UID an unreadable block may hide any event: nothing is removed then.
-        let complete = parsed.rejected_without_uid == 0;
-        let unreadable = parsed.rejected_uids.len() + parsed.rejected_without_uid;
-        let keep = parsed
-            .rejected_uids
-            .iter()
-            .chain(&parsed.protected_uids)
-            .cloned()
-            .collect();
-        let mut out = Vec::with_capacity(parsed.events.len());
-        // Cancelled events are left out: the engine then removes them like
-        // any future event that vanished from the feed.
-        for ev in parsed.events.into_iter().filter(|e| !e.cancelled) {
-            let mut item = IncomingItem::new(ev.uid.clone(), "event", ev.title);
-            item.body_md = ev.description;
-            item.start_at = Some(ev.start);
-            item.end_at = ev.end;
-            item.all_day = ev.all_day;
-            item.location = ev.location;
-            item.event_uid = Some(ev.uid);
-            // Never copy the feed URL into items: it is a secret.
-            item.category = self.cfg.category.clone();
-            // Instants as RFC3339, date-only EXDATEs as YYYY-MM-DD (see recurrence::parse_exdates).
-            let exdates: Vec<String> = ev
-                .exdates
-                .iter()
-                .map(|d| d.to_rfc3339())
-                .chain(
-                    ev.exdate_days
-                        .iter()
-                        .map(|d| d.format("%Y-%m-%d").to_string()),
-                )
-                .collect();
-            item.raw =
-                Some(serde_json::json!({ "rrule": ev.rrule, "exdates": exdates }).to_string());
-            out.push(item);
-        }
-        Ok(Fetched {
-            items: Some(out),
+        Ok(Some(Reply {
+            bytes: read_bounded(resp, self.max_bytes, label).await?,
             etag,
             last_modified,
-            complete,
-            keep,
-            unreadable,
-        })
+        }))
+    }
+}
+
+/// HTTP client for a fetch to `url`: refuses private targets (also behind a
+/// public name) unless allowed.
+pub(super) fn client(
+    url: &reqwest::Url,
+    allow_private: bool,
+    timeout: Duration,
+    redirects: reqwest::redirect::Policy,
+) -> Result<reqwest::Client> {
+    check_public_url(url, allow_private).map_err(|e| anyhow::anyhow!(e))?;
+    let mut builder = reqwest::Client::builder()
+        .user_agent("Helvyx")
+        .timeout(timeout)
+        .connect_timeout(Duration::from_secs(10))
+        .redirect(redirects);
+    if !allow_private {
+        builder = builder.dns_resolver(std::sync::Arc::new(PublicOnlyResolver));
+    }
+    builder
+        .build()
+        .map_err(|e| anyhow::anyhow!("client HTTP : {}", e.without_url()))
+}
+
+/// The body, refused as soon as it passes `max` bytes (after decompression).
+pub(super) async fn read_bounded(
+    mut resp: reqwest::Response,
+    max: usize,
+    label: &str,
+) -> Result<Vec<u8>> {
+    let too_big = || anyhow::anyhow!("{label} trop volumineux (max {} Mo)", max / 1_000_000);
+    if resp.content_length().is_some_and(|n| n > max as u64) {
+        return Err(too_big());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| {
+        if e.is_timeout() {
+            anyhow::anyhow!("{label} injoignable : délai dépassé")
+        } else {
+            anyhow::anyhow!("lecture du {label} : {}", e.without_url())
+        }
+    })? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > max {
+            return Err(too_big());
+        }
+    }
+    Ok(bytes)
+}
+
+/// Items of an iCalendar text (ICS feed, CalDAV answer), without validators.
+pub(super) fn event_items(body: &str, tz: Tz, category: Option<&str>) -> Fetched {
+    let parsed = helvyx_core::ics::parse(body, tz);
+    // Without a UID an unreadable block may hide any event: nothing is removed then.
+    let complete = parsed.rejected_without_uid == 0;
+    let unreadable = parsed.rejected_uids.len() + parsed.rejected_without_uid;
+    let keep = parsed
+        .rejected_uids
+        .iter()
+        .chain(&parsed.protected_uids)
+        .cloned()
+        .collect();
+    let mut out = Vec::with_capacity(parsed.events.len());
+    // Cancelled events are left out: the engine then removes them like
+    // any future event that vanished from the feed.
+    for ev in parsed.events.into_iter().filter(|e| !e.cancelled) {
+        let mut item = IncomingItem::new(ev.uid.clone(), "event", ev.title);
+        item.body_md = ev.description;
+        item.start_at = Some(ev.start);
+        item.end_at = ev.end;
+        item.all_day = ev.all_day;
+        item.location = ev.location;
+        item.event_uid = Some(ev.uid);
+        // Never copy the feed URL into items: it is a secret.
+        item.category = category.map(str::to_string);
+        // Instants as RFC3339, date-only EXDATEs as YYYY-MM-DD (see recurrence::parse_exdates).
+        let exdates: Vec<String> = ev
+            .exdates
+            .iter()
+            .map(|d| d.to_rfc3339())
+            .chain(
+                ev.exdate_days
+                    .iter()
+                    .map(|d| d.format("%Y-%m-%d").to_string()),
+            )
+            .collect();
+        item.raw = Some(serde_json::json!({ "rrule": ev.rrule, "exdates": exdates }).to_string());
+        out.push(item);
+    }
+    Fetched {
+        items: Some(out),
+        etag: None,
+        last_modified: None,
+        complete,
+        keep,
+        unreadable,
+    }
+}
+
+/// Test server: answers connection N with `replies[N]` (the last one repeats)
+/// and records every request. Shared by the source tests.
+#[cfg(test)]
+pub(super) mod fake {
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    pub fn http(status: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    pub fn server(replies: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for (n, stream) in listener.incoming().enumerate() {
+                let Ok(mut stream) = stream else { return };
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .ok();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                loop {
+                    let text = String::from_utf8_lossy(&raw).to_string();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let want = head
+                            .lines()
+                            .filter_map(|l| l.split_once(':'))
+                            .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+                            .and_then(|(_, v)| v.trim().parse().ok())
+                            .unwrap_or(0);
+                        if body.len() >= want {
+                            break;
+                        }
+                    }
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => raw.extend_from_slice(&buf[..n]),
+                    }
+                }
+                log.lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&raw).to_string());
+                let _ = stream.write_all(replies[n.min(replies.len() - 1)].as_bytes());
+            }
+        });
+        (base, seen)
     }
 }
 
@@ -379,5 +528,52 @@ mod tests {
         ] {
             assert!(check_public_url(&url(good), false).is_ok(), "{good}");
         }
+    }
+
+    #[test]
+    fn webcal_addresses_become_https() {
+        for raw in [
+            "webcal://o.ex.ch/a.ics?t=1",
+            "webcals://o.ex.ch/a.ics?t=1",
+            "WebCal://o.ex.ch/a.ics?t=1",
+            "https://o.ex.ch/a.ics?t=1",
+        ] {
+            assert_eq!(fetch_url(raw), "https://o.ex.ch/a.ics?t=1");
+        }
+        assert_eq!(fetch_url("http://o.ex.ch/a"), "http://o.ex.ch/a");
+    }
+
+    const CAL: &str = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u1\r\nSUMMARY:Cours\r\n\
+        DTSTART:20990501T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    async fn fetch(base: &str) -> Result<Fetched> {
+        let cfg = serde_json::json!({ "url": format!("{base}/a.ics?token=SECRET") }).to_string();
+        IcsFeed::from_config(&cfg, chrono_tz::UTC, true, None, None)?
+            .fetch()
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_server_error_is_retried_once_only() {
+        let busy = fake::http("503 Service Unavailable", "");
+        let (base, seen) = fake::server(vec![busy.clone(), fake::http("200 OK", CAL)]);
+        assert_eq!(fetch(&base).await.unwrap().items.unwrap().len(), 1);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+
+        let (base, seen) = fake::server(vec![busy]);
+        let error = fetch(&base).await.unwrap_err().to_string();
+        assert!(error.contains("a répondu 503"), "{error}");
+        assert_eq!(seen.lock().unwrap().len(), 2);
+
+        let (base, seen) = fake::server(vec![fake::http("404 Not Found", "")]);
+        assert!(fetch(&base).await.is_err());
+        assert_eq!(seen.lock().unwrap().len(), 1, "a 404 is not transient");
+    }
+
+    #[tokio::test]
+    async fn a_web_page_is_not_an_empty_calendar() {
+        let (base, _) = fake::server(vec![fake::http("200 OK", "<html>Connexion</html>")]);
+        let error = fetch(&base).await.unwrap_err().to_string();
+        assert_eq!(helvyx_core::syncerr::explain(&error).code, "bad_ics");
     }
 }

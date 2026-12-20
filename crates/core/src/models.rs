@@ -99,6 +99,16 @@ pub struct Note {
     pub pinned: bool,
     pub created_at: String,
     pub updated_at: String,
+    pub event_id: Option<i64>,
+    /// Empty when the note has none.
+    pub category: String,
+    /// Filled by the notes API only (absent from `SELECT *`).
+    #[sqlx(default)]
+    #[serde(default)]
+    pub event_title: Option<String>,
+    #[sqlx(default)]
+    #[serde(default)]
+    pub document_title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]

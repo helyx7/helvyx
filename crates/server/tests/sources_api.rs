@@ -102,6 +102,7 @@ async fn source_routes_require_login() {
         ("GET", "/api/sources"),
         ("POST", "/api/sources"),
         ("GET", "/api/sources/folders"),
+        ("POST", "/api/sources/test"),
         ("PATCH", "/api/sources/1"),
         ("DELETE", "/api/sources/1"),
         ("POST", "/api/sources/1/sync"),
@@ -590,4 +591,95 @@ async fn unreadable_events_are_a_readiness_warning_not_an_error() {
         check["detail"],
         "Moodle : 2 événement(s) illisible(s) dans le flux"
     );
+}
+
+#[tokio::test]
+async fn source_test_validates_and_stores_nothing() {
+    let temp = TestDir::new();
+    let (app, cookie, root) = setup(&temp).await;
+    let test = |body: Value| send(&app, "POST", "/api/sources/test", Some(&cookie), Some(body));
+
+    for bad in [
+        json!({"kind":"graph","config":{}}),
+        json!({"kind":"ics"}),
+        json!({"kind":"ics","config":{"url":"http://a.example.ch/x.ics"}}),
+        json!({"kind":"rss","config":{"url":"https://10.0.0.51/feed"}}),
+        json!({"kind":"caldav","config":{"url":"https://a.example.ch/cal/"}}),
+        json!({"kind":"webdav","config":{"url":"https://u:TOPSECRET123@a.example.ch/","username":"u","password":"TOPSECRET123"}}),
+        json!({"kind":"webdav","config":{"url":"https://a.example.ch/","username":"u","password":["TOPSECRET123"]}}),
+        json!({"kind":"local","config":{"path":"/etc"}}),
+    ] {
+        let r = test(bad.clone()).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad}");
+        let text = text_of(r).await;
+        assert!(!text.contains("TOPSECRET123"), "{text}");
+    }
+
+    let good = json_of(
+        test(json!({"kind":"local","config":{"path":root.join("cours").display().to_string()}}))
+            .await,
+    )
+    .await;
+    assert_eq!(good["ok"], true, "{good}");
+    assert_eq!(good["count"], 1);
+    assert_eq!(good["sample_titles"], json!(["note.md"]));
+    assert!(good["latency_ms"].is_u64());
+    let list = json_of(send(&app, "GET", "/api/sources", Some(&cookie), None).await).await;
+    assert_eq!(list, json!([]));
+    let docs = json_of(send(&app, "GET", "/api/documents", Some(&cookie), None).await).await;
+    assert_eq!(docs, json!([]));
+}
+
+#[tokio::test]
+async fn source_test_reports_a_failure_in_french_without_secrets() {
+    let temp = TestDir::new();
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.sources.allow_private_ics = true;
+    // https to a closed local port: a real connection failure, without Internet.
+    for kind in ["ics", "rss", "caldav", "webdav"] {
+        let input = serde_json::from_value(json!({
+            "url": "https://127.0.0.1:1/TOPSECRET123/", "username": "alice", "password": "PASS456",
+        }))
+        .unwrap();
+        let report = helvyx_ingest::manage::test_source(&cfg, kind, &input)
+            .await
+            .unwrap();
+        assert!(!report.ok);
+        assert!(
+            report.message.starts_with("Impossible de joindre"),
+            "{report:?}"
+        );
+        let text = serde_json::to_string(&report).unwrap();
+        for secret in ["TOPSECRET123", "alice", "PASS456"] {
+            assert!(!text.contains(secret), "{kind}: {text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn dav_source_is_added_without_returning_its_login() {
+    let temp = TestDir::new();
+    let (app, cookie, _root) = setup(&temp).await;
+    let r = send(
+        &app,
+        "POST",
+        "/api/sources",
+        Some(&cookie),
+        Some(
+            json!({"kind":"webdav","name":"Cloud","url":"https://cloud.example.ch/dav/notes",
+            "username":"alice","password":"PASS456","sync":false}),
+        ),
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::CREATED);
+    let created = text_of(r).await;
+    let list = text_of(send(&app, "GET", "/api/sources", Some(&cookie), None).await).await;
+    for text in [created, list] {
+        assert!(text.contains("cloud.example.ch/…"), "{text}");
+        assert!(
+            !text.contains("PASS456") && !text.contains("alice"),
+            "{text}"
+        );
+    }
 }

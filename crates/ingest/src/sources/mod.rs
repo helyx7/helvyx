@@ -12,12 +12,18 @@ use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 use helvyx_core::{config::Config, models::Source};
 
+pub mod caldav;
 pub mod ics;
 pub mod local;
+pub mod rss;
 pub mod vault_tasks;
+pub mod webdav;
 
+pub use caldav::CalDav;
 pub use ics::IcsFeed;
 pub use local::LocalFolder;
+pub use rss::RssFeed;
+pub use webdav::WebDav;
 
 /// One attachment discovered by a source.
 #[derive(Debug, Clone)]
@@ -112,12 +118,19 @@ pub struct Fetched {
 pub trait SourceFetcher: Send + Sync {
     fn kind(&self) -> &'static str;
     async fn fetch(&self) -> Result<Fetched>;
+    /// Lighter read for `POST /api/sources/test`: titles only, no file content.
+    async fn probe(&self) -> Result<Fetched> {
+        self.fetch().await
+    }
 }
 
 /// Supported kinds, shown by `helvyx source kinds`.
 pub const KINDS: &[(&str, &str)] = &[
     ("local", "Dossier local (Markdown, PDF, images…)"),
     ("ics", "Flux iCalendar (Moodle, Outlook, tout agenda)"),
+    ("rss", "Flux RSS ou Atom (blog, actualités)"),
+    ("caldav", "Agenda CalDAV (Nextcloud, Fastmail, DavMail…)"),
+    ("webdav", "Dossier WebDAV (Markdown, texte, PDF)"),
     (
         "graph",
         "Microsoft Graph (Outlook, Teams, SharePoint) — à venir",
@@ -142,6 +155,21 @@ pub fn fetcher(cfg: &Config, source: &Source) -> Result<Box<dyn SourceFetcher>> 
             cfg.sources.allow_private_ics,
             source.http_etag.clone(),
             source.http_last_modified.clone(),
+        )?)),
+        "rss" => Ok(Box::new(RssFeed::from_config(
+            &source.config,
+            cfg.sources.allow_private_ics,
+            source.http_etag.clone(),
+            source.http_last_modified.clone(),
+        )?)),
+        "caldav" => Ok(Box::new(CalDav::from_config(
+            &source.config,
+            tz,
+            cfg.sources.allow_private_ics,
+        )?)),
+        "webdav" => Ok(Box::new(WebDav::from_config(
+            &source.config,
+            cfg.sources.allow_private_ics,
         )?)),
         other => bail!("source kind '{other}' is not implemented yet"),
     }

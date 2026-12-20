@@ -14,7 +14,6 @@
     categories: null,
     events: [],
     documents: [],
-    documentKind: "all",
     taskFilter: "active",
     taskQuery: "",
     pastEvents: null, // inbox of past events (null: endpoint missing on this server)
@@ -39,12 +38,13 @@
     ptrBusy: false,
     counts: { trash: 0, inbox: 0 },
     version: "", // version of the running binary, from /api/config
+    openRolls: new Set(), // open .rollmenu ids, kept across re-renders
   };
   const UNDO_DELAY = 5000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helvyx-shell-v22";
+  const PWA_CACHE_VERSION = "helvyx-shell-v23";
 
   const icons = {
     helvyx: '<svg viewBox="8 8 48 48" aria-hidden="true"><path fill="#f2f2f2" d="M12 12H20V24A4 4 0 0 0 24 28H40A12 12 0 0 1 52 40V52H44V40A4 4 0 0 0 40 36H24A12 12 0 0 1 12 24Z"/><path fill="#ff5268" d="M44 12H52V29.42A16 16 0 0 0 44 24.51ZM20 52H12V34.58A16 16 0 0 0 20 39.49Z"/></svg>',
@@ -89,7 +89,7 @@
   const sourceLink = (url) => /^https?:\/\//i.test(String(url ?? ""))
     ? `<a href="${esc(url)}" target="_blank" rel="noreferrer">Ouvrir la source</a>`
     : `<span>${esc(url)}</span>`;
-  const ITEM_KIND_LABELS = { task: "Tâche", event: "Événement", assignment: "Devoir", note: "Note", document: "Document", mail: "Mail", message: "Message" };
+  const ITEM_KIND_LABELS = { task: "Tâche", event: "Événement", assignment: "Échéance", note: "Note", document: "Document", mail: "Mail", message: "Message" };
   const kindLabel = (kind) => ITEM_KIND_LABELS[kind] || kind || "";
 
   // Like api(), but a missing endpoint (older server) returns null instead of failing the page.
@@ -255,6 +255,132 @@
     run?.();
   });
 
+  // ---------- Categories and surface patterns ----------
+  const STARTER_CATEGORIES = ["Travail", "Perso", "Études", "Projet", "Santé", "Admin"];
+  function allCategories(current = "") {
+    return [...new Set([current, ...(state.categories || []).map((category) => category.name), ...STARTER_CATEGORIES].filter(Boolean))];
+  }
+  async function loadCategories() {
+    if (!state.categories) state.categories = await api("/api/categories").catch(() => null);
+  }
+  // Value of [data-pattern]: the category wins when it says something, else the kind of thing.
+  function categoryPattern(kind, category) {
+    const name = String(category || "").toLowerCase();
+    if (/perso|santé|famille/.test(name)) return "personal";
+    if (/étude|etude|cours|école|ecole|study|module/.test(name)) return "study";
+    if (/travail|work|projet|boulot|admin/.test(name)) return "work";
+    return ["meeting", "note", "doc", "feed"].includes(kind) ? kind : "doc";
+  }
+
+  // ---------- Rollmenu: animated accordion ----------
+  function rollmenu(id, title, body) {
+    const open = state.openRolls.has(id);
+    return `<div class="rollmenu" data-open="${open}" data-roll="${id}">
+      <button type="button" class="rollmenu-trigger" aria-expanded="${open}" aria-controls="roll-${id}"><span>${title}</span><svg class="rollmenu-chev" viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <div class="rollmenu-panel" id="roll-${id}" ${open ? "" : "inert"}><div class="rollmenu-inner">${body}</div></div>
+    </div>`;
+  }
+  document.addEventListener("click", (event) => {
+    const trigger = event.target.closest?.(".rollmenu-trigger");
+    if (!trigger) return;
+    const menu = trigger.closest(".rollmenu");
+    const open = menu.dataset.open !== "true";
+    menu.dataset.open = String(open);
+    trigger.setAttribute("aria-expanded", String(open));
+    menu.querySelector(".rollmenu-panel").inert = !open;
+    state.openRolls[open ? "add" : "delete"](menu.dataset.roll);
+  });
+
+  // ---------- Reload cooldown: one 30 s window for every "reload the sources" gesture ----------
+  const RELOAD_COOLDOWN_MS = 30000;
+  let cooldownTimer = null;
+  function cooldownLeft() {
+    const left = Number(readPref("last-reload", "0")) + RELOAD_COOLDOWN_MS - Date.now();
+    // A stamp from the future (clock moved back) never blocks for longer than one window.
+    return left > 0 && left <= RELOAD_COOLDOWN_MS ? Math.ceil(left / 1000) : 0;
+  }
+  const cooldownMessage = (seconds) => `Déjà actualisé à l’instant. Réessaie dans ${seconds} s.`;
+  function paintCooldown() {
+    const left = cooldownLeft();
+    document.querySelectorAll("[data-sync], #ptr").forEach((node) => {
+      node.classList.toggle("is-cooldown", left > 0);
+      if (node.id !== "ptr") node.setAttribute("aria-disabled", String(left > 0));
+      let badge = node.querySelector(".sync-cooldown");
+      if (!left) return badge?.remove();
+      if (!badge) {
+        badge = document.createElement("b"); // not a span: icon buttons hide their spans
+        badge.className = "sync-cooldown";
+        node.append(badge);
+      }
+      badge.textContent = `${left} s`;
+    });
+    if (!left && cooldownTimer) { clearInterval(cooldownTimer); cooldownTimer = null; }
+    else if (left && !cooldownTimer) cooldownTimer = setInterval(paintCooldown, 1000);
+  }
+  function startCooldown() { writePref("last-reload", String(Date.now())); paintCooldown(); }
+  function clearCooldown() { writePref("last-reload", "0"); paintCooldown(); }
+
+  // ---------- Rendered Markdown: code headers, copy, wikilinks, link chips ----------
+  // Every renderer writes into .doc-rendered, so one observer covers them all. The sanitizer forbids
+  // <button> in server HTML, hence the header is built here.
+  function enhanceRendered() {
+    document.querySelectorAll(".doc-rendered pre").forEach((pre) => {
+      if (pre.parentElement.classList.contains("code-block")) return;
+      const lang = pre.dataset.lang || pre.querySelector('code[class*="language-"]')?.className.match(/language-([\w+-]+)/)?.[1] || "";
+      const box = document.createElement("div");
+      box.className = "code-block";
+      box.innerHTML = `<div class="code-head"><span class="code-lang">${esc(lang || "texte")}</span><button type="button" class="code-copy-btn">Copier</button></div>`;
+      pre.replaceWith(box);
+      box.append(pre);
+    });
+    document.querySelectorAll(".doc-wikilink[data-wikilink]:not([tabindex])").forEach((link) => {
+      link.tabIndex = 0;
+      link.setAttribute("role", "link");
+    });
+  }
+  new MutationObserver(enhanceRendered).observe(document.body, { childList: true, subtree: true });
+
+  async function copyCode(button) {
+    const pre = button.closest(".code-block").querySelector("pre");
+    try {
+      await navigator.clipboard.writeText(pre.textContent);
+    } catch {
+      // Plain http (LAN, Tailscale without HTTPS) has no clipboard API: copy the selection instead.
+      const range = document.createRange();
+      range.selectNodeContents(pre);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      if (!document.execCommand("copy")) return toast("Sélectionne le texte puis copie-le.");
+      getSelection().removeAllRanges();
+    }
+    button.textContent = "Copié";
+    button.classList.add("is-copied");
+    setTimeout(() => { button.textContent = "Copier"; button.classList.remove("is-copied"); }, 1500);
+  }
+
+  const linkChip = (type, id, label) => `<button type="button" class="link-chip" data-chip="${type}:${Number(id)}">${icons[{ note: "notes", doc: "documents", event: "calendar" }[type]]}<span>${esc(label)}</span></button>`;
+
+  document.addEventListener("click", (event) => {
+    const copy = event.target.closest?.(".code-copy-btn");
+    if (copy) return copyCode(copy);
+    const link = event.target.closest?.(".doc-wikilink[data-wikilink]");
+    if (link) {
+      event.preventDefault();
+      link.closest("dialog")?.close();
+      return openWikilink(link.dataset.wikilink.trim()).catch((failure) => toast(failure.message));
+    }
+    const chip = event.target.closest?.("[data-chip]");
+    if (chip) {
+      const [type, id] = chip.dataset.chip.split(":");
+      chip.closest("dialog")?.close();
+      if (type === "event") openEventDialog(Number(id));
+      else openKnowledge(type, Number(id));
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.target.matches?.(".doc-wikilink[data-wikilink], [data-chip][role=link]")) event.target.click();
+  });
+
   // French plural: plural(1, "élément") -> "1 élément", plural(3, "élément") -> "3 éléments".
   function plural(count, singular, pluralForm = `${singular}s`) {
     const n = Number(count) || 0;
@@ -308,7 +434,7 @@
             <span><span class="brand-name">Helvyx</span><span class="brand-caption">Ton espace de travail personnel</span></span>
           </div>
           <h1 id="loginTitle">Heureux de te revoir.</h1>
-          <p>Connecte-toi pour retrouver tes cours, tâches et documents.</p>
+          <p>Connecte-toi pour retrouver tes rendez-vous, tâches et documents.</p>
           <label class="login-field">Nom d'utilisateur
             <input name="username" autocomplete="username" required autofocus>
           </label>
@@ -529,8 +655,8 @@
           </div>
           <div class="nav-section">
             <div class="nav-label">Retrouver</div>
-            ${navButton("documents", "Documents", "documents")}
             ${navButton("notes", "Notes", "notes")}
+            ${navButton("documents", "Documents", "documents")}
             ${navButton("stats", "Statistiques", "stats")}
             ${navButton("trash", "Corbeille", "trash")}
             ${navButton("settings", "Réglages", "settings")}
@@ -556,7 +682,7 @@
           </div>
           <span class="topbar-actions">
             <button class="btn btn-icon btn-quiet" type="button" onclick="HelvyxUI.openPalette()" aria-label="Rechercher">${icons.search}<span>Rechercher</span></button>
-            <button class="btn btn-icon btn-quiet mobile-sync-btn" id="mobileSyncBtn" type="button" onclick="HelvyxUI.syncAll(this)" aria-label="Synchroniser">${icons.sync}<span>Synchroniser</span></button>
+            <button class="btn btn-icon btn-quiet mobile-sync-btn" id="mobileSyncBtn" data-sync type="button" onclick="HelvyxUI.syncAll(this)" aria-label="Synchroniser">${icons.sync}<span>Synchroniser</span></button>
             <button class="btn btn-primary btn-small" id="topbarPrimary" type="button" onclick="HelvyxUI.primaryAction()">${icons.add}<span>Nouvelle tâche</span></button>
           </span>
         </header>
@@ -644,6 +770,7 @@
       indicator.style.setProperty("--pull", `${px}px`);
       indicator.style.setProperty("--ratio", String(Math.min(1, px / threshold)));
       indicator.classList.toggle("is-ready", px >= threshold);
+      paintCooldown();
     };
     // A scrollable element under the finger (textarea, code block, list) keeps its own gesture.
     const insideInnerScroller = (target) => {
@@ -688,6 +815,14 @@
   }
 
   async function pullToRefresh(indicator) {
+    const wait = cooldownLeft();
+    if (wait) {
+      toast(cooldownMessage(wait));
+      indicator.classList.remove("is-ready");
+      indicator.style.setProperty("--pull", "0px");
+      indicator.style.setProperty("--ratio", "0");
+      return;
+    }
     state.ptrBusy = true;
     indicator.classList.remove("is-ready");
     indicator.classList.add("is-loading");
@@ -695,9 +830,11 @@
     indicator.style.setProperty("--ratio", "1");
     try {
       if (!state.serverOnline) throw new Error("Serveur inaccessible : impossible d’actualiser pour le moment.");
+      startCooldown();
       try {
         await api("/api/sync", { method: "POST" });
       } catch (failure) {
+        if (failure.status !== 409) clearCooldown(); // a failed reload can be retried at once
         if (failure.status !== 409) throw failure; // 409 : une synchro tourne déjà, on affiche ce qui est là
       }
       await refresh();
@@ -711,12 +848,12 @@
     }
   }
 
-  // A dialog built on demand leaves the DOM once its CSS exit motion is over (220 ms at most).
+  // A dialog built on demand leaves the DOM once its CSS exit motion is over (240 ms at most).
   function removeDialogOnClose(dialog) {
     dialog.addEventListener("close", async () => {
       await Promise.race([
         Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished)),
-        new Promise((resolve) => setTimeout(resolve, 220)),
+        new Promise((resolve) => setTimeout(resolve, 240)),
       ]);
       if (!dialog.open) dialog.remove();
     }, { once: true });
@@ -814,7 +951,7 @@
   function navigate(view) {
     if (view === "more") return openMoreMenu();
     commitPendingAction();
-    closeDocument(); // the document viewer belongs to the Documents view
+    if (view === "notes" || view === "documents") notesUI.filter = view;
     if (root.dataset.currentView) animateViewSwitch(root.dataset.currentView, view);
     state.view = view;
     root.dataset.currentView = view;
@@ -861,8 +998,8 @@
       tasks: viewTasks,
       calendar: viewCalendar,
       inbox: viewInbox,
-      documents: viewDocuments,
-      notes: viewNotes,
+      documents: viewKnowledge,
+      notes: viewKnowledge,
       stats: viewStats,
       trash: viewTrash,
       settings: viewSettings,
@@ -877,6 +1014,7 @@
       }
       if (quiet && main) main.scrollTop = scrollTop;
       if (focusKey) restoreFocus(focusKey);
+      paintCooldown();
     } catch (failure) {
       if (seq !== state.refreshSeq) return;
       // A failed background update keeps what is on screen; only a view the user opened shows the error page.
@@ -1141,7 +1279,7 @@
       ? "Journée"
       : new Intl.DateTimeFormat("fr-CH", { hour: "2-digit", minute: "2-digit" }).format(new Date(occStart(event)));
     const linked = event.item_id && linkedItems.has(event.item_id);
-    return `<div class="event-row">
+    return `<div class="event-row" data-pattern="${categoryPattern("meeting", event.category)}">
       <time class="event-time" datetime="${esc(occStart(event))}">${time}</time>
       <div class="event-copy">
         <div class="event-title">${esc(event.title)}</div>
@@ -1263,10 +1401,14 @@
         </div>
         <div class="page-actions">
           <button class="btn btn-primary new-task-action" type="button" onclick="HelvyxUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>
-          <button class="btn" type="button" onclick="HelvyxUI.syncAll(this)">${icons.sync}<span>Synchroniser</span></button>
+          <button class="btn" type="button" data-sync onclick="HelvyxUI.syncAll(this)">${icons.sync}<span>Synchroniser</span></button>
           <button class="btn btn-quiet" type="button" onclick="HelvyxUI.openShutdown()">${icons.check}<span>Clore la journée</span></button>
         </div>
       </header>
+      ${sources.length ? "" : `<section class="panel welcome-card" aria-labelledby="welcomeHeading">
+        <header class="panel-header"><div><h2 class="panel-title" id="welcomeHeading">Bienvenue : commence par connecter une source</h2><p class="panel-description">Ajoute un agenda, un dossier de notes ou un flux. Helvyx remplit ensuite cette page tout seul.</p></div></header>
+        <div class="settings-actions"><button class="btn btn-primary" type="button" onclick="HelvyxUI.openInstallerWizard()">${icons.add}<span>Ouvrir l’assistant d’installation</span></button></div>
+      </section>`}
       <nav class="overview-strip ${decideTotal + dueToday.length + todayEvents.length === 0 ? "is-empty" : ""}" aria-label="Résumé du jour">
         <button class="overview-cell" type="button" onclick="document.getElementById('reviewHeading')?.scrollIntoView({ block: 'start' })">
           <span class="overview-label"><strong>À décider</strong><span>Dates passées</span></span>
@@ -1573,10 +1715,8 @@
     const when = led
       ? `<span class="next-event-when next-event-led" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}" data-all-day="0" data-led="1" aria-live="polite"><span class="visually-hidden">${esc(whenText)}</span>${ledHtml(led)}</span>`
       : `<span class="next-event-when" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}" data-all-day="${event.all_day ? 1 : 0}" aria-live="polite">${esc(whenText)}</span>`;
-    // "Prochain cours" when the event looks like a class, otherwise "Prochain événement".
-    const course = /\b(cours|course|class|lesson|module)\b/i.test(`${event.category || ""} ${event.title || ""}`);
-    return `<section class="panel next-event ${band ? "is-band" : ""} ${running ? "is-running" : ""}" style="--hue:${eventHue(event)}" aria-labelledby="nextEventHeading">
-      <header class="panel-header"><div><h2 class="panel-title" id="nextEventHeading">${icons.calendar}${running ? "En ce moment" : course ? "Prochain cours" : "Prochain événement"}</h2></div>
+    return `<section data-pattern="${categoryPattern("meeting", event.category)}" class="panel next-event ${band ? "is-band" : ""} ${running ? "is-running" : ""}" style="--hue:${eventHue(event)}" aria-labelledby="nextEventHeading">
+      <header class="panel-header"><div><h2 class="panel-title" id="nextEventHeading">${icons.calendar}${running ? "En ce moment" : "Prochain rendez-vous"}</h2></div>
         ${when}</header>
       <p class="next-event-title">${esc(event.title)}</p>
       ${event.location ? `<p class="next-event-place">${icons.pin}<span>${esc(event.location)}</span></p>` : ""}
@@ -2169,7 +2309,7 @@
     state.pendingAction = { id, action, timer: setTimeout(() => commitPendingAction(), UNDO_DELAY) };
     const rows = action === "complete" ? document.querySelectorAll(`#pageView .task-row[data-task-id="${id}"]`) : [];
     rows.forEach((row) => row.classList.add("is-completing"));
-    if (rows.length) setTimeout(hidePendingRows, 150); // lets the row fade (--duration-fast) before it goes
+    if (rows.length) setTimeout(hidePendingRows, 150); // lets the row fade (--dur-fast) before it goes
     else hidePendingRows();
     toast(TASK_MESSAGES[action], {
       label: "Annuler",
@@ -3098,7 +3238,7 @@
     const linked = event.item_id && linkedItems.has(event.item_id);
     const manual = event.editable === true || event.manual === true;
     const undecided = state.pastEventIds.has(Number(event.id));
-    return `<article class="event-card ${event.hidden ? "is-hidden" : ""} ${undecided ? "is-overdue" : ""}" style="--hue:${hue}" data-event-id="${Number(event.id)}">
+    return `<article data-pattern="${categoryPattern("meeting", event.category)}" class="event-card ${event.hidden ? "is-hidden" : ""} ${undecided ? "is-overdue" : ""}" style="--hue:${hue}" data-event-id="${Number(event.id)}">
       <button class="event-card-main" type="button" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
         <span class="event-card-time ${undecided ? "is-overdue" : ""}"><time datetime="${esc(occStart(event))}">${time}</time>${event.recurring ? `<span class="visually-hidden"> (répété)</span>${icons.sync}` : ""}${event.reminder_minutes != null ? `<span class="visually-hidden"> (rappel)</span>${icons.bell}` : ""}</span>
         <span class="event-card-title">${esc(event.title)}</span>
@@ -3179,7 +3319,7 @@
     const weekInRange = events.filter((event) => inWeek(occStart(event)));
     const allCalendarsHidden = hiddenCalendars().size > 0 && weekInRange.length > 0 && !visibleEvents(weekInRange).length && !weekTasks.length;
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
-    page.innerHTML = `${pageHeader("Agenda", "Cours, rendez-vous et échéances de la semaine. Transforme un événement en tâche quand une action est nécessaire.", actions)}
+    page.innerHTML = `${pageHeader("Agenda", "Rendez-vous et échéances de la semaine. Transforme un événement en tâche quand une action est nécessaire.", actions)}
       <div class="agenda-toolbar">
         <div class="agenda-nav">
           <button class="btn btn-icon" type="button" onclick="HelvyxUI.shiftAgenda(-1)" aria-label="Semaine précédente">${icons.chevronLeft}<span>Semaine précédente</span></button>
@@ -3284,7 +3424,7 @@
         ${field("Lieu", `<input name="location" maxlength="120" value="${esc(event?.location || "")}">`)}
         ${field("Catégorie", `<input name="category" maxlength="40" list="eventCategories" value="${esc(event?.category || "")}">`)}
       </div>
-      <datalist id="eventCategories">${(state.categories || []).map((category) => `<option value="${esc(category.name)}">`).join("")}</datalist>
+      <datalist id="eventCategories">${allCategories().map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
       ${field("Répétition", `<select name="rrule">${EVENT_REPEAT.map(([value, label]) => `<option value="${value}" ${String(event?.rrule || "").split(";").slice(0, 1).join("") === value ? "selected" : ""}>${label}</option>`).join("")}${event?.rrule && !EVENT_REPEAT.some(([value]) => value === event.rrule) ? `<option value="${esc(event.rrule)}" selected>Personnalisée</option>` : ""}</select>`)}
       ${field("Description", `<textarea name="description" rows="2" maxlength="2000">${esc(event?.description || "")}</textarea>`)}` : ""}
       <div class="form-grid">
@@ -3294,7 +3434,12 @@
           ${EVENT_COLORS.map((hex) => `<label title="${hex}"><input type="radio" name="color" value="${hex}" ${color.toLowerCase() === hex ? "checked" : ""}><span class="swatch" style="--swatch:${hex}"></span></label>`).join("")}
         </div></fieldset>
       </div>
-      ${field("Note personnelle", `<textarea name="note" rows="2" maxlength="1000" placeholder="Salle, matériel, à préparer…">${esc(event?.note || "")}</textarea>`)}
+      <div class="form-field is-wide event-note-field"><span>Note personnelle</span>
+        <div class="note-tabs" role="tablist" aria-label="Lire ou modifier la note"><button type="button" role="tab" data-note-tab="preview">Lire</button><button type="button" role="tab" data-note-tab="write">Modifier</button></div>
+        <textarea name="note" rows="3" maxlength="1000" aria-label="Note personnelle" placeholder="Lieu, matériel, à préparer… (Markdown)">${esc(event?.note || "")}</textarea>
+        <div class="obsidian-doc doc-rendered" data-note-preview></div>
+      </div>
+      ${event ? '<section class="event-links" data-links aria-label="Documents et notes liés"></section>' : ""}
       <p class="form-error" role="alert"></p>
       <div class="form-actions event-actions">
         ${event && !linked ? `<button class="btn" type="button" data-event-task>${icons.add}<span>Créer une tâche</span></button>` : ""}
@@ -3319,6 +3464,8 @@
     dialog.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => dialog.close()));
     dialog.addEventListener("click", (click) => { if (click.target === dialog) dialog.close(); });
     removeDialogOnClose(dialog);
+    const noteTab = bindEventNote(form);
+    if (event) bindEventLinks(dialog, event);
     const send = async (path, options, message) => {
       errorBox.textContent = "";
       try {
@@ -3401,7 +3548,81 @@
       send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(body) }, "Événement enregistré.");
     });
     dialog.showModal();
-    (form.elements.title || form.elements.note)?.focus();
+    noteTab(form.elements.note.value.trim() ? "preview" : "write");
+    (form.elements.title || form.querySelector('[data-note-tab][aria-selected="true"]'))?.focus();
+  }
+
+  // Note of an event: rendered (Lire) or raw (Modifier). Returns the tab switcher.
+  function bindEventNote(form) {
+    const area = form.elements.note;
+    const preview = form.querySelector("[data-note-preview]");
+    const show = async (tab) => {
+      form.querySelectorAll("[data-note-tab]").forEach((button) => button.setAttribute("aria-selected", String(button.dataset.noteTab === tab)));
+      area.hidden = tab !== "write";
+      preview.hidden = tab !== "preview";
+      if (tab !== "preview") return;
+      const source = area.value;
+      if (!source.trim()) return void (preview.innerHTML = '<p class="panel-description">Pas encore de note.</p>');
+      preview.textContent = source;
+      try {
+        const { html } = await api("/api/notes/render", { method: "POST", body: JSON.stringify({ body_md: source }) });
+        if (area.value === source) preview.innerHTML = html;
+      } catch { /* the plain text stays */ }
+    };
+    form.querySelectorAll("[data-note-tab]").forEach((button) => button.addEventListener("click", () => show(button.dataset.noteTab)));
+    return show;
+  }
+
+  // Linked notes and documents of one event, with attach, detach and "new linked note".
+  // Only this section is repainted, so unsent edits in the rest of the form are kept.
+  async function bindEventLinks(dialog, event) {
+    const box = dialog.querySelector("[data-links]");
+    const id = Number(event.id);
+    let docs = [];
+    const paint = (detail) => {
+      // An older server has no links: the section stays empty.
+      if (!detail?.linked_notes || !box.isConnected) return;
+      const linked = detail.linked_documents || [];
+      const free = docs.filter((doc) => !linked.some((other) => other.id === doc.id));
+      box.innerHTML = `<h3 class="panel-title">Documents &amp; Notes liés</h3>
+        <div class="link-chips">${detail.linked_notes.map((note) => linkChip("note", note.id, note.title)).join("")}${linked.map((doc) => {
+          const name = doc.filename || doc.title;
+          return `<span class="link-chip">${icons.documents}<span role="link" tabindex="0" data-chip="doc:${Number(doc.id)}">${esc(name)}</span><button type="button" data-detach="${Number(doc.id)}" aria-label="Détacher « ${esc(name)} »" title="Détacher">${icons.close}</button></span>`;
+        }).join("")}${detail.linked_notes.length || linked.length ? "" : '<span class="panel-description">Rien de lié pour l’instant.</span>'}</div>
+        <div class="settings-actions">
+          ${free.length ? `<select data-pick aria-label="Document à lier"><option value="">Choisir un document…</option>${free.map((doc) => `<option value="${Number(doc.id)}">${esc(doc.title)}</option>`).join("")}</select>
+          <button type="button" class="btn btn-small" data-attach>Lier un document</button>` : ""}
+          <button type="button" class="btn btn-small" data-new-note>${icons.add}<span>Créer une note liée</span></button>
+        </div>`;
+    };
+    const reload = async () => paint(await api(`/api/events/${id}`));
+    box.addEventListener("click", async (click) => {
+      const detach = click.target.closest("[data-detach]");
+      try {
+        if (detach) {
+          await api(`/api/events/${id}/documents/${detach.dataset.detach}`, { method: "DELETE" });
+          await reload();
+        } else if (click.target.closest("[data-attach]")) {
+          const picked = Number(box.querySelector("[data-pick]").value);
+          if (!picked) return toast("Choisis d’abord un document.");
+          await api(`/api/events/${id}/documents`, { method: "POST", body: JSON.stringify({ document_id: picked }) });
+          await reload();
+        } else if (click.target.closest("[data-new-note]")) {
+          const note = await api("/api/notes", { method: "POST", body: JSON.stringify({ title: String(event.title || "").slice(0, 160), body_md: "", event_id: id, category: event.category || "" }) });
+          dialog.close();
+          openKnowledge("note", note.id);
+          notesUI.tab = "write"; // read when the view paints
+        }
+      } catch (failure) {
+        toast(failure.message);
+      }
+    });
+    try {
+      docs = await api("/api/documents");
+      await reload();
+    } catch (failure) {
+      box.textContent = failure.message;
+    }
   }
 
   async function openItem(id) {
@@ -3835,132 +4056,6 @@
     return `${(value / (1024 * 1024)).toFixed(1).replace(".", ",")} Mo`;
   }
 
-  function documentCard(doc) {
-    const kind = documentKind(doc);
-    const meta = DOCUMENT_KINDS[kind];
-    const description = doc.description
-      || "Pas encore de description liée. Ouvre le fichier pour le parcourir.";
-    const moduleTag = doc.module
-      ? `<span class="tag doc-module">${esc(doc.module_label ? `Module ${doc.module} · ${doc.module_label}` : `Module ${doc.module}`)}</span>`
-      : "";
-    const relatedTag = doc.related?.length
-      ? `<span class="tag">${doc.related.length} référence${doc.related.length > 1 ? "s" : ""}</span>`
-      : "";
-    return `<article class="doc-card">
-      <div class="doc-card-top"><span class="doc-kind ${meta.className}">${meta.label}</span><span class="doc-size">${formatBytes(doc.size)}</span></div>
-      <button class="doc-title-button" type="button" onclick="HelvyxUI.openDocument(${Number(doc.id)})">${esc(doc.title)}</button>
-      <p class="doc-desc">${esc(description)}</p>
-      <div class="doc-tags">${moduleTag}${relatedTag}</div>
-      <footer class="doc-card-foot"><span class="doc-date">${formatDate(doc.created_at, { dateOnly: true })}</span><a class="btn btn-small" href="/api/documents/${Number(doc.id)}/file" target="_blank" rel="noreferrer">${icons.documents}<span>Ouvrir</span></a></footer>
-    </article>`;
-  }
-
-  async function viewDocuments(seq = state.refreshSeq) {
-    const page = document.getElementById("pageView");
-    showSkeleton(page, "Chargement des documents", "cards");
-    const docs = await api("/api/documents");
-    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
-    state.documents = docs;
-    // Spreadsheets (xlsx, ods, csv) share one "Tableurs" filter.
-    const filterKey = (doc) => (["excel", "sheet", "csv"].includes(documentKind(doc)) ? "sheet" : documentKind(doc));
-    const counts = { all: docs.length, pdf: 0, markdown: 0, image: 0, word: 0, sheet: 0, other: 0 };
-    for (const doc of docs) counts[filterKey(doc)] += 1;
-    if (state.documentKind !== "all" && !counts[state.documentKind]) state.documentKind = "all";
-    const filters = [
-      ["all", "Tous"],
-      ["pdf", "PDF"],
-      ["markdown", "Markdown"],
-      ["image", "Images"],
-      ["word", "Word"],
-      ["sheet", "Tableurs"],
-      ["other", "Autres"],
-    ].filter(([key]) => key === "all" || counts[key] > 0);
-    const withDescription = docs.filter((doc) => doc.description).length;
-    const modules = new Set(docs.map((doc) => doc.module).filter(Boolean)).size;
-    const totalSize = docs.reduce((sum, doc) => sum + (Number(doc.size) || 0), 0);
-
-    page.innerHTML = `${pageHeader(
-      "Documents",
-      [plural(docs.length, "document"), plural(withDescription, "description liée", "descriptions liées"), plural(modules, "module"), formatBytes(totalSize)].join(" · "),
-      '<span class="docs-count" id="documentCount"></span>',
-    )}
-      <div class="docs-toolbar">
-        <label class="search-bar docs-search">${icons.search}<span class="visually-hidden">Rechercher des documents</span><input id="documentSearch" type="search" placeholder="Nom, description, module…"></label>
-        <div class="docs-filters" role="group" aria-label="Filtrer par type">${filters.map(([key, label]) => `<button class="filter-tab" type="button" data-doc-filter="${key}" aria-pressed="${key === state.documentKind}">${label} <span>${counts[key]}</span></button>`).join("")}</div>
-        <label class="docs-sort"><span>Trier</span><select id="documentSort"><option value="recent">Récents</option><option value="name">Nom A–Z</option><option value="size">Taille</option></select></label>
-      </div>
-      <div id="documentList" class="docs-grid" aria-live="polite"></div>`;
-
-    const render = () => {
-      const query = document.getElementById("documentSearch").value.toLocaleLowerCase("fr").trim();
-      const sort = document.getElementById("documentSort").value;
-      let found = docs.filter((doc) => {
-        if (state.documentKind !== "all" && filterKey(doc) !== state.documentKind) return false;
-        if (!query) return true;
-        const haystack = `${doc.title} ${doc.description || ""} ${doc.module || ""} ${doc.module_label || ""} ${doc.mime || ""}`;
-        return haystack.toLocaleLowerCase("fr").includes(query);
-      });
-      if (sort === "name") found = [...found].sort((a, b) => a.title.localeCompare(b.title, "fr"));
-      else if (sort === "size") found = [...found].sort((a, b) => (Number(b.size) || 0) - (Number(a.size) || 0));
-      else found = [...found].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
-      document.getElementById("documentCount").textContent = found.length === docs.length ? "" : `${plural(found.length, "résultat")} sur ${docs.length}`; // the total is in the subtitle
-      document.querySelectorAll("[data-doc-filter]").forEach((button) => {
-        button.setAttribute("aria-pressed", String(button.dataset.docFilter === state.documentKind));
-      });
-      document.getElementById("documentList").innerHTML = found.map(documentCard).join("")
-        || emptyHtml("Aucun document ne correspond.", "Essaie un autre mot ou retire le filtre de type.", "Tout afficher", () => { document.getElementById("documentSearch").value = ""; setDocumentFilter("all"); }, "", "docs-empty");
-    };
-
-    document.getElementById("documentSearch").addEventListener("input", render);
-    document.getElementById("documentSort").addEventListener("change", render);
-    document.querySelectorAll("[data-doc-filter]").forEach((button) => {
-      button.addEventListener("click", () => {
-        state.documentKind = button.dataset.docFilter;
-        render();
-      });
-    });
-    render();
-  }
-
-  function setDocumentFilter(kind) {
-    state.documentKind = kind;
-    const search = document.getElementById("documentSearch");
-    if (search) search.value = "";
-    const page = document.getElementById("pageView");
-    if (page && state.documents?.length) {
-      // Re-render without another network round-trip.
-      page.querySelectorAll("[data-doc-filter]").forEach((button) => {
-        button.setAttribute("aria-pressed", String(button.dataset.docFilter === kind));
-      });
-      const event = new Event("input");
-      search?.dispatchEvent(event);
-    }
-  }
-
-  // Document viewer: a side panel on wide screens, full screen on phones.
-  // Previews come from /api/documents/{id}/view (sanitized on the server).
-  let docViewerKeys = null;
-  let docViewerOpener = null; // the element that opened the viewer: focus goes back there on close
-
-  function closeDocument() {
-    const panel = document.querySelector(".doc-viewer");
-    if (!panel) return;
-    // Focus inside the viewer would be lost with it: hand it to the page instead.
-    const hadFocus = panel.contains(document.activeElement);
-    panel.remove();
-    if (hadFocus) {
-      const opener = docViewerOpener;
-      if (opener?.isConnected) { opener.focus({ preventScroll: true }); }
-      else {
-        const main = document.querySelector(".app-main");
-        if (main) { main.tabIndex = -1; main.focus({ preventScroll: true }); }
-      }
-    }
-    if (docViewerKeys) document.removeEventListener("keydown", docViewerKeys);
-    docViewerKeys = null;
-    docViewerOpener = null;
-  }
-
   function docSheet(sheet) {
     const table = document.createElement("table");
     table.className = "doc-table";
@@ -3992,7 +4087,7 @@
       });
     } else if (kind === "markdown" || kind === "docx") {
       if (!view.html && !view.note) return void (body.innerHTML = fallback);
-      body.innerHTML = `${note}<div class="doc-rendered">${view.html || ""}</div>`;
+      body.innerHTML = `${note}<div class="obsidian-doc doc-rendered">${view.html || ""}</div>`;
       if (kind === "markdown") wireDocMarkdown(body);
       if (view.truncated) body.insertAdjacentHTML("beforeend", '<p class="doc-note">Document coupé : seule la première partie est affichée.</p>');
     } else if (kind === "xlsx" || kind === "csv") {
@@ -4037,21 +4132,24 @@
   }
 
   // [[name]] in a note or a document: the server resolves it (note first, then document, file name without extension,
-  // case-insensitive) and the reader opens it. Unknown names get a short message.
+  // case-insensitive) and the workspace opens it. Unknown names get a short message.
   async function openWikilink(name) {
     const { match } = await api(`/api/links/resolve?name=${encodeURIComponent(name)}`);
     if (!match) return toast(`Pas de note ni de document « ${name} ».`);
-    if (match.kind === "note") {
-      notesUI.active = match.id;
-      notesUI.tab = "preview";
-      return navigate("notes");
-    }
-    const docs = state.documents || await api("/api/documents");
-    state.documents = docs;
-    if (state.view === "documents") return openDocument(match.id);
-    navigate("documents");
-    setTimeout(() => openDocument(match.id), 300);
+    openKnowledge(match.kind === "note" ? "note" : "doc", match.id);
   }
+
+  // Opens one note or document in the unified workspace, with filters cleared so it is in the list.
+  function openKnowledge(type, id) {
+    notesUI.active = type === "note" ? id : null;
+    notesUI.doc = type === "doc" ? id : null;
+    notesUI.q = "";
+    notesUI.tag = "";
+    notesUI.category = "";
+    notesUI.tab = "preview";
+    navigate(type === "note" ? "notes" : "documents");
+  }
+  const openDocument = (id) => openKnowledge("doc", Number(id));
 
   // Table of contents from h1–h3; [[wikilinks]] open the note or document they name.
   function wireDocMarkdown(body) {
@@ -4071,76 +4169,16 @@
       });
       rendered.before(nav);
     }
-    rendered.addEventListener("click", (event) => {
-      const link = event.target.closest(".doc-wikilink");
-      if (!link) return;
-      event.preventDefault();
-      openWikilink(link.dataset.wikilink.trim()).catch((failure) => toast(failure.message));
-    });
-  }
-
-  async function openDocument(id) {
-    const doc = (state.documents || []).find((item) => Number(item.id) === Number(id));
-    if (!doc) return toast("Document introuvable. Actualise la page.");
-    const kind = documentKind(doc);
-    const meta = DOCUMENT_KINDS[kind];
-    const fileUrl = `/api/documents/${Number(doc.id)}/file`;
-    // Remember the opener from the first open; switching between documents keeps the same opener.
-    const opener = document.querySelector(".doc-viewer") ? docViewerOpener : document.activeElement;
-    closeDocument();
-    docViewerOpener = opener;
-    const panel = document.createElement("aside");
-    panel.className = "doc-viewer";
-    panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-modal", "false");
-    panel.setAttribute("aria-labelledby", "docViewerTitle");
-    const related = (doc.related || []).map((item) =>
-      `<li><strong>${esc(item.title)}</strong><span>${esc(item.excerpt || "")}</span></li>`,
-    ).join("");
-    panel.innerHTML = `<header class="doc-viewer-head">
-        <div class="doc-viewer-title"><span class="doc-kind ${meta.className}">${meta.label}</span><h2 id="docViewerTitle">${esc(doc.title)}</h2><p>${formatBytes(doc.size)}${doc.module ? ` · Module ${esc(doc.module)}${doc.module_label ? ` — ${esc(doc.module_label)}` : ""}` : ""} · ${formatDate(doc.created_at, { dateOnly: true })}</p></div>
-        <button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer l’aperçu" data-doc-close>${icons.close}<span>Fermer</span></button>
-      </header>
-      <div class="doc-viewer-actions">
-        <a class="btn btn-small" href="${fileUrl}?download=1" rel="noreferrer">${icons.documents}<span>Télécharger</span></a>
-        <a class="btn btn-small" href="${fileUrl}" target="_blank" rel="noopener noreferrer">${icons.documents}<span>Ouvrir la source</span></a>
-        <button class="btn btn-small" type="button" data-doc-task>${icons.add}<span>Créer une tâche</span></button>
-      </div>
-      <div class="doc-viewer-body"><p class="doc-preview-loading">Chargement de l’aperçu…</p></div>
-      ${related ? `<footer class="doc-viewer-foot"><h3 class="panel-title">Références</h3><ul class="doc-related">${related}</ul></footer>` : ""}`;
-    document.body.appendChild(panel);
-    panel.querySelector("[data-doc-close]").addEventListener("click", closeDocument);
-    panel.querySelector("[data-doc-task]").addEventListener("click", () => {
-      closeDocument();
-      if (doc.item_id) createTaskFromItem(doc.item_id);
-      else openTaskComposer({ title: doc.title, due_at: "", category: doc.module_label || "" });
-    });
-    docViewerKeys = (event) => { if (event.key === "Escape") closeDocument(); };
-    document.addEventListener("keydown", docViewerKeys);
-    panel.querySelector("[data-doc-close]").focus();
-
-    const body = panel.querySelector(".doc-viewer-body");
-    if (kind === "pdf" || kind === "image") {
-      renderDocBody(body, doc, { kind }, fileUrl);
-      return;
-    }
-    try {
-      const view = await api(`/api/documents/${Number(doc.id)}/view`);
-      if (!panel.isConnected) return; // closed while loading
-      renderDocBody(body, doc, view, fileUrl);
-    } catch (failure) {
-      if (panel.isConnected) body.innerHTML = `<p class="doc-note">Aperçu indisponible : ${esc(failure.message)}</p>`;
-    }
   }
 
   // ---------- Notes: Markdown editor, preview, tags, pin, search (#26) ----------
   // The list is on the left; the open note on the right (phone: one or the other). Edits save by themselves.
-  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, pending: null, retries: 0, tagError: "", tab: "preview" };
+  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, pending: null, retries: 0, tagError: "", tab: "preview", filter: "all", category: "", doc: null, docs: [], events: [] };
 
   const noteTags = (note) => { try { return JSON.parse(note.tags || "[]"); } catch { return []; } };
 
   // Title and body go in one request, tags and pin in another: a rejected tag never blocks the text.
-  const NOTE_FIELD_GROUPS = [["title", "body_md"], ["tags", "pinned"]];
+  const NOTE_FIELD_GROUPS = [["title", "body_md"], ["tags", "pinned"], ["category", "event_id"]];
   const NOTE_RETRY_MS = [2000, 5000, 10000];
 
   // Fields the user edited while a request was running keep their newer value.
@@ -4153,6 +4191,7 @@
       const name = document.querySelector(`.note-row[data-id="${id}"] .note-row-name`);
       if (name) name.textContent = saved.title;
     }
+    if ("event_id" in patch) paintNoteChips(notesUI.notes[at]);
     if ("body_md" in patch) {
       // Same excerpt as the list render, from the body now held (a newer typed body wins).
       const row = document.querySelector(`.note-row[data-id="${id}"] .note-row-excerpt`);
@@ -4288,27 +4327,68 @@
     return data;
   }
 
-  function noteListHtml() {
-    if (!notesUI.notes.length) {
-      return notesUI.q || notesUI.tag
-        ? emptyHtml("Aucune note trouvée.", "Essaie un autre mot ou retire le filtre.", "Nouvelle note", () => document.getElementById("noteNew")?.click())
-        : emptyHtml("Pas encore de notes.", "Crée une note pour garder une décision ou une idée importante.", "Nouvelle note", () => document.getElementById("noteNew")?.click());
-    }
-    return notesUI.notes.map((note) => {
-      const excerpt = noteExcerpt(note.body_md);
-      return `<button class="note-row" type="button" data-id="${Number(note.id)}" aria-current="${note.id === notesUI.active}">
-        <span class="note-row-title">${note.pinned ? `<span class="note-pin" role="img" aria-label="Épinglée">${icons.pin}</span>` : ""}<span class="note-row-name">${esc(note.title)}</span></span>
-        <span class="note-row-excerpt">${esc(excerpt) || "Note vide"}</span>
-        <span class="note-row-meta">${noteTags(note).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}<span>${esc(formatDate(note.updated_at, { dateOnly: true }))}</span></span>
-      </button>`;
-    }).join("");
+  // ---------- Knowledge workspace: notes and documents in one list, one reader ----------
+  const KNOWLEDGE_TABS = [["all", "Tout"], ["notes", "Notes"], ["documents", "Documents"], ["linked", "Liés à un événement"]];
+  const docCategory = (doc) => doc.category || doc.module_label || "";
+  // shortcut: the documents list carries no links of its own on an older server; then only documents named by an event-linked note count.
+  const docLinked = (doc) => Boolean(doc.event_ids?.length) || notesUI.notes.some((note) => note.event_id && note.document_id === doc.id);
+
+  // What the list shows for the current tab, category, search and sort. Pinned notes stay first.
+  function knowledgeEntries() {
+    const { filter, category, sort, tag } = notesUI;
+    const query = fold(notesUI.q.trim());
+    const notes = filter === "documents" ? [] : notesUI.notes
+      .filter((note) => filter !== "linked" || note.event_id)
+      .map((note) => ({ type: "note", item: note, title: note.title, category: note.category || "", date: note.updated_at, pinned: Boolean(note.pinned) }));
+    // Tags exist only on notes, so a tag filter hides documents. The server already searched the notes.
+    const docs = filter === "notes" || tag ? [] : notesUI.docs
+      .filter((doc) => filter !== "linked" || docLinked(doc))
+      .filter((doc) => !query || fold(`${doc.title} ${doc.description || ""} ${doc.module || ""} ${doc.module_label || ""}`).includes(query))
+      .map((doc) => ({ type: "doc", item: doc, title: doc.title, category: docCategory(doc), date: doc.created_at, pinned: false }));
+    return [...notes, ...docs]
+      .filter((entry) => !category || entry.category === category)
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned)
+        || (sort === "title" ? a.title.localeCompare(b.title, "fr") : String(b.date).localeCompare(String(a.date))));
+  }
+
+  function knowledgeRowHtml({ type, item, category, date, pinned }) {
+    const note = type === "note";
+    const excerpt = note ? noteExcerpt(item.body_md) || "Note vide" : item.description || `${DOCUMENT_KINDS[documentKind(item)].label} · ${formatBytes(item.size)}`;
+    const current = note ? item.id === notesUI.active : item.id === notesUI.doc;
+    return `<button class="note-row" type="button" data-type="${type}" data-id="${Number(item.id)}" data-pattern="${categoryPattern(type, category)}" aria-current="${current}">
+      <span class="note-row-title">${pinned ? `<span class="note-pin" role="img" aria-label="Épinglée">${icons.pin}</span>` : ""}<span class="note-row-name">${esc(item.title)}</span></span>
+      <span class="note-row-excerpt">${esc(excerpt)}</span>
+      <span class="note-row-meta"><span class="tag is-quiet">${note ? "Note" : "Document"}</span>${category ? `<span class="tag">${esc(category)}</span>` : ""}${note ? noteTags(item).map((t) => `<span class="tag">${esc(t)}</span>`).join("") : ""}<span>${esc(formatDate(date, { dateOnly: true }))}</span></span>
+    </button>`;
+  }
+
+  function knowledgeListHtml() {
+    const entries = knowledgeEntries();
+    if (entries.length) return entries.map(knowledgeRowHtml).join("");
+    return notesUI.q || notesUI.tag || notesUI.category || notesUI.filter === "linked"
+      ? emptyHtml("Rien ne correspond.", "Essaie un autre mot ou retire un filtre.")
+      : emptyHtml("Rien ici pour l’instant.", "Crée une note, ou ajoute un dossier de documents.", "Ajouter une source", () => openInstallerWizard("fichiers"));
+  }
+
+  function eventOptions(note) {
+    const events = [...notesUI.events].sort((a, b) => String(a.start_at).localeCompare(String(b.start_at)));
+    if (note.event_id && !events.some((event) => event.id === note.event_id)) events.push({ id: note.event_id, title: note.event_title || "Événement lié", start_at: null });
+    return `<option value="">Aucun</option>${events.map((event) => `<option value="${Number(event.id)}" ${event.id === note.event_id ? "selected" : ""}>${esc(event.title)}${event.start_at ? ` · ${esc(formatDate(event.start_at, { dateOnly: true }))}` : ""}</option>`).join("")}`;
+  }
+
+  function noteChipsHtml(note) {
+    return `${note.event_id ? linkChip("event", note.event_id, note.event_title || "Événement lié") : ""}${note.document_id ? linkChip("doc", note.document_id, note.document_title || "Document lié") : ""}`;
+  }
+  function paintNoteChips(note) {
+    const box = document.getElementById("noteChips");
+    if (box && note && document.querySelector(`.note-editor[data-id="${note.id}"]`)) box.innerHTML = noteChipsHtml(note);
   }
 
   function noteEditorHtml(note) {
-    if (!note) return emptyHtml("Choisis une note", "Ou crée-en une avec « Nouvelle note ».", "Nouvelle note", () => document.getElementById("noteNew")?.click(), "", "note-empty");
-    return `<div class="note-editor" data-id="${Number(note.id)}">
+    if (!note) return emptyHtml("Choisis une note ou un document", "Ou crée une note avec « Nouvelle note ».", "Nouvelle note", () => document.getElementById("noteNew")?.click(), "", "note-empty");
+    return `<div class="note-editor" data-id="${Number(note.id)}" data-pattern="${categoryPattern("note", note.category)}">
       <div class="note-editor-bar">
-        <button class="btn btn-quiet note-back" type="button" id="noteBack">← Notes</button>
+        <button class="btn btn-quiet note-back" type="button" id="noteBack">← Liste</button>
         <span class="note-status" id="noteStatus" role="status" aria-live="polite">Enregistré</span>
         <button class="btn btn-small btn-quiet note-pin-toggle" type="button" id="notePin" aria-pressed="${note.pinned ? "true" : "false"}">${icons.pin}<span>${note.pinned ? "Épinglée" : "Épingler"}</span></button>
         <button class="btn btn-small btn-quiet source-remove" type="button" id="noteDelete">Supprimer</button>
@@ -4317,61 +4397,132 @@
       <input id="noteTitle" class="note-title-input" maxlength="160" value="${esc(note.title)}" placeholder="Titre de la note">
       <label class="visually-hidden" for="noteTags">Étiquettes</label>
       <input id="noteTags" class="note-tags-input" maxlength="840" value="${esc(noteTags(note).join(", "))}" placeholder="Étiquettes, séparées par des virgules">
+      <div class="form-grid note-meta-fields">
+        <label class="form-field">Catégorie<select id="noteCategory"><option value="">Aucune</option>${allCategories(note.category).map((name) => `<option value="${esc(name)}" ${name === note.category ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
+        <label class="form-field">Événement lié<select id="noteEvent">${eventOptions(note)}</select></label>
+      </div>
+      <div class="link-chips" id="noteChips">${noteChipsHtml(note)}</div>
       <div class="note-tabs" role="tablist" aria-label="Lire ou modifier">
         <button type="button" role="tab" id="noteTabPreview" aria-selected="${notesUI.tab === "preview"}">Lire</button>
         <button type="button" role="tab" id="noteTabWrite" aria-selected="${notesUI.tab === "write"}">Modifier</button>
       </div>
       <div class="note-panes" data-tab="${notesUI.tab}">
         <textarea id="noteBody" class="note-body-input" spellcheck="true" aria-label="Contenu en Markdown" placeholder="Écris en Markdown. [[Titre]] relie une autre note.">${esc(note.body_md)}</textarea>
-        <div id="notePreview" class="note-preview doc-rendered" aria-label="Aperçu"></div>
+        <div id="notePreview" class="note-preview obsidian-doc doc-rendered" aria-label="Aperçu"></div>
       </div>
       <section class="note-backlinks" id="noteBacklinks" aria-label="Mentionné dans"></section>
     </div>`;
   }
 
-  async function viewNotes(seq = state.refreshSeq) {
+  // Reader for one document, inside the workspace. .md and other previews come sanitized from the server.
+  async function openDocReader(main, doc) {
+    const kind = documentKind(doc);
+    const meta = DOCUMENT_KINDS[kind];
+    const fileUrl = `/api/documents/${Number(doc.id)}/file`;
+    const category = docCategory(doc);
+    const related = (doc.related || []).map((item) => `<li><strong>${esc(item.title)}</strong><span>${esc(item.excerpt || "")}</span></li>`).join("");
+    const chips = [
+      ...(doc.event_ids || []).map((id) => linkChip("event", id, notesUI.events.find((event) => event.id === id)?.title || "Événement lié")),
+      ...notesUI.notes.filter((note) => note.document_id === doc.id).map((note) => linkChip("note", note.id, note.title)),
+    ].join("");
+    main.innerHTML = `<article class="knowledge-doc" data-doc="${Number(doc.id)}" data-pattern="${categoryPattern("doc", category)}">
+      <div class="note-editor-bar"><button class="btn btn-quiet note-back" type="button" data-back>← Liste</button></div>
+      <header class="doc-viewer-head"><div class="doc-viewer-title"><span class="doc-kind ${meta.className}">${meta.label}</span><h2>${esc(doc.title)}</h2><p>${formatBytes(doc.size)}${category ? ` · ${esc(category)}` : ""} · ${formatDate(doc.created_at, { dateOnly: true })}</p></div></header>
+      ${chips ? `<div class="link-chips">${chips}</div>` : ""}
+      <div class="doc-viewer-actions">
+        <a class="btn btn-small" href="${fileUrl}?download=1" rel="noreferrer">${icons.documents}<span>Télécharger</span></a>
+        <a class="btn btn-small" href="${fileUrl}" target="_blank" rel="noopener noreferrer">${icons.documents}<span>Ouvrir la source</span></a>
+        <button class="btn btn-small" type="button" data-doc-task>${icons.add}<span>Créer une tâche</span></button>
+      </div>
+      <div class="doc-viewer-body"><p class="doc-preview-loading">Chargement de l’aperçu…</p></div>
+      ${related ? `<footer class="doc-viewer-foot"><h3 class="panel-title">Références</h3><ul class="doc-related">${related}</ul></footer>` : ""}
+    </article>`;
+    main.querySelector("[data-doc-task]").addEventListener("click", () => {
+      if (doc.item_id) createTaskFromItem(doc.item_id);
+      else openTaskComposer({ title: doc.title, due_at: "", category });
+    });
+    const body = main.querySelector(".doc-viewer-body");
+    if (kind === "pdf" || kind === "image") return renderDocBody(body, doc, { kind }, fileUrl);
+    try {
+      const view = await api(`/api/documents/${Number(doc.id)}/view`);
+      if (body.isConnected) renderDocBody(body, doc, view, fileUrl);
+    } catch (failure) {
+      if (body.isConnected) body.innerHTML = `<p class="doc-note">Aperçu indisponible : ${esc(failure.message)}</p>`;
+    }
+  }
+
+  async function viewKnowledge(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
-    showSkeleton(page, "Chargement des notes");
+    showSkeleton(page, "Chargement de tes notes et documents");
     await flushNoteSave();
     const settings = await optionalApi("/api/notes/settings");
     if (settings) { notesUI.settings = settings; if (!notesUI.sortTouched) notesUI.sort = settings.sort; }
-    await loadNotesList();
+    const [docs, events] = await Promise.all([api("/api/documents"), api("/api/events").catch(() => []), loadNotesList(), loadCategories()]);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
+    state.documents = notesUI.docs = docs;
+    notesUI.events = events;
     if (!notesUI.notes.some((n) => n.id === notesUI.active)) notesUI.active = null;
-    page.innerHTML = `${pageHeader("Notes", "Écris en Markdown, étiquette, épingle et retrouve tout en un instant.", '<button class="btn btn-primary" type="button" id="noteNew">Nouvelle note</button>')}
-      <div class="notes-layout${notesUI.active != null ? " has-active" : ""}" id="notesLayout">
-        <section class="notes-side" aria-label="Liste des notes">
-          <div class="search-bar">${icons.search}<label class="visually-hidden" for="noteSearch">Rechercher</label><input id="noteSearch" type="search" value="${esc(notesUI.q)}" placeholder="Rechercher dans les notes…"></div>
+    if (!docs.some((doc) => doc.id === notesUI.doc)) notesUI.doc = null;
+    const hasActive = () => notesUI.active != null || notesUI.doc != null;
+    page.innerHTML = `${pageHeader("Notes &amp; Docs", `${plural(notesUI.notes.length, "note")} · ${plural(docs.length, "document")}. Tout ce que tu gardes, au même endroit.`, '<button class="btn btn-primary" type="button" id="noteNew">Nouvelle note</button>')}
+      <div class="knowledge-shell notes-layout${hasActive() ? " has-active" : ""}" id="knowledgeView">
+        <section class="notes-side" aria-label="Liste des notes et documents">
+          <div class="search-bar">${icons.search}<label class="visually-hidden" for="noteSearch">Rechercher</label><input id="noteSearch" type="search" value="${esc(notesUI.q)}" placeholder="Rechercher…"></div>
+          <div class="docs-filters knowledge-tabs" role="group" aria-label="Type de contenu" id="knowledgeTabs"></div>
+          <div class="docs-filters knowledge-categories" role="group" aria-label="Filtrer par catégorie" id="knowledgeCategories"></div>
           <div class="notes-filters">
-            <label class="docs-sort"><span>Trier</span><select id="noteSort"><option value="updated"${notesUI.sort === "updated" ? " selected" : ""}>Récentes</option><option value="title"${notesUI.sort === "title" ? " selected" : ""}>Titre A–Z</option></select></label>
+            <label class="docs-sort"><span>Trier</span><select id="noteSort"><option value="updated"${notesUI.sort === "updated" ? " selected" : ""}>Récents</option><option value="title"${notesUI.sort === "title" ? " selected" : ""}>Titre A–Z</option></select></label>
             <div class="docs-filters" role="group" aria-label="Filtrer par étiquette" id="noteTagFilters"></div>
           </div>
           <div class="note-list" id="noteList"></div>
-          <details class="disclosure note-settings"><summary>Réglages des notes</summary>
+          ${rollmenu("note-settings", "Réglages des notes", `
             <label class="form-field">Tri par défaut<select id="noteDefaultSort"><option value="updated"${notesUI.settings.sort === "updated" ? " selected" : ""}>Récentes</option><option value="title"${notesUI.settings.sort === "title" ? " selected" : ""}>Titre A–Z</option></select></label>
             <label class="form-field">Modèle d’une nouvelle note<textarea id="noteTemplate" rows="5" placeholder="## Contexte&#10;&#10;## Idées">${esc(notesUI.settings.template)}</textarea></label>
-            <button class="btn" type="button" id="noteSettingsSave">Enregistrer</button>
-          </details>
+            <button class="btn" type="button" id="noteSettingsSave">Enregistrer</button>`)}
         </section>
-        <section class="notes-main" id="noteMain" aria-label="Note ouverte"></section>
+        <section class="notes-main" id="noteMain" aria-label="Élément ouvert"></section>
       </div>`;
     const list = document.getElementById("noteList");
     const main = document.getElementById("noteMain");
-    const layout = document.getElementById("notesLayout");
+    const layout = document.getElementById("knowledgeView");
     const paintList = () => {
-      list.innerHTML = noteListHtml();
-      document.getElementById("noteTagFilters").innerHTML = notesUI.tags.map(({ tag, count }) => `<button class="filter-tab" type="button" data-tag="${esc(tag)}" aria-pressed="${tag === notesUI.tag}">${esc(tag)} <span>${count}</span></button>`).join("");
+      list.innerHTML = knowledgeListHtml();
+      const tab = (attr, value, label, pressed) => `<button class="filter-tab" type="button" data-${attr}="${esc(value)}" aria-pressed="${pressed}">${label}</button>`;
+      document.getElementById("knowledgeTabs").innerHTML = KNOWLEDGE_TABS.map(([key, label]) => tab("kfilter", key, label, key === notesUI.filter)).join("");
+      const categories = [...new Set([...notesUI.notes.map((note) => note.category), ...notesUI.docs.map(docCategory)].filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
+      document.getElementById("knowledgeCategories").innerHTML = categories.map((name) => tab("category", name, esc(name), name === notesUI.category)).join("");
+      document.getElementById("noteTagFilters").innerHTML = notesUI.tags.map(({ tag, count }) => tab("tag", tag, `${esc(tag)} <span>${count}</span>`, tag === notesUI.tag)).join("");
     };
     const reload = async () => { await loadNotesList(); paintList(); };
+    const markCurrent = () => list.querySelectorAll(".note-row").forEach((row) => row.setAttribute("aria-current", String(Number(row.dataset.id) === (row.dataset.type === "note" ? notesUI.active : notesUI.doc))));
+    const close = () => {
+      notesUI.active = null;
+      notesUI.doc = null;
+      main.innerHTML = noteEditorHtml(null);
+      layout.classList.remove("has-active");
+      markCurrent();
+    };
     const open = async (id) => {
       await flushNoteSave();
-      notesUI.active = id;
-      notesUI.tagError = "";
       const note = notesUI.notes.find((n) => n.id === id);
+      if (!note) return close();
+      notesUI.active = id;
+      notesUI.doc = null;
+      notesUI.tagError = "";
       main.innerHTML = noteEditorHtml(note);
-      layout.classList.toggle("has-active", note != null);
-      list.querySelectorAll(".note-row").forEach((r) => r.setAttribute("aria-current", String(Number(r.dataset.id) === id)));
-      if (note) wireEditor(note);
+      layout.classList.add("has-active");
+      markCurrent();
+      wireEditor(note);
+    };
+    const openDoc = async (id) => {
+      await flushNoteSave();
+      const doc = notesUI.docs.find((entry) => entry.id === id);
+      if (!doc) return close();
+      notesUI.doc = id;
+      notesUI.active = null;
+      layout.classList.add("has-active");
+      markCurrent();
+      await openDocReader(main, doc);
     };
     const wireEditor = (note) => {
       const body = document.getElementById("noteBody");
@@ -4391,6 +4542,12 @@
         queueNoteSave(note.id, { tags: parsed.tags });
       });
       tags.addEventListener("change", async () => { await flushNoteSave(); await reload(); });
+      const saveChoice = async (patch) => { queueNoteSave(note.id, patch); await flushNoteSave(); paintList(); };
+      document.getElementById("noteCategory").addEventListener("change", (event) => {
+        main.querySelector(".note-editor").dataset.pattern = categoryPattern("note", event.target.value);
+        saveChoice({ category: event.target.value });
+      });
+      document.getElementById("noteEvent").addEventListener("change", (event) => saveChoice({ event_id: Number(event.target.value) || null }));
       document.getElementById("notePin").addEventListener("click", async () => {
         const pinned = !notesUI.notes.find((n) => n.id === note.id)?.pinned;
         queueNoteSave(note.id, { pinned });
@@ -4398,7 +4555,7 @@
         await reload();
         await open(note.id);
       });
-      document.getElementById("noteBack").addEventListener("click", async () => { await flushNoteSave(); await reload(); notesUI.active = null; layout.classList.remove("has-active"); });
+      document.getElementById("noteBack").addEventListener("click", async () => { await flushNoteSave(); await reload(); close(); });
       document.getElementById("noteDelete").addEventListener("click", async () => {
         const ok = await confirmDialog({ title: `Supprimer « ${title.value || "Sans titre"} » ?`, message: "La note sera supprimée définitivement.", confirmLabel: "Supprimer" });
         if (!ok) return;
@@ -4407,10 +4564,8 @@
           clearTimeout(notesUI.saveTimer);
           await api(`/api/notes/${note.id}`, { method: "DELETE" });
           toast("Note supprimée.");
-          notesUI.active = null;
+          close();
           await reload();
-          main.innerHTML = noteEditorHtml(null);
-          layout.classList.remove("has-active");
         } catch (failure) { toast(failure.message); }
       });
       const setTab = (tab) => {
@@ -4422,12 +4577,6 @@
       };
       document.getElementById("noteTabWrite").addEventListener("click", () => setTab("write"));
       document.getElementById("noteTabPreview").addEventListener("click", () => setTab("preview"));
-      document.getElementById("notePreview").addEventListener("click", async (event) => {
-        const link = event.target.closest(".doc-wikilink");
-        if (!link) return;
-        event.preventDefault();
-        openWikilink(link.dataset.wikilink.trim()).catch((failure) => toast(failure.message));
-      });
       renderNotePreview(body.value);
       loadBacklinks(note.id);
     };
@@ -4447,10 +4596,27 @@
       } catch { /* the panel stays empty */ }
     };
     paintList();
-    if (notesUI.active != null) await open(notesUI.active); else main.innerHTML = noteEditorHtml(null);
+    main.addEventListener("click", (event) => { if (event.target.closest("[data-back]")) close(); });
+    if (notesUI.active != null) await open(notesUI.active);
+    else if (notesUI.doc != null) await openDoc(notesUI.doc);
+    else main.innerHTML = noteEditorHtml(null);
     list.addEventListener("click", (event) => {
       const row = event.target.closest(".note-row");
-      if (row) { notesUI.tab = "preview"; open(Number(row.dataset.id)); }
+      if (!row) return;
+      notesUI.tab = "preview";
+      (row.dataset.type === "doc" ? openDoc : open)(Number(row.dataset.id));
+    });
+    document.getElementById("knowledgeTabs").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-kfilter]");
+      if (!button) return;
+      notesUI.filter = button.dataset.kfilter;
+      paintList();
+    });
+    document.getElementById("knowledgeCategories").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-category]");
+      if (!button) return;
+      notesUI.category = notesUI.category === button.dataset.category ? "" : button.dataset.category;
+      paintList();
     });
     document.getElementById("noteTagFilters").addEventListener("click", async (event) => {
       const button = event.target.closest("[data-tag]");
@@ -4467,8 +4633,9 @@
     document.getElementById("noteNew").addEventListener("click", async () => {
       try {
         await flushNoteSave();
-        const note = await api("/api/notes", { method: "POST", body: JSON.stringify({ title: "", body_md: notesUI.settings.template || "" }) });
+        const note = await api("/api/notes", { method: "POST", body: JSON.stringify({ title: "", body_md: notesUI.settings.template || "", category: notesUI.category }) });
         notesUI.q = ""; notesUI.tag = "";
+        if (notesUI.filter !== "all") notesUI.filter = "notes";
         document.getElementById("noteSearch").value = "";
         await reload();
         notesUI.tab = "write";
@@ -4583,20 +4750,20 @@
       title: `Semaine du ${statDay(week.week_start)}`,
       value: week.hours,
       current: index === current,
-    })), { name: "Heures de cours par semaine", unit: " h", digits: 1 });
+    })), { name: "Heures planifiées par semaine", unit: " h", digits: 1 });
     const modules = courses.modules || [];
     const max = Math.max(0, ...modules.map((m) => Number(m.hours) || 0));
     const moduleList = modules.length
       ? `<h3 class="stats-subtitle">Par module</h3><ul class="stats-list">${modules.map((m) => `<li class="stats-meter"><div class="stats-meter-head"><span class="stats-name">${esc(m.module)}</span><span class="stats-figures">${statNumber(m.hours, 1)} h</span></div>${statMeter(max ? m.hours / max : 0)}</li>`).join("")}</ul>`
-      : statEmpty("Aucun cours planifié sur ces 9 semaines.", "Les événements avec une heure de début et de fin sont comptés. Les journées entières ne le sont pas.");
+      : statEmpty("Rien de planifié sur ces 9 semaines.", "Les événements avec une heure de début et de fin sont comptés. Les journées entières ne le sont pas.");
     const unparsed = Number(courses.unparsed_series) || 0;
     const unparsedNote = unparsed > 0
-      ? `<p class="stats-note">${unparsed} série${unparsed > 1 ? "s" : ""} de cours n’a pas pu être lue (règle de répétition inconnue) : ${unparsed > 1 ? "elles comptent" : "elle compte"} une seule fois.</p>`
+      ? `<p class="stats-note">${unparsed} série${unparsed > 1 ? "s" : ""} d’événements n’a pas pu être lue (règle de répétition inconnue) : ${unparsed > 1 ? "elles comptent" : "elle compte"} une seule fois.</p>`
       : "";
     return statPanel(
-      "Cours",
+      "Temps planifié",
       "Heures planifiées, 4 semaines avant et 4 semaines après.",
-      `${chart || statEmpty("Aucune heure de cours sur cette période.", "Ajoute ou synchronise ton agenda pour voir la charge ici.")}
+      `${chart || statEmpty("Aucune heure planifiée sur cette période.", "Ajoute ou synchronise ton agenda pour voir la charge ici.")}
        ${moduleList}${unparsedNote}`,
       total ? `${statNumber(total, 1)} h` : "",
     );
@@ -4781,8 +4948,8 @@
         `<select id="morningHour" aria-label="Heure du rappel du matin">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === morningHour ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select>`,
         { forId: "morningHour" })
       : "";
-    return `<div class="settings-block" id="cleanupBlock">
-      <h3 class="settings-block-title">Rangement automatique</h3>
+    return `<div class="settings-block settings-group" id="cleanupBlock">
+      <h3 class="settings-block-title settings-group-title">Rangement automatique</h3>
       <p class="settings-intro">Chaque réglage s’enregistre dès que tu le modifies.</p>
       ${rows}${hour}
       ${settingsRow("Corbeille", "Retrouve ou supprime ce qui a été rangé.", `<button class="btn" type="button" onclick="HelvyxUI.navigate('trash')">Ouvrir la corbeille</button>`)}
@@ -4816,7 +4983,7 @@
   function appearancePane() {
     const start = readPref("start", "today");
     return `<p class="settings-intro">Ces choix valent pour cet appareil. Chaque réglage s’enregistre dès que tu le modifies.</p>
-      <div class="settings-block" id="appearanceBlock">
+      <div class="settings-block settings-group" id="appearanceBlock">
         ${settingsRow("Page de départ", "La page qui s’ouvre quand tu lances Helvyx.", `<select id="startView">${START_VIEWS.map(([id, label]) => `<option value="${id}" ${id === start ? "selected" : ""}>${label}</option>`).join("")}</select>`, { forId: "startView" })}
         ${settingsRow("Réduire les animations", "Supprime les glissements et fondus. Déjà actif si ton appareil le demande.", `<label class="switch"><input id="reduceMotion" type="checkbox" ${readPref("reduce-motion", "0") === "1" ? "checked" : ""}><span class="visually-hidden">Réduire les animations</span></label>`)}
         <p class="save-status" id="appearanceSaveStatus" role="status" aria-live="polite"></p>
@@ -4854,7 +5021,7 @@
   }
 
   function settingsGroup(title, rows) {
-    return `<div class="settings-block">${title ? `<h3 class="settings-block-title">${title}</h3>` : ""}${rows}</div>`;
+    return `<div class="settings-block settings-group">${title ? `<h3 class="settings-block-title settings-group-title">${title}</h3>` : ""}${rows}</div>`;
   }
 
   function showSettingsSection(id) {
@@ -4891,7 +5058,7 @@
         ${p.technical ? `<details class="error-detail"><summary>Détail technique</summary><code>${esc(p.technical)}</code></details>` : ""}
       </article>`;
     const when = (value) => (value ? formatDate(value) : "jamais");
-    const kindLabel = { ics: "Calendrier ICS", local: "Dossier" };
+    const kindLabel = { ics: "Calendrier ICS", rss: "Flux RSS / Atom", caldav: "CalDAV", webdav: "WebDAV", local: "Dossier" };
     const sourceRows = f.sources.length
       ? f.sources.map((source) => settingsRow(esc(source.name), `${esc(kindLabel[source.kind] || source.kind)}${source.enabled ? "" : " · désactivée"}`,
         `<span class="settings-value">Dernière synchro réussie : ${esc(when(source.last_success_at))}</span>`)).join("")
@@ -4906,7 +5073,8 @@
         <p class="health-state-copy">${ok ? "Sources, notifications, serveur et base sont en ordre." : "Chaque point ci-dessous dit quoi faire."}</p></div>
       </div>
       <div class="health-problems" id="healthProblems">${problems.map(problemRow).join("") || '<div class="empty-state"><strong>Rien à régler.</strong><p>Aucun problème détecté sur le hub.</p></div>'}</div>
-      ${health.passing?.length ? `<details class="disclosure"><summary>Configuration : ${plural(health.passing.filter((c) => !c.unset).length, "vérification réussie", "vérifications réussies")}${health.passing.some((c) => c.unset) ? ` · ${plural(health.passing.filter((c) => c.unset).length, "non configurée", "non configurées")}` : ""}</summary><div class="settings-block">${health.passing.map((c) => settingsRow(esc(c.label), esc(c.detail), "")).join("")}</div></details>` : ""}
+      <div class="settings-group">
+      ${health.passing?.length ? rollmenu("health-passing", `Configuration : ${plural(health.passing.filter((c) => !c.unset).length, "vérification réussie", "vérifications réussies")}${health.passing.some((c) => c.unset) ? ` · ${plural(health.passing.filter((c) => c.unset).length, "non configurée", "non configurées")}` : ""}`, `<div class="settings-block">${health.passing.map((c) => settingsRow(esc(c.label), esc(c.detail), "")).join("")}</div>`) : ""}
       ${settingsGroup("Sources", sourceRows)}
       ${settingsGroup("Notifications", [
         settingsRow("Échecs sur 24 h", "Envois ntfy échoués.", `<span class="settings-value">${f.failed_sends}</span>`),
@@ -4925,7 +5093,8 @@
         settingsRow("Taille", "Fichier de la base SQLite.", `<span class="settings-value">${esc(dbSize)}</span>`),
         settingsRow("Intégrité", "Vérification SQLite.", `<span class="settings-value">${f.integrity_ok ? "OK" : "Échec"}</span>`),
       ].join(""))}
-      <details class="disclosure"><summary>Diagnostic technique</summary><p class="settings-source-detail">Le serveur lance une synchro au démarrage puis selon la fréquence configurée.</p><pre class="item-summary settings-dump">${esc(JSON.stringify(settings, null, 2))}</pre></details>`;
+      ${rollmenu("health-diagnostic", "Diagnostic technique", `<p class="settings-source-detail">Le serveur lance une synchro au démarrage puis selon la fréquence configurée.</p><pre class="item-summary settings-dump">${esc(JSON.stringify(settings, null, 2))}</pre>`)}
+      </div>`;
   }
 
   async function viewSettings(seq = state.refreshSeq) {
@@ -5010,8 +5179,8 @@
     const { mode, interval_minutes: minutes, daily_time: daily } = sync.settings;
     const status = sync.status || {};
     const intervals = SYNC_INTERVALS.some(([value]) => value === Number(minutes)) ? SYNC_INTERVALS : [...SYNC_INTERVALS, [Number(minutes), `${minutes} min`]];
-    return `<form class="settings-block" id="syncSchedule" novalidate>
-      <h3 class="settings-block-title">Synchronisation automatique</h3>
+    return `<form class="settings-block settings-group" id="syncSchedule" novalidate>
+      <h3 class="settings-block-title settings-group-title">Synchronisation automatique</h3>
       ${settingsRow("Rythme", "À intervalle régulier, ou une seule fois par jour.", `<div class="segmented" role="radiogroup" aria-label="Rythme">
         <label><input type="radio" name="mode" value="interval" ${mode !== "daily" ? "checked" : ""}><span>Régulière</span></label>
         <label><input type="radio" name="mode" value="daily" ${mode === "daily" ? "checked" : ""}><span>Une fois par jour</span></label>
@@ -5054,13 +5223,14 @@
   function renderSourcesPanel(sources, sync = null) {
     state.sources = sources;
     return `${syncSchedule(sync)}
-    <div class="settings-block" id="sourcesPanel">
-      <h3 class="settings-block-title">Sources de données</h3>
-      <p class="settings-intro">Calendriers ICS (Moodle, Outlook) et dossiers du serveur. Les liens secrets ne sont jamais réaffichés.</p>
+    <div class="settings-block settings-group" id="sourcesPanel">
+      <h3 class="settings-block-title settings-group-title">Sources de données</h3>
+      <p class="settings-intro">Agendas, flux, dossiers et serveurs de fichiers. Les liens et mots de passe ne sont jamais réaffichés.</p>
       <div class="activity-list">${sources.map(sourceRow).join("") || sourcesEmptyState()}</div>
       <div class="settings-actions">
-        <button class="btn" type="button" onclick="HelvyxUI.openSourceDialog()">${icons.add}<span>Ajouter une source</span></button>
-        ${sources.length ? `<button class="btn" type="button" onclick="HelvyxUI.syncAll(this)">${icons.sync}<span>Synchroniser toutes les sources</span></button>` : ""}
+        <button class="btn" type="button" onclick="HelvyxUI.openInstallerWizard()">${icons.add}<span>Ajouter une source</span></button>
+        <button class="btn btn-quiet" type="button" onclick="HelvyxUI.openInstallerWizard('rapide')">Assistant d’installation &amp; sources</button>
+        ${sources.length ? `<button class="btn" type="button" data-sync onclick="HelvyxUI.syncAll(this)">${icons.sync}<span>Synchroniser toutes les sources</span></button>` : ""}
       </div>
     </div>`;
   }
@@ -5117,6 +5287,10 @@
 
   // button is optional: Ctrl+R / F5 call it without one (the toast carries the progress).
   async function syncAll(button = null) {
+    const wait = cooldownLeft();
+    if (wait) return toast(cooldownMessage(wait));
+    startCooldown();
+    button?.querySelector(".sync-cooldown")?.remove();
     const old = button?.innerHTML;
     const mobile = document.getElementById("mobileSyncBtn");
     mobile?.classList.add("is-syncing");
@@ -5138,14 +5312,16 @@
       }
       await refresh({ quiet: true });
     } catch (failure) {
-      if (failure.status === 409) toast("Une synchronisation tourne déjà. Helvyx actualisera les données à la fin.");
-      else toast(`La synchronisation a échoué : ${failure.message}`);
+      if (failure.status === 409) return toast("Une synchronisation tourne déjà. Helvyx actualisera les données à la fin.");
+      clearCooldown();
+      toast(`La synchronisation a échoué : ${failure.message}`);
     } finally {
       mobile?.classList.remove("is-syncing");
       if (button) {
         button.disabled = false;
         button.innerHTML = old;
       }
+      paintCooldown();
     }
   }
 
@@ -5263,7 +5439,7 @@
       ${notifyStatusBlock(status)}
       ${settingsGroup("Envoi", channels)}
       ${status?.editable ? notifyForm(status) : ""}
-      ${settingsGroup("Derniers rappels", `<div class="list">${recent}</div>${older.length ? `<details class="disclosure"><summary>Voir ${plural(older.length, "rappel précédent", "rappels précédents")}</summary><div class="list">${older.map((notice) => noticeRow(notice)).join("")}</div></details>` : ""}`)}`;
+      ${settingsGroup("Derniers rappels", `<div class="list">${recent}</div>${older.length ? rollmenu("older-notices", `Voir ${plural(older.length, "rappel précédent", "rappels précédents")}`, `<div class="list">${older.map((notice) => noticeRow(notice)).join("")}</div>`) : ""}`)}`;
   }
 
   // Reminder settings (Réglages only). Every field saves when it changes.
@@ -5272,7 +5448,7 @@
     const days = (status.lead_days_list || []).join(", ");
     const time = (id, name, value, extra = "") => `<input id="${id}" name="${name}" type="time" value="${timeValue(value)}" ${extra}>`;
     return `<form class="settings-block" id="notifyForm" novalidate>
-      <h3 class="settings-block-title">Rappels</h3>
+      <h3 class="settings-block-title settings-group-title">Rappels</h3>
       ${typeof status.digest_enabled === "boolean" ? notifySwitch("digest_enabled", "Résumé quotidien", "Une notification qui regroupe la journée.", status.digest_enabled) : ""}
       ${settingsRow("Heure du résumé", "Quand le résumé quotidien est envoyé.", time("digestTime", "digest_time", status.digest_time, status.digest_enabled === false ? "disabled" : ""), { forId: "digestTime" })}
       ${settingsRow("Jours de rappel avant l’échéance", "De 0 à 60, séparés par des virgules (10 au maximum).", `<input id="leadDays" name="lead_days" inputmode="numeric" autocomplete="off" value="${esc(days)}" placeholder="7, 3, 1" aria-describedby="leadDaysHint">`, { forId: "leadDays", helpId: "leadDaysHint" })}
@@ -5517,7 +5693,7 @@
   }
 
   function sourceRow(source) {
-    const counts = source.kind === "ics"
+    const counts = ["ics", "caldav"].includes(source.kind)
       ? `${Number(source.events || 0)} événement${source.events === 1 ? "" : "s"}`
       : `${Number(source.items || 0)} fichier${source.items === 1 ? "" : "s"}`;
     const synced = `${source.last_sync_at ? `synchronisé ${formatDate(source.last_sync_at)}` : "pas encore synchronisé"}${source.enabled && source.next_sync_at ? ` · prochaine ${formatDate(source.next_sync_at)}` : ""}`;
@@ -5562,122 +5738,196 @@
   }
 
   function sourcesEmptyState() {
-    return `<div class="empty-state sources-empty"><strong>Aucune source : ajoute ton agenda Moodle ou Outlook.</strong>
-      <p>Helvyx lira tes échéances et événements, puis te les rappellera.</p>
-      <button class="btn btn-small empty-action" type="button" onclick="HelvyxUI.openSourceDialog()">${icons.add}<span>Ajouter une source</span></button></div>`;
+    return `<div class="empty-state sources-empty"><strong>Aucune source connectée.</strong>
+      <p>Ajoute un agenda, un dossier ou un flux : Helvyx lira tes dates et tes fichiers.</p>
+      <button class="btn btn-small empty-action" type="button" onclick="HelvyxUI.openInstallerWizard()">${icons.add}<span>Ajouter une source</span></button></div>`;
   }
 
-  async function openSourceDialog() {
-    document.getElementById("sourceDialog")?.remove();
+  // ---------- Installer and source setup wizard ----------
+  const INSTALLER_TABS = [["agendas", "Agendas"], ["mail", "Mail & Messages"], ["fichiers", "Notes & Fichiers"], ["flux", "Flux"], ["rapide", "Installation rapide"]];
+  const RELIABILITY = { high: "Fiable", self: "À héberger toi-même", fallback: "Solution de repli" };
+  // A method without `kind` is a guide only: nothing to connect from here.
+  const method = (label, kind, level, steps, placeholder = "") => ({ label, kind, level, steps, placeholder });
+  const secretLink = "Ce lien est secret : ne le partage pas. Helvyx ne le réaffiche jamais.";
+  const PROVIDERS = [
+    { id: "outlook", tab: "agendas", name: "Outlook / Microsoft 365", hint: "Agenda pro ou perso", methods: [
+      method("Lien ICS", "ics", "high", ["Ouvre Outlook sur le web.", "Paramètres → Calendrier → Calendriers partagés → « Publier un calendrier ».", "Choisis « Tous les détails », publie, puis copie le lien ICS.", secretLink], "https://outlook.office365.com/…/calendar.ics"),
+      method("DavMail (CalDAV)", "caldav", "self", ["Utile quand la publication ICS est bloquée par ton organisation.", "Installe DavMail et place-le derrière une adresse HTTPS que ton serveur Helvyx peut joindre.", "Colle l’adresse CalDAV du calendrier, ton identifiant et ton mot de passe."], "https://davmail.exemple.net/users/toi@exemple.net/calendar/"),
+    ] },
+    { id: "google", tab: "agendas", name: "Google Calendar", hint: "Adresse secrète iCal", methods: [
+      method("Lien ICS", "ics", "high", ["Ouvre Google Agenda sur ordinateur.", "Paramètres → clique sur ton agenda → « Intégrer l’agenda ».", "Copie « Adresse secrète au format iCal ».", secretLink], "https://calendar.google.com/calendar/ical/…/basic.ics"),
+    ] },
+    { id: "icloud", tab: "agendas", name: "Apple iCloud", hint: "Calendrier Apple", methods: [
+      method("Lien public (ICS)", "ics", "high", ["Ouvre l’app Calendrier (iPhone, Mac ou icloud.com).", "Partage le calendrier et active « Calendrier public ».", "Copie le lien webcal://. Toute personne qui a ce lien peut lire l’agenda."], "webcal://p00-caldav.icloud.com/published/…"),
+      method("CalDAV", "caldav", "fallback", ["Crée un « mot de passe pour application » sur account.apple.com.", "Il faut l’adresse exacte de la collection CalDAV, difficile à trouver : préfère le lien public.", "Saisis ton identifiant Apple et ce mot de passe d’application."], "https://pXX-caldav.icloud.com/…/calendars/…/"),
+    ] },
+    { id: "proton", tab: "agendas", name: "Proton", hint: "Proton Calendar", methods: [
+      method("Lien ICS", "ics", "high", ["Ouvre Proton Calendar sur le web.", "Paramètres → Calendriers → ton calendrier → « Partager avec n’importe qui via un lien ».", "Choisis « Tous les détails », puis copie le lien.", secretLink], "https://calendar.proton.me/api/calendar/v1/url/…"),
+    ] },
+    { id: "moodle", tab: "agendas", name: "Moodle", hint: "Échéances de formation", methods: [
+      method("Lien ICS", "ics", "high", ["Dans Moodle, ouvre le Calendrier.", "« Exporter le calendrier » → choisis les événements et la période.", "« Obtenir l’URL du calendrier », puis copie le lien.", secretLink], "https://moodle.exemple.org/calendar/export_execute.php?…"),
+      method("Flux RSS", "rss", "fallback", ["Ouvre le forum ou les annonces du cours.", "Copie l’adresse du flux RSS (s’il est activé par ton établissement).", "Tu reçois les annonces, pas les échéances."], "https://moodle.exemple.org/rss/file.php/…"),
+    ] },
+    { id: "davmail", tab: "agendas", name: "DavMail", hint: "Passerelle Exchange", methods: [
+      method("CalDAV", "caldav", "self", ["Lance DavMail avec accès à ton compte Exchange ou Office 365.", "Publie-le en HTTPS, joignable depuis le serveur Helvyx (un accès sur réseau privé peut demander de l’autoriser dans config.toml).", "Colle l’adresse du calendrier et tes identifiants."], "https://davmail.exemple.net/users/toi@exemple.net/calendar/"),
+    ] },
+    { id: "nextcloud-cal", tab: "agendas", name: "Nextcloud (agenda)", hint: "CalDAV", methods: [
+      method("CalDAV", "caldav", "high", ["Dans Nextcloud : Paramètres → Sécurité → crée un mot de passe d’application.", "Dans Agenda, ouvre le menu du calendrier → « Copier le lien privé ».", "Colle l’adresse, ton identifiant et le mot de passe d’application."], "https://cloud.exemple.net/remote.php/dav/calendars/toi/personal/"),
+    ] },
+    { id: "gmail", tab: "mail", name: "Gmail", hint: "Dates reçues par mail", methods: [
+      method("Agenda Google (ICS)", "ics", "high", ["Gmail ajoute les réservations et invitations à Google Agenda (réglage « Événements provenant de Gmail »).", "Dans Google Agenda : Paramètres → ton agenda → « Intégrer l’agenda ».", "Copie « Adresse secrète au format iCal ».", secretLink], "https://calendar.google.com/calendar/ical/…/basic.ics"),
+      method("Transfert / IMAP (guide)", null, "fallback", ["Helvyx ne lit pas encore les boîtes mail.", "Pour une date reçue par mail : ajoute-la à Google Agenda, elle arrivera par le lien ICS.", "Pour une pièce jointe : enregistre-la dans un dossier que Helvyx lit (onglet Notes & Fichiers)."]),
+    ] },
+    { id: "proton-mail", tab: "mail", name: "Proton Mail", hint: "Proton Bridge", methods: [
+      method("Guide Bridge", null, "fallback", ["Proton Bridge donne un accès IMAP local à un logiciel de mail ; Helvyx ne lit pas encore les mails.", "Connecte plutôt ton Proton Calendar (onglet Agendas).", "Enregistre les pièces jointes utiles dans un dossier que Helvyx lit."]),
+    ] },
+    { id: "obsidian", tab: "fichiers", name: "Obsidian", hint: "Ton coffre de notes", methods: [
+      method("Dossier local", "local", "high", ["Mets ton coffre sur la machine qui héberge Helvyx.", "Autorise son dossier parent dans config.toml : [sources] local_roots.", "Choisis le dossier ci-dessous."]),
+      method("Syncthing", "local", "self", ["Installe Syncthing sur ton appareil et sur le serveur.", "Partage le coffre vers un dossier autorisé du serveur (local_roots).", "Choisis ce dossier ci-dessous : les notes suivent toutes seules."]),
+      method("WebDAV", "webdav", "fallback", ["Si ton coffre est sur un cloud WebDAV, crée un mot de passe d’application.", "Colle l’adresse du dossier du coffre.", "Helvyx lit au plus 40 fichiers .md, .txt ou .pdf (4 Mo chacun)."], "https://cloud.exemple.net/remote.php/dav/files/toi/Coffre/"),
+    ] },
+    { id: "nextcloud", tab: "fichiers", name: "Nextcloud / WebDAV", hint: "Fichiers en ligne", methods: [
+      method("WebDAV", "webdav", "high", ["Crée un mot de passe d’application (Paramètres → Sécurité).", "Copie l’adresse WebDAV du dossier à lire.", "Helvyx lit au plus 40 fichiers .md, .txt ou .pdf (4 Mo chacun)."], "https://cloud.exemple.net/remote.php/dav/files/toi/Documents/"),
+    ] },
+    { id: "local", tab: "fichiers", name: "Dossier local", hint: "Sur le serveur", methods: [
+      method("Dossier", "local", "high", ["Autorise le dossier dans config.toml : [sources] local_roots.", "Redémarre Helvyx si tu viens de modifier la configuration.", "Choisis le dossier ci-dessous."]),
+    ] },
+    { id: "rss", tab: "flux", name: "Flux RSS / Atom", hint: "Actus, blogs, annonces", methods: [
+      method("Adresse du flux", "rss", "high", ["Sur le site, cherche le lien « RSS » ou « Atom ».", "Copie l’adresse du flux (elle finit souvent par .xml, /feed ou /rss).", "Colle-la ci-dessous et teste."], "https://exemple.org/feed.xml"),
+    ] },
+  ];
+
+  const QUICK_STEPS = `<ol class="guide-steps">
+    <li>Sur ton téléphone, ouvre l’adresse de Helvyx et connecte-toi.</li>
+    <li>Android (Chrome) : menu ⋮ → « Ajouter à l’écran d’accueil ». iPhone (Safari) : Partager → « Sur l’écran d’accueil ».</li>
+    <li>Ajoute un premier agenda (onglet Agendas), puis un dossier de notes (onglet Notes &amp; Fichiers).</li>
+    <li>Active les rappels dans Réglages → Notifications, puis envoie une notification test.</li>
+  </ol>`;
+
+  async function openInstallerWizard(tab = "agendas") {
+    document.querySelector("dialog.installer-dialog")?.remove();
+    const [folders] = await Promise.all([
+      optionalApi("/api/sources/folders").catch(() => null),
+      loadCategories(),
+    ]);
     const dialog = document.createElement("dialog");
-    dialog.id = "sourceDialog";
-    dialog.className = "source-dialog";
-    dialog.setAttribute("aria-labelledby", "sourceDialogTitle");
-    let folders = { configured: false, folders: [] };
-    let categories = [];
-    try {
-      [folders, categories] = await Promise.all([
-        optionalApi("/api/sources/folders").then((value) => value || folders),
-        state.categories ? Promise.resolve(state.categories) : api("/api/categories"),
-      ]);
-      state.categories = categories;
-    } catch (failure) {
-      toast(failure.message);
-    }
-    const folderOptions = (folders.folders || []).map((folder) =>
-      `<option value="${esc(folder.path)}">${esc(folder.label)}</option>`).join("");
-    dialog.innerHTML = `<form class="task-form source-form" id="sourceForm" novalidate>
-      <header class="task-form-head"><div><h2 id="sourceDialogTitle">Ajouter une source</h2><p>Helvyx la synchronise tout de suite, puis automatiquement.</p></div>
+    dialog.className = "installer-dialog source-dialog";
+    dialog.setAttribute("aria-labelledby", "installerTitle");
+    dialog.innerHTML = `<header class="dialog-head"><div><h2 id="installerTitle">Assistant d’installation &amp; sources</h2><p>Choisis un service, suis les étapes, teste, puis ajoute.</p></div>
         <button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" data-close>${icons.close}<span>Fermer</span></button></header>
-      <fieldset class="source-kind" aria-label="Type de source">
-        <label><input type="radio" name="kind" value="ics" checked><span><strong>Calendrier ICS</strong><small>Moodle, Outlook, Google…</small></span></label>
-        <label><input type="radio" name="kind" value="local"><span><strong>Dossier</strong><small>Notes, PDF du serveur</small></span></label>
-      </fieldset>
-      <div class="form-grid">
-        <label class="form-field">Nom<input name="name" maxlength="80" required placeholder="Ex. Moodle école" autocomplete="off"></label>
-        <label class="form-field">Catégorie (facultative)<input name="category" maxlength="40" list="sourceCategories" placeholder="Ex. École" autocomplete="off"></label>
-      </div>
-      <datalist id="sourceCategories">${(categories || []).map((category) => `<option value="${esc(category.name)}">`).join("")}</datalist>
-      <div class="source-kind-ics">
-        <label class="form-field">Adresse du calendrier
-          <span class="secret-input"><input name="url" type="password" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://… ou webcal://…">
-          <button class="btn btn-small btn-quiet" type="button" data-reveal aria-pressed="false">Afficher</button></span>
-        </label>
-        <details class="source-help disclosure"><summary>Où trouver ce lien ?</summary>
-          <p><strong>Moodle</strong> : Calendrier → « Exporter le calendrier » → choisis les événements et la période → « Obtenir l'URL du calendrier », puis copie le lien.</p>
-          <p><strong>Outlook</strong> : Paramètres → Calendrier → Calendriers partagés → « Publier un calendrier » → copie le lien <em>ICS</em>.</p>
-          <p>Ce lien est secret (il contient une clé d'accès) : Helvyx le garde sur le serveur et n'affiche ensuite que le nom du site.</p>
-        </details>
-      </div>
-      <div class="source-kind-local" hidden>
-        ${folders.configured && folderOptions
-          ? `<label class="form-field">Dossier<select name="path">${folderOptions}</select></label>`
-          : `<p class="settings-source-detail">Aucun dossier autorisé sur le serveur. Ajoute <code>[sources] local_roots = ["/chemin"]</code> dans <code>config.toml</code>, puis redémarre Helvyx.</p>`}
-      </div>
-      <p class="form-error" role="alert" hidden></p>
-      <div class="form-actions"><button class="btn" type="button" data-close>Annuler</button><button class="btn btn-primary" type="submit">${icons.check}<span>Ajouter et synchroniser</span></button></div>
-    </form>`;
+      <div class="installer-tabs" role="tablist" aria-label="Type de source">${INSTALLER_TABS.map(([id, label]) => `<button type="button" role="tab" data-tab="${id}">${label}</button>`).join("")}</div>
+      <div class="dialog-body">
+        <div class="provider-grid"></div>
+        <div class="installer-detail"></div>
+      </div>`;
     document.body.appendChild(dialog);
-    const form = dialog.querySelector("form");
-    const errorBox = form.querySelector(".form-error");
-    const showError = (message) => {
-      errorBox.textContent = message;
-      errorBox.hidden = !message;
+    const grid = dialog.querySelector(".provider-grid");
+    const detail = dialog.querySelector(".installer-detail");
+
+    const showMethod = (provider, index) => {
+      const chosen = provider.methods[index];
+      detail.querySelectorAll(".method-pill").forEach((pill, i) => pill.setAttribute("aria-pressed", String(i === index)));
+      const body = detail.querySelector(".method-body");
+      const account = chosen.kind === "caldav" || chosen.kind === "webdav";
+      const folderOptions = (folders?.folders || []).map((folder) => `<option value="${esc(folder.path)}">${esc(folder.label)}</option>`).join("");
+      body.innerHTML = `<span class="reliability-badge is-${chosen.level}">${RELIABILITY[chosen.level]}</span>
+        <ol class="guide-steps">${chosen.steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>
+        ${chosen.kind ? `<form class="task-form installer-form" novalidate>
+          <div class="form-grid">
+            <label class="form-field">Nom<input name="name" maxlength="80" required value="${esc(provider.name)}" autocomplete="off"></label>
+            <label class="form-field">Catégorie (facultative)<input name="category" maxlength="40" list="installerCategories" autocomplete="off"></label>
+          </div>
+          <datalist id="installerCategories">${allCategories().map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
+          ${chosen.kind === "local"
+            ? folderOptions
+              ? `<label class="form-field">Dossier<select name="path">${folderOptions}</select></label>`
+              : '<p class="settings-source-detail">Aucun dossier autorisé sur le serveur. Ajoute <code>[sources] local_roots = ["/chemin"]</code> dans <code>config.toml</code>, puis redémarre Helvyx.</p>'
+            : `<label class="form-field">Adresse<input name="url" type="${account ? "url" : "password"}" inputmode="url" autocomplete="off" spellcheck="false" placeholder="${esc(chosen.placeholder)}"></label>
+              ${account ? `<div class="form-grid"><label class="form-field">Identifiant<input name="username" autocomplete="off"></label><label class="form-field">Mot de passe d’application<input name="password" type="password" autocomplete="new-password"></label></div>` : ""}`}
+          <p class="test-result" role="status" hidden></p>
+          <div class="form-actions"><button class="btn" type="button" data-test>Tester la connexion</button><button class="btn btn-primary" type="submit">${icons.check}<span>Ajouter et synchroniser</span></button></div>
+        </form>` : ""}`;
+      const form = body.querySelector("form");
+      if (!form) return;
+      const result = form.querySelector(".test-result");
+      const report = (ok, message) => {
+        result.hidden = false;
+        result.className = `test-result ${ok ? "is-ok" : "is-err"}`;
+        result.textContent = message;
+      };
+      // Returns { config } with only the fields this kind needs, or null after saying what is missing.
+      const read = () => {
+        const value = (name) => String(form.elements[name]?.value || "").trim();
+        if (chosen.kind === "local") return value("path") ? { path: value("path") } : void report(false, "Aucun dossier disponible : configure local_roots sur le serveur.");
+        const url = value("url");
+        const scheme = { ics: /^(https|webcal|webcals):\/\//i, rss: /^https?:\/\//i }[chosen.kind] || /^https:\/\//i;
+        if (!scheme.test(url)) return void report(false, `L’adresse doit commencer par https://${chosen.kind === "ics" ? " ou webcal://" : ""}.`);
+        if (!account) return { url };
+        const username = value("username");
+        const password = String(form.elements.password.value);
+        if (!username || !password) return void report(false, "Saisis l’identifiant et le mot de passe.");
+        return { url, username, password };
+      };
+      const busy = async (button, label, run) => {
+        const old = button.innerHTML;
+        button.disabled = true;
+        button.textContent = label;
+        try { await run(); } catch (failure) { report(false, failure.status === 404 ? "Ce serveur ne sait pas encore le faire : mets Helvyx à jour." : failure.message); }
+        button.disabled = false;
+        button.innerHTML = old;
+      };
+      form.querySelector("[data-test]").addEventListener("click", (event) => {
+        const config = read();
+        if (!config) return;
+        result.hidden = true;
+        busy(event.currentTarget, "Test en cours…", async () => {
+          const test = await api("/api/sources/test", { method: "POST", body: JSON.stringify({ kind: chosen.kind, config }) });
+          const sample = test.sample_titles?.length ? ` Par exemple : ${test.sample_titles.slice(0, 3).join(", ")}.` : "";
+          report(test.ok, test.ok ? `Connexion réussie : ${plural(test.count, "élément")} trouvé${test.count > 1 ? "s" : ""}.${sample}` : [test.message, test.detail].filter(Boolean).join(" "));
+        });
+      });
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const name = String(form.elements.name.value).trim();
+        if (!name) return report(false, "Donne un nom à la source.");
+        const config = read();
+        if (!config) return;
+        busy(form.querySelector('[type="submit"]'), "Ajout et première synchro…", async () => {
+          const added = await api("/api/sources", { method: "POST", body: JSON.stringify({ kind: chosen.kind, name, category: String(form.elements.category.value).trim() || null, ...config }) });
+          dialog.close();
+          toast(sourceSyncText(added.source?.name || name, added.sync));
+          await refresh({ quiet: true });
+        });
+      });
     };
-    const syncKind = () => {
-      const kind = form.querySelector('[name="kind"]:checked').value;
-      form.querySelector(".source-kind-ics").hidden = kind !== "ics";
-      form.querySelector(".source-kind-local").hidden = kind !== "local";
-      showError("");
+
+    const showProvider = (provider) => {
+      grid.querySelectorAll(".provider-card").forEach((card) => card.setAttribute("aria-pressed", String(card.dataset.provider === provider.id)));
+      detail.innerHTML = `<h3 class="panel-title">${esc(provider.name)}</h3>
+        <div class="method-list" role="group" aria-label="Méthode de connexion">${provider.methods.map((entry, i) => `<button type="button" class="method-pill" data-method="${i}">${esc(entry.label)}</button>`).join("")}</div>
+        <div class="method-body"></div>`;
+      detail.querySelectorAll(".method-pill").forEach((pill) => pill.addEventListener("click", () => showMethod(provider, Number(pill.dataset.method))));
+      showMethod(provider, 0);
     };
-    form.querySelectorAll('[name="kind"]').forEach((input) => input.addEventListener("change", syncKind));
-    // Background refresh() must not re-render under an unsent form.
-    form.addEventListener("input", () => { form.dataset.dirty = "1"; });
-    form.querySelector("[data-reveal]").addEventListener("click", (event) => {
-      const input = form.querySelector('[name="url"]');
-      const reveal = input.type === "password";
-      input.type = reveal ? "text" : "password";
-      event.currentTarget.textContent = reveal ? "Masquer" : "Afficher";
-      event.currentTarget.setAttribute("aria-pressed", String(reveal));
+
+    const showTab = (id) => {
+      dialog.querySelectorAll("[data-tab]").forEach((button) => button.setAttribute("aria-selected", String(button.dataset.tab === id)));
+      const providers = PROVIDERS.filter((provider) => provider.tab === id);
+      grid.innerHTML = providers.map((provider) => `<button type="button" class="provider-card" data-provider="${provider.id}" aria-pressed="false"><strong>${esc(provider.name)}</strong><small>${esc(provider.hint)}</small></button>`).join("");
+      grid.hidden = !providers.length;
+      detail.innerHTML = providers.length ? '<p class="panel-description">Choisis un service pour voir les étapes.</p>' : QUICK_STEPS;
+    };
+
+    dialog.querySelectorAll("[data-tab]").forEach((button) => button.addEventListener("click", () => showTab(button.dataset.tab)));
+    grid.addEventListener("click", (event) => {
+      const card = event.target.closest("[data-provider]");
+      if (card) showProvider(PROVIDERS.find((provider) => provider.id === card.dataset.provider));
     });
-    dialog.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => dialog.close()));
+    dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
     dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
     removeDialogOnClose(dialog);
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const values = new FormData(form);
-      const kind = values.get("kind");
-      const body = {
-        kind,
-        name: String(values.get("name") || "").trim(),
-        category: String(values.get("category") || "").trim() || null,
-      };
-      if (!body.name) return showError("Donne un nom à la source.");
-      if (kind === "ics") {
-        body.url = String(values.get("url") || "").trim();
-        if (!/^(https|webcal):\/\//i.test(body.url)) return showError("L'adresse doit commencer par https:// ou webcal://.");
-      } else {
-        body.path = String(values.get("path") || "");
-        if (!body.path) return showError("Aucun dossier disponible : configure local_roots sur le serveur.");
-      }
-      const submit = form.querySelector('[type="submit"]');
-      submit.disabled = true;
-      submit.textContent = "Ajout et première synchro…";
-      showError("");
-      try {
-        const result = await api("/api/sources", { method: "POST", body: JSON.stringify(body) });
-        delete form.dataset.dirty;
-        dialog.close();
-        toast(sourceSyncText(result.source?.name || body.name, result.sync));
-        await refresh({ quiet: true });
-      } catch (failure) {
-        showError(failure.message);
-        submit.disabled = false;
-        submit.innerHTML = `${icons.check}<span>Ajouter et synchroniser</span>`;
-      }
-    });
+    showTab(tab);
     dialog.showModal();
-    form.querySelector('[name="name"]').focus();
   }
 
   function confirmDialog({ title, message, confirmLabel }) {
@@ -5804,7 +6054,7 @@
         { group: "Actions", label: typed ? `Nouvelle tâche : « ${typed} »` : "Nouvelle tâche", hint: "Action", icon: "add", run: () => openTaskComposer({ title: typed }) },
         { group: "Actions", label: "Nouvel événement", hint: "Action", icon: "calendar", run: () => { navigate("calendar"); setTimeout(() => openEventDialog(), 400); } },
         { group: "Actions", label: "Clore la journée", hint: "Action", icon: "check", run: () => openShutdown() },
-        { group: "Actions", label: "Synchroniser maintenant", hint: "Action", icon: "sync", run: () => api("/api/sync", { method: "POST" }).then(() => toast("Synchronisation lancée.")).catch((failure) => toast(failure.message)) },
+        { group: "Actions", label: "Synchroniser maintenant", hint: "Action", icon: "sync", run: () => syncAll() },
       ].filter((action) => !query || fold(action.label).includes(query) || action.icon === "add");
       items = [...recents, ...found, ...views, ...actions];
       index = Math.min(index, Math.max(items.length - 1, 0));
@@ -6026,6 +6276,7 @@
     markRead,
     navigate,
     openDocument,
+    openInstallerWizard,
     openItem,
     openTask,
     openTasks,
@@ -6041,14 +6292,12 @@
     openPalette,
     snoozeTask,
     primaryAction,
-    openSourceDialog,
     openTaskComposer,
     openTaskEditor,
     refresh,
     removeSource,
     retryConnection,
     saveReschedule,
-    setDocumentFilter,
     setTaskFilter,
     syncAll,
     syncOne,
