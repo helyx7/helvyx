@@ -113,8 +113,8 @@ fn view(
         source_id: e.source_id,
         source_name: e.source_name.clone(),
         source_color: e.source_color,
-        source_kind: e.source_kind.clone(),
-        item_kind: e.item_kind.clone(),
+        source_kind: None,
+        item_kind: None,
     }
 }
 
@@ -216,9 +216,7 @@ pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at,
         coalesce(description, (SELECT body_md FROM items WHERE items.id = item_id)) AS description,
         (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
         (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name,
-        (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color,
-        (SELECT s.kind FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_kind,
-        (SELECT i.kind FROM items i WHERE i.id = item_id) AS item_kind
+        (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
     FROM events";
 
 pub async fn list(
@@ -262,7 +260,34 @@ pub async fn list(
     });
     out.truncate(3000);
     enrich(&state, &mut out);
+    with_origin(&state.pool, &mut out).await?;
     Ok(Json(out))
+}
+
+/// Fills `source_kind` and `item_kind` (the UI's origin chip) from each event's item.
+async fn with_origin(pool: &SqlitePool, events: &mut [EventView]) -> Result<(), sqlx::Error> {
+    let mut ids: Vec<i64> = events.iter().filter_map(|e| e.item_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(
+        "SELECT i.id, i.kind, s.kind FROM items i LEFT JOIN sources s ON s.id = i.source_id WHERE i.id IN (",
+    );
+    let mut sep = qb.separated(", ");
+    for id in ids {
+        sep.push_bind(id);
+    }
+    qb.push(")");
+    let rows: Vec<(i64, String, Option<String>)> = qb.build_query_as().fetch_all(pool).await?;
+    for e in events.iter_mut() {
+        if let Some((_, item_kind, source_kind)) = rows.iter().find(|r| Some(r.0) == e.item_id) {
+            e.item_kind = Some(item_kind.clone());
+            e.source_kind = source_kind.clone();
+        }
+    }
+    Ok(())
 }
 
 async fn fetch(pool: &SqlitePool, id: i64) -> Result<Event, AppError> {
@@ -270,9 +295,7 @@ async fn fetch(pool: &SqlitePool, id: i64) -> Result<Event, AppError> {
         "SELECT *,
          (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
          (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name,
-         (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color,
-         (SELECT s.kind FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_kind,
-         (SELECT i.kind FROM items i WHERE i.id = item_id) AS item_kind
+         (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
          FROM events WHERE id = ?",
     )
         .bind(id)
@@ -285,7 +308,8 @@ pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<EventDetail>, AppError> {
-    let event = series_view(&fetch(&state.pool, id).await?);
+    let mut event = series_view(&fetch(&state.pool, id).await?);
+    with_origin(&state.pool, std::slice::from_mut(&mut event)).await?;
     let linked_notes = sqlx::query_as(
         "SELECT id, title, category, updated_at FROM notes WHERE event_id = ?
          ORDER BY pinned DESC, julianday(updated_at) DESC, id DESC",

@@ -925,14 +925,8 @@ async fn get_item(
     .bind(id)
     .fetch_all(&state.pool)
     .await?;
-    let source: Option<(i64, String, String)> =
-        sqlx::query_as("SELECT id, kind, name FROM sources WHERE id = ?")
-            .bind(item.source_id)
-            .fetch_optional(&state.pool)
-            .await?;
-    let source = source.map(|(id, kind, name)| json!({ "id": id, "kind": kind, "name": name }));
     Ok(Json(json!({
-        "item": item, "source": source, "documents": documents, "notes": notes, "events": events, "tasks": tasks
+        "item": item, "documents": documents, "notes": notes, "events": events, "tasks": tasks
     })))
 }
 

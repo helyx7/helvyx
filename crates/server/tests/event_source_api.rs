@@ -150,7 +150,6 @@ async fn events_say_which_source_they_come_from() {
     assert_eq!(task["source_name"], "Moodle", "{task}");
     assert_eq!(task["source_kind"], "ics", "{task}");
     let (_, item) = call(&app, &cookie, "GET", "/api/items/2", None).await;
-    assert_eq!(item["source"]["name"], "Moodle", "{item}");
     assert_eq!(item["item"]["author"], "prof@example.org", "{item}");
     let (_, one) = call(
         &app,
