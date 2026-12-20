@@ -3,6 +3,12 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [Non publié]
+
+- **Navigation téléphone & responsive (#94)** : bouton « Retour » visible et gestion du geste Retour Android (`history.back()`) sur chaque dialogue, tiroir, note, document et section de réglages ; aucun balayage horizontal ; grille de priorité 2×2 sur téléphones étroits ; vérification Chromium headless `scripts/test-ux.mjs` sur 7 largeurs (320 px à 1920 px).
+- **Éditeur unifié tâches / événements & origine** : pastille d'origine (Mail, Moodle, ICS, Obsidian, RSS, Dossier, WebDAV, Manuel) avec fiche de détail de la source ; l'éditeur d'événement partage le même composant que la fiche tâche avec raccourcis rapides de date et de durée (30 min à 2 h) et interrupteur « Journée entière » compact.
+- **Interface & glossaire** : bordures pleines sobres à la place des pointillés gris (agenda, états vides, suggestions) ; pastilles « Me rappeler » dans le thème obsidienne/rouge ; cache PWA `helvyx-shell-v26`.
+
 ## [0.3.1.2] - 2026-12-20
 
 - **Création du premier compte (`/setup`)** : au premier lancement sans compte, `/` redirige vers « Créer un compte » (identifiant sans espace ≤ 64 car., mot de passe ≥ 10 car., création atomique SQLite, session ouverte tout de suite, page fermée définitivement ensuite). Guide mis à jour dans `docs/guides/SOURCES-GUIDE.md`.
