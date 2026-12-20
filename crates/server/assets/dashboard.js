@@ -20,6 +20,7 @@
     pastEvents: null, // inbox of past events (null: endpoint missing on this server)
     pastEventIds: new Set(),
     focusTask: null,
+    openComposer: false, // /?action=new-task: open the task form once the app is shown
     quietRefresh: false,
     pendingAction: null,
     refreshSeq: 0,
@@ -43,7 +44,7 @@
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helvyx-shell-v21";
+  const PWA_CACHE_VERSION = "helvyx-shell-v22";
 
   const icons = {
     helvyx: '<svg viewBox="8 8 48 48" aria-hidden="true"><path fill="#f2f2f2" d="M12 12H20V24A4 4 0 0 0 24 28H40A12 12 0 0 1 52 40V52H44V40A4 4 0 0 0 40 36H24A12 12 0 0 1 12 24Z"/><path fill="#ff5268" d="M44 12H52V29.42A16 16 0 0 0 44 24.51ZM20 52H12V34.58A16 16 0 0 0 20 39.49Z"/></svg>',
@@ -193,13 +194,19 @@
     }
     node.classList.add("is-visible");
     if (node.showPopover && !toastOpen(node)) node.showPopover();
+    node.classList.remove("is-counting");
+    if (action) {
+      node.style.setProperty("--toast-ms", `${UNDO_DELAY}ms`);
+      void node.offsetWidth; // restarts the countdown when one undo toast replaces another
+      node.classList.add("is-counting");
+    }
     clearTimeout(state.toastTimer);
     state.toastTimer = setTimeout(() => {
       hideToastNode(node);
       // Expired: the action button leaves the DOM, so it cannot be reached by keyboard while hidden.
       if (action) {
         node.querySelector(".toast-action")?.remove();
-        node.classList.remove("has-action");
+        node.classList.remove("has-action", "is-counting");
         if (pendingUndo === pending) commitPendingUndo();
       }
     }, action ? UNDO_DELAY : 3400);
@@ -549,6 +556,7 @@
           </div>
           <span class="topbar-actions">
             <button class="btn btn-icon btn-quiet" type="button" onclick="HelvyxUI.openPalette()" aria-label="Rechercher">${icons.search}<span>Rechercher</span></button>
+            <button class="btn btn-icon btn-quiet mobile-sync-btn" id="mobileSyncBtn" type="button" onclick="HelvyxUI.syncAll(this)" aria-label="Synchroniser">${icons.sync}<span>Synchroniser</span></button>
             <button class="btn btn-primary btn-small" id="topbarPrimary" type="button" onclick="HelvyxUI.primaryAction()">${icons.add}<span>Nouvelle tâche</span></button>
           </span>
         </header>
@@ -578,9 +586,15 @@
     });
     root.querySelector("[data-more]").addEventListener("click", openMoreMenu);
     setupPullToRefresh(root.querySelector(".app-main"));
+    setupFabTuck(root.querySelector(".app-main"), root.querySelector(".quick-fab"));
+    setupSheetDrag(document.getElementById("moreDialog"));
+    document.getElementById("pageView").addEventListener("animationend", (event) => {
+      if (event.target === event.currentTarget) event.target.classList.remove(...VIEW_ENTER);
+    });
     document.getElementById("taskComposer").addEventListener("cancel", () => {});
     if (!state.networkListeners) {
       bindShortcuts();
+      setupKeyboardFit();
       setInterval(() => { if (document.visibilityState === "visible") tickClock(); }, 30000);
       document.addEventListener("focusout", flushPendingRefresh);
       document.addEventListener("close", flushPendingRefresh, true); // <dialog> close does not bubble
@@ -594,7 +608,12 @@
       state.networkListeners = true;
     }
 
+    delete root.dataset.currentView; // opening the app is not a view switch: no transition
     navigate(state.view || "today");
+    if (state.openComposer) {
+      state.openComposer = false;
+      openTaskComposer();
+    }
     checkUnsentAction();
     if (state.timer) clearInterval(state.timer);
     state.timer = setInterval(() => {
@@ -624,6 +643,7 @@
     const show = (px) => {
       indicator.style.setProperty("--pull", `${px}px`);
       indicator.style.setProperty("--ratio", String(Math.min(1, px / threshold)));
+      indicator.classList.toggle("is-ready", px >= threshold);
     };
     // A scrollable element under the finger (textarea, code block, list) keeps its own gesture.
     const insideInnerScroller = (target) => {
@@ -669,6 +689,7 @@
 
   async function pullToRefresh(indicator) {
     state.ptrBusy = true;
+    indicator.classList.remove("is-ready");
     indicator.classList.add("is-loading");
     indicator.style.setProperty("--pull", "48px"); // parks the indicator where a completed pull left it
     indicator.style.setProperty("--ratio", "1");
@@ -690,10 +711,100 @@
     }
   }
 
+  // Phone add button: out of the way while reading down, back on the first scroll up.
+  function setupFabTuck(main, fab) {
+    let last = 0;
+    main.addEventListener("scroll", () => {
+      const top = main.scrollTop;
+      if (top < 24 || top < last) fab.classList.remove("is-tucked");
+      else if (top > last && top > 48) fab.classList.add("is-tucked");
+      last = top;
+    }, { passive: true });
+  }
+
+  const PHONE = window.matchMedia("(max-width: 800px)");
+
+  // Phone bottom sheets: pull the top of the sheet down to close it.
+  function setupSheetDrag(sheet) {
+    let startX = null;
+    let startY = null;
+    let drag = 0;
+    const reset = () => {
+      startY = null;
+      drag = 0;
+      sheet.classList.remove("is-dragging");
+      sheet.style.removeProperty("--sheet-drag");
+    };
+    sheet.addEventListener("touchstart", (event) => {
+      reset();
+      const touch = event.touches[0];
+      const onHandle = touch.clientY - sheet.getBoundingClientRect().top <= 48 || event.target.closest(".sheet-head, .dialog-head");
+      const scrolled = sheet.scrollTop > 0 || sheet.querySelector(".sheet-body")?.scrollTop > 0;
+      if (!PHONE.matches || event.touches.length !== 1 || !onHandle || scrolled) return;
+      startX = touch.clientX;
+      startY = touch.clientY;
+    }, { passive: true });
+    // Not passive: while the sheet follows the finger, the page must not scroll or bounce.
+    sheet.addEventListener("touchmove", (event) => {
+      if (startY === null) return;
+      if (event.touches.length !== 1) return reset();
+      const dx = event.touches[0].clientX - startX;
+      const dy = event.touches[0].clientY - startY;
+      if (!sheet.classList.contains("is-dragging")) {
+        if (Math.hypot(dx, dy) < 6) return; // still a tap
+        if (dy <= Math.abs(dx)) return reset(); // sideways or upward: not ours
+        sheet.classList.add("is-dragging");
+      }
+      if (event.cancelable) event.preventDefault();
+      drag = Math.max(0, dy);
+      sheet.style.setProperty("--sheet-drag", `${drag}px`);
+    }, { passive: false });
+    sheet.addEventListener("touchend", () => {
+      const dismiss = drag > 90;
+      if (dismiss) {
+        if (sheet.contains(document.activeElement)) document.activeElement.blur(); // fires "change", so a field being edited is saved
+        sheet.close();
+      }
+      reset();
+    }, { passive: true });
+    sheet.addEventListener("touchcancel", reset, { passive: true });
+  }
+
+  // Phone: --kb-offset is the height the on-screen keyboard covers while a bottom sheet is open, 0 otherwise.
+  function setupKeyboardFit() {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => {
+      const open = PHONE.matches && document.querySelector("dialog.sheet[open], dialog.more-options[open]");
+      const covered = open ? Math.max(0, Math.round(window.innerHeight - viewport.height * viewport.scale)) : 0;
+      document.documentElement.style.setProperty("--kb-offset", `${covered}px`);
+    };
+    viewport.addEventListener("resize", update);
+    document.addEventListener("focusin", update); // a sheet can open with the keyboard already up: no resize then
+    document.addEventListener("close", update, true); // <dialog> close does not bubble
+  }
+
+  // View switch asked by the user: the class goes on with the new content, not on the old view while it loads.
+  // Background refreshes never come here, so they never animate.
+  const VIEW_ENTER = ["view-enter", "view-enter-left", "view-enter-right"];
+  let viewEnterObserver = null;
+  function animateViewSwitch(from, to) {
+    const page = document.getElementById("pageView");
+    viewEnterObserver?.disconnect();
+    page.classList.remove(...VIEW_ENTER);
+    const step = Math.sign(VIEWS.indexOf(to) - VIEWS.indexOf(from));
+    viewEnterObserver = new MutationObserver((_, observer) => {
+      observer.disconnect();
+      page.classList.add(step > 0 ? "view-enter-right" : step < 0 ? "view-enter-left" : "view-enter");
+    });
+    viewEnterObserver.observe(page, { childList: true });
+  }
+
   function navigate(view) {
     if (view === "more") return openMoreMenu();
     commitPendingAction();
     closeDocument(); // the document viewer belongs to the Documents view
+    if (root.dataset.currentView) animateViewSwitch(root.dataset.currentView, view);
     state.view = view;
     root.dataset.currentView = view;
     // With problems pending, Réglages opens on État du hub (the dot's target).
@@ -1147,7 +1258,6 @@
 
       <div class="today-grid">
         <div class="today-primary">
-          ${weekGraphPanel(stats?.days || [], now, "wg-mobile")}
           ${towerPanel([...needsDecision, ...[...dueToday].sort((a, b) => new Date(a.due_at) - new Date(b.due_at)), ...doneToday], now)}
           <section class="panel is-clear decide-block" aria-labelledby="reviewHeading">
             <header class="panel-header">
@@ -1158,6 +1268,7 @@
             ${pastEventsBlock(pastEvents)}
             ${decideTotal ? "" : `<div class="empty-state all-clear"><span class="all-clear-mark" aria-hidden="true">${icons.check}</span><strong>Rien à rattraper.</strong><p>Toutes tes échéances passées ont une suite. Profites-en.</p></div>`}
           </section>
+          ${weekGraphPanel(stats?.days || [], now, "wg-mobile")}
 
           ${dayTimeline(todayEvents, [...dueToday, ...doneToday], linkedItemIds, now)}
 
@@ -1964,6 +2075,7 @@
     const pending = state.pendingAction;
     document.querySelectorAll("#pageView [data-task-id]").forEach((row) => {
       row.hidden = Boolean(pending && Number(row.dataset.taskId) === pending.id);
+      row.classList.remove("is-completing");
     });
   }
 
@@ -2020,7 +2132,10 @@
   function deferTaskAction(id, action) {
     commitPendingAction();
     state.pendingAction = { id, action, timer: setTimeout(() => commitPendingAction(), UNDO_DELAY) };
-    hidePendingRows();
+    const rows = action === "complete" ? document.querySelectorAll(`#pageView .task-row[data-task-id="${id}"]`) : [];
+    rows.forEach((row) => row.classList.add("is-completing"));
+    if (rows.length) setTimeout(hidePendingRows, 150); // lets the row fade (--duration-fast) before it goes
+    else hidePendingRows();
     toast(TASK_MESSAGES[action], {
       label: "Annuler",
       run: () => {
@@ -2218,6 +2333,7 @@
       </footer>
     </form>`;
     document.body.appendChild(sheet);
+    setupSheetDrag(sheet);
     const form = sheet.querySelector("form");
     const status = sheet.querySelector("#taskSheetStatus");
     const error = sheet.querySelector("#taskSheetError");
@@ -3573,6 +3689,7 @@
       dialog.innerHTML = `<div class="sheet-panel"><div class="sheet-body">${inboxPreview(item, true)}</div>
         <div class="inbox-sheet-foot"><button class="btn btn-quiet" type="button" data-close>Fermer</button></div></div>`;
       document.body.appendChild(dialog);
+      setupSheetDrag(dialog);
       hydrateMarkdown(dialog);
       dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
       dialog.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
@@ -4949,9 +5066,11 @@
   // button is optional: Ctrl+R / F5 call it without one (the toast carries the progress).
   async function syncAll(button = null) {
     const old = button?.innerHTML;
+    const mobile = document.getElementById("mobileSyncBtn");
+    mobile?.classList.add("is-syncing");
     if (button) {
       button.disabled = true;
-      button.textContent = "Synchronisation…";
+      if (button !== mobile) button.textContent = "Synchronisation…"; // the phone button keeps its icon, which spins
     } else {
       toast("Synchronisation lancée…");
     }
@@ -4970,6 +5089,7 @@
       if (failure.status === 409) toast("Une synchronisation tourne déjà. Helvyx actualisera les données à la fin.");
       else toast(`La synchronisation a échoué : ${failure.message}`);
     } finally {
+      mobile?.classList.remove("is-syncing");
       if (button) {
         button.disabled = false;
         button.innerHTML = old;
@@ -5271,10 +5391,12 @@
     page.innerHTML = `<div class="error-state" role="alert"><strong>Cette page n’a pas pu se charger.</strong><p>${esc(failure.message)}</p><button class="btn" type="button" onclick="HelvyxUI.refresh()">Réessayer</button></div>`;
   }
 
-  // Deep links from ntfy: /?task=<id> highlights a task on Today, /?view=<name> opens a view.
+  // Deep links from ntfy and the app shortcuts: /?task=<id> highlights a task on Today, /?view=<name> opens a view,
+  // /?action=new-task opens the task form (after the login, if there is one).
   function readDeepLink() {
     const params = new URLSearchParams(location.search);
-    if (!params.has("task") && !params.has("view") && !params.has("event")) return;
+    if (!["task", "view", "event", "action"].some((name) => params.has(name))) return;
+    state.openComposer = params.get("action") === "new-task";
     const view = params.get("view");
     const task = Number(params.get("task"));
     const event = Number(params.get("event"));
@@ -5286,7 +5408,7 @@
       state.focusTask = task;
     } else if (VIEWS.includes(view)) {
       state.view = view;
-    } else {
+    } else if (!params.has("action")) {
       state.view = "today";
     }
     history.replaceState(null, "", location.pathname + location.hash);
