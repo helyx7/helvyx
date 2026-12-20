@@ -2,17 +2,17 @@
 name: Helvyx
 description: Self-hosted personal hub, a dark red/black Today-first PWA for desktop and Android.
 colors:
-  ink-black: "#000000"
-  surface: "#0c0c0c"
-  surface-raised: "#141414"
-  surface-soft: "#070707"
-  surface-sunken: "#000000"
-  surface-hover: "#1a1a1a"
-  surface-active: "#222222"
-  line: "#232323"
-  line-strong: "#383838"
+  ink-black: "#050506"
+  surface: "#0e0e11"
+  surface-raised: "#16161b"
+  surface-soft: "#0a0a0d"
+  surface-sunken: "#070709"
+  surface-hover: "#1e1e24"
+  surface-active: "#25252d"
+  line: "rgba(255, 255, 255, 0.07)"
+  line-strong: "rgba(255, 255, 255, 0.13)"
   line-active: "#ff5268"
-  control-line: "#6a6a6a"
+  control-line: "rgba(255, 255, 255, 0.20)"
   text: "#f2f2f2"
   text-soft: "#d9d9d9"
   muted: "#a0a0a0"
@@ -66,10 +66,10 @@ typography:
     fontFamily: "ui-monospace, SF Mono, JetBrains Mono, Menlo, Consolas, monospace"
     fontSize: "clamp(11.5px, 0.14vw + 11px, 13px)"
 rounded:
-  xs: "0"
-  sm: "0"
-  md: "2px"
-  lg: "20px"
+  xs: "6px"
+  sm: "10px"
+  md: "16px"
+  lg: "24px"
   pill: "999px"
 spacing:
   "1": "4px"
@@ -92,7 +92,7 @@ components:
     backgroundColor: "{colors.signal-red-hover}"
     textColor: "{colors.accent-ink}"
   button-secondary:
-    backgroundColor: "{colors.surface-raised}"
+    backgroundColor: "rgba(255, 255, 255, 0.06)"
     textColor: "{colors.text}"
     rounded: "{rounded.sm}"
     padding: "9px 16px"
@@ -133,23 +133,25 @@ components:
 
 **Creative North Star: "The Night Desk"**
 
-Helvyx is the desk lamp left on at home. It is a dark, black workspace where one signal red marks what needs a decision. The surface is quiet so the urgent things read at a glance: overdue counts, the primary action, the active place in the navigation. Density is moderate. Panels hold short scannable rows rather than cards of prose, and the shell stays fixed like an app while only the content scrolls.
+Helvyx is the desk lamp left on at home. It is a near-black, soft-rounded (Linear / Apple Dark) workspace where one signal red marks what needs a decision. The surface is quiet so the urgent things read at a glance: overdue counts, the primary action, the active place in the navigation. Density is moderate. Panels hold short scannable rows rather than cards of prose, and the shell stays fixed like an app while only the content scrolls.
 
-The mood is calm, private and direct. Its blacks are neutral, so the red is the only colour that calls. Depth comes from tonal steps between surfaces and hairline borders, not from big shadows. The system scales from a 390px phone to native 4K by growing type, gaps and column counts, never by stretching a phone layout.
+The mood is calm, private and direct. Its blacks are neutral, so the red is the only colour that calls. Depth comes from tonal steps between surfaces and translucent hairline borders, not from big shadows. The system scales from a 390px phone to native 4K by growing type, gaps and column counts, never by stretching a phone layout.
 
 **Key Characteristics:**
-- Neutral black surfaces in small tonal steps; one red accent.
+- Near-black surfaces in small tonal steps; one red accent.
+- Soft-rounded shapes everywhere; no square corners.
+- Fluid, tactile motion: sliding active pill, press scale, checkbox pop.
 - System UI type with tight negative tracking on headings and tabular numbers on every count.
 - Hairline borders: 1px everywhere, 0.5px row dividers on 2x screens.
-- Fixed shell: side rail on desktop, top bar plus bottom tab bar on phone.
+- Fixed shell: side rail on desktop, top bar plus floating bottom dock on phone.
 - Status color is semantic only: amber for late, salmon for overdue or error, mint for done or healthy.
 
 ## Colors
 
-A monochrome black ground with a single signal red. Amber, salmon and mint are reserved for status.
+A monochrome near-black ground with a single signal red. Amber, salmon and mint are reserved for status.
 
 ### Primary
-- **Signal Red** (#ff5268): the primary button, the active nav icon and its accent bar, the checked switch, the focus glow on inputs, section icons in panel titles, and the selection highlight. It is the only saturated hue that is not a status color.
+- **Signal Red** (#ff5268): the primary button, the active nav icon and the rail accent bar, the checked switch, the focus glow on inputs, section icons in panel titles, and the selection highlight. It is the only saturated hue that is not a status color.
 - **Signal Red Hover** (#ff8292): the hover state of the primary button and of links.
 - **Accent Ink** (#2a080f): text on red fills. It is dark, not white, so contrast clears AA on the bright red.
 
@@ -158,11 +160,11 @@ A monochrome black ground with a single signal red. Amber, salmon and mint are r
 - **Ember** (#ff875e): the second upright of the brand mark only.
 
 ### Neutral
-- **Ink Black** (#000000): the page background.
-- **Surface** (#0c0c0c), **Surface Raised** (#141414), **Surface Soft** (#070707), **Surface Sunken** (#000000): panels, secondary buttons, tags and counters, and input wells, from mid to darkest.
-- **Surface Hover** (#1a1a1a) and **Surface Active** (#222222): hover and the selected nav item or filter.
-- **Line** (#232323), **Line Strong** (#383838), **Line Active** (#ff5268): panel borders, button borders, and selected-state borders.
-- **Control Line** (#6a6a6a): the outline of inputs, selects, switches and the task checkbox. It is at least 3:1 on every surface (WCAG 1.4.11).
+- **Ink Black** (#050506): the page background.
+- **Surface** (#0e0e11), **Surface Raised** (#16161b), **Surface Soft** (#0a0a0d), **Surface Sunken** (#070709): panels, raised elements, tags and counters, and input wells.
+- **Surface Hover** (#1e1e24) and **Surface Active** (#25252d): hover and the selected nav item or filter.
+- **Line** (white 7%), **Line Strong** (white 13%), **Line Active** (#ff5268): panel borders, stronger separators, and selected-state borders.
+- **Control Line** (white 20%): the outline of inputs, selects, switches and the task checkbox. It is below 3:1 on these surfaces (WCAG 1.4.11), so focus and checked states must stay clearly marked.
 - **Text** (#f2f2f2), **Text Soft** (#d9d9d9), **Muted** (#a0a0a0), **Faint** (#8a8a8a): four text levels. Faint is the lowest level allowed for readable text (at least 4.5:1 on Surface).
 
 ### Status
@@ -205,17 +207,16 @@ At 2560px and wider, every step is fixed one size up, for example body 19px and 
 - **Desktop:** a fixed 220px side rail and a scrolling main column. Content fills the main column; there is no max-width cap in the code. The side gutter is clamp(16px, 3.2vw, 56px).
 - **Today grid:** a primary column and a secondary column (1.45fr / 0.85fr) up to 2199px; the side panels split into two columns from 2200px. Calendar days flow in 2, 3 or 4 columns, and Réglages in 2, 3 or 4.
 - **Board (Tâches, Tableau):** five columns from 1200px, with cards and labels that wrap. From 801px to 1199px it scrolls sideways at 260px per column, with a right-edge fade that disappears at the end of the scroll.
-- **Phone (800px and narrower):** a sticky top bar and a fixed 5-tab bottom bar. Both are blurred and inset for safe areas. A single column with 16px gutters (12px at 480px and narrower).
+- **Phone (800px and narrower):** a compact sticky top bar and a floating 5-tab bottom dock. Both are blurred and inset for safe areas. A single column with 16px gutters (12px at 480px and narrower). Cards are spacious, with 16px padding.
 - **Phone Today:** Today-first. The Aujourd'hui tasks and « À décider » sit above « 7 derniers jours ». The next-event band hides « Voir l’agenda » to stay compact above the fold.
 - **Rhythm:** a 4px spacing scale. Panel and grid gaps are clamp(12px, 1.1vw, 22px).
 
 ### Phone architecture
-- **Panel counters:** they sit beside the panel title, not on the right, to stay clear of the FAB.
+- **Top bar:** compact. A crisp `#mobileAddBtn` pill (« Nouveau », 44px minimum) sits beside search and quick sync. There is no floating add button and no full-width red button.
+- **Dock:** `.mobile-nav` floats 12px from each side and 10px above the safe area: a 22px radius, frosted dark glass (`rgba(18, 18, 22, .86)`, `blur(22px) saturate(160%)`), a 1px white 10% border and a `0 12px 36px` black 55% shadow. A glider pill slides behind the active tab.
+- **Panel counters:** they sit beside the panel title, not on the right.
 - **More menu:** `#moreDialog` is a bottom sheet with a grab handle.
-- **Tab bar:** in `.mobile-nav`, the active tab has a 2px Signal Red line on top and no grey box.
-- **FAB:** a 52px rounded square (14px radius) that tucks away on scroll.
-- **Top bar:** a quick-sync button.
-- **PWA:** theme and background colours are `#000000`, the manifest has app shortcuts, and the shell cache is `v23`.
+- **PWA:** theme and background colours are `#000000`, the manifest has app shortcuts, and the shell cache is `helvyx-shell-v24`, the same value in `sw.js` and `dashboard.js`.
 
 ## Elevation & Depth
 
@@ -223,34 +224,49 @@ The system is mostly flat with tonal layering. Panels are separated from the gro
 - **Edge** (`inset 0 1px 0 rgba(255,255,255,.035)`): the lit top edge of panels and cards. It lifts a surface without blur.
 - **Lifted** (`0 16px 38px rgba(0,0,0,.32)`): the login and offline panels.
 - **Dialog** (`0 24px 60px rgba(0,0,0,.5)`) with a blurred backdrop at 74% black.
-- **Glow** (`0 4px 14px rgba(255,82,104,.22)`): only under the primary red button. The brand mark has no glow.
+- **Glow** (soft red, on hover): only under the primary red button. The brand mark has no glow.
 
 ### Named Rules
 **The Tonal Step Rule.** Show hierarchy with a lighter surface first, a border second, and a shadow last.
 
 ## Shapes
 
-Square corners on buttons, inputs, filters and task cards, 2px on panels, 20px on dialogs and the login panel, and fully round pills for tags and counters. Radii do not grow at 4K; only type and spacing do. The task checkbox is a 24px rounded square (7px radius) with a larger invisible hit area. Dividers between rows are hairlines and are never doubled.
+Soft-rounded everywhere; no square corners. Radii do not grow at 4K; only type and spacing do.
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `--radius-xs` | 6px | checkbox, small chips |
+| `--radius-sm` | 10px | buttons, inputs, filters, nav items |
+| `--radius` | 16px | panels, cards, callouts, code blocks |
+| `--radius-lg` | 24px | dialogs, sheets, login panel |
+| `--radius-pill` | 999px | tags, counters, `#mobileAddBtn` |
+
+The task checkbox is a 24px rounded squircle with a larger invisible hit area. Dividers between rows are hairlines and are never doubled.
 
 ## Motion
 
-One motion system: calm and perceptible, no overshoot, no stagger. Motion explains where something came from or went. It never decorates. Colours use `--dur-fast`, movement `--dur`, surfaces `--dur-slow`.
+One motion system: fluid and tactile, no overshoot, no stagger. Motion explains where something came from or went, or confirms a touch. It never decorates. Colours use `--dur-fast`, movement `--dur`, surfaces `--dur-slow`.
 
 ### Tokens
 | Token | Value |
 | --- | --- |
-| `--dur-fast` | 150ms |
-| `--dur` | 230ms |
-| `--dur-slow` | 280ms |
-| `--dur-exit` | 190ms |
-| `--ease-standard`, `--ease-entrance`, `--ease-move` | `cubic-bezier(0.22, 1, 0.36, 1)` |
+| `--dur-fast` | 160ms |
+| `--dur` | 250ms |
+| `--dur-slow` | 300ms |
+| `--dur-exit` | 210ms |
+| `--ease-standard`, `--ease-move` | `cubic-bezier(0.22, 1, 0.36, 1)` |
+| `--ease-entrance` | `cubic-bezier(0.16, 1, 0.3, 1)` |
 | `--ease-exit` | `cubic-bezier(0.4, 0, 1, 1)` |
 
 ### Where Motion Helps
 - Opening and closing dialogs and sheets, using `@starting-style` and `allow-discrete` so both directions animate.
 - A phone sheet follows the finger and dismisses on swipe down.
 - A phone sheet stays above the keyboard: `visualViewport` sets `--kb-offset`.
-- View changes started by the user (a quiet fade with 14–16px of travel), task completion, and the undo countdown.
+- View changes started by the user (a smooth slide with 16px of travel), task completion, and the undo countdown.
+- **Glider:** `.segmented`, `.mobile-nav` and `.installer-tabs` (class `.has-glider`) slide one `.glider` pill under the active item. `syncGliders()` sets `--glider-x`, `--glider-w` and `--glider-o`; the pill moves in `--dur` and fades in `--dur-fast`.
+- **Press:** buttons lift on hover and scale to 0.965 when pressed.
+- **Checkbox pop:** `.task-mark.is-popping` pulses in scale on check.
+- **Menus and accordions:** menus, sheets, dialogs and `.rollmenu` panels open and close smoothly.
 
 ### Where Motion Hurts
 - Zero bounce or spring overshoot.
@@ -259,19 +275,20 @@ One motion system: calm and perceptible, no overshoot, no stagger. Motion explai
 - No transition on silent refreshes (live events, timers).
 
 ### Reduce Motion
-Follows the Astryx rules, under `prefers-reduced-motion: reduce` and `html.reduce-motion`. Animated surfaces do not move. With a mouse, changes are instant. On coarse touch, dialogs, sheets and views use an opacity-only cross-fade of 200ms or less.
+Follows the Astryx rules, under `prefers-reduced-motion: reduce` and `html.reduce-motion`. Animated surfaces do not move, the glider jumps, and press scale and checkbox pop are off. With a mouse, changes are instant. On coarse touch, dialogs, sheets and views use an opacity-only cross-fade of 200ms or less.
 
 ## Components
 
 ### Buttons
-- **Shape:** square corners. The minimum height is 44px, or 36px for small buttons (44px on touch screens).
-- **Primary:** a Signal Red fill, Accent Ink text, and a soft red glow.
-- **Secondary:** a Surface Raised fill with a Line Strong border. Hover moves to Surface Hover.
-- **Quiet:** no fill and no border. Hover shows the fill.
-- **States:** pressing nudges the button down 1px; a disabled button drops to 58% opacity with a wait cursor. Focus shows a 2px Focus outline offset by 2px.
+Four tiers, all with a 10px radius (`#mobileAddBtn` is a pill). The minimum height is 44px, or 36px for small buttons (44px on touch screens).
+- **Primary (`.btn-primary`):** a vertical gradient from #ff6276 to #ff475e, a top inset highlight, Accent Ink text, and a soft glow on hover.
+- **Secondary (`.btn`):** a soft tonal fill (white 6%) with a 1px white 9% border.
+- **Quiet (`.btn-quiet`):** a ghost: no fill and no border, a soft tint on hover.
+- **Icon (`.btn-icon`):** a rounded 44px square with a hidden text label.
+- **States:** hover lifts, pressing scales to 0.965; a disabled button drops to 58% opacity with a wait cursor. Focus shows a 2px Focus outline offset by 2px.
 
 ### Panels
-- **Corner style:** 2px. **Background:** flat Surface. **Border:** 1px Line.
+- **Corner style:** 16px. **Background:** flat Surface. **Border:** 1px Line.
 - **Header:** a title and a Muted description on the left, a round counter pill on the right (beside the title on phone). The counter turns salmon or amber when it carries status.
 
 ### Rows (tasks, events, reminders)
@@ -286,7 +303,7 @@ Follows the Astryx rules, under `prefers-reduced-motion: reduce` and `html.reduc
 - Pill shape, 12px text (the floor), a Line Strong border on Surface Soft. Status variants use a tinted fill with a matching border (overdue/error, late/pending, done/good).
 
 ### Inputs
-- A Surface Sunken well, a Control Line border and square corners. Text is at least 16px so iOS does not zoom.
+- A Surface Sunken well, a Control Line border and a 10px radius. Text is at least 16px so iOS does not zoom.
 - Focus: the border turns Signal Red with a 3px red glow at 22% opacity.
 - Selects use an inline SVG chevron. Time and date inputs follow the dark color scheme.
 
@@ -294,7 +311,7 @@ Follows the Astryx rules, under `prefers-reduced-motion: reduce` and `html.reduc
 - A 44×26px track. When on, the track is Signal Red with a white knob. When off, the track is Surface Raised with a Muted knob.
 
 ### Toast
-- Bottom-right on desktop, above the tab bar on phone. A task decision (Terminée, Garder en retard, Retirer de Helvyx) shows the toast with an "Annuler" button for 5 seconds before it is sent.
+- Bottom-right on desktop, above the dock on phone. A task decision (Terminée, Garder en retard, Retirer de Helvyx) shows the toast with an "Annuler" button for 5 seconds before it is sent.
 
 ### Disclosure
 - Secondary detail (passed checks, older reminders, technical diagnostics, note settings) sits behind a `.rollmenu` accordion: a full-width trigger with `aria-expanded` and a rotating `.rollmenu-chev`. The panel height animates (`grid-template-rows: 0fr → 1fr`) and is `inert` when closed. Open state survives re-renders.
@@ -315,8 +332,8 @@ Follows the Astryx rules, under `prefers-reduced-motion: reduce` and `html.reduc
 
 ### Navigation
 - **Rail:** 44px items with an 18px stroke icon and the label. The active item has an Accent Soft fill (12% Signal Red) that fades to the right, Text colour #fff2f4, no border, and a 2px Signal Red bar inset 8px from the top and bottom on its left edge. Section labels are sentence case in Faint, 600.
-- **Bottom tabs (phone):** 54px tall, a 22px icon above a small label. The active tab has no fill, a red icon and a 2px Signal Red line on its top edge.
-- **Segmented controls and filter tabs:** the selected one has a Surface Active fill and a 2px Signal Red line on its bottom edge. On a phone the task filters scroll on one line.
+- **Bottom dock (phone):** 54px tabs, a 22px icon above a small label. The active tab has a red icon over the sliding glider pill.
+- **Segmented controls and installer tabs:** the selected one sits on the sliding glider pill. **Filter tabs:** the selected one has a Surface Active fill. On a phone the task filters scroll on one line.
 - **Version pill:** `v` plus the version of the running binary (`/api/config`), in mono 12px Muted. It sits in the rail footer, the phone « Plus » menu and Réglages. Never write a version in the interface.
 
 ### Task cards and board
@@ -354,6 +371,6 @@ Follows the Astryx rules, under `prefers-reduced-motion: reduce` and `html.reduc
 - **Don't** introduce a light theme or a second accent hue. The identity is red/black.
 - **Don't** use blue or teal neutrals. The greys are neutral.
 - **Don't** hide a failed state (sync error, failed send, offline). Show it in its status color, with text, never color alone.
-- **Don't** put a red bar down one side of a row or card. Only the active menu item (2px) and the overdue mark (3px, see Rows) carry a red bar on the side; selected tabs and today in the Agenda carry a 2px line on the top or bottom edge; other highlights use a tint plus a full 1px border.
+- **Don't** put a red bar down one side of a row or card. Only the active menu item (2px) and the overdue mark (3px, see Rows) carry a red bar on the side; today in the Agenda carries a 2px line on its edge; other highlights use a tint plus a full 1px border.
 - **Don't** show more than one red primary button in the same view of a screen.
 - **Don't** let a decorative shape look like a control. Status marks (the overdue clock) must not look like checkboxes.
