@@ -3,6 +3,14 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.3.1.0] - 2026-12-20
+
+- **Palette Signal Red pure** : rouge signal pur sur noir obsidienne, sans accents orange ni jaune, contraste AA du bouton principal `.btn-primary`.
+- **Barre latérale PC repliable** : bouton `#sidebarToggle` et accès rapide à l’Assistant sources.
+- **Menu téléphone** : `#moreDialog` groupé en grille avec actions rapides.
+- **Réglages** : onglets avec icônes et pastille glissante horizontale sur mobile.
+- **Menus & PWA** : menus ··· givrés anti-débordement, cartes `.rollmenu`, cache PWA `helvyx-shell-v25`.
+
 ## [0.3.0.0] - 2026-12-20
 
 - **Thème Heat/Ember** : rouge, orange et jaune sur noir obsidienne.

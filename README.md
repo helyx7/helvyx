@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="Licence AGPL-3.0-or-later" src="https://img.shields.io/badge/licence-AGPL--3.0--or--later-ff5268"></a>
-  <img alt="Version 0.3.0.0" src="https://img.shields.io/badge/version-0.3.0.0-ff5268">
+  <img alt="Version 0.3.1.0" src="https://img.shields.io/badge/version-0.3.1.0-ff5268">
   <a href="https://github.com/helyx7/helvyx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/helyx7/helvyx/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
