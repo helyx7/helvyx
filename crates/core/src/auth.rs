@@ -34,10 +34,32 @@ pub fn token_hash(token: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-pub async fn create_user(pool: &SqlitePool, username: &str, password: &str) -> Result<User> {
-    if password.chars().count() < 8 {
-        return Err(anyhow!("le mot de passe doit faire au moins 8 caractères"));
+/// Minimum password length for the first account created from the web page.
+pub const SETUP_MIN_PASSWORD: usize = 10;
+
+/// Username rule shared by `helvyx user add` and the first-run page:
+/// 1 to 64 characters, no spaces, no control characters.
+pub fn check_username(username: &str) -> Result<()> {
+    let n = username.chars().count();
+    if n == 0 || n > 64 {
+        return Err(anyhow!("l'identifiant doit faire entre 1 et 64 caractères"));
     }
+    if username.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(anyhow!("l'identifiant ne doit contenir ni espace ni caractère invisible"));
+    }
+    Ok(())
+}
+
+pub fn check_password(password: &str, min: usize) -> Result<()> {
+    if password.chars().count() < min {
+        return Err(anyhow!("le mot de passe doit faire au moins {min} caractères"));
+    }
+    Ok(())
+}
+
+pub async fn create_user(pool: &SqlitePool, username: &str, password: &str) -> Result<User> {
+    check_username(username)?;
+    check_password(password, 8)?;
     let hash = hash_password(password)?;
     let id = sqlx::query(
         "INSERT INTO users (username, password_hash, created_at)
@@ -52,6 +74,32 @@ pub async fn create_user(pool: &SqlitePool, username: &str, password: &str) -> R
     get_user(pool, id)
         .await?
         .ok_or_else(|| anyhow!("user vanished"))
+}
+
+/// Create the first account, only while the table is empty. One statement, so
+/// two concurrent calls cannot both insert: SQLite runs writes one at a time.
+/// Returns `None` when an account already exists.
+pub async fn create_first_user(
+    pool: &SqlitePool,
+    username: &str,
+    password: &str,
+) -> Result<Option<User>> {
+    check_username(username)?;
+    check_password(password, SETUP_MIN_PASSWORD)?;
+    let hash = hash_password(password)?;
+    let done = sqlx::query(
+        "INSERT INTO users (username, password_hash, created_at)
+         SELECT ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ','now')
+         WHERE NOT EXISTS (SELECT 1 FROM users)",
+    )
+    .bind(username)
+    .bind(hash)
+    .execute(pool)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Ok(None);
+    }
+    get_user(pool, done.last_insert_rowid()).await
 }
 
 pub async fn get_user(pool: &SqlitePool, id: i64) -> Result<Option<User>> {
@@ -207,5 +255,26 @@ mod tests {
         // 7 accented letters: 14 bytes, 7 characters: refused.
         let err = create_user(&pool, "short", "éèàçùöü").await.unwrap_err();
         assert!(err.to_string().contains("8 caractères"), "{err}");
+    }
+
+    #[test]
+    fn username_rule_refuses_empty_spaces_and_too_long() {
+        assert!(check_username("admin").is_ok());
+        assert!(check_username("é-user_1").is_ok());
+        assert!(check_username("").is_err());
+        assert!(check_username("a b").is_err());
+        assert!(check_username(" admin").is_err());
+        assert!(check_username("a\u{0007}").is_err());
+        assert!(check_username(&"x".repeat(65)).is_err());
+    }
+
+    #[tokio::test]
+    async fn first_user_only_while_table_is_empty() {
+        let pool = memory_pool().await;
+        let err = create_first_user(&pool, "admin", "123456789").await.unwrap_err();
+        assert!(err.to_string().contains("10 caractères"), "{err}");
+        assert!(create_first_user(&pool, "admin", "1234567890").await.unwrap().is_some());
+        assert!(create_first_user(&pool, "other", "1234567890").await.unwrap().is_none());
+        assert_eq!(user_count(&pool).await.unwrap(), 1);
     }
 }

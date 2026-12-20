@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#050506">
+<title>Créer un compte · Helvyx</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  :root {
+    --bg: #050506; --surface: #0c0c0f; --line: rgba(255, 255, 255, .07);
+    --field-line: #767682; --ink: #f7f7fa; --ink-2: #cfcfe0; --ink-3: #9494a6;
+    --accent: #ff2e4c; --accent-hover: #ff4763; --accent-ink: #ffffff; --rose: #ff8a9b;
+  }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: radial-gradient(120% 60% at 50% 0%, rgba(227, 30, 62, .16), transparent 60%), var(--bg);
+    color: var(--ink);
+    font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+    display: grid; place-items: center; min-height: 100vh; padding: 24px 16px;
+  }
+  main {
+    width: 100%; max-width: 420px; background: var(--surface);
+    border: 1px solid var(--line); border-radius: 16px; padding: 28px 24px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+  .brand img { width: 32px; height: 32px; }
+  .brand span { font-weight: 740; letter-spacing: .02em; }
+  h1 { font-size: clamp(24px, 1.6vw + 19px, 32px); font-weight: 740; line-height: 1.15; margin: 0 0 8px; }
+  p.lead { color: var(--ink-2); margin: 0 0 24px; }
+  label { display: block; font-weight: 600; margin: 16px 0 6px; }
+  .hint { display: block; color: var(--ink-3); font-size: 14px; margin-top: 4px; }
+  input {
+    width: 100%; font: inherit; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--field-line); border-radius: 10px; padding: 12px 14px; min-height: 48px;
+  }
+  input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button {
+    width: 100%; margin-top: 24px; min-height: 48px; font: inherit; font-weight: 700;
+    color: var(--accent-ink); background: linear-gradient(180deg, #e31e3e, #c71633);
+    border: 0; border-radius: 10px; cursor: pointer;
+  }
+  button:hover { background: var(--accent-hover); }
+  button[disabled] { opacity: .6; cursor: progress; }
+  .error { color: var(--rose); margin: 16px 0 0; min-height: 1.5em; }
+  .note { color: var(--ink-3); font-size: 14px; margin: 20px 0 0; }
+  @media (min-width: 900px) { main { padding: 36px 32px; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><img src="/favicon.svg" alt=""><span>Helvyx</span></div>
+  <h1>Créer un compte</h1>
+  <p class="lead">Premier lancement : choisissez l'identifiant et le mot de passe de votre installation.</p>
+  <form id="setup" novalidate>
+    <label for="username">Identifiant</label>
+    <input id="username" name="username" autocomplete="username" autocapitalize="none"
+           spellcheck="false" required maxlength="64" aria-describedby="username-hint">
+    <span class="hint" id="username-hint">Sans espace, 64 caractères au plus.</span>
+
+    <label for="password">Mot de passe</label>
+    <input id="password" name="password" type="password" autocomplete="new-password"
+           required minlength="10" aria-describedby="password-hint">
+    <span class="hint" id="password-hint">10 caractères au moins.</span>
+
+    <label for="confirm">Confirmer le mot de passe</label>
+    <input id="confirm" name="confirm" type="password" autocomplete="new-password" required minlength="10">
+
+    <button type="submit">Créer un compte</button>
+    <p class="error" id="error" role="alert" aria-live="assertive"></p>
+  </form>
+  <p class="note">Ce compte sert seulement à vous identifier sur votre propre installation. Aucune donnée ne quitte ce serveur.</p>
+</main>
+<script>
+  const form = document.getElementById('setup');
+  const error = document.getElementById('error');
+  const button = form.querySelector('button');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    error.textContent = '';
+    const username = form.username.value.trim();
+    const password = form.password.value;
+    if (!username) { error.textContent = 'Indiquez un identifiant.'; form.username.focus(); return; }
+    if ([...password].length < 10) { error.textContent = 'Le mot de passe doit faire au moins 10 caractères.'; form.password.focus(); return; }
+    if (password !== form.confirm.value) { error.textContent = 'Les deux mots de passe ne sont pas identiques.'; form.confirm.focus(); return; }
+    button.disabled = true;
+    try {
+      const r = await fetch('/api/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ username, password }),
+      });
+      if (r.ok || r.status === 409) { location.replace('/'); return; }
+      const body = await r.json().catch(() => ({}));
+      error.textContent = body.error || 'Création impossible. Réessayez.';
+    } catch {
+      error.textContent = 'Serveur injoignable. Vérifiez la connexion et réessayez.';
+    }
+    button.disabled = false;
+  });
+</script>
+</body>
+</html>

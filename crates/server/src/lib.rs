@@ -5,6 +5,7 @@ mod highlight;
 mod inbox;
 mod notes;
 mod quick_add;
+mod setup;
 mod tasks;
 mod trash;
 
@@ -261,6 +262,9 @@ pub fn router(state: AppState) -> Router {
         .route("/favicon-16.png", get(favicon_16))
         .route("/favicon-32.png", get(favicon_32))
         .route("/api/login", post(login))
+        .route("/setup", get(setup::page))
+        .route("/api/setup/status", get(setup::status))
+        .route("/api/setup", post(setup::create))
         // Token-authenticated like the ICS feed: single-use ntfy buttons.
         .route("/api/notifications/action", post(notification_action))
         .route("/cal/{token}/helvyx.ics", get(calendar_feed));
@@ -411,12 +415,16 @@ async fn healthz() -> Json<Value> {
     Json(json!({ "ok": true, "service": "helvyx" }))
 }
 
-async fn index() -> Response {
-    (
+async fn index(State(state): State<AppState>) -> Result<Response, AppError> {
+    // Fresh install: no account yet, so the first page is « Créer un compte ».
+    if setup::needed(&state).await? {
+        return Ok(axum::response::Redirect::to("/setup").into_response());
+    }
+    Ok((
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
         include_str!("dashboard.html"),
     )
-        .into_response()
+        .into_response())
 }
 
 async fn manifest() -> Response {

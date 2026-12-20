@@ -24,6 +24,20 @@ Le script compile en release, installe le binaire, crée la config et la base.
 
 ### 2. Créer le compte
 
+**Premier lancement, depuis le navigateur.** Tant qu'aucun compte n'existe,
+ouvrir Helvyx (`http://127.0.0.1:8787`) mène à la page « Créer un compte »
+(`/setup`) : un identifiant (sans espace, 64 caractères au plus) et un mot de
+passe de 10 caractères au moins. Le compte sert seulement à t'identifier sur
+ton installation ; aucune donnée ne quitte le serveur. Tu es connecté tout de
+suite.
+
+Dès qu'un compte existe, cette page est fermée pour de bon : `/setup` renvoie
+vers l'accueil et `POST /api/setup` répond 409. Le premier qui ouvre la page
+devient le propriétaire : crée le compte juste après l'installation, avant
+d'ouvrir l'accès au réseau (Tailscale, LAN).
+
+**Ou en ligne de commande** (fonctionne toujours, ferme aussi la page) :
+
 ```bash
 ./scripts/first-run.sh                 # compte + première synchro + état
 # ou, à la main :
