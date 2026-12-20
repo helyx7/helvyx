@@ -59,6 +59,11 @@ pub struct TaskView {
     pub updated_at: Option<String>,
     pub managed_by_source: i64,
     pub trashed_at: Option<String>,
+    /// Where a synced task came from (`None` for a manual task): shown as a chip in the UI.
+    pub source_id: Option<i64>,
+    pub source_name: Option<String>,
+    pub source_kind: Option<String>,
+    pub item_kind: Option<String>,
 }
 
 fn parse_tags(raw: Option<&str>) -> Vec<String> {
@@ -111,6 +116,10 @@ fn view(t: Task, checklist: Vec<ChecklistItem>, tz: Tz) -> TaskView {
         updated_at: t.updated_at,
         managed_by_source: t.managed_by_source,
         trashed_at: t.trashed_at,
+        source_id: None,
+        source_name: None,
+        source_kind: None,
+        item_kind: None,
     }
 }
 
@@ -131,9 +140,11 @@ pub(crate) async fn views(
     }
     qb.push(") ORDER BY position, id");
     let rows: Vec<(i64, i64, String, bool, i64)> = qb.build_query_as().fetch_all(pool).await?;
+    let origins = origins(pool, &tasks).await?;
     Ok(tasks
         .into_iter()
         .map(|t| {
+            let origin = t.item_id.and_then(|id| origins.iter().find(|o| o.0 == id)).cloned();
             let items = rows
                 .iter()
                 .filter(|r| r.0 == t.id)
@@ -144,9 +155,35 @@ pub(crate) async fn views(
                     position: r.4,
                 })
                 .collect();
-            view(t, items, tz)
+            let mut v = view(t, items, tz);
+            if let Some((_, item_kind, source_id, source_name, source_kind)) = origin {
+                v.item_kind = Some(item_kind);
+                v.source_id = source_id;
+                v.source_name = source_name;
+                v.source_kind = source_kind;
+            }
+            v
         })
         .collect())
+}
+
+type Origin = (i64, String, Option<i64>, Option<String>, Option<String>);
+
+/// Item kind and source of each linked item: (item id, item kind, source id, name, kind).
+async fn origins(pool: &SqlitePool, tasks: &[Task]) -> Result<Vec<Origin>, sqlx::Error> {
+    let ids: Vec<i64> = tasks.iter().filter_map(|t| t.item_id).collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
+        "SELECT i.id, i.kind, s.id, s.name, s.kind FROM items i LEFT JOIN sources s ON s.id = i.source_id WHERE i.id IN (",
+    );
+    let mut sep = qb.separated(", ");
+    for id in ids {
+        sep.push_bind(id);
+    }
+    qb.push(")");
+    qb.build_query_as().fetch_all(pool).await
 }
 
 pub async fn load(pool: &SqlitePool, tz: Tz, id: i64) -> Result<TaskView, AppError> {

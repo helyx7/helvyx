@@ -54,6 +54,9 @@ pub struct EventView {
     pub source_name: Option<String>,
     /// Calendar hue of the source (`null` = automatic colour, or a manual event).
     pub source_color: Option<i64>,
+    /// Source kind (`ics`, `local`…) and item kind, for the UI's origin chip.
+    pub source_kind: Option<String>,
+    pub item_kind: Option<String>,
 }
 
 fn utc(raw: &str) -> Option<DateTime<Utc>> {
@@ -110,6 +113,8 @@ fn view(
         source_id: e.source_id,
         source_name: e.source_name.clone(),
         source_color: e.source_color,
+        source_kind: e.source_kind.clone(),
+        item_kind: e.item_kind.clone(),
     }
 }
 
@@ -211,7 +216,9 @@ pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at,
         coalesce(description, (SELECT body_md FROM items WHERE items.id = item_id)) AS description,
         (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
         (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name,
-        (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
+        (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color,
+        (SELECT s.kind FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_kind,
+        (SELECT i.kind FROM items i WHERE i.id = item_id) AS item_kind
     FROM events";
 
 pub async fn list(
@@ -263,7 +270,9 @@ async fn fetch(pool: &SqlitePool, id: i64) -> Result<Event, AppError> {
         "SELECT *,
          (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
          (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name,
-         (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
+         (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color,
+         (SELECT s.kind FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_kind,
+         (SELECT i.kind FROM items i WHERE i.id = item_id) AS item_kind
          FROM events WHERE id = ?",
     )
         .bind(id)

@@ -129,8 +129,29 @@ async fn events_say_which_source_they_come_from() {
     );
     assert!(manual["source_color"].is_null(), "{manual}");
 
+    assert_eq!(synced["source_kind"], "ics");
+    assert_eq!(synced["item_kind"], "event");
     let (_, one) = call(&app, &cookie, "GET", "/api/events/1", None).await;
     assert_eq!(one["source_name"], "Moodle");
+    assert_eq!(one["source_kind"], "ics");
+
+    // A task from a mail item says so too, and the item detail names its source.
+    sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, author) VALUES (2, 1, 'mail-1', 'mail', 'Rendu', 'prof@example.org')")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO tasks (id, item_id, title) VALUES (1, 2, 'Rendu')")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let (_, task) = call(&app, &cookie, "GET", "/api/tasks/1", None).await;
+    let task = if task["task"].is_object() { &task["task"] } else { &task };
+    assert_eq!(task["item_kind"], "mail", "{task}");
+    assert_eq!(task["source_name"], "Moodle", "{task}");
+    assert_eq!(task["source_kind"], "ics", "{task}");
+    let (_, item) = call(&app, &cookie, "GET", "/api/items/2", None).await;
+    assert_eq!(item["source"]["name"], "Moodle", "{item}");
+    assert_eq!(item["item"]["author"], "prof@example.org", "{item}");
     let (_, one) = call(
         &app,
         &cookie,

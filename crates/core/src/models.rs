@@ -148,6 +148,13 @@ pub struct Event {
     #[sqlx(default)]
     #[serde(default)]
     pub source_color: Option<i64>,
+    /// Source kind (`ics`, `local`…) and item kind (`event`, `assignment`…), for the UI chip.
+    #[sqlx(default)]
+    #[serde(default)]
+    pub source_kind: Option<String>,
+    #[sqlx(default)]
+    #[serde(default)]
+    pub item_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
