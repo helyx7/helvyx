@@ -646,6 +646,7 @@
             <span class="brand-mark">${icons.helvyx}</span>
             <span class="brand-name">Helvyx</span>
           </div>
+          <button class="palette-trigger" type="button" onclick="HelvyxUI.openPalette()" aria-label="Rechercher ou aller à une page (Ctrl K)">${icons.search}<span class="palette-trigger-label">Rechercher…</span><kbd>Ctrl K</kbd></button>
           <div class="nav-section">
             <div class="nav-label">Organiser</div>
             ${navButton("today", "Aujourd'hui", "today", "", true)}
@@ -661,7 +662,6 @@
             ${navButton("trash", "Corbeille", "trash")}
             ${navButton("settings", "Réglages", "settings")}
           </div>
-          <button class="palette-trigger" type="button" onclick="HelvyxUI.openPalette()" aria-label="Rechercher ou aller à une page (Ctrl K)">${icons.search}<span class="palette-trigger-label">Rechercher…</span><kbd>Ctrl K</kbd></button>
           <div class="nav-spacer"></div>
           <div class="sidebar-foot">
             <div class="account-line">
@@ -680,8 +680,8 @@
             <span class="brand-mark">${icons.helvyx}</span>
             <span class="brand-name">Helvyx</span>
           </div>
+          <button class="mobile-search-btn" id="mobileSearchBtn" type="button" onclick="HelvyxUI.openPalette()" aria-label="Rechercher">${icons.search}<span class="mobile-search-label">Rechercher…</span></button>
           <span class="topbar-actions">
-            <button class="btn btn-icon btn-quiet" type="button" onclick="HelvyxUI.openPalette()" aria-label="Rechercher">${icons.search}<span>Rechercher</span></button>
             <button class="btn btn-icon btn-quiet mobile-sync-btn" id="mobileSyncBtn" data-sync type="button" onclick="HelvyxUI.syncAll(this)" aria-label="Synchroniser">${icons.sync}<span>Synchroniser</span></button>
             <button class="btn btn-primary btn-small mobile-add-btn" id="mobileAddBtn" type="button" onclick="HelvyxUI.primaryAction()" aria-label="Nouveau">${icons.add}<span>Nouveau</span></button>
           </span>
@@ -859,7 +859,7 @@
 
   // Sliding pill behind the selected item of a segmented control, the phone dock or the installer tabs.
   // The CSS reads --glider-x (from the container's padding edge), --glider-w and --glider-o.
-  const GLIDER_TARGETS = ".segmented, .mobile-nav, .installer-tabs";
+  const GLIDER_TARGETS = ".segmented, .mobile-nav, .installer-tabs, .palette-filters";
   const GLIDER_ACTIVE = ':scope > :is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"], label:has(input:checked))';
   const gliderMemory = new Map(); // last selected index per page control: a view render replaces the element
   const gliderResize = new ResizeObserver((entries) => {
@@ -1011,7 +1011,7 @@
     const main = root.querySelector(".app-main");
     if (main) main.scrollTop = 0;
     syncGliders(root);
-    refresh();
+    return refresh();
   }
 
   function primaryAction() {
@@ -6036,8 +6036,8 @@
 
   // ---------- Command palette (Ctrl+K, "/") and shortcuts ----------
   const PALETTE_VIEWS = [
-    ["today", "Aujourd’hui", "today"], ["tasks", "Tâches", "tasks"], ["calendar", "Agenda", "calendar"],
-    ["inbox", "Boîte de réception", "inbox"], ["documents", "Documents", "documents"], ["notes", "Notes", "notes"], ["stats", "Statistiques", "stats"], ["trash", "Corbeille", "trash"], ["settings", "Réglages", "settings"],
+    ["today", "Aujourd’hui"], ["tasks", "Tâches"], ["calendar", "Agenda"],
+    ["inbox", "Boîte de réception"], ["documents", "Documents"], ["notes", "Notes"], ["stats", "Statistiques"], ["trash", "Corbeille"], ["settings", "Réglages"],
   ];
 
   function typingTarget(target) {
@@ -6049,8 +6049,26 @@
   const GO_LABELS = [["j", "Aujourd’hui"], ["t", "Tâches"], ["a", "Agenda"], ["b", "Boîte de réception"], ["d", "Documents"], ["n", "Notes"], ["s", "Statistiques"], ["c", "Corbeille"], ["r", "Réglages"]];
   let chordDeadline = 0; // "g" was pressed: the next key picks a page within 1.5 s
 
-  // Recents: the last five views or tasks opened from the palette, kept on this device.
-  const recordKey = (record) => (record.kind === "view" ? `view:${record.view}` : `task:${record.id}`);
+  const PALETTE_FILTERS = [["all", "Tout"], ["tasks", "Tâches"], ["notes", "Notes & Docs"], ["events", "Agenda"], ["views", "Pages & Actions"]];
+  // What each kind of result opens. A record is also what "Récents" stores.
+  const PALETTE_KINDS = {
+    view: { hint: "Aller à", icon: (record) => record.view, open: (record) => navigate(record.view) },
+    task: { hint: "Tâche", icon: () => "tasks", open: (record) => openTaskDetail(record.id) },
+    note: { hint: "Note", icon: () => "notes", open: (record) => openKnowledge("note", record.id) },
+    doc: { hint: "Document", icon: () => "documents", open: (record) => openKnowledge("doc", record.id) },
+    event: {
+      hint: "Événement", icon: () => "calendar",
+      // The week of this occurrence: the event alone only knows the start of its series.
+      open: async (record) => {
+        state.agendaWeek = mondayOf(new Date(record.start)).toISOString();
+        await navigate("calendar");
+        openEventDialog(record.id);
+      },
+    },
+  };
+
+  // Recents: the last five places or items opened from the palette, kept on this device.
+  const recordKey = (record) => `${record.kind}:${record.view ?? record.id}`;
   function readRecent() {
     try { return JSON.parse(localStorage.getItem(PALETTE_RECENT_KEY) || "[]").slice(0, 5); } catch { return []; }
   }
@@ -6058,9 +6076,23 @@
     const next = [record, ...readRecent().filter((item) => recordKey(item) !== recordKey(record))].slice(0, 5);
     try { localStorage.setItem(PALETTE_RECENT_KEY, JSON.stringify(next)); } catch { /* private mode: recents are optional */ }
   }
-  const recordAction = (record) => (record.kind === "view" ? () => navigate(record.view) : () => openTaskDetail(record.id));
+  const recordItem = (group, record, extra) => ({ group, label: record.label, hint: PALETTE_KINDS[record.kind].hint, icon: PALETTE_KINDS[record.kind].icon(record), record, run: () => PALETTE_KINDS[record.kind].open(record), ...extra });
 
-  async function openPalette() {
+  // One row per event: its next occurrence, or the last one when all are past.
+  function paletteEvents(list) {
+    const now = Date.now();
+    const byId = new Map();
+    [...visibleEvents(list)].filter((event) => !event.hidden && !event.archived)
+      .sort((a, b) => new Date(occStart(a)) - new Date(occStart(b)))
+      .forEach((event) => {
+        const kept = byId.get(event.id);
+        if (!kept || new Date(occStart(kept)).getTime() < now) byId.set(event.id, event);
+      });
+    const isPast = (event) => new Date(event.occurrence_end || event.end_at || occStart(event)).getTime() < now;
+    return [...byId.values()].sort((a, b) => Number(isPast(a)) - Number(isPast(b)) || (isPast(a) ? -1 : 1) * (new Date(occStart(a)) - new Date(occStart(b))));
+  }
+
+  function openPalette() {
     const previous = document.getElementById("palette");
     if (previous?.open) return;
     previous?.remove(); // still playing its exit motion
@@ -6069,16 +6101,22 @@
     dialog.className = "palette";
     dialog.setAttribute("aria-label", "Commandes et recherche");
     dialog.innerHTML = `<div class="palette-panel">
-      <label class="palette-search">${icons.search}<span class="visually-hidden">Rechercher</span>
-        <input type="search" role="combobox" aria-expanded="true" aria-controls="paletteList" aria-autocomplete="list" placeholder="Aller à, chercher une tâche, ou écrire une nouvelle tâche…" autocomplete="off"></label>
-      <ul class="palette-list" id="paletteList" role="listbox"></ul>
+      <div class="palette-search">${icons.search}
+        <input type="text" role="combobox" aria-label="Rechercher" aria-expanded="true" aria-controls="paletteList" aria-autocomplete="list" placeholder="Rechercher une tâche, une note, un événement, une page…" autocomplete="off" enterkeyhint="go">
+        <button class="palette-clear" type="button" aria-label="Effacer" hidden>${icons.close}</button></div>
+      <div class="palette-filters has-glider" role="tablist" aria-label="Filtrer la recherche">${PALETTE_FILTERS.map(([key, label]) => `<button type="button" role="tab" aria-controls="paletteList" aria-selected="${key === "all"}" data-palette-filter="${key}">${esc(label)}</button>`).join("")}</div>
+      <ul class="palette-list" id="paletteList" role="listbox" aria-label="Résultats"></ul>
       <p class="palette-hint"><kbd>↑</kbd><kbd>↓</kbd> choisir · <kbd>Entrée</kbd> ouvrir · <kbd>Échap</kbd> fermer · <kbd>?</kbd> raccourcis</p>
     </div>`;
     document.body.appendChild(dialog);
     const input = dialog.querySelector("input");
     const list = dialog.querySelector("#paletteList");
-    let tasks = state.allTasks;
-    if (!tasks) tasks = await api("/api/tasks?status=active").catch(() => []);
+    const clear = dialog.querySelector(".palette-clear");
+    const filters = dialog.querySelector(".palette-filters");
+    // What is already in memory shows at once; the fresh lists replace it when they arrive.
+    const data = { tasks: state.allTasks || [], notes: notesUI.notes, docs: state.documents, events: state.events };
+    let loading = 4;
+    let filter = "all";
     let items = [];
     let index = 0;
     const run = (item) => {
@@ -6089,28 +6127,39 @@
     const render = () => {
       const typed = input.value.trim();
       const query = fold(typed);
-      const recents = query ? [] : readRecent().map((record) => ({
-        group: "Récents", label: record.label, hint: record.kind === "view" ? "Aller à" : "Tâche",
-        icon: record.kind === "view" ? record.view : "tasks", record, run: recordAction(record),
-      }));
-      const found = query
-        ? (tasks || []).filter((task) => task.status !== "dismissed" && fold(`${task.title} ${task.category || ""} ${taskTags(task).join(" ")}`).includes(query))
-          .sort((a, b) => Number(a.status === "done") - Number(b.status === "done")).slice(0, 6)
-          .map((task) => ({
-            group: "Tâches", label: task.title,
+      clear.hidden = !input.value;
+      const shows = (name) => filter === name || filter === "all";
+      const limit = filter === "all" ? 5 : 30;
+      const matches = (...parts) => fold(parts.filter(Boolean).join(" ")).includes(query);
+      // With nothing typed, "Tout" stays on recents, pages and actions; a chosen filter lists its items.
+      const pick = (name, build) => (shows(name) && (query || filter === name) ? build() : []);
+      const recents = !query && filter === "all" ? readRecent().map((record) => recordItem("Récents", record)) : [];
+      const found = [
+        ...pick("tasks", () => data.tasks.filter((task) => task.status !== "dismissed" && matches(task.title, task.category, ...taskTags(task)))
+          .sort((a, b) => Number(a.status === "done") - Number(b.status === "done")).slice(0, limit)
+          .map((task) => recordItem("Tâches", { kind: "task", id: task.id, label: task.title }, {
             hint: `${task.status === "done" ? "Terminée" : task.status === "late" ? "En retard" : "Tâche"}${task.due_at ? ` · ${dueLabel(task, { weekday: "short" })}` : ""}`,
             icon: task.status === "done" ? "check" : "tasks",
-            record: { kind: "task", id: task.id, label: task.title }, run: () => openTaskDetail(task.id),
-          }))
-        : [];
-      const views = PALETTE_VIEWS.filter(([, label]) => !query || fold(label).includes(query))
-        .map(([view, label, icon]) => ({ group: "Aller à", label, hint: "Aller à", icon, record: { kind: "view", view, label }, run: () => navigate(view) }));
-      const actions = [
-        { group: "Actions", label: typed ? `Nouvelle tâche : « ${typed} »` : "Nouvelle tâche", hint: "Action", icon: "add", run: () => openTaskComposer({ title: typed }) },
-        { group: "Actions", label: "Nouvel événement", hint: "Action", icon: "calendar", run: () => { navigate("calendar"); setTimeout(() => openEventDialog(), 400); } },
+          }))),
+        ...pick("notes", () => data.notes.filter((note) => matches(note.title, note.category, ...noteTags(note))).slice(0, limit)
+          .map((note) => recordItem("Notes", { kind: "note", id: note.id, label: note.title || "Sans titre" }))),
+        ...pick("notes", () => data.docs.filter((doc) => matches(doc.title, docCategory(doc))).slice(0, limit)
+          .map((doc) => recordItem("Documents", { kind: "doc", id: doc.id, label: doc.title }, { hint: DOCUMENT_KINDS[documentKind(doc)].label }))),
+        ...pick("events", () => paletteEvents(data.events.filter((event) => matches(event.title, event.category, event.location))).slice(0, limit)
+          .map((event) => recordItem("Agenda", { kind: "event", id: event.id, label: event.title, start: occStart(event) }, { hint: formatDate(occStart(event), { weekday: "short", dateOnly: Boolean(event.all_day) }) }))),
+      ];
+      const views = !shows("views") ? [] : PALETTE_VIEWS.filter(([, label]) => matches(label))
+        .map(([view, label]) => recordItem("Aller à", { kind: "view", view, label }));
+      const newTask = { group: "Actions", label: typed ? `Nouvelle tâche : « ${typed} »` : "Nouvelle tâche", hint: "Action", icon: "add", run: () => openTaskComposer({ title: typed }) };
+      const otherActions = [
+        { group: "Actions", label: "Nouvelle note", hint: "Action", icon: "notes", run: async () => { await navigate("notes"); document.getElementById("noteNew")?.click(); } },
+        { group: "Actions", label: "Nouvel événement", hint: "Action", icon: "calendar", run: async () => { await navigate("calendar"); openEventDialog(); } },
+        { group: "Actions", label: "Guide d’installation", hint: "Action", icon: "settings", run: () => openInstallerWizard() },
         { group: "Actions", label: "Clore la journée", hint: "Action", icon: "check", run: () => openShutdown() },
         { group: "Actions", label: "Synchroniser maintenant", hint: "Action", icon: "sync", run: () => syncAll() },
-      ].filter((action) => !query || fold(action.label).includes(query) || action.icon === "add");
+      ].filter((action) => matches(action.label));
+      // Typed text can always become a task, but after the actions it names ("synchro" + Entrée synchronises).
+      const actions = !shows("views") ? [] : query ? [...otherActions, newTask] : [newTask, ...otherActions];
       items = [...recents, ...found, ...views, ...actions];
       index = Math.min(index, Math.max(items.length - 1, 0));
       let group = "";
@@ -6119,11 +6168,33 @@
         group = item.group;
         return `${heading}<li id="palette-${i}" role="option" aria-selected="${i === index}" data-index="${i}">${icons[item.icon] || ""}<span class="palette-label">${esc(item.label)}</span><span class="palette-kind">${esc(item.hint)}</span></li>`;
       }).join("")
-        || '<li class="palette-empty" role="option" aria-disabled="true">Aucun résultat.</li>';
+        || `<li class="palette-empty" role="option" aria-disabled="true">${loading ? "Recherche…" : "Aucun résultat."}</li>`;
       input.setAttribute("aria-activedescendant", items.length ? `palette-${index}` : "");
       list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
     };
+    // A list that arrives late must not move the row the user has already reached with the arrows.
+    const load = (name, request) => request.catch(() => data[name]).then((list) => {
+      loading -= 1;
+      data[name] = list;
+      const chosen = index ? items[index] : null;
+      render();
+      const at = chosen ? items.findIndex((item) => item.group === chosen.group && item.label === chosen.label && item.record?.id === chosen.record?.id) : -1;
+      if (at >= 0 && at !== index) { index = at; render(); }
+    });
     input.addEventListener("input", () => { index = 0; render(); });
+    clear.addEventListener("click", () => { input.value = ""; index = 0; render(); input.focus(); });
+    filters.addEventListener("mousedown", (event) => event.preventDefault()); // focus stays in the field: the arrows keep working
+    filters.addEventListener("click", (event) => {
+      const tab = event.target.closest("[data-palette-filter]");
+      if (!tab) return;
+      filter = tab.dataset.paletteFilter;
+      filters.querySelectorAll("[data-palette-filter]").forEach((button) => button.setAttribute("aria-selected", String(button === tab)));
+      tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+      syncGliders(dialog);
+      index = 0;
+      render();
+      if (document.activeElement === tab) input.focus(); // chosen with the keyboard
+    });
     input.addEventListener("keydown", (event) => {
       if (event.key === "ArrowDown") { event.preventDefault(); index = (index + 1) % Math.max(items.length, 1); render(); }
       else if (event.key === "ArrowUp") { event.preventDefault(); index = (index - 1 + items.length) % Math.max(items.length, 1); render(); }
@@ -6137,7 +6208,12 @@
     removeDialogOnClose(dialog);
     render();
     dialog.showModal();
+    syncGliders(dialog);
     input.focus();
+    load("tasks", recentTasks());
+    load("notes", api("/api/notes").then((result) => result.notes));
+    load("docs", api("/api/documents"));
+    load("events", api("/api/events"));
   }
 
   // "?" opens this sheet; the same keys are listed for the user, so keep them in sync with bindShortcuts.
