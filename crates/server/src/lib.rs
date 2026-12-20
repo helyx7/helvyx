@@ -741,7 +741,7 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
            (SELECT count(*) FROM items WHERE status = 'new') AS unread,
            (SELECT count(*) FROM documents) AS documents,
            (SELECT count(*) FROM notes) AS notes,
-           (SELECT count(*) FROM events WHERE start_at >= ? AND hidden = 0 AND archived = 0
+           (SELECT count(*) FROM events WHERE julianday(start_at) >= julianday(?) AND hidden = 0 AND archived = 0
              AND trashed_at IS NULL AND purged = 0) AS events_upcoming,
            (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
              AND trashed_at IS NULL AND purged = 0) AS tasks_open,
@@ -785,23 +785,23 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     let since = (Utc::now() - Duration::days(30)).to_rfc3339();
     let per_day: Vec<DayRow> = sqlx::query_as(
         "SELECT substr(created_at, 1, 10) AS day, count(*) AS count
-         FROM items WHERE created_at >= ? AND status NOT IN ('trashed', 'purged') GROUP BY 1 ORDER BY 1",
+         FROM items WHERE julianday(created_at) >= julianday(?) AND status NOT IN ('trashed', 'purged') GROUP BY 1 ORDER BY 1",
     )
     .bind(since)
     .fetch_all(&state.pool)
     .await?;
 
     let upcoming: Vec<Item> = sqlx::query_as(
-        "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at >= ? AND status != 'done' AND status NOT IN ('trashed', 'purged')
-         ORDER BY due_at LIMIT 8",
+        "SELECT * FROM items WHERE due_at IS NOT NULL AND julianday(due_at) >= julianday(?) AND status != 'done' AND status NOT IN ('trashed', 'purged')
+         ORDER BY julianday(due_at) LIMIT 8",
     )
     .bind(&now)
     .fetch_all(&state.pool)
     .await?;
 
     let overdue: Vec<Item> = sqlx::query_as(
-        "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at < ? AND status != 'done' AND status NOT IN ('trashed', 'purged')
-         ORDER BY due_at LIMIT 8",
+        "SELECT * FROM items WHERE due_at IS NOT NULL AND julianday(due_at) < julianday(?) AND status != 'done' AND status NOT IN ('trashed', 'purged')
+         ORDER BY julianday(due_at) LIMIT 8",
     )
     .bind(&now)
     .fetch_all(&state.pool)

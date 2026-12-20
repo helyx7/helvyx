@@ -54,6 +54,9 @@ pub struct EventView {
     pub source_name: Option<String>,
     /// Calendar hue of the source (`null` = automatic colour, or a manual event).
     pub source_color: Option<i64>,
+    /// Source kind (`ics`, `local`…) and item kind, for the UI's origin chip.
+    pub source_kind: Option<String>,
+    pub item_kind: Option<String>,
 }
 
 fn utc(raw: &str) -> Option<DateTime<Utc>> {
@@ -110,6 +113,8 @@ fn view(
         source_id: e.source_id,
         source_name: e.source_name.clone(),
         source_color: e.source_color,
+        source_kind: None,
+        item_kind: None,
     }
 }
 
@@ -255,7 +260,34 @@ pub async fn list(
     });
     out.truncate(3000);
     enrich(&state, &mut out);
+    with_origin(&state.pool, &mut out).await?;
     Ok(Json(out))
+}
+
+/// Fills `source_kind` and `item_kind` (the UI's origin chip) from each event's item.
+async fn with_origin(pool: &SqlitePool, events: &mut [EventView]) -> Result<(), sqlx::Error> {
+    let mut ids: Vec<i64> = events.iter().filter_map(|e| e.item_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(
+        "SELECT i.id, i.kind, s.kind FROM items i LEFT JOIN sources s ON s.id = i.source_id WHERE i.id IN (",
+    );
+    let mut sep = qb.separated(", ");
+    for id in ids {
+        sep.push_bind(id);
+    }
+    qb.push(")");
+    let rows: Vec<(i64, String, Option<String>)> = qb.build_query_as().fetch_all(pool).await?;
+    for e in events.iter_mut() {
+        if let Some((_, item_kind, source_kind)) = rows.iter().find(|r| Some(r.0) == e.item_id) {
+            e.item_kind = Some(item_kind.clone());
+            e.source_kind = source_kind.clone();
+        }
+    }
+    Ok(())
 }
 
 async fn fetch(pool: &SqlitePool, id: i64) -> Result<Event, AppError> {
@@ -276,7 +308,8 @@ pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<EventDetail>, AppError> {
-    let event = series_view(&fetch(&state.pool, id).await?);
+    let mut event = series_view(&fetch(&state.pool, id).await?);
+    with_origin(&state.pool, std::slice::from_mut(&mut event)).await?;
     let linked_notes = sqlx::query_as(
         "SELECT id, title, category, updated_at FROM notes WHERE event_id = ?
          ORDER BY pinned DESC, julianday(updated_at) DESC, id DESC",
