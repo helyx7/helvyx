@@ -52,7 +52,7 @@ est publié sous licence AGPL : tu peux l’inspecter, le modifier, et le faire 
 | Écran ou option | Ce que tu peux faire | Capture |
 |---|---|---|
 | **Aujourd’hui** | Voir ce qui est à décider, à terminer et l’agenda du jour ; progression de la journée ; « Clore la journée » reporte ce qui reste à demain | [voir](docs/screenshots/today-desktop.png) |
-| **Tâches** | Liste ou tableau ; filtres (statut, priorité, catégorie, étiquette) ; checklist ; estimation de durée ; reporter, terminer, garder en retard, retirer | [voir](docs/screenshots/tasks-desktop.png) |
+| **Tâches** | Liste ou tableau ; filtres (statut, priorité, catégorie, étiquette) ; checklist ; estimation de durée ; « Me rappeler » (le rappel bouge, l’échéance reste), « Changer l’échéance », terminer, garder en retard, retirer ; une date changée par la source est suivie tant que tu ne l’as pas changée toi-même | [voir](docs/screenshots/tasks-desktop.png) |
 | **Saisie rapide** | Une ligne en français : `demain 16h30 #cours !2`, « tous les lundis », « toutes les 2 semaines », « du lundi au vendredi » ; aperçu avant d’enregistrer | [voir](docs/screenshots/quick-add-desktop.png) |
 | **Répétitions** | Chaque jour, chaque semaine, jours de semaine, le 1er du mois, toutes les N semaines |  |
 | **Agenda** | Vue semaine et jour ; événements importés (ICS Outlook, Moodle) ou créés à la main ; récurrence, rappel, lieu | [voir](docs/screenshots/agenda-desktop.png) |
@@ -62,15 +62,19 @@ est publié sous licence AGPL : tu peux l’inspecter, le modifier, et le faire 
 | **Statistiques** | Tâches terminées par semaine, ouvertes et en retard, délai moyen, répartition par cours, état des imports | [voir](docs/screenshots/stats-desktop.png) |
 | **Corbeille** | Restaurer une tâche ou un événement ; supprimer définitivement ; vidage automatique après un délai |  |
 | **Réglages → Général** | Fuseau horaire (résumé et heures calmes) |  |
-| **Réglages → Notifications** | ntfy (priorité selon l’urgence, boutons « Terminer » et « Reporter »), notifications de bureau, résumé quotidien, heures calmes, historique | [voir](docs/screenshots/settings-notifications-desktop.png) |
+| **Réglages → Notifications** | ntfy (priorité selon l’urgence, boutons « Terminer », « +1 h » et « Demain 8h »), notifications de bureau, résumé quotidien, heures calmes, historique | [voir](docs/screenshots/settings-notifications-desktop.png) |
 | **Réglages → Synchronisation et sources** | Sources ICS, dossiers locaux, kit DavMail ; synchro manuelle ou automatique | [voir](docs/screenshots/settings-sources-desktop.png) |
 | **Réglages → Agenda et tâches** | Délais de nettoyage (événements passés, tâches terminées, corbeille) |  |
 | **Réglages → Apparence, Compte, État du hub, À propos** | Apparence, compte, diagnostic des connexions, badge de version en direct dans la barre latérale et les réglages |  |
-| **Palette `Ctrl K`** | Aller à une page, chercher ou créer une tâche ; `?` affiche les raccourcis, `g` puis une lettre change de page | [voir](docs/screenshots/palette-desktop.png) |
+| **Palette `Ctrl K` — recherche universelle** | Aller à une page, chercher dans tâches, événements, notes et documents ou créer une tâche ; 5 onglets de filtre ; `?` affiche les raccourcis, `g` puis une lettre change de page ; bouton de recherche dédié sur téléphone | [voir](docs/screenshots/palette-desktop.png) |
 | **Raccourcis clavier** | `?` ouvre la liste ; `g` puis une lettre change de page (`g t` Tâches, `g a` Agenda…) | [voir](docs/screenshots/shortcuts-desktop.png) |
-| **Menu « Plus » (téléphone)** | Documents, notes, statistiques, corbeille, réglages et « Clore la journée » depuis la barre du bas | [voir](docs/screenshots/phone-menu.png) |
+| **Menu « Plus » (téléphone)** | Documents, notes, statistiques, corbeille, réglages et « Clore la journée » depuis la barre du bas ; menu groupé en grille, menus `···` givrés anti-débordement | [voir](docs/screenshots/phone-menu.png) |
 | **Application installable** | PWA sur Chrome, Android, Safari et iOS, shell fixe, vue hors ligne | [voir](docs/screenshots/today-phone.png) |
-| **Application Android (APK)** | À venir ; la PWA installable fait le travail aujourd’hui |  |
+| **Application Android (APK)** | Emballée TWA signée dès la v0.3.1.0 : installation hors Play Store, mêmes données que la PWA ; guide `docs/guides/ANDROID.md` |  |
+| **Barre latérale repliable (PC)** | Le bouton de bascule masque la barre latérale ; accès rapide à l’assistant de sources |  |
+| **Réglages à onglets** | Onglets avec icônes ; pastille glissante sur mobile |  |
+| **Dock flottant (téléphone)** | Dock en verre dépoli ; bouton « Nouveau » (`#mobileAddBtn`) pour l’ajout rapide |  |
+| **Thème Signal Red** | Rouge signal pur sur noir obsidienne, sans orange ni jaune ; contraste AA |  |
 | **Jetons agents** | `helvyx agent` crée un jeton en lecture seule pour un agent IA |  |
 | **Sauvegardes** | `scripts/backup.sh` et copie hors site chiffrée (`scripts/offsite.sh`, restic) |  |
 | **Mise à jour** | `scripts/self-update.sh` n’installe que les tags signés à quatre chiffres |  |
@@ -91,13 +95,13 @@ couverts par la licence : voir [TRADEMARKS.md](TRADEMARKS.md).
 | Registre de sources (`crates/ingest/src/sources/`) | fonctionnel, un fichier par source |
 | Serveur HTTP (login, dashboard, items, notes, docs, calendrier, SSE) | fonctionnel |
 | Notifications ntfy + bureau | ntfy JSON avec priorité selon l'urgence (3→5), appui = ouvre l'élément, boutons « Terminer » / « +1 h » / « Demain 8h », résumé quotidien, aucun doublon (même après redémarrage), heures calmes dans le fuseau `calendar.timezone`, réglages et historique dans Réglages |
-| Tâches | créer, filtrer, reporter, terminer, garder en retard ou retirer de Helvyx |
-| Interface PWA responsive | Today-first, thème rouge/noir, shell fixe, vue hors ligne ; interface UHD (jetons de design, icônes SVG nettes, contraste WCAG AA, mises en page larges jusqu'à 4K) |
+| Tâches | créer, filtrer, « Me rappeler », « Changer l’échéance », terminer, garder en retard ou retirer de Helvyx |
+| Interface PWA responsive | Today-first, thème Signal Red (rouge pur sur obsidienne, contraste AA), shell fixe, vue hors ligne ; interface UHD (jetons de design, icônes SVG nettes, contraste WCAG AA, mises en page larges jusqu'à 4K) |
 | Rappel d’échéance dépassée | notification ntfy verrouillage Android (serveur allumé requis) |
 | Ingestion Microsoft Graph (Outlook/Teams/SharePoint) | à faire (plan B ICS déjà là) |
 | Ingestion Moodle (token/ICS) | ICS prêt, à brancher |
 | Export Obsidian | à faire |
-| APK Android natif | pas encore ; PWA installable disponible |
+| APK Android natif | emballée TWA signée depuis la v0.3.1.0 ; PWA installable disponible en complément |
 
 ## Installation
 
