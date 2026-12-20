@@ -3,6 +3,12 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## 0.1.0.4 — Interface PC/téléphone, mouvement sobre et Markdown
+
+- **Téléphone** : tâches d’Aujourd’hui au-dessus de la ligne de flottaison, menu « Plus » en feuille basse avec poignée et fermeture au glissement, barre d’onglet actif rouge 2 px sans fond gris, bouton '+' escamotable, synchro rapide dans la barre du haut, thème PWA '#000000', raccourcis et cache 'v22'.
+- **Mouvement** : système Astryx sobre (crisp, tempo 0.85, sans rebond), transitions d’ouverture/fermeture des dialogues et tiroirs, barre de compte à rebours sur « Annuler », respect strict de la réduction des mouvements.
+- **Markdown** : descriptions rendues proprement en Markdown, aperçus sans syntaxe brute, bascule Lire / Modifier dans la fiche tâche, tableaux défilants sur téléphone.
+
 ## 0.1.0.3 — Nouveau logo Helix H et interface affinée
 
 - **Identité** : nouveau logo géométrique Helix H (favicon, icônes PWA, bannière GitHub).
