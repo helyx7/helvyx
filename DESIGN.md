@@ -125,8 +125,8 @@ components:
     rounded: "{rounded.pill}"
     padding: "2px 9px"
   nav-item-active:
-    backgroundColor: "{colors.surface-active}"
-    textColor: "{colors.ink}"
+    backgroundColor: "linear-gradient(135deg, #ff2e4c 0%, #ff7a1a 56%, #ffc933 100%)"
+    textColor: "{colors.accent-ink}"
     rounded: "{rounded.sm}"
     height: "44px"
 ---
@@ -150,7 +150,7 @@ The mood is calm, private and direct. Its blacks are barely warm, so the heat ac
 - System UI type with tight negative tracking on headings and tabular numbers on every count.
 - Hairline borders: 1px everywhere, 0.5px row dividers on 2x screens.
 - Fixed shell: side rail on desktop, top bar plus floating bottom dock on phone.
-- Status color is semantic only: solar yellow for late, red for overdue or error, mint for done or healthy.
+- Status colors: solar yellow for late, red for overdue or error, mint for done or healthy. State always has text too.
 
 ## Colors
 
@@ -184,13 +184,16 @@ A warm near-black ground with a single heat accent. All values are `:root` token
 - **Danger** (`--danger` #ff3352): overdue counts, errors, failed sends.
 - **OK** (`--ok` #6ee7a8): done tasks, healthy sources, sent reminders.
 
+### Legacy aliases
+Old names point to the Heat tokens: `--text` to `--ink`, `--text-soft` to `--ink-2`, `--muted` to `--ink-3`, `--warn` to `--warning`, `--good` to `--ok`.
+
 ### Data palette (events)
 - Six muted hues (185, 22, 42, 285, 205, 150) tint calendar cards by source, one hue per calendar; a calendar's chosen swatch wins, and an old saved colour maps to the nearest swatch. Manual events keep category hues (350, 12, 28, 42, 318, 285). A manual event's own colour wins over both. Cards use the hue at low saturation for the fill (12% lightness) and border (34%), and a light tint (82%) for the time. They are data, never decoration, and never replace a status colour.
 
 ### Named Rules
-**The One Heat Rule.** The heat accent marks the single most important action or place on a screen. If two compete, one becomes a quiet button.
+**The One Heat Spectrum Rule.** Hot red, ember orange and solar yellow are one accent family (`--heat-grad`). It marks actions, active places and selection. Keep one heat primary button per view; if two compete, one becomes a quiet button.
 
-**The Status-Only Rule.** Warning, danger and OK carry state. They never decorate.
+**The Status Text Rule.** State is always carried by words, a label or an icon, not by color alone. The heat hues double as brand accents: solar yellow also colors the Ctrl K keycap and the selected `.palette-kind` badge, where it means no status. `--ok` mint is for status only.
 
 ## Typography
 
@@ -224,7 +227,7 @@ At 2560px and wider, every step is fixed one size up, for example body 19px and 
 - **Rhythm:** a 4px spacing scale. Panel and grid gaps are clamp(12px, 1.1vw, 22px).
 
 ### Phone architecture
-- **Top bar:** compact. In order: `.brand`, the `#mobileSearchBtn` pill (see Search button), the icon-only `#mobileSyncBtn`, then the heat-gradient `#mobileAddBtn` pill (« Nouveau », 44px minimum). At 395px and narrower the add button hides its `span` and becomes a 44×44 orb. There is no floating add button and no full-width red button.
+- **Top bar:** compact. In order: `.brand`, the `#mobileSearchBtn` pill (see Search button), the icon-only `#mobileSyncBtn`, then the heat-gradient `#mobileAddBtn` pill (« Nouveau », 44px minimum). At 430px and narrower the brand name hides. At 395px and narrower the add button hides its `span` and becomes a 44×44 orb. There is no floating add button and no full-width red button.
 - **Dock:** `.mobile-nav` floats 12px from each side and 10px above the safe area: a 22px radius, frosted dark glass (`rgba(18, 18, 22, .86)`, `blur(22px) saturate(160%)`), a 1px white 10% border and a `0 12px 36px` black 55% shadow. A glider pill slides behind the active tab.
 - **Panel counters:** they sit beside the panel title, not on the right.
 - **More menu:** `#moreDialog` is a bottom sheet with a grab handle.
@@ -344,7 +347,7 @@ Four tiers, all with a 10px radius (`#mobileAddBtn` is a pill). The minimum heig
 - `dialog.installer-dialog`: tabs, a provider grid, method pills with a reliability badge (« Fiable », « À héberger toi-même », « Solution de repli »), numbered steps, then « Tester la connexion » before « Ajouter et synchroniser ».
 
 ### Navigation
-- **Rail:** 44px items with an 18px stroke icon and the label. The active item is a heat-tinted pill. Section labels are sentence case in Ink 3, 600.
+- **Rail:** 44px items with an 18px stroke icon and the label. The active item is a pure `--heat-grad` pill, with no 2px left bar. Section labels are sentence case in Ink 3, 600.
 - **Bottom dock (phone):** 54px tabs, a 22px icon above a small label. The active tab has an accent icon over the sliding glider pill.
 - **Segmented controls and installer tabs:** the selected one sits on the sliding glider pill. **Filter tabs:** the selected one has a Surface Active fill. On a phone the task filters scroll on one line.
 - **Version pill:** `v` plus the version of the running binary (`/api/config`), in mono 12px Ink 3. It sits in the rail footer, the phone « Plus » menu and Réglages. Never write a version in the interface.
