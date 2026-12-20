@@ -452,7 +452,7 @@ pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 }
 .page-view { min-width: 0; }
 /* Set by dashboard.js on user navigation only, never on a silent refresh. */
-.view-enter, .view-enter-left, .view-enter-right { --from: translateY(4px); animation: view-in var(--duration-fast-max) var(--ease-entrance) backwards; }
+.view-enter, .view-enter-left, .view-enter-right { --from: none; animation: view-in var(--duration-fast-max) var(--ease-entrance) backwards; }
 .view-enter-left { --from: translateX(-8px); }
 .view-enter-right { --from: translateX(8px); }
 @keyframes view-in { from { opacity: 0; transform: var(--from); } }
@@ -933,7 +933,7 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .doc-rendered th, .doc-rendered td, .doc-table th, .doc-table td { padding: 6px 8px; border: 1px solid var(--line); text-align: start; vertical-align: top; }
 .doc-rendered th, .doc-table th { background: var(--surface-soft); font-weight: 650; }
 .doc-rendered input[type="checkbox"] { width: 14px; height: 14px; min-width: 0; min-height: 0; margin: 0 8px 0 0; padding: 0; border: 0; background: none; vertical-align: -2px; accent-color: var(--accent); }
-.doc-rendered li:has(> input[type="checkbox"]) { list-style: none; margin-inline-start: -18px; }
+.doc-rendered li:has(> input[type="checkbox"], > p > input[type="checkbox"]) { list-style: none; margin-inline-start: -1.35em; }
 .doc-wikilink { border-bottom: 1px dashed var(--accent-line); color: var(--accent-link); cursor: pointer; }
 .doc-toc { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 0 0 12px; font-size: var(--fs-2xs); }
 /* Obsidian syntax in rendered Markdown: callouts, ==marks==, footnotes, image embeds. Status colours only for callouts. */
@@ -975,8 +975,27 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .note-backlink { min-height: 36px; padding: 0 var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-soft); font: inherit; font-size: var(--fs-sm); text-align: start; cursor: pointer; }
 .note-backlink:hover { background: var(--surface-hover); }
 /* Markdown in the Chronos theme (spec §8, f-note mockup): hard edges, mono labels, red only for links and marks. */
-.doc-rendered { color: var(--text-soft); }
-.doc-rendered p { margin: 0 0 var(--space-3); font-size: 15px; line-height: 1.6; color: var(--text-soft); }
+.doc-rendered { min-width: 0; color: var(--text-soft); font-size: max(15px, var(--fs-md)); }
+.doc-rendered p { margin: 0 0 var(--space-3); color: var(--text-soft); }
+.doc-rendered ul, .doc-rendered ol { margin: 0 0 var(--space-3); padding-inline-start: 1.35em; }
+.doc-rendered li + li { margin-top: 4px; }
+.doc-rendered li > :is(ul, ol) { margin: 4px 0 0; }
+.doc-rendered li > p { margin: 0; } /* a list with blank lines between items keeps the same rhythm */
+.doc-rendered li > p + p { margin-top: var(--space-2); }
+.doc-rendered strong { color: var(--text); font-weight: 650; }
+.doc-rendered hr { margin: var(--space-4) 0; border: 0; border-top: 1px solid var(--line); }
+.doc-rendered code { border: 1px solid var(--line); }
+.doc-rendered pre { margin: 0 0 var(--space-3); border: 1px solid var(--line); line-height: 1.55; }
+.doc-rendered pre code { border: 0; }
+.doc-rendered > :first-child { margin-top: 0; }
+.doc-rendered > :last-child { margin-bottom: 0; }
+/* Reading surfaces keep a 68-character line. */
+.doc-viewer-body > .doc-rendered { max-width: 68ch; }
+.note-preview { max-width: calc(68ch + 2 * var(--space-4)); }
+@media (max-width: 800px) {
+  .doc-rendered table { display: block; max-width: 100%; overflow-x: auto; }
+  .doc-rendered :is(th, td) { overflow-wrap: break-word; } /* words stay whole, so a wide table scrolls instead of breaking letter by letter */
+}
 .doc-rendered h1, .doc-rendered h2, .doc-rendered h3 { font-family: var(--font-display, var(--font)); font-weight: 600; letter-spacing: -.01em; }
 .doc-rendered h1 { font-size: 24px; }
 .doc-rendered h2 { font-size: 18px; }
@@ -996,7 +1015,7 @@ a.item-title:hover { color: var(--accent-hover); text-decoration: underline; }
 .doc-rendered .property dt { color: var(--muted); font-family: var(--font-mono); }
 .doc-rendered .property dd { color: var(--text); }
 .doc-rendered input[type="checkbox"] { accent-color: var(--text); }
-.doc-rendered li:has(> input[type="checkbox"]:checked) { color: var(--faint); text-decoration: line-through; }
+.doc-rendered li:has(> input[type="checkbox"]:checked, > p > input[type="checkbox"]:checked) { color: var(--faint); text-decoration: line-through; }
 .doc-wikilink.is-image::before { content: ""; display: inline-block; width: 10px; height: 8px; margin-right: 5px; border: 1px solid currentColor; border-radius: 2px; }
 .doc-toc a { color: var(--muted); text-decoration: none; }
 .doc-toc a:hover, .doc-toc a:focus-visible { color: var(--text); text-decoration: underline; }
@@ -1213,7 +1232,7 @@ dialog[open] { transform: none; }
 .dialog-body { display: grid; gap: var(--space-3); justify-items: start; padding: var(--space-4) var(--space-6) var(--space-5); }
 .dialog-body.list { display: grid; gap: 0; justify-items: stretch; padding-top: var(--space-1); }
 .dialog-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) var(--space-6) var(--space-5); border-top: 1px solid var(--line); }
-.prose { max-width: 70ch; color: var(--text-soft); font-size: var(--fs-sm); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.prose { max-width: 68ch; color: var(--text-soft); font-size: var(--fs-sm); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .review-row { padding-block: var(--space-4); }
 .more-options { display: grid; gap: var(--space-1); width: min(380px, calc(100vw - 28px)); padding: var(--space-3); }
 .more-options .dialog-head { position: static; margin: calc(var(--space-3) * -1) calc(var(--space-3) * -1) var(--space-2); padding: var(--space-4); }
@@ -1507,6 +1526,10 @@ dialog[open] { transform: none; }
 .desc-toggle.is-less, .desc[open] .desc-toggle.is-more, .desc[open] .desc-preview { display: none; }
 .desc[open] .desc-toggle.is-less { display: inline; }
 .desc[open] p { margin-top: 2px; }
+/* Short Markdown inside a row: compact, same size as the text around it. */
+.desc.doc-rendered, .desc .doc-rendered { font-size: var(--fs-sm); line-height: 1.5; }
+.desc.doc-rendered > *, .desc .doc-rendered > * { margin-block: 0 var(--space-2); }
+.desc.doc-rendered > :last-child, .desc .doc-rendered > :last-child { margin-bottom: 0; }
 
 /* ---------- Task editor ---------- */
 .task-form textarea { min-height: 96px; }
@@ -1617,8 +1640,11 @@ dialog.sheet { --from: translateX(24px); width: min(560px, 100vw); max-width: 10
 .sheet-title:hover { border-color: var(--line); }
 .sheet-title:focus { border-color: var(--accent); }
 .sheet-body { position: relative; display: grid; align-content: start; gap: var(--space-5); padding: var(--space-5) var(--space-6); overflow-y: auto; overscroll-behavior: contain; }
-.sheet-section { display: grid; gap: var(--space-2); }
+.sheet-section { min-width: 0; display: grid; gap: var(--space-2); }
 .sheet-section h3 { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--text-soft); font-size: var(--fs-sm); font-weight: 680; }
+/* Task notes: label and Lire / Modifier on one line, the rendered text in a quiet well. */
+.sheet-md-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
+.sheet-md-preview { min-height: 72px; padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-sunken); }
 .sheet-foot { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-4) var(--space-6) calc(var(--space-4) + var(--safe-bottom)); border-top: 1px solid var(--line); }
 .sheet-foot .task-dismiss { margin-inline-start: auto; }
 .due-shortcuts { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -2162,7 +2188,7 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: #1f3a
 .tag.is-new { border-color: var(--accent); color: var(--text); }
 .inbox-zero { display: grid; justify-items: center; gap: var(--space-2); padding: var(--space-8) var(--space-4); }
 .inbox-zero svg { width: 40px; height: 40px; color: var(--accent); }
-.inbox-preview { display: grid; gap: var(--space-3); }
+.inbox-preview { min-width: 0; display: grid; gap: var(--space-3); }
 .inbox-preview-title { margin: 0; font-size: var(--fs-lg); font-weight: 700; letter-spacing: -.02em; }
 .inbox-preview-meta { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-2xs); }
 .inbox-preview-body { max-height: 60vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
