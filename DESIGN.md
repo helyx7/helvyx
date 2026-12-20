@@ -11,7 +11,7 @@ colors:
   surface-active: "#2c2226"
   line: "rgba(255, 232, 220, 0.08)"
   line-strong: "rgba(255, 224, 206, 0.15)"
-  control-line: "rgba(255, 220, 202, 0.36)"
+  control-line: "rgba(255, 220, 202, 0.40)"
   ink: "#faf6f3"
   ink-2: "#d8cdc6"
   ink-3: "#9a8d86"
@@ -171,7 +171,7 @@ A warm near-black ground with a single heat accent. All values are `:root` token
 - **Surface** (#0d0b0c), **Surface Raised** (#161214), **Surface Soft** (#090809), **Surface Sunken** (#070607): panels, raised elements, tags and counters, and input wells.
 - **Surface Hover** (#211a1d) and **Surface Active** (#2c2226): hover and the selected item.
 - **Line** (`--line`, rgb 255 232 220 at 8%) and **Line Strong** (`--line-strong`, rgb 255 224 206 at 15%): panel borders and stronger separators.
-- **Control Line** (`--control-line`, rgb 255 220 202 at 36%): the outline of inputs, selects, switches and the task checkbox. It measures about 2.7:1 to 2.9:1 on these surfaces, just under the 3:1 of WCAG 1.4.11 (39% or more passes).
+- **Control Line** (`--control-line`, rgb 255 220 202 at 40%): the outline of inputs, selects, switches and the task checkbox. It passes WCAG 1.4.11 (3:1 minimum): 3.13:1 to 3.22:1 on these surfaces.
 - **Ink** (`--ink` #faf6f3), **Ink 2** (`--ink-2` #d8cdc6), **Ink 3** (`--ink-3` #9a8d86): primary, secondary and muted text.
 
 ### Status
