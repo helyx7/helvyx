@@ -44,7 +44,7 @@
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helvyx-shell-v24";
+  const PWA_CACHE_VERSION = "helvyx-shell-v25";
 
   const icons = {
     helvyx: '<svg viewBox="8 8 48 48" aria-hidden="true"><path fill="#f2f2f2" d="M12 12H20V24A4 4 0 0 0 24 28H40A12 12 0 0 1 52 40V52H44V40A4 4 0 0 0 40 36H24A12 12 0 0 1 12 24Z"/><path fill="#ff5268" d="M44 12H52V29.42A16 16 0 0 0 44 24.51ZM20 52H12V34.58A16 16 0 0 0 20 39.49Z"/></svg>',
@@ -381,6 +381,38 @@
     if (event.key === "Enter" && event.target.matches?.(".doc-wikilink[data-wikilink], [data-chip][role=link]")) event.target.click();
   });
 
+  // ··· menus (<details class="row-more|move-menu">): open upward near the viewport bottom,
+  // close on Escape or an outside click, and give focus back to their summary.
+  const POPOVER_MENUS = "details.row-more, details.move-menu";
+  document.addEventListener("toggle", (event) => {
+    const menu = event.target;
+    if (!menu.matches?.(POPOVER_MENUS) || !menu.open) return;
+    const list = menu.querySelector(":scope > .move-menu-list");
+    if (!list || menu.matches(".sheet-danger")) return;
+    list.style.removeProperty("top");
+    list.style.removeProperty("bottom");
+    const room = window.innerHeight - menu.getBoundingClientRect().bottom;
+    const up = list.offsetHeight > room - 8 && menu.getBoundingClientRect().top > room;
+    menu.classList.toggle("is-flip-up", up);
+    if (up && getComputedStyle(list).position === "absolute") {
+      list.style.top = "auto";
+      list.style.bottom = "100%";
+    }
+  }, true);
+  document.addEventListener("click", (event) => {
+    document.querySelectorAll(`:is(${POPOVER_MENUS})[open]`).forEach((menu) => {
+      if (!menu.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const menu = event.target.closest?.(`:is(${POPOVER_MENUS})[open]`) || document.querySelector(`:is(${POPOVER_MENUS})[open]`);
+    if (!menu) return;
+    event.preventDefault(); // keep an enclosing <dialog> open
+    menu.open = false;
+    menu.querySelector(":scope > summary")?.focus();
+  });
+
   // French plural: plural(1, "élément") -> "1 élément", plural(3, "élément") -> "3 éléments".
   function plural(count, singular, pluralForm = `${singular}s`) {
     const n = Number(count) || 0;
@@ -555,7 +587,7 @@
   function navButton(view, label, icon, extra = "", withCount = false) {
     // withCount: true = the view's own count, or a badge name (e.g. "overdue" on the phone Tâches tab).
     const badge = view === "trash" || withCount ? badgeHtml(typeof withCount === "string" ? withCount : view) : view === "settings" ? healthDotHtml() : "";
-    return `<button class="nav-link" type="button" data-view="${view}" aria-current="${state.view === view ? "page" : "false"}" ${extra}>${icons[icon]}<span>${label}</span>${badge}</button>`;
+    return `<button class="nav-link" type="button" data-view="${view}" aria-current="${state.view === view ? "page" : "false"}" title="${label}" ${extra}>${icons[icon]}<span>${label}</span>${badge}</button>`;
   }
 
   // Count badges (nav). Hidden while the count is 0; every element with data-badge gets the same number.
@@ -591,6 +623,7 @@
   function setHealthDot(health) {
     const problems = health?.problems || [];
     state.healthProblems = problems.length;
+    state.lastHealth = health;
     const danger = problems.some((p) => p.level === "error");
     const label = danger ? ", erreur dans l’état du hub" : ", à vérifier dans l’état du hub";
     document.querySelectorAll("[data-health-dot]").forEach((node) => {
@@ -638,15 +671,17 @@
     loadTaskCount();
     loadHealthDot();
     loadVersion();
+    const compactRail = readPref("sidebar-compact", "0") === "1";
     root.innerHTML = `
-      <div class="app-shell">
+      <div class="app-shell${compactRail ? " is-rail-compact" : ""}">
         <a class="skip-link" href="#pageView">Aller au contenu</a>
         <aside class="side-rail" aria-label="Navigation principale">
           <div class="brand">
             <span class="brand-mark">${icons.helvyx}</span>
             <span class="brand-name">Helvyx</span>
+            <button class="sidebar-toggle" id="sidebarToggle" type="button" onclick="HelvyxUI.toggleSidebar()" aria-label="${compactRail ? "Déplier" : "Replier"} le menu" aria-expanded="${!compactRail}" title="${compactRail ? "Déplier" : "Replier"} le menu">${compactRail ? icons.chevronRight : icons.chevronLeft}</button>
           </div>
-          <button class="palette-trigger" type="button" onclick="HelvyxUI.openPalette()" aria-label="Rechercher ou aller à une page (Ctrl K)">${icons.search}<span class="palette-trigger-label">Rechercher…</span><kbd>Ctrl K</kbd></button>
+          <button class="palette-trigger" type="button" onclick="HelvyxUI.openPalette()" aria-label="Rechercher ou aller à une page (Ctrl K)" title="Rechercher (Ctrl K)">${icons.search}<span class="palette-trigger-label">Rechercher…</span><kbd>Ctrl K</kbd></button>
           <div class="nav-section">
             <div class="nav-label">Organiser</div>
             ${navButton("today", "Aujourd'hui", "today", "", true)}
@@ -661,6 +696,7 @@
             ${navButton("stats", "Statistiques", "stats")}
             ${navButton("trash", "Corbeille", "trash")}
             ${navButton("settings", "Réglages", "settings")}
+            <button class="nav-link" type="button" data-open-installer title="Assistant sources" onclick="HelvyxUI.openInstallerWizard()">${icons.add}<span>Assistant sources</span></button>
           </div>
           <div class="nav-spacer"></div>
           <div class="sidebar-foot">
@@ -859,8 +895,8 @@
 
   // Sliding pill behind the selected item of a segmented control, the phone dock or the installer tabs.
   // The CSS reads --glider-x (from the container's padding edge), --glider-w and --glider-o.
-  const GLIDER_TARGETS = ".segmented, .mobile-nav, .installer-tabs, .palette-filters";
-  const GLIDER_ACTIVE = ':scope > :is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"], label:has(input:checked))';
+  const GLIDER_TARGETS = ".segmented, .mobile-nav, .installer-tabs, .palette-filters, .settings-nav";
+  const GLIDER_ACTIVE = ':scope > :is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"], [aria-current="true"], label:has(input:checked))';
   const gliderMemory = new Map(); // last selected index per page control: a view render replaces the element
   const gliderResize = new ResizeObserver((entries) => {
     entries.forEach(({ target }) => { if (!target.isConnected) gliderResize.unobserve(target); });
@@ -892,6 +928,11 @@
         container.prepend(glider);
         container.classList.add("has-glider");
         gliderResize.observe(container);
+      }
+      // The settings list is a vertical menu on PC: the pill only runs along the phone's horizontal strip.
+      if (container.matches(".settings-nav") && getComputedStyle(container).flexDirection !== "row") {
+        container.style.setProperty("--glider-o", "0");
+        return;
       }
       if (wasHidden) {
         // First measure: start in place (or where the replaced control was), without a slide from 0.
@@ -4968,6 +5009,7 @@
     ["agenda", "Agenda et tâches"], ["appearance", "Apparence"], ["account", "Compte"], ["status", "État du hub"],
     ["about", "À propos"],
   ];
+  const SETTINGS_ICONS = { general: "settings", notifications: "bell", sync: "sync", agenda: "calendar", appearance: "moon", account: "logout", status: "stats", about: "helvyx" };
 
   // Cleanup delays (/api/defaults, #54): [key, label, help, max]. Every field saves when it changes.
   const CLEANUP_FIELDS = [
@@ -5087,7 +5129,10 @@
     layout.classList.toggle("is-open", Boolean(id));
     layout.querySelectorAll("[data-settings-open]").forEach((button) => button.setAttribute("aria-current", button.dataset.settingsOpen === shown ? "true" : "false"));
     layout.querySelectorAll(".settings-pane").forEach((pane) => { pane.hidden = pane.dataset.section !== shown; });
+    syncGliders(layout);
     if (!window.matchMedia("(max-width: 800px)").matches) return;
+    const reduce = document.documentElement.classList.contains("reduce-motion") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    layout.querySelector('.settings-nav [aria-current="true"]')?.scrollIntoView({ inline: "center", block: "nearest", behavior: reduce ? "auto" : "smooth" });
     const main = root.querySelector(".app-main");
     if (main) main.scrollTop = 0;
     const target = id ? layout.querySelector(`[data-section="${id}"] h2`) : layout.querySelector(`[data-settings-open="${previous}"]`);
@@ -5206,11 +5251,11 @@
     const saveLines = state.quietRefresh ? ["notifySaveStatus", "syncScheduleStatus", "cleanupSaveStatus", "appearanceSaveStatus"].map((id) => [id, document.getElementById(id)?.textContent]) : [];
     page.innerHTML = `<div class="settings-view">${pageHeader("Réglages", "Notifications, sources, rangement, apparence et compte.", versionPill())}
       <div class="settings-layout${state.settingsSection ? " is-open" : ""}">
-        <nav class="settings-nav" aria-label="Sections des réglages">${SETTINGS_SECTIONS.map(([id, label]) => {
+        <nav class="settings-nav has-glider" aria-label="Sections des réglages">${SETTINGS_SECTIONS.map(([id, label]) => {
           const [summary, alert] = summaries[id];
           // On the phone the section list is the menu: no section is current until one is open.
           const current = id === shown && (Boolean(state.settingsSection) || window.matchMedia("(min-width: 801px)").matches);
-          return `<button type="button" class="settings-nav-item${alert ? " is-alert" : ""}" data-settings-open="${id}" aria-current="${current}" onclick="HelvyxUI.showSettingsSection('${id}')"><span class="settings-nav-label">${label}</span><span class="settings-nav-summary">${esc(summary)}</span></button>`;
+          return `<button type="button" class="settings-nav-item${alert ? " is-alert" : ""}" data-settings-open="${id}" aria-current="${current}" onclick="HelvyxUI.showSettingsSection('${id}')" title="${label}">${icons[SETTINGS_ICONS[id]]}<span class="settings-nav-label">${label}</span><span class="settings-nav-summary">${esc(summary)}</span></button>`;
         }).join("")}</nav>
         <div class="settings-content">${SETTINGS_SECTIONS.map(([id, label]) => `
           <section class="settings-pane" data-section="${id}" aria-labelledby="settings-title-${id}" ${id === shown ? "" : "hidden"}>
@@ -5224,6 +5269,12 @@
     bindSyncSchedule();
     bindCleanup();
     bindAppearance();
+    // Phone strip: start with the open section (and its pill) on screen.
+    const nav = page.querySelector(".settings-nav");
+    if (nav && getComputedStyle(nav).flexDirection === "row") {
+      nav.querySelector('.settings-nav-item[aria-current="true"]')?.scrollIntoView({ inline: "center", block: "nearest", behavior: "instant" });
+      syncGliders(page);
+    }
   }
 
   const SYNC_INTERVALS = [[15, "15 min"], [30, "30 min"], [60, "1 h"], [120, "2 h"], [360, "6 h"], [720, "12 h"], [1440, "24 h"]];
@@ -5628,23 +5679,53 @@
     }
   }
 
+  // PC rail: icon-only when compact; the choice is kept per browser.
+  function toggleSidebar() {
+    const shell = root.querySelector(".app-shell");
+    if (!shell) return;
+    const compact = shell.classList.toggle("is-rail-compact");
+    writePref("sidebar-compact", compact ? "1" : "0");
+    const button = document.getElementById("sidebarToggle");
+    if (!button) return;
+    const label = `${compact ? "Déplier" : "Replier"} le menu`;
+    button.setAttribute("aria-expanded", String(!compact));
+    button.setAttribute("aria-label", label);
+    button.title = label;
+    button.innerHTML = compact ? icons.chevronRight : icons.chevronLeft;
+  }
+
   async function openMoreMenu() {
     const dialog = document.getElementById("moreDialog");
-    dialog.innerHTML = `<header class="dialog-head"><div><h2>Autres espaces</h2><p>Documents, notes, statistiques et réglages.</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" onclick="document.getElementById('moreDialog').close()">${icons.close}<span>Fermer</span></button></header>
-      ${navButton("documents", "Documents", "documents")}
-      ${navButton("notes", "Notes", "notes")}
-      ${navButton("stats", "Statistiques", "stats")}
-      ${navButton("trash", "Corbeille", "trash")}
-      ${navButton("settings", "Réglages", "settings")}
-      <button class="nav-link" type="button" data-shutdown>${icons.check}<span>Clore la journée</span></button>
-      <div class="more-foot"><button class="logout-button" type="button" onclick="HelvyxUI.logout()">Se déconnecter</button>${versionPill()}</div>`;
-    dialog.querySelector("[data-shutdown]").addEventListener("click", () => { dialog.close(); openShutdown(); });
-    dialog.querySelectorAll("[data-view]").forEach((button) => {
-      button.addEventListener("click", () => {
-        dialog.close();
-        navigate(button.dataset.view);
-      });
-    });
+    const tile = (view, label, icon, extra = "", cls = "more-tile") => `<button class="${cls}" type="button" data-view="${view}" aria-current="${state.view === view ? "page" : "false"}">${icons[icon]}<span>${label}</span>${extra}</button>`;
+    const action = (key, label, icon) => `<button class="more-action" type="button" data-more-action="${key}">${icons[icon]}<span>${label}</span>${icons.chevronRight}</button>`;
+    dialog.innerHTML = `<header class="dialog-head"><div><h2>Autres espaces</h2><p>Documents, notes, statistiques et réglages.</p></div><button class="btn btn-icon btn-quiet" type="button" aria-label="Fermer" data-more-close>${icons.close}<span>Fermer</span></button></header>
+      <section class="more-section"><h3 class="more-section-title">Espaces</h3><div class="more-grid">
+        ${tile("notes", "Notes", "notes")}
+        ${tile("documents", "Documents", "documents")}
+        ${tile("stats", "Statistiques", "stats")}
+        ${tile("trash", "Corbeille", "trash", badgeHtml("trash"))}
+        ${tile("settings", "Réglages", "settings", healthDotHtml(), "more-tile more-tile-wide")}
+      </div></section>
+      <section class="more-section"><h3 class="more-section-title">Actions rapides</h3><div class="more-actions">
+        ${action("installer", "Assistant & sources", "add")}
+        ${action("sync", "Synchroniser", "sync")}
+        ${action("shutdown", "Clore la journée", "check")}
+      </div></section>
+      <div class="more-foot"><button class="logout-button" type="button" data-more-logout>Se déconnecter</button>${versionPill()}</div>`;
+    // Fresh badge and dot copies start hidden: fill them from the last known values.
+    setBadge("trash", state.counts.trash);
+    if (state.healthProblems && state.lastHealth) setHealthDot(state.lastHealth);
+    const run = { installer: () => openInstallerWizard(), sync: () => syncAll(), shutdown: () => openShutdown() };
+    dialog.onclick = (event) => {
+      const button = event.target.closest?.("button");
+      if (!button || !dialog.contains(button)) return;
+      if (button.matches("[data-more-close]")) return dialog.close();
+      if (button.matches("[data-more-logout]")) { dialog.close(); return logout(); }
+      const next = button.dataset.view ? () => navigate(button.dataset.view) : run[button.dataset.moreAction];
+      if (!next) return;
+      dialog.close();
+      next();
+    };
     dialog.showModal();
   }
 
@@ -6408,6 +6489,7 @@
     navigate,
     openDocument,
     openInstallerWizard,
+    toggleSidebar,
     openItem,
     openTask,
     openTasks,
