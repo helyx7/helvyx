@@ -711,6 +711,17 @@
     }
   }
 
+  // A dialog built on demand leaves the DOM once its CSS exit motion is over (220 ms at most).
+  function removeDialogOnClose(dialog) {
+    dialog.addEventListener("close", async () => {
+      await Promise.race([
+        Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished)),
+        new Promise((resolve) => setTimeout(resolve, 220)),
+      ]);
+      if (!dialog.open) dialog.remove();
+    }, { once: true });
+  }
+
   // Phone add button: out of the way while reading down, back on the first scroll up.
   function setupFabTuck(main, fab) {
     let last = 0;
@@ -1013,12 +1024,30 @@
     return '<span class="tag">À faire</span>';
   }
 
+  // One line of plain text for collapsed previews: the Markdown markers go, the words stay.
+  function stripMarkdown(text) {
+    return String(text ?? "")
+      .replace(/^[ \t]*(```|~~~).*$/gm, "")
+      .replace(/^[ \t]*([-*_][ \t]*){3,}$/gm, "")
+      .replace(/^[ \t]*(>[ \t]?)+/gm, "")
+      .replace(/(>[ \t]*)?\[![\w-]+\][+-]?[ \t]*/g, "")
+      .replace(/^[ \t]*(#{1,6}|([-*+]|\d+[.)])([ \t]+\[[ xX]\])?)[ \t]+/gm, "")
+      .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, target, alias) => alias || target)
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/(__|~~|==)(?=\S)(.+?)\1/g, "$2")
+      .replace(/\*\*|`+/g, "")
+      .replace(/(^|[^\w*])([*_])(?=\S)([^*_\n]+?)\2(?![\w*])/gm, "$1$3")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
   // Markdown from items and descriptions shows as plain text until it is opened; then the server renders it
-  // (same sanitizer as the notes preview). A description nobody opens costs no request.
+  // (same sanitizer as the notes preview). A long description nobody opens costs no request.
   // Last rendered HTML per source text, so a live refresh that leaves the body unchanged sends no request.
   const markdownCache = new Map();
   async function hydrateMarkdown(root) {
     for (const el of root.querySelectorAll("[data-md]")) {
+      if (el.closest("details.desc:not([open])")) continue;
       el.removeAttribute("data-md");
       const source = el.textContent;
       try {
@@ -1028,7 +1057,7 @@
           if (markdownCache.size >= 100) markdownCache.delete(markdownCache.keys().next().value);
           markdownCache.set(source, html);
         }
-        el.innerHTML = html;
+        if (el.textContent === source) el.innerHTML = html; // the text may have changed while the server rendered it
       } catch { /* keep the plain text */ }
     }
   }
@@ -1037,13 +1066,17 @@
   }, true);
 
   // Description of a task or event. Blank runs are collapsed; long text is clamped to 2 lines behind a native
-  // <details> until expanded. With no text, a quiet one-line fallback built from fields the row already has.
+  // <details> until expanded. Short Markdown is rendered in place (hydrateMarkdown). With no text, a quiet one-line fallback built from fields the row already has.
   // key ("task-3", "event-7") lets an opened description stay open across live refreshes.
   function descriptionBlock(text, fallback = "", key = "") {
     const value = String(text ?? "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
     if (!value) return fallback ? `<p class="desc is-fallback">${esc(fallback)}</p>` : "";
-    if (value.length <= 140 && !value.includes("\n")) return `<p class="desc">${esc(value)}</p>`;
-    const preview = value.replace(/\s+/g, " ");
+    const preview = stripMarkdown(value);
+    if (value.length <= 140) {
+      // "prose" gives the rendered HTML normal white-space
+      if (preview !== value.replace(/\s+/g, " ")) return `<div class="desc prose doc-rendered" data-md>${esc(value)}</div>`;
+      if (!value.includes("\n")) return `<p class="desc">${esc(value)}</p>`;
+    }
     return `<details class="desc" data-desc-key="${esc(key)}"><summary><span class="desc-preview">${esc(preview)}</span><span class="desc-toggle is-more">Lire la suite</span><span class="desc-toggle is-less">Réduire</span></summary><div class="doc-rendered" data-md>${esc(value)}</div></details>`;
   }
 
@@ -1124,7 +1157,7 @@
     return `<article class="item-row" role="button" tabindex="0" onclick="HelvyxUI.openItem(${Number(item.id)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();HelvyxUI.openItem(${Number(item.id)})}">
       <div class="item-copy">
         <div class="item-title">${esc(item.title)}</div>
-        ${compact ? "" : `<div class="item-summary">${esc(item.summary || item.body_md || "Aucun aperçu disponible.").slice(0, 170)}</div>`}
+        ${compact ? "" : `<div class="item-summary">${esc(stripMarkdown((item.summary || item.body_md || "").slice(0, 1000)).slice(0, 170) || "Aucun aperçu disponible.")}</div>`}
         <div class="item-meta">
           <span class="tag">${esc(item.category || "À trier")}</span>
           <span class="tag">${esc(kindLabel(item.kind))}</span>
@@ -1321,6 +1354,7 @@
           </section>
         </aside>
       </div>`;
+    hydrateMarkdown(page);
     focusTaskRow();
   }
 
@@ -2054,6 +2088,7 @@
       (a.status === "done") - (b.status === "done")
       || String(a.due_at || "9999").localeCompare(String(b.due_at || "9999")));
     target.innerHTML = ordered.map((task, i) => taskRow(task, "list", i + 1)).join("");
+    hydrateMarkdown(target);
     hidePendingRows();
   }
 
@@ -2311,7 +2346,13 @@
         ${caps.tags ? `<section class="sheet-section"><label class="form-field">Étiquettes<input name="tags" maxlength="200" value="${esc(taskTags(task).join(", "))}" placeholder="stage, oral" autocomplete="off" ${editable ? "" : "disabled"}></label>
           ${editable && (state.tagList || []).length ? `<div class="tag-suggestions" aria-label="Étiquettes fréquentes">${state.tagList.slice(0, 8).map((entry) => `<button type="button" data-add-tag="${esc(entry.tag)}">#${esc(entry.tag)}</button>`).join("")}</div>` : ""}
           <p class="field-hint">Sépare les étiquettes par des virgules.</p></section>` : ""}
-        ${caps.description ? `<section class="sheet-section"><label class="form-field">Notes<textarea name="description" rows="4" maxlength="4000" placeholder="Détails, liens, étapes…">${esc(task.description || "")}</textarea></label></section>` : ""}
+        ${caps.description ? `<section class="sheet-section">
+          <div class="sheet-md-head"><h3>Notes</h3><div class="segmented" role="group" aria-label="Lire ou modifier">
+            <button type="button" data-desc-tab="read" aria-pressed="${Boolean(task.description?.trim())}">Lire</button>
+            <button type="button" data-desc-tab="write" aria-pressed="${!task.description?.trim()}">Modifier</button>
+          </div></div>
+          <div class="doc-rendered sheet-md-preview" data-md ${task.description?.trim() ? "" : "hidden"}>${esc(task.description || "")}</div>
+          <textarea name="description" rows="4" maxlength="4000" aria-label="Notes" placeholder="Détails, liens, étapes…" ${task.description?.trim() ? "hidden" : ""}>${esc(task.description || "")}</textarea></section>` : ""}
         ${caps.checklist ? checklistEditor(task, removing) : ""}
         ${caps.recurrence ? `<section class="sheet-section"><label class="form-field">Répétition<select name="recurrence" ${editable ? "" : "disabled"}>
           ${recurrenceOptions(task.recurrence)}
@@ -2387,6 +2428,19 @@
       }
     });
     form.addEventListener("submit", (event) => event.preventDefault());
+    hydrateMarkdown(sheet);
+    sheet.querySelectorAll("[data-desc-tab]").forEach((button) => button.addEventListener("click", () => {
+      const read = button.dataset.descTab === "read";
+      const field = form.elements.description;
+      const preview = sheet.querySelector(".sheet-md-preview");
+      sheet.querySelectorAll("[data-desc-tab]").forEach((tab) => tab.setAttribute("aria-pressed", String(tab === button)));
+      preview.hidden = !read;
+      field.hidden = read;
+      if (!read) return field.focus();
+      preview.textContent = field.value.trim() || "Rien à afficher pour l’instant.";
+      preview.toggleAttribute("data-md", Boolean(field.value.trim()));
+      hydrateMarkdown(sheet);
+    }));
     sheet.querySelectorAll("[data-add-tag]").forEach((button) => button.addEventListener("click", () => {
       const field = form.elements.tags;
       const tags = field.value.split(",").map((tag) => tag.trim()).filter(Boolean);
@@ -2436,7 +2490,7 @@
       }
       ids.forEach((id) => removing.delete(id));
       changed = true;
-      if (sheet.isConnected) { rerenderChecklist(); status.textContent = "Élément supprimé."; } else refresh();
+      if (sheet.open) { rerenderChecklist(); status.textContent = "Élément supprimé."; } else refresh();
     };
     const bindChecklist = () => {
       const list = sheet.querySelector("#checklistItems");
@@ -2524,9 +2578,9 @@
     }));
     sheet.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => sheet.close()));
     sheet.addEventListener("click", (event) => { if (event.target === sheet) sheet.close(); });
+    removeDialogOnClose(sheet);
     sheet.addEventListener("close", async () => {
       await saving;
-      sheet.remove();
       if (changed) refresh({ quiet: true });
     }, { once: true });
     sheet.showModal();
@@ -3138,6 +3192,7 @@
       ${calendarFilterBar(calendarFilters(events))}
       ${chips}
       <div class="agenda agenda-${mode}">${allCalendarsHidden ? `<section class="panel">${emptyHtml("Tous les agendas sont masqués.", "Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.", "Tout afficher", () => showAllCalendars())}</section>` : body || `<section class="panel">${emptyHtml("Rien de prévu cette semaine.", "Les calendriers Moodle et Outlook apparaissent après leur synchronisation.", "Ajouter une tâche", () => openTaskComposer())}</section>`}</div>`;
+    hydrateMarkdown(page);
     bindAgendaSwipe(page);
     if (state.focusEvent) {
       const id = state.focusEvent;
@@ -3155,7 +3210,7 @@
     let start = null;
     agenda.addEventListener("touchstart", (event) => {
       const touch = event.touches.length === 1 ? event.touches[0] : null;
-      start = touch && !event.target.closest(".calendar-filter-list, .task-board, .chart-scroll, .doc-sheet-wrap, pre") ? { x: touch.clientX, y: touch.clientY } : null;
+      start = touch && !event.target.closest(".calendar-filter-list, .task-board, .chart-scroll, .doc-sheet-wrap, pre, table") ? { x: touch.clientX, y: touch.clientY } : null;
     }, { passive: true });
     agenda.addEventListener("touchcancel", () => { start = null; }, { passive: true });
     agenda.addEventListener("touchend", (event) => {
@@ -3263,7 +3318,7 @@
     form.addEventListener("input", () => { form.dataset.dirty = "1"; });
     dialog.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => dialog.close()));
     dialog.addEventListener("click", (click) => { if (click.target === dialog) dialog.close(); });
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    removeDialogOnClose(dialog);
     const send = async (path, options, message) => {
       errorBox.textContent = "";
       try {
@@ -3369,12 +3424,9 @@
       document.body.appendChild(dialog);
       hydrateMarkdown(dialog);
       dialog.addEventListener("click", (event) => {
-        if (event.target === dialog) {
-          dialog.close();
-          dialog.remove();
-        }
+        if (event.target === dialog) dialog.close();
       });
-      dialog.addEventListener("close", () => dialog.remove(), { once: true });
+      removeDialogOnClose(dialog);
       dialog.showModal();
     } catch (failure) {
       toast(failure.message);
@@ -3604,7 +3656,7 @@
     }));
     dialog.querySelector("[data-cancel]").addEventListener("click", () => dialog.close());
     dialog.addEventListener("submit", () => { if (input.value) inboxAct("plan", { due_date: input.value }, ids); });
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    removeDialogOnClose(dialog);
     dialog.showModal();
     input.focus();
   }
@@ -3697,7 +3749,7 @@
         dialog.close();
         if (b.dataset.act === "plan") inboxPlan([id]); else inboxAct(b.dataset.act, {}, [id]);
       }));
-      dialog.addEventListener("close", () => dialog.remove(), { once: true });
+      removeDialogOnClose(dialog);
       dialog.showModal();
       if (item.status === "new") api("/api/inbox/action", { method: "POST", body: JSON.stringify({ ids: [item.id], action: "read" }) }).then(() => loadInboxCount()).catch(() => {});
     };
@@ -4110,7 +4162,7 @@
   }
 
   function noteExcerpt(body) {
-    return (body || "").replace(/[#*_`>\[\]-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 110);
+    return stripMarkdown((body || "").slice(0, 1000)).slice(0, 110);
   }
 
   function requeueNoteFields(id, patch) {
@@ -5590,7 +5642,7 @@
     });
     dialog.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => dialog.close()));
     dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    removeDialogOnClose(dialog);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const values = new FormData(form);
@@ -5638,10 +5690,8 @@
         <div class="form-actions"><button class="btn" value="cancel" autofocus>Annuler</button><button class="btn btn-danger" value="ok">${esc(confirmLabel)}</button></div>
       </form>`;
       document.body.appendChild(dialog);
-      dialog.addEventListener("close", () => {
-        resolve(dialog.returnValue === "ok");
-        dialog.remove();
-      }, { once: true });
+      removeDialogOnClose(dialog);
+      dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
       dialog.showModal();
     });
   }
@@ -5706,7 +5756,9 @@
   const recordAction = (record) => (record.kind === "view" ? () => navigate(record.view) : () => openTaskDetail(record.id));
 
   async function openPalette() {
-    if (document.getElementById("palette")) return;
+    const previous = document.getElementById("palette");
+    if (previous?.open) return;
+    previous?.remove(); // still playing its exit motion
     const dialog = document.createElement("dialog");
     dialog.id = "palette";
     dialog.className = "palette";
@@ -5777,7 +5829,7 @@
       if (option) run(items[Number(option.dataset.index)]);
     });
     dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    removeDialogOnClose(dialog);
     render();
     dialog.showModal();
     input.focus();
@@ -5785,7 +5837,7 @@
 
   // "?" opens this sheet; the same keys are listed for the user, so keep them in sync with bindShortcuts.
   function showShortcuts() {
-    if (document.querySelector("dialog.shortcut-sheet")) return;
+    if (document.querySelector("dialog.shortcut-sheet[open]")) return;
     const dialog = document.createElement("dialog");
     dialog.className = "shortcut-sheet";
     dialog.setAttribute("aria-labelledby", "shortcutTitle");
@@ -5813,7 +5865,7 @@
     document.body.appendChild(dialog);
     dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
     dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    removeDialogOnClose(dialog);
     dialog.showModal();
     dialog.querySelector("[data-close]").focus();
   }
@@ -5835,7 +5887,7 @@
   }
 
   async function openShutdown() {
-    if (document.querySelector("dialog.shutdown-sheet")) return;
+    if (document.querySelector("dialog.shutdown-sheet[open]")) return;
     const dialog = document.createElement("dialog");
     dialog.className = "shutdown-sheet";
     dialog.setAttribute("aria-labelledby", "shutdownTitle");
@@ -5843,7 +5895,8 @@
     document.body.appendChild(dialog);
     let moved = false;
     let busy = false;
-    dialog.addEventListener("close", () => { dialog.remove(); if (moved) refresh({ quiet: true }); }, { once: true });
+    removeDialogOnClose(dialog);
+    dialog.addEventListener("close", () => { if (moved) refresh({ quiet: true }); }, { once: true });
     dialog.showModal();
 
     let tasks;
