@@ -3,6 +3,11 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.3.1.1] - 2026-12-20
+
+- **Échéance suivie de la source (#81)** : une date changée par Moodle, l’ICS ou un mail met à jour la tâche tant que tu n’as pas changé la date toi-même ; modifier le titre, la priorité, la catégorie ou les étiquettes ne bloque plus la date ; une prolongation fait sortir une tâche « en retard » ; un changement ignoré revient dans la Boîte de réception. Migration `0023_task_source_due.sql` (`tasks.source_due_at`), ADR-016.
+- **« Me rappeler » et « Changer l’échéance » (#78)** : deux mots distincts dans la doc et le glossaire ; un rappel ne change jamais l’échéance (test sur la vraie action).
+
 ## [0.3.1.0] - 2026-12-20
 
 - **Palette Signal Red pure** : rouge signal pur sur noir obsidienne, sans accents orange ni jaune, contraste AA du bouton principal `.btn-primary`.
