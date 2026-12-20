@@ -215,7 +215,7 @@ At 2560px and wider, every step is fixed one size up, for example body 19px and 
 - **Tab bar:** in `.mobile-nav`, the active tab has a 2px Signal Red line on top and no grey box.
 - **FAB:** a 52px rounded square (14px radius) that tucks away on scroll.
 - **Top bar:** a quick-sync button.
-- **PWA:** theme and background colours are `#000000`, the manifest has app shortcuts, and the shell cache is `v22`.
+- **PWA:** theme and background colours are `#000000`, the manifest has app shortcuts, and the shell cache is `v23`.
 
 ## Elevation & Depth
 
@@ -234,23 +234,23 @@ Square corners on buttons, inputs, filters and task cards, 2px on panels, 20px o
 
 ## Motion
 
-One motion system: sober Astryx `crisp` (`tempo: 0.85`). Motion explains where something came from or went. It never decorates.
+One motion system: calm and perceptible, no overshoot, no stagger. Motion explains where something came from or went. It never decorates. Colours use `--dur-fast`, movement `--dur`, surfaces `--dur-slow`.
 
 ### Tokens
 | Token | Value |
 | --- | --- |
-| `--duration-fast-min` | 110ms |
-| `--duration-fast` | 150ms |
-| `--duration-fast-max` | 195ms |
-| `--duration-exit` | 130ms |
-| `--ease-standard`, `--ease-entrance`, `--ease-move` | `cubic-bezier(0.24, 1, 0.4, 1)` |
-| `--ease-exit` | `cubic-bezier(0.3, 0, 0.6, 0.6)` |
+| `--dur-fast` | 150ms |
+| `--dur` | 230ms |
+| `--dur-slow` | 280ms |
+| `--dur-exit` | 190ms |
+| `--ease-standard`, `--ease-entrance`, `--ease-move` | `cubic-bezier(0.22, 1, 0.36, 1)` |
+| `--ease-exit` | `cubic-bezier(0.4, 0, 1, 1)` |
 
 ### Where Motion Helps
 - Opening and closing dialogs and sheets, using `@starting-style` and `allow-discrete` so both directions animate.
 - A phone sheet follows the finger and dismisses on swipe down.
 - A phone sheet stays above the keyboard: `visualViewport` sets `--kb-offset`.
-- View changes started by the user (a quiet fade with at most 8px of travel), task completion, and the undo countdown.
+- View changes started by the user (a quiet fade with 14–16px of travel), task completion, and the undo countdown.
 
 ### Where Motion Hurts
 - Zero bounce or spring overshoot.
@@ -297,7 +297,21 @@ Follows the Astryx rules, under `prefers-reduced-motion: reduce` and `html.reduc
 - Bottom-right on desktop, above the tab bar on phone. A task decision (Terminée, Garder en retard, Retirer de Helvyx) shows the toast with an "Annuler" button for 5 seconds before it is sent.
 
 ### Disclosure
-- Secondary detail (passed checks, older reminders, technical diagnostics) sits behind a full-width disclosure row with a chevron, under a hairline.
+- Secondary detail (passed checks, older reminders, technical diagnostics, note settings) sits behind a `.rollmenu` accordion: a full-width trigger with `aria-expanded` and a rotating `.rollmenu-chev`. The panel height animates (`grid-template-rows: 0fr → 1fr`) and is `inert` when closed. Open state survives re-renders.
+
+### Notes & Documents workspace
+- One Obsidian-style view (`#knowledgeView`, `.knowledge-shell`) lists notes and documents together and shares one surface and hover with event cards.
+- Markdown renders frontmatter, callouts, wikilinks, tables and code blocks; each code block has a header with its language and a copy button.
+- Event, document and note link to each other; links show as `.link-chip`.
+
+### Category patterns
+- `[data-pattern]` adds a faint CSS geometric texture (about 3–4% white) to event, note and document surfaces: `meeting`, `note`, `doc`, `study`, `work`, `personal`, `feed`. A category that says something (study, work, personal) wins over the object type. It is never the only cue.
+
+### Reload cooldown
+- One 30 second window covers every « reload the sources » gesture (sync button, phone button, pull to refresh). It shows the seconds left (`.sync-cooldown`, `.is-cooldown`) and a toast.
+
+### Installer Wizard
+- `dialog.installer-dialog`: tabs, a provider grid, method pills with a reliability badge (« Fiable », « À héberger toi-même », « Solution de repli »), numbered steps, then « Tester la connexion » before « Ajouter et synchroniser ».
 
 ### Navigation
 - **Rail:** 44px items with an 18px stroke icon and the label. The active item has an Accent Soft fill (12% Signal Red) that fades to the right, Text colour #fff2f4, no border, and a 2px Signal Red bar inset 8px from the top and bottom on its left edge. Section labels are sentence case in Faint, 600.
