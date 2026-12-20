@@ -245,3 +245,64 @@ async fn feed_drops_a_moved_occurrence_when_its_series_is_gone() {
     assert_eq!(gone.matches("BEGIN:VEVENT").count(), 0, "{gone}");
     assert!(!gone.contains("series"), "{gone}");
 }
+
+#[tokio::test]
+async fn dashboard_compares_dates_as_instants_not_text() {
+    use chrono::{Duration, FixedOffset, Utc};
+    let temp = TestDir::new();
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.notifications.desktop = false;
+    cfg.notifications.ntfy_topic.clear();
+    let state: AppState = build_state(cfg).await.unwrap();
+    auth::create_user(&state.pool, "u", "test-password-123")
+        .await
+        .unwrap();
+    let app = router(state.clone());
+    let login = Request::builder()
+        .method("POST")
+        .uri("/api/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({"username":"u","password":"test-password-123"}).to_string(),
+        ))
+        .unwrap();
+    let r = app.clone().oneshot(login).await.unwrap();
+    let cookie = r.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    // One hour ago, written at +14:00: as text it sorts after "now" (+00:00), as an instant it is past.
+    let east = FixedOffset::east_opt(14 * 3600).unwrap();
+    let past = (Utc::now() - Duration::hours(1)).with_timezone(&east).to_rfc3339();
+    sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Cours', '{}')")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, due_at) VALUES (1, 1, 'x', 'assignment', 'Rendu', ?)")
+        .bind(&past)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO events (id, uid, title, start_at) VALUES (1, 'e', 'Passé', ?)")
+        .bind(&past)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let (status, body) = call(&app, &cookie, "GET", "/api/dashboard", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ids = |key: &str| -> Vec<i64> {
+        body[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_i64().unwrap())
+            .collect()
+    };
+    assert!(ids("overdue").contains(&1), "{body}");
+    assert!(!ids("upcoming").contains(&1), "{body}");
+    assert_eq!(body["totals"]["events_upcoming"], 0, "{body}");
+}
