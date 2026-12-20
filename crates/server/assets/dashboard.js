@@ -2634,14 +2634,14 @@
     </div>`;
   }
 
-  function dueShortcuts(target) {
+  function dueShortcuts(target, { none = true } = {}) {
     const monday = startOfDay((8 - new Date().getDay()) % 7 || 7);
     return `<div class="due-shortcuts" data-due-target="${target}">
       <button type="button" data-date="${localDateTimeValue(startOfDay(0)).slice(0, 10)}">Aujourd’hui</button>
       <button type="button" data-date="${localDateTimeValue(startOfDay(1)).slice(0, 10)}">Demain</button>
       <button type="button" data-date="${localDateTimeValue(monday).slice(0, 10)}">Lundi</button>
       <button type="button" data-date="${localDateTimeValue(startOfDay(7)).slice(0, 10)}">+1 semaine</button>
-      <button type="button" data-date="">Sans date</button>
+      ${none ? '<button type="button" data-date="">Sans date</button>' : ""}
     </div>`;
   }
 
@@ -2725,7 +2725,7 @@
             <label class="form-field">Heure (facultative)<input name="due_time" type="time" value="${task.due_all_day ? "" : timeInputValue(task.due_at)}" ${editable ? "" : "disabled"}></label>
           </div>
           ${editable ? dueShortcuts("sheet") : ""}
-          ${editable ? `<div class="snooze-row" aria-label="Reporter rapidement"><span class="agenda-tasks-label">Reporter</span>${[["1h", "Dans 1 h"], ["evening", "Ce soir 18:00"], ["tomorrow", "Demain 08:00"], ["monday", "Lundi 08:00"]].map(([preset, label]) => `<button type="button" data-snooze="${preset}">${label}</button>`).join("")}</div>` : ""}
+          ${editable ? `<div class="snooze-row" aria-label="Me rappeler plus tard"><span class="agenda-tasks-label">Me rappeler</span>${[["1h", "Dans 1 h"], ["evening", "Ce soir 18:00"], ["tomorrow", "Demain 08:00"], ["monday", "Lundi 08:00"]].map(([preset, label]) => `<button type="button" data-snooze="${preset}">${label}</button>`).join("")}</div>` : ""}
         </section>
         <section class="sheet-section">
           <h3>Priorité</h3>
@@ -3638,12 +3638,14 @@
         ${editable ? "" : `<p class="field-hint">Synchronisé (${esc(event.category || "calendrier")}) : la source reste la référence. Tu peux le masquer, l’annoter, choisir un rappel et une couleur.</p>`}
         <section class="sheet-section">
           <h3>Quand</h3>
-          ${editable ? `<div class="form-grid">
-            ${field("Date", `<input name="date" type="date" value="${dateInputValue(start)}">`)}
-            <label class="form-field switch-field"><span>Journée entière</span><span class="switch"><input type="checkbox" role="switch" name="all_day" ${event?.all_day ? "checked" : ""}><span class="visually-hidden">Journée entière</span></span></label>
+          ${editable ? `${field("Date", `<input name="date" type="date" value="${dateInputValue(start)}">`)}
+          ${dueShortcuts("event", { none: false })}
+          <label class="switch-field is-inline"><span>Journée entière</span><span class="switch"><input type="checkbox" role="switch" name="all_day" ${event?.all_day ? "checked" : ""}><span class="visually-hidden">Journée entière</span></span></label>
+          <div class="form-grid">
             ${field("Début", `<input name="start" type="time" value="${event?.all_day ? "09:00" : timeInputValue(start)}">`)}
             ${field("Fin", `<input name="end" type="time" value="${end && !event?.all_day ? timeInputValue(end) : ""}">`)}
           </div>
+          <div class="due-shortcuts" aria-label="Durée">${[[30, "30 min"], [60, "1 h"], [90, "1 h 30"], [120, "2 h"]].map(([minutes, label]) => `<button type="button" data-duration="${minutes}">${label}</button>`).join("")}</div>
           <label class="form-field all-day-end" ${event?.all_day ? "" : "hidden"}>Dernier jour<input name="last_day" type="date" value="${lastAllDay}"></label>`
           : `<p class="event-summary">${icons.clock}${esc(relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, new Date()))}${event.location ? ` · ${icons.pin}${esc(event.location)}` : ""}</p>`}
         </section>
@@ -3696,6 +3698,19 @@
     };
     allDay?.addEventListener("change", syncAllDay);
     syncAllDay();
+    // Same quick picks as the task editor: a day, then a length that sets Fin from Début.
+    dialog.querySelectorAll('[data-due-target="event"] button').forEach((button) => button.addEventListener("click", () => {
+      form.elements.date.value = button.dataset.date;
+      form.dataset.dirty = "1";
+    }));
+    dialog.querySelectorAll("[data-duration]").forEach((button) => button.addEventListener("click", () => {
+      if (allDay.checked) { allDay.checked = false; syncAllDay(); }
+      const [hours, minutes] = (form.elements.start.value || "09:00").split(":").map(Number);
+      const endMinutes = Math.min(hours * 60 + minutes + Number(button.dataset.duration), 23 * 60 + 59);
+      form.elements.start.value ||= "09:00";
+      form.elements.end.value = `${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`;
+      form.dataset.dirty = "1";
+    }));
     form.addEventListener("input", () => { form.dataset.dirty = "1"; });
     const noteTab = bindEventNote(form);
     if (event) bindEventLinks(dialog, event);
