@@ -1346,6 +1346,40 @@ async fn overdue_push_fires_again_after_a_same_day_due_date_change() {
 }
 
 #[tokio::test]
+async fn overdue_push_is_not_repeated_after_a_real_snooze() {
+    // #78: a snooze keeps the due date, so no second "En retard" push; only the reminder.
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    let notifier = &app.state.notifier;
+    let due = (Utc::now() - Duration::minutes(5)).to_rfc3339();
+    let id = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Rendre","due_at":due})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let before = app.ok("GET", &format!("/api/tasks/{id}"), None).await["due_at"].clone();
+    assert_eq!(
+        helvyx_ingest::enqueue_due_reminders(pool, notifier, "https://h.test").await.unwrap(),
+        1
+    );
+    sqlx::query("UPDATE notifications SET status = 'sent'").execute(pool).await.unwrap();
+    app.ok(
+        "POST",
+        &format!("/api/tasks/{id}/action"),
+        Some(json!({"action":"snooze","preset":"1h"})),
+    )
+    .await;
+    let t = app.ok("GET", &format!("/api/tasks/{id}"), None).await;
+    assert_eq!(t["due_at"], before);
+    assert_eq!(t["status"], "late");
+    assert_eq!(
+        helvyx_ingest::enqueue_due_reminders(pool, notifier, "https://h.test").await.unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
 async fn recurrence_from_completion_counts_from_the_completion_day() {
     let temp = TestDir::new();
     let app = App::new(&temp).await;
