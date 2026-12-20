@@ -44,7 +44,7 @@
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helvyx-shell-v23";
+  const PWA_CACHE_VERSION = "helvyx-shell-v24";
 
   const icons = {
     helvyx: '<svg viewBox="8 8 48 48" aria-hidden="true"><path fill="#f2f2f2" d="M12 12H20V24A4 4 0 0 0 24 28H40A12 12 0 0 1 52 40V52H44V40A4 4 0 0 0 40 36H24A12 12 0 0 1 12 24Z"/><path fill="#ff5268" d="M44 12H52V29.42A16 16 0 0 0 44 24.51ZM20 52H12V34.58A16 16 0 0 0 20 39.49Z"/></svg>',
@@ -683,7 +683,7 @@
           <span class="topbar-actions">
             <button class="btn btn-icon btn-quiet" type="button" onclick="HelvyxUI.openPalette()" aria-label="Rechercher">${icons.search}<span>Rechercher</span></button>
             <button class="btn btn-icon btn-quiet mobile-sync-btn" id="mobileSyncBtn" data-sync type="button" onclick="HelvyxUI.syncAll(this)" aria-label="Synchroniser">${icons.sync}<span>Synchroniser</span></button>
-            <button class="btn btn-primary btn-small" id="topbarPrimary" type="button" onclick="HelvyxUI.primaryAction()">${icons.add}<span>Nouvelle tâche</span></button>
+            <button class="btn btn-primary btn-small mobile-add-btn" id="mobileAddBtn" type="button" onclick="HelvyxUI.primaryAction()" aria-label="Nouveau">${icons.add}<span>Nouveau</span></button>
           </span>
         </header>
         <main class="app-main">
@@ -693,7 +693,6 @@
           </div>
           <div class="page-main"><div class="page-view" id="pageView" tabindex="-1"><div class="skeleton" role="status" aria-busy="true"><span class="visually-hidden">Chargement de Helvyx…</span></div></div></div>
         </main>
-        <button class="quick-fab" type="button" onclick="HelvyxUI.openTaskComposer()" aria-label="Nouvelle tâche" title="Nouvelle tâche">${icons.add}</button>
         <nav class="mobile-nav" aria-label="Navigation mobile">
           ${navButton("today", "Aujourd'hui", "today")}
           ${navButton("tasks", "Tâches", "tasks", "", "overdue")}
@@ -712,7 +711,6 @@
     });
     root.querySelector("[data-more]").addEventListener("click", openMoreMenu);
     setupPullToRefresh(root.querySelector(".app-main"));
-    setupFabTuck(root.querySelector(".app-main"), root.querySelector(".quick-fab"));
     setupSheetDrag(document.getElementById("moreDialog"));
     document.getElementById("pageView").addEventListener("animationend", (event) => {
       if (event.target === event.currentTarget) event.target.classList.remove(...VIEW_ENTER);
@@ -848,27 +846,74 @@
     }
   }
 
-  // A dialog built on demand leaves the DOM once its CSS exit motion is over (240 ms at most).
+  // A dialog built on demand leaves the DOM once its CSS exit motion is over (280 ms at most).
   function removeDialogOnClose(dialog) {
     dialog.addEventListener("close", async () => {
       await Promise.race([
         Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished)),
-        new Promise((resolve) => setTimeout(resolve, 240)),
+        new Promise((resolve) => setTimeout(resolve, 280)),
       ]);
       if (!dialog.open) dialog.remove();
     }, { once: true });
   }
 
-  // Phone add button: out of the way while reading down, back on the first scroll up.
-  function setupFabTuck(main, fab) {
-    let last = 0;
-    main.addEventListener("scroll", () => {
-      const top = main.scrollTop;
-      if (top < 24 || top < last) fab.classList.remove("is-tucked");
-      else if (top > last && top > 48) fab.classList.add("is-tucked");
-      last = top;
-    }, { passive: true });
+  // Sliding pill behind the selected item of a segmented control, the phone dock or the installer tabs.
+  // The CSS reads --glider-x (from the container's padding edge), --glider-w and --glider-o.
+  const GLIDER_TARGETS = ".segmented, .mobile-nav, .installer-tabs";
+  const GLIDER_ACTIVE = ':scope > :is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"], label:has(input:checked))';
+  const gliderMemory = new Map(); // last selected index per page control: a view render replaces the element
+  const gliderResize = new ResizeObserver((entries) => {
+    entries.forEach(({ target }) => { if (!target.isConnected) gliderResize.unobserve(target); });
+    scheduleGliders();
+  });
+
+  function syncGliders(scope = document) {
+    scope.querySelectorAll(GLIDER_TARGETS).forEach((container) => {
+      let glider = container.querySelector(":scope > .glider");
+      const items = [...container.children].filter((child) => child !== glider);
+      const active = container.querySelector(GLIDER_ACTIVE);
+      const place = (item) => {
+        const box = container.getBoundingClientRect();
+        const rect = item?.getBoundingClientRect();
+        const visible = Boolean(rect?.width && box.width);
+        if (visible) {
+          const scale = box.width / container.offsetWidth; // a dialog can still be scaling in
+          container.style.setProperty("--glider-x", `${((rect.left - box.left) / scale - container.clientLeft + container.scrollLeft).toFixed(2)}px`);
+          container.style.setProperty("--glider-w", `${(rect.width / scale).toFixed(2)}px`);
+        }
+        container.style.setProperty("--glider-o", visible ? "1" : "0");
+      };
+      const key = container.closest("#pageView") ? `${state.view}:${container.getAttribute("aria-label")}` : null;
+      const wasHidden = container.style.getPropertyValue("--glider-o") !== "1";
+      if (!glider) {
+        glider = document.createElement("span");
+        glider.className = "glider";
+        glider.setAttribute("aria-hidden", "true");
+        container.prepend(glider);
+        container.classList.add("has-glider");
+        gliderResize.observe(container);
+      }
+      if (wasHidden) {
+        // First measure: start in place (or where the replaced control was), without a slide from 0.
+        glider.style.transition = "none";
+        place(items[gliderMemory.get(key)] || active);
+        glider.getBoundingClientRect();
+        glider.style.removeProperty("transition");
+      }
+      place(active);
+      if (key && active) gliderMemory.set(key, items.indexOf(active));
+    });
   }
+
+  let gliderFrame = 0;
+  function scheduleGliders() {
+    cancelAnimationFrame(gliderFrame);
+    gliderFrame = requestAnimationFrame(() => syncGliders());
+  }
+  // Runs after the control's own handler has moved the selection.
+  ["click", "change"].forEach((type) => document.addEventListener(type, (event) => {
+    if (event.target.closest?.(GLIDER_TARGETS)) scheduleGliders();
+  }));
 
   const PHONE = window.matchMedia("(max-width: 800px)");
 
@@ -965,13 +1010,14 @@
     root.querySelector("[data-more]")?.setAttribute("aria-current", ["documents", "notes", "stats", "trash", "settings"].includes(view) ? "page" : "false");
     const main = root.querySelector(".app-main");
     if (main) main.scrollTop = 0;
-    const primary = root.querySelector("#topbarPrimary span");
-    if (primary) primary.textContent = view === "calendar" ? "Nouvel événement" : "Nouvelle tâche";
+    syncGliders(root);
     refresh();
   }
 
   function primaryAction() {
-    if (state.view === "calendar") openEventDialog();
+    const newNote = document.getElementById("noteNew");
+    if (newNote) newNote.click();
+    else if (state.view === "calendar") openEventDialog();
     else openTaskComposer();
   }
 
@@ -1008,6 +1054,7 @@
       await (loaders[state.view] || viewToday)(seq);
       if (seq !== state.refreshSeq) return;
       if (!quiet && state.view !== "today" && state.view !== "trash") loadTrashCount();
+      syncGliders(root);
       hidePendingRows();
       if (openDescriptions?.size) {
         root.querySelectorAll("details.desc[data-desc-key]").forEach((el) => { el.open = openDescriptions.has(el.dataset.descKey); });
@@ -1242,11 +1289,11 @@
     const actions = active ? `
       <div class="task-actions">
         <button class="btn btn-small btn-complete" type="button" onclick="HelvyxUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}<span>Terminée</span></button>
-        ${review ? `<button class="btn btn-small" type="button" onclick="HelvyxUI.taskAction(${id},'keep_overdue',this,'${prefix}')">Garder en retard</button>` : ""}
         <button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.toggleReschedule(${id},'${prefix}')">Reporter</button>
         <details class="row-more"><summary aria-label="Plus d’actions pour « ${esc(task.title)} »">${icons.more}<span>Plus</span></summary>
           <div class="move-menu-list">
             <button type="button" onclick="HelvyxUI.openTaskDetail(${id})">Modifier…</button>
+            ${review || isOverdue(task) ? `<button type="button" onclick="HelvyxUI.taskAction(${id},'keep_overdue',this,'${prefix}')">Garder en retard</button>` : ""}
             <button type="button" class="task-dismiss" onclick="HelvyxUI.taskAction(${id},'dismiss',this,'${prefix}')" title="Retirer de Helvyx, sans supprimer l’élément source">Retirer de Helvyx</button>
           </div>
         </details>
@@ -2251,6 +2298,7 @@
     document.querySelectorAll("#pageView [data-task-id]").forEach((row) => {
       row.hidden = Boolean(pending && Number(row.dataset.taskId) === pending.id);
       row.classList.remove("is-completing");
+      row.querySelector(".task-mark")?.classList.remove("is-popping");
     });
   }
 
@@ -2308,8 +2356,11 @@
     commitPendingAction();
     state.pendingAction = { id, action, timer: setTimeout(() => commitPendingAction(), UNDO_DELAY) };
     const rows = action === "complete" ? document.querySelectorAll(`#pageView .task-row[data-task-id="${id}"]`) : [];
-    rows.forEach((row) => row.classList.add("is-completing"));
-    if (rows.length) setTimeout(hidePendingRows, 150); // lets the row fade (--dur-fast) before it goes
+    rows.forEach((row) => {
+      row.classList.add("is-completing");
+      row.querySelector("button.task-mark")?.classList.add("is-popping");
+    });
+    if (rows.length) setTimeout(hidePendingRows, 250); // lets the check pop and the row fade (--dur) before it goes
     else hidePendingRows();
     toast(TASK_MESSAGES[action], {
       label: "Annuler",
@@ -2724,6 +2775,7 @@
       if (changed) refresh({ quiet: true });
     }, { once: true });
     sheet.showModal();
+    syncGliders(sheet);
     autoHeight();
     title.focus();
     title.setSelectionRange(title.value.length, title.value.length);
@@ -2966,6 +3018,7 @@
         form.elements.due_time.value = parsed.due && parsed.hasTime ? timeInputValue(parsed.due) : "";
       }
       if (!touched.has("priority")) form.querySelector(`[name="priority"][value="${parsed.priority ?? 0}"]`).checked = true;
+      scheduleGliders();
       if (!touched.has("category")) form.elements.category.value = categoryFromTag || "";
       preview.innerHTML = quick.value.trim() ? quickPreview(parsed, categoryFromTag) : "";
       return parsed;
@@ -3548,6 +3601,7 @@
       send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(body) }, "Événement enregistré.");
     });
     dialog.showModal();
+    syncGliders(dialog);
     noteTab(form.elements.note.value.trim() ? "preview" : "write");
     (form.elements.title || form.querySelector('[data-note-tab][aria-selected="true"]'))?.focus();
   }
@@ -4464,7 +4518,7 @@
     if (!notesUI.notes.some((n) => n.id === notesUI.active)) notesUI.active = null;
     if (!docs.some((doc) => doc.id === notesUI.doc)) notesUI.doc = null;
     const hasActive = () => notesUI.active != null || notesUI.doc != null;
-    page.innerHTML = `${pageHeader("Notes &amp; Docs", `${plural(notesUI.notes.length, "note")} · ${plural(docs.length, "document")}. Tout ce que tu gardes, au même endroit.`, '<button class="btn btn-primary" type="button" id="noteNew">Nouvelle note</button>')}
+    page.innerHTML = `${pageHeader("Notes &amp; Docs", `${plural(notesUI.notes.length, "note")} · ${plural(docs.length, "document")}. Tout ce que tu gardes, au même endroit.`, `<button class="btn btn-primary btn-small" type="button" id="noteNew">${icons.add}<span>Nouvelle note</span></button>`)}
       <div class="knowledge-shell notes-layout${hasActive() ? " has-active" : ""}" id="knowledgeView">
         <section class="notes-side" aria-label="Liste des notes et documents">
           <div class="search-bar">${icons.search}<label class="visually-hidden" for="noteSearch">Rechercher</label><input id="noteSearch" type="search" value="${esc(notesUI.q)}" placeholder="Rechercher…"></div>
@@ -5928,6 +5982,7 @@
     removeDialogOnClose(dialog);
     showTab(tab);
     dialog.showModal();
+    syncGliders(dialog);
   }
 
   function confirmDialog({ title, message, confirmLabel }) {
