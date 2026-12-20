@@ -3,6 +3,14 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.3.0.0] - 2026-12-20
+
+- **Thème Heat/Ember** : rouge, orange et jaune sur noir obsidienne.
+- **Interface tactile** : surfaces modernes aux coins adoucis et pastilles actives glissantes (`.glider`).
+- **Recherche universelle** : bouton de recherche en haut du menu sur PC et dans la barre du haut sur téléphone (`#mobileSearchBtn`), palette de commandes universelle avec 5 onglets de filtre.
+- **Téléphone** : dock flottant en verre dépoli, bouton « Nouveau » (`#mobileAddBtn`) dans la barre du haut à la place de `.quick-fab`.
+- **Accessibilité & PWA** : bordures et contours de champs chauds conformes au contraste WCAG, cache PWA `helvyx-shell-v24`.
+
 ## 0.2.0.0 — Espace Notes & Docs unifié, mouvement fluide, sources multiples et assistant
 
 - **Espace unifié** : Notes et Documents fusionnés dans une vue Obsidian commune (Notes & Docs) avec motifs discrets par catégorie, table YAML, encadrés, rétroliens cliquables et blocs de code avec bouton Copier.
