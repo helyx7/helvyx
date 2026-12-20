@@ -2997,7 +2997,8 @@ dialog.installer-dialog[open] { display: flex; flex-direction: column; }
 .more-tile:active { transform: scale(.97); }
 .more-tile[aria-current="page"] { border-color: var(--accent-line); background: var(--accent-grad-subtle), var(--surface-raised); color: var(--ink); }
 .more-tile[aria-current="page"] svg { color: var(--accent); }
-.more-tile-wide { grid-column: 1 / -1; grid-auto-flow: column; gap: 10px; }
+.more-tile-wide { position: relative; display: flex; flex-direction: row; grid-column: 1 / -1; justify-content: center; align-items: center; gap: 10px; }
+.more-tile-wide .health-dot { position: absolute; top: 12px; right: 14px; margin: 0; }
 .more-tile :is(.nav-badge, .health-dot) { position: absolute; top: 8px; right: 10px; margin: 0; }
 .more-actions { display: grid; gap: 4px; }
 .more-action { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 48px; padding: 0 var(--space-3); border: 1px solid transparent; border-radius: var(--radius-md); background: rgba(255, 255, 255, .03); color: var(--text-soft); font-size: var(--fs-sm); font-weight: 600; text-align: start; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
