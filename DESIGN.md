@@ -203,13 +203,14 @@ At 2560px and wider, every step is fixed one size up, for example body 19px and 
 ## Layout
 
 - **Desktop:** a fixed 220px side rail and a scrolling main column. Content fills the main column; there is no max-width cap in the code. The side gutter is clamp(16px, 3.2vw, 56px).
-- **Today grid:** a primary column and a secondary column (1.45fr / 0.85fr). Calendar days flow in 2, 3 or 4 columns, and Réglages in 2, 3 or 4.
+- **Today grid:** a primary column and a secondary column (1.45fr / 0.85fr) up to 2199px; the side panels split into two columns from 2200px. Calendar days flow in 2, 3 or 4 columns, and Réglages in 2, 3 or 4.
 - **Board (Tâches, Tableau):** five columns from 1200px, with cards and labels that wrap. From 801px to 1199px it scrolls sideways at 260px per column, with a right-edge fade that disappears at the end of the scroll.
 - **Phone (800px and narrower):** a sticky top bar and a fixed 5-tab bottom bar. Both are blurred and inset for safe areas. A single column with 16px gutters (12px at 480px and narrower).
-- **Phone Today:** Today-first. The Aujourd'hui tasks and « À décider » sit above « 7 derniers jours ».
+- **Phone Today:** Today-first. The Aujourd'hui tasks and « À décider » sit above « 7 derniers jours ». The next-event band hides « Voir l’agenda » to stay compact above the fold.
 - **Rhythm:** a 4px spacing scale. Panel and grid gaps are clamp(12px, 1.1vw, 22px).
 
 ### Phone architecture
+- **Panel counters:** they sit beside the panel title, not on the right, to stay clear of the FAB.
 - **More menu:** `#moreDialog` is a bottom sheet with a grab handle.
 - **Tab bar:** in `.mobile-nav`, the active tab has a 2px Signal Red line on top and no grey box.
 - **FAB:** a 52px rounded square (14px radius) that tucks away on scroll.
@@ -271,7 +272,7 @@ Follows the Astryx rules, under `prefers-reduced-motion: reduce` and `html.reduc
 
 ### Panels
 - **Corner style:** 2px. **Background:** flat Surface. **Border:** 1px Line.
-- **Header:** a title and a Muted description on the left, a round counter pill on the right. The counter turns salmon or amber when it carries status.
+- **Header:** a title and a Muted description on the left, a round counter pill on the right (beside the title on phone). The counter turns salmon or amber when it carries status.
 
 ### Rows (tasks, events, reminders)
 - Hairline dividers between rows and none above the first.
@@ -316,6 +317,14 @@ Follows the Astryx rules, under `prefers-reduced-motion: reduce` and `html.reduc
 
 ### Overview strip (signature)
 - One bordered band split into three cells: À décider, Aujourd'hui, Agenda. Each cell has a label on the left and a big tabular count on the right. Counts turn salmon for overdue and amber for today. On a phone, the count sits above the label.
+
+### Inbox sheet
+- A right-hand drawer from 801px, a bottom sheet on phone (800px and narrower).
+
+### Markdown
+- Task and event descriptions that use Markdown render through `.doc-rendered`. Collapsed previews strip the raw Markdown syntax.
+- The task detail sheet has a sober « Lire » / « Modifier » preview toggle.
+- On phone, wide tables scroll horizontally.
 
 ## Do's and Don'ts
 
