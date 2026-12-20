@@ -4,29 +4,31 @@ description: Self-hosted personal hub, a Pure Signal Red on Obsidian Black Today
 colors:
   bg: "#050506"
   surface: "#0c0c0f"
-  surface-raised: "#161214"
-  surface-soft: "#090809"
-  surface-sunken: "#070607"
-  surface-hover: "#211a1d"
-  surface-active: "#2c2226"
-  line: "rgba(255, 232, 220, 0.08)"
-  line-strong: "rgba(255, 224, 206, 0.15)"
+  surface-raised: "#141418"
+  surface-soft: "#09090b"
+  surface-sunken: "#070709"
+  surface-hover: "#1c1c22"
+  surface-active: "#25252d"
+  line: "rgba(255, 255, 255, 0.07)"
+  line-strong: "rgba(255, 255, 255, 0.14)"
   control-line: "rgba(255, 255, 255, 0.40)"
   field-line: "#767682"
-  faint: "#988b84"
-  ink: "#faf6f3"
-  ink-2: "#d8cdc6"
-  ink-3: "#9a8d86"
+  faint: "#9292a4"
+  ink: "#f7f7fa"
+  ink-2: "#cfcfe0"
+  ink-3: "#9494a6"
   accent: "#ff2e4c"
-  accent-grad-start: "#e82140"
+  accent-hover: "#ff4763"
+  accent-deep: "#d91b38"
+  accent-grad-start: "#e31e3e"
   accent-grad-end: "#c71633"
   accent-ink: "#ffffff"
   accent-soft: "rgba(255, 46, 76, 0.15)"
   accent-ring: "rgba(255, 46, 76, 0.45)"
-  rose: "#f2aab4"
+  rose: "#ff8a9b"
   ember: "#ff875e"
-  danger: "#ff3352"
-  warning: "#ffc933"
+  danger: "#ff2e4c"
+  warning: "#e8b347"
   ok: "#6ee7a8"
   focus: "#ff2e4c"
 typography:
@@ -87,7 +89,7 @@ spacing:
   tap: "44px"
 components:
   button-primary:
-    backgroundColor: "linear-gradient(135deg, #e82140 0%, #c71633 100%)"
+    backgroundColor: "linear-gradient(180deg, #e31e3e 0%, #c71633 100%)"
     textColor: "{colors.accent-ink}"
     rounded: "{rounded.sm}"
     padding: "9px 16px"
@@ -123,15 +125,15 @@ components:
     rounded: "{rounded.pill}"
     padding: "2px 9px"
   nav-item-active:
-    backgroundColor: "linear-gradient(135deg, #e82140 0%, #c71633 100%)"
-    textColor: "{colors.accent-ink}"
+    backgroundColor: "linear-gradient(135deg, rgba(255, 46, 76, 0.20) 0%, rgba(217, 27, 56, 0.08) 100%)"
+    textColor: "{colors.ink}"
     rounded: "{rounded.sm}"
     height: "44px"
 ---
 
 <!-- Documented in scan mode from crates/server/assets/dashboard.css. The user was not interviewed for the North Star or the color names, as the team lead instructed; those names are proposals to confirm. -->
 
-<!-- v3.1: Pure Signal Red on Obsidian Black replaces the Heat (red, orange, yellow) accents. Neutral surfaces other than `--bg`, `--surface`, `--control-line` and `--field-line` are carried over from v3 until the stylesheet sets new values. -->
+<!-- v3.1: Pure Signal Red on Obsidian Black replaces the Heat (red, orange, yellow) accents. Token values match the `:root` block of crates/server/assets/dashboard.css. -->
 
 # Design System: Helvyx
 
@@ -144,7 +146,7 @@ Helvyx is the desk lamp left on at home. It is an obsidian-black, soft-rounded (
 The mood is calm, private and direct. Its blacks are neutral obsidian, so the signal red is the only colour that calls. Depth comes from tonal steps between surfaces and translucent hairline borders, not from big shadows. The system scales from a 390px phone to native 4K by growing type, gaps and column counts, never by stretching a phone layout.
 
 **Key Characteristics:**
-- Obsidian-black surfaces in small tonal steps; one signal-red accent (#ff2e4c, gradient #e82140 to #c71633).
+- Obsidian-black surfaces in small tonal steps; one signal-red accent (#ff2e4c, gradient #e31e3e to #c71633).
 - Soft-rounded shapes everywhere; no square corners.
 - Fluid, tactile motion: sliding active pill, press scale, checkbox pop.
 - System UI type with tight negative tracking on headings and tabular numbers on every count.
@@ -158,28 +160,30 @@ An obsidian-black ground with a single signal-red accent (Pure Signal Red on Obs
 
 ### Signal Red
 - **Accent** (`--accent` #ff2e4c): the active nav icon, the checked switch, the focus glow on inputs, section icons in panel titles, links on hover and the selection highlight.
-- **Accent Gradient** (`--accent-grad`, `linear-gradient(135deg, #e82140 0%, #c71633 100%)`): the primary button, the active rail pill and `#mobileAddBtn`.
+- **Accent Gradient** (`--accent-grad`, `linear-gradient(180deg, #e31e3e 0%, #c71633 100%)`): the primary button and `#mobileAddBtn`. White text on it is 4.6:1 to 5.9:1 (AA).
+- **Accent Gradient Subtle** (`--accent-grad-subtle`, red at 20% to 8%): the active rail item, the current settings section, gliders and selected palette rows.
+- **Accent Hover** (`--accent-hover` #ff4763) and **Accent Deep** (`--accent-deep` #d91b38): hover and the deep end of tints.
 - **Accent Ink** (`--accent-ink` #ffffff): bold white text on red fills.
 - **Accent Soft** (`--accent-soft`, rgb 255 46 76 at 15%) and **Accent Ring** (`--accent-ring`, rgb 255 46 76 at 45%): tints, glider pills and rings.
 - **Focus** (`--focus` #ff2e4c): the 2px focus ring.
 
 ### Secondary
-- **Rose** (#f2aab4): soft emphasis on the Today date, week dates on desktop, event times, calendar day headings and the account avatar letter. Task card dates are Ink 3.
+- **Rose** (`--rose` #ff8a9b, 7.6:1 on Surface): soft emphasis on the Today date, week dates on desktop, event times, calendar day headings and the account avatar letter. Task card dates are Ink 3.
 - **Ember** (#ff875e): the second upright of the brand mark only.
 
 ### Neutral
 - **Background** (`--bg` #050506): the page.
-- **Surface** (`--surface` #0c0c0f), **Surface Raised** (#161214), **Surface Soft** (#090809), **Surface Sunken** (#070607): panels, raised elements, tags and counters, and input wells.
-- **Surface Hover** (#211a1d) and **Surface Active** (#2c2226): hover and the selected item.
-- **Line** (`--line`, a white hairline at 8%) and **Line Strong** (`--line-strong`, rgb 255 224 206 at 15%): panel borders and stronger separators.
+- **Surface** (`--surface` #0c0c0f), **Surface Raised** (#141418), **Surface Soft** (#09090b), **Surface Sunken** (#070709): panels, raised elements, tags and counters, and input wells.
+- **Surface Hover** (#1c1c22) and **Surface Active** (#25252d): hover and the selected item.
+- **Line** (`--line`, a white hairline at 7%) and **Line Strong** (`--line-strong`, a white hairline at 14%): panel borders and stronger separators.
 - **Control Line** (`--control-line`, rgb 255 255 255 at 40%): control outlines other than form fields; at least 3:1 on Surface.
 - **Field Line** (`--field-line` #767682): the outline of inputs, selects, switches and the task checkbox; at least 3:1 on these surfaces (WCAG 1.4.11, 3:1 minimum).
-- **Faint** (`--faint` #988b84): the lowest level for readable text; 4.66:1 to 6.17:1 on these surfaces (AA, 4.5:1 minimum).
-- **Ink** (`--ink` #faf6f3), **Ink 2** (`--ink-2` #d8cdc6), **Ink 3** (`--ink-3` #9a8d86): primary, secondary and muted text.
+- **Faint** (`--faint` #9292a4): the lowest level for readable text; at least 4.5:1 on every surface, Surface Active included (AA, 4.5:1 minimum).
+- **Ink** (`--ink` #f7f7fa), **Ink 2** (`--ink-2` #cfcfe0), **Ink 3** (`--ink-3` #9494a6): primary, secondary and muted text.
 
 ### Status (semantic only)
-- **Warning** (`--warning` #ffc933): late or kept tasks, scheduled reminders, readiness warnings.
-- **Danger** (`--danger` #ff3352): overdue counts, errors, failed sends.
+- **Warning** (`--warning` #e8b347): late or kept tasks, scheduled reminders, readiness warnings.
+- **Danger** (`--danger` #ff2e4c): overdue counts, errors, failed sends.
 - **OK** (`--ok` #6ee7a8): done tasks, healthy sources, sent reminders.
 
 ### Legacy aliases
@@ -296,7 +300,7 @@ Follows the Astryx rules, under `prefers-reduced-motion: reduce` and `html.reduc
 
 ### Buttons
 Four tiers, all with a 10px radius (`#mobileAddBtn` is a pill). The minimum height is 44px, or 36px for small buttons (44px on touch screens).
-- **Primary (`.btn-primary`):** an `--accent-grad` fill (#e82140 to #c71633), bold white Accent Ink (#ffffff) text, and a lift with a soft red glow on hover.
+- **Primary (`.btn-primary`):** an `--accent-grad` fill (#e31e3e to #c71633, 4.6:1 to 5.9:1 with white text, AA), bold white Accent Ink (#ffffff) text, and a lift with a soft red glow on hover.
 - **Secondary (`.btn`):** a dark obsidian tonal fill.
 - **Quiet (`.btn-quiet`):** a ghost: no fill and no border, a soft tint on hover.
 - **Icon (`.btn-icon`):** a rounded 44px square with a hidden text label.
@@ -346,7 +350,7 @@ Four tiers, all with a 10px radius (`#mobileAddBtn` is a pill). The minimum heig
 - `dialog.installer-dialog`: tabs, a provider grid, method pills with a reliability badge (« Fiable », « À héberger toi-même », « Solution de repli »), numbered steps, then « Tester la connexion » before « Ajouter et synchroniser ».
 
 ### Navigation
-- **Rail:** 44px items with an 18px stroke icon and the label. The active item is a pure `--accent-grad` pill with white ink, and no 2px left bar. Section labels are sentence case in Ink 3, 600.
+- **Rail:** 44px items with an 18px stroke icon and the label. The active item is an `--accent-grad-subtle` pill with Ink text and a red icon, and no 2px left bar. Section labels are sentence case in Ink 3, 600.
 - **Collapsible rail (PC):** `#sidebarToggle` toggles `.is-rail-compact` on the shell: the rail shrinks to an icon-only column, labels and section captions hide, each item keeps its accessible name and a tooltip, and the choice persists. The rail also holds an « Assistant » link that opens the sources installer wizard.
 - **Bottom dock (phone):** 54px tabs, a 22px icon above a small label. The active tab has an accent icon over the sliding glider pill.
 - **Segmented controls and installer tabs:** the selected one sits on the sliding glider pill. **Filter tabs:** the selected one has a Surface Active fill. On a phone the task filters scroll on one line.
