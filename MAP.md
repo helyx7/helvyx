@@ -1,5 +1,5 @@
 # MAP — Helvyx
-Updated: 2026-12-20 (v2: RSS/CalDAV/WebDAV sources, source test, event-document-note links, PWA cache v23; migrations up to 0022)
+Updated: 2026-12-20 (v0.3.1.2: source-owned due dates #81, first-run `/setup` account creation, migrations up to 0023)
 
 ## What it is
 Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Moodle/Obsidian/ICS/local folders into a web dashboard + installable PWA with calendar, documents, notes, tasks and ntfy notifications. UI text in French. Full guide: `AGENTS.md`.
@@ -15,10 +15,10 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 
 ## Layout
 - `crates/core/` — config (TOML + env), SQLite pool, models, argon2 auth, ICS parser, readiness, `stats.rs` (Statistiques: agrégats de `GET /api/stats`, vue `viewStats` dans `dashboard.js`)
-- `crates/core/migrations/` — append-only schema (never edit an applied file); latest: `0022_event_doc_note_links.sql` (`notes.event_id`/`category`, `event_documents`)
+- `crates/core/migrations/` — append-only schema (never edit an applied file); latest: `0023_task_source_due.sql` (`tasks.source_due_at`, #81)
 - `crates/ingest/` — sync engine (dedup, blobs, categories); `src/sources/` = one file per source kind + registry (`ics.rs`, `rss.rs`, `caldav.rs`, `webdav.rs`, `local.rs`; `vault_tasks.rs` turns Obsidian « Échéances » tables and `- [ ] … 📅 date` lines into tasks); `src/scheduler.rs` = automatic sync loop; `src/reminders.rs` = reminders, digest, dispatcher
 - `crates/notify/` — ntfy (JSON, action buttons, token) + desktop + quiet hours
-- `crates/server/` — axum API, sessions, SSE, ICS export; `src/tasks.rs`, `src/events.rs` (RRULE occurrences), `src/trash.rs` (Corbeille, past-events inbox; also trashed inbox items); `src/inbox.rs` (Boîte de réception triage, `/api/inbox`); `src/quick_add.rs` (ajout rapide : phrase française → tâche ou événement, `POST /api/quick-add`, parseur pur + tests); `src/notes.rs` (Notes: tags, pin, FTS search, `/api/notes/render` preview, section settings; migration 0020; UI = `viewNotes` in `assets/dashboard.js`); `src/dashboard.html` = PWA shell
+- `crates/server/` — axum API, sessions, SSE, ICS export; `src/setup.rs` + `assets/setup.html` (first-run « Créer un compte » `/setup`, `/api/setup/status`, `POST /api/setup`); `src/tasks.rs`, `src/events.rs` (RRULE occurrences), `src/trash.rs` (Corbeille, past-events inbox; also trashed inbox items); `src/inbox.rs` (Boîte de réception triage, `/api/inbox`); `src/quick_add.rs` (ajout rapide : phrase française → tâche ou événement, `POST /api/quick-add`, parseur pur + tests); `src/notes.rs` (Notes: tags, pin, FTS search, `/api/notes/render` preview, section settings; migration 0020; UI = `viewNotes` in `assets/dashboard.js`); `src/dashboard.html` = PWA shell
 - `crates/server/assets/` — `dashboard.css`, `dashboard.js`, `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
 - `crates/cli/src/main.rs` — `helvyx` binary (serve, user, source, sync, doctor, notify, connect), agent (lecture seule, #6)
 - `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV, #34)

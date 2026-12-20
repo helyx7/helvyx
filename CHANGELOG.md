@@ -3,6 +3,10 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.3.1.2] - 2026-12-20
+
+- **Création du premier compte (`/setup`)** : au premier lancement sans compte, `/` redirige vers « Créer un compte » (identifiant sans espace ≤ 64 car., mot de passe ≥ 10 car., création atomique SQLite, session ouverte tout de suite, page fermée définitivement ensuite). Guide mis à jour dans `docs/guides/SOURCES-GUIDE.md`.
+
 ## [0.3.1.1] - 2026-12-20
 
 - **Échéance suivie de la source (#81)** : une date changée par Moodle, l’ICS ou un mail met à jour la tâche tant que tu n’as pas changé la date toi-même ; modifier le titre, la priorité, la catégorie ou les étiquettes ne bloque plus la date ; une prolongation fait sortir une tâche « en retard » ; un changement ignoré revient dans la Boîte de réception. Migration `0023_task_source_due.sql` (`tasks.source_due_at`), ADR-016.
