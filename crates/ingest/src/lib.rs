@@ -248,6 +248,8 @@ impl Engine {
                     .iter()
                     .map(|i| i.external_id.clone())
                     .chain(fetched.keep.iter().cloned())
+                    // As stored (`strip_nul`): PostgreSQL would refuse the whole list.
+                    .map(|id| id.replace('\0', ""))
                     .collect()
             } else {
                 Vec::new()
@@ -1776,6 +1778,27 @@ mod http_cache_tests {
             .await
             .unwrap()
             .0
+    }
+
+    #[tokio::test]
+    async fn a_nul_in_a_feed_uid_does_not_stop_the_cleanup() {
+        let event = |uid: &str| {
+            format!("BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:20990501T080000Z\r\nEND:VEVENT\r\n")
+        };
+        let calendar = |events: String| format!("BEGIN:VCALENDAR\r\n{events}END:VCALENDAR\r\n");
+        let body = Arc::new(Mutex::new(calendar(event("a\0b") + &event("gone"))));
+        let (engine, pool) = feed_engine(body_server(body.clone())).await;
+        let reload =
+            || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        assert_eq!(engine.sync_source(&reload().await.unwrap()).await.new, 2);
+        assert_eq!(etag_of(&pool).await.as_deref(), Some("\"v\""));
+        *body.lock().unwrap() = calendar(event("a\0b"));
+        engine.sync_source(&reload().await.unwrap()).await;
+        let uids: Vec<String> = sqlx::query_scalar("SELECT uid FROM events")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(uids, ["ab"]);
     }
 
     #[tokio::test]
