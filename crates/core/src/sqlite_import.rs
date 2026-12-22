@@ -406,6 +406,35 @@ mod tests {
         let _ = std::fs::remove_file(&file);
     }
 
+    /// SQLite has no limit; a PostgreSQL btree index refuses an entry over 2704 bytes (#91).
+    #[tokio::test]
+    async fn very_long_keys_are_imported_and_stay_unique() {
+        let (file, mut old) = old_database("long-keys").await;
+        sqlx::raw_sql(
+            "INSERT INTO sources (id, kind, name, config) VALUES (3, 'rss', 'Blog', '{}');
+             INSERT INTO items (source_id, external_id, title, category)
+                 VALUES (3, hex(randomblob(3000)), 'Long', hex(randomblob(3000)));
+             INSERT INTO events (uid, title, start_at)
+                 VALUES (hex(randomblob(3000)), 'Long', '2026-03-09T23:00:00Z');",
+        )
+        .execute(&mut old)
+        .await
+        .unwrap();
+        old.close().await.unwrap();
+        let pool = sqlx::PgPool::connect(&crate::testdb::url().await)
+            .await
+            .unwrap();
+        import(&file, &pool, "Europe/Zurich", true).await.unwrap();
+        for copy in [
+            "INSERT INTO items (source_id, external_id, title) SELECT source_id, external_id, 'bis' FROM items",
+            "INSERT INTO events (uid, title, start_at) SELECT uid, 'bis', start_at FROM events",
+        ] {
+            let error = sqlx::query(copy).execute(&pool).await.unwrap_err();
+            assert!(error.as_database_error().unwrap().is_unique_violation());
+        }
+        let _ = std::fs::remove_file(&file);
+    }
+
     #[tokio::test]
     async fn an_unreadable_date_or_an_older_schema_stops_the_import() {
         let (file, mut old) = old_database("import-bad").await;

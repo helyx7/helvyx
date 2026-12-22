@@ -420,7 +420,8 @@ impl Engine {
         };
         let labels = serde_json::to_string(&item.labels).unwrap_or_else(|_| "[]".into());
         let existing: Option<(i64, Option<String>)> = sqlx::query_as(
-            "SELECT id, content_hash FROM items WHERE source_id = $1 AND external_id = $2",
+            "SELECT id, content_hash FROM items
+             WHERE source_id = $1 AND md5(external_id) = md5($2) AND external_id = $2",
         )
         .bind(source.id)
         .bind(&item.external_id)
@@ -498,16 +499,17 @@ impl Engine {
                 .as_ref()
                 .and_then(|v| v["exdates"].as_array().filter(|a| !a.is_empty()))
                 .map(|a| serde_json::Value::Array(a.clone()).to_string());
-            let existed: bool =
-                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE uid = $1)")
-                    .bind(uid)
-                    .fetch_one(&self.pool)
-                    .await?;
+            let existed: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM events WHERE md5(uid) = md5($1) AND uid = $1)",
+            )
+            .bind(uid)
+            .fetch_one(&self.pool)
+            .await?;
             sqlx::query(
                 "INSERT INTO events
                  (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule, exdates)
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-                 ON CONFLICT(uid) DO UPDATE SET title = excluded.title,
+                 ON CONFLICT(md5(uid)) DO UPDATE SET title = excluded.title,
                  description = excluded.description, start_at = excluded.start_at,
                  end_at = excluded.end_at, all_day = excluded.all_day, location = excluded.location,
                  category = excluded.category, labels = excluded.labels, rrule = excluded.rrule,
@@ -540,11 +542,12 @@ impl Engine {
                     now,
                 );
                 if !occurrences.is_empty() {
-                    let (event_id,): (i64,) =
-                        sqlx::query_as("SELECT id FROM events WHERE uid = $1")
-                            .bind(uid)
-                            .fetch_one(&self.pool)
-                            .await?;
+                    let (event_id,): (i64,) = sqlx::query_as(
+                        "SELECT id FROM events WHERE md5(uid) = md5($1) AND uid = $1",
+                    )
+                    .bind(uid)
+                    .fetch_one(&self.pool)
+                    .await?;
                     for occ in occurrences {
                         reminders::skip_missed_all_day_reminder(
                             &self.pool,
@@ -1787,6 +1790,31 @@ mod http_cache_tests {
         .unwrap();
         let names: Vec<String> = engine.sync_all().await.into_iter().map(|s| s.0).collect();
         assert_eq!(names, ["Moodle", "B", "C"]);
+    }
+
+    #[tokio::test]
+    async fn an_event_with_a_very_long_uid_is_stored_then_updated() {
+        let (engine, pool) = feed_engine(1).await;
+        let source: Source = sqlx::query_as("SELECT * FROM sources")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        // Hashes: the index would shrink a repeated text below its limit.
+        let uid: String = (0..100)
+            .map(|i| hex::encode(Sha256::digest([i as u8])))
+            .collect();
+        for title in ["Avant", "Après"] {
+            let mut item = IncomingItem::new(uid.clone(), "event", title);
+            item.event_uid = Some(uid.clone());
+            item.start_at = Some(Utc::now() + chrono::Duration::days(3));
+            engine.upsert(&source, item).await.unwrap();
+        }
+        let titles: Vec<String> =
+            sqlx::query_scalar("SELECT title FROM events UNION ALL SELECT title FROM items")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(titles, ["Après", "Après"]);
     }
 
     #[tokio::test]
