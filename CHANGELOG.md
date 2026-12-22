@@ -5,6 +5,15 @@ sont en haut.
 
 ## [Non publié]
 
+## [0.3.1.6] - 2026-12-22
+
+- **Interface téléphone** : sur petit écran, les rubriques d’Aujourd’hui « Rappels », « Synchronisation », « Sept derniers jours » et « Récemment reçu » deviennent une ligne qui s’ouvre d’un tap ; l’état ouvert ou fermé est gardé sur l’appareil.
+- **Nouvelle tâche** : le formulaire monte du bas de l’écran, ses boutons restent toujours atteignables, au-dessus du clavier ; quand le clavier prend la moitié de l’écran, seuls le champ et l’action principale restent.
+- **Semaine** : elle commence aujourd’hui sur téléphone ; les jours passés se montrent d’un tap, et les événements passés se replient derrière « Voir les autres ».
+- **Boutons plus grands** : dans la fiche d’événement, les boutons mesurent 44 px de haut ou plus, faciles au pouce.
+- **Guide « Mettre à jour l’APK »** : comment remplacer l’application Android sans désinstaller l’ancienne.
+- **Serveur** : les notes Obsidian du PC arrivent sur le serveur par Syncthing, sans manipulation manuelle (#13).
+
 ## [0.3.1.5] - 2026-12-22
 
 - **Nouvelle apparence « Almanach »** : la page prend l’air d’un almanach imprimé, avec une grande date, une gravure qui suit la saison et l’heure, les titres en Playfair et le texte en Libre Franklin.
