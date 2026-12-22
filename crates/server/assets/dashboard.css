@@ -1892,6 +1892,9 @@ input[type="checkbox"]:not([role="switch"], .switch input) { appearance: none; f
 /* Nine dates do not fit side by side on the narrowest phones: every second one shows. */
 @media (max-width: 380px) { .is-chart .ink-day:nth-child(2n):not(.is-today) .ink-name { visibility: hidden; } }
 
+/* The form stays inside the border of its dialog. */
+dialog > .task-form { max-width: 100%; }
+
 /* ---------- Motion ---------- */
 /* A page is uncovered in the order of the index: from the right for a later page, from the left for an earlier one. */
 .view-enter-right { animation: uncover-right var(--t-in) var(--e-in); } .view-enter-left { animation: uncover-left var(--t-in) var(--e-in); } .view-enter { animation: arrive var(--t-in) var(--e-in); }
