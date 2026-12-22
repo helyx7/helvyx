@@ -343,9 +343,21 @@ impl Engine {
     /// trashed, archived, hid or wrote a note on are left alone, and so are
     /// events a task or a note points to. Never called with an empty feed.
     async fn remove_vanished_events(&self, source: &Source, seen: &[String]) -> Result<u64> {
+        // Lock, then decide: a DELETE that waits for a row does not read the other tables
+        // again, so it would miss the task or note just saved. The second statement sees it.
+        let mut tx = self.pool.begin().await?;
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT i.id FROM items i JOIN events e ON e.item_id = i.id
+             WHERE i.source_id = $1 AND i.kind = 'event' AND i.external_id <> ALL($2)
+             AND e.start_at > now()
+             ORDER BY i.id, e.id FOR UPDATE",
+        )
+        .bind(source.id)
+        .bind(seen)
+        .fetch_all(&mut *tx)
+        .await?;
         let r = sqlx::query(
-            "DELETE FROM items WHERE source_id = $1 AND kind = 'event'
-             AND external_id <> ALL($2)
+            "DELETE FROM items WHERE id = ANY($1)
              AND id IN (SELECT item_id FROM events
                         WHERE start_at > now()
                         AND trashed_at IS NULL AND archived = 0 AND purged = 0 AND hidden = 0
@@ -354,10 +366,10 @@ impl Engine {
              AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.item_id = items.id)
              AND NOT EXISTS (SELECT 1 FROM tasks t JOIN events e ON e.id = t.event_id WHERE e.item_id = items.id)",
         )
-        .bind(source.id)
-        .bind(seen)
-        .execute(&self.pool)
+        .bind(&ids)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(r.rows_affected())
     }
 
@@ -1296,6 +1308,43 @@ mod trash_sync_tests {
             .unwrap();
         assert_eq!(n, 0);
         assert_eq!(uids(&engine.pool).await, ["kept", "noted", "tasked"]);
+    }
+
+    /// What the user saves while the cleanup waits for the row must survive it (#91).
+    async fn cleanup_during(user_saves: &str) -> (u64, i64, Vec<String>) {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, at("gone", 3)).await.unwrap();
+        let seen = ["other".to_string()];
+        let cleanup = engine.remove_vanished_events(&source, &seen);
+        let removed = helvyx_core::testdb::save_during(&engine.pool, user_saves, cleanup)
+            .await
+            .unwrap();
+        let linked = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM tasks) + (SELECT count(*) FROM notes WHERE item_id IS NOT NULL)",
+        )
+        .fetch_one(&engine.pool)
+        .await
+        .unwrap();
+        (removed, linked, uids(&engine.pool).await)
+    }
+
+    #[tokio::test]
+    async fn a_task_made_during_the_cleanup_keeps_its_event() {
+        let kept = (0, 1, vec!["gone".to_string()]);
+        // Like the inbox: the item is locked, then the task is created.
+        let inbox = "SELECT 1 FROM items FOR UPDATE;
+                     INSERT INTO tasks (item_id, title) SELECT id, 'Préparer' FROM items";
+        assert_eq!(cleanup_during(inbox).await, kept, "task of the item");
+        let task = "INSERT INTO tasks (title, event_id) SELECT 'Préparer', id FROM events";
+        assert_eq!(cleanup_during(task).await, kept, "task of the event");
+        let note = "INSERT INTO notes (title, item_id) SELECT 'Cours', id FROM items";
+        assert_eq!(cleanup_during(note).await, kept, "note of the item");
+    }
+
+    #[tokio::test]
+    async fn a_note_written_on_an_event_during_the_cleanup_keeps_it() {
+        let note = "UPDATE events SET note = 'important'";
+        assert_eq!(cleanup_during(note).await, (0, 0, vec!["gone".to_string()]));
     }
 
     #[tokio::test]

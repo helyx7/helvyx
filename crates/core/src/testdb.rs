@@ -4,6 +4,7 @@
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Connection, PgConnection, PgPool};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 use tokio::sync::OnceCell;
 
 const DEFAULT_SERVER: &str = "postgres://postgres:test@127.0.0.1:55432";
@@ -61,4 +62,29 @@ pub async fn pool() -> PgPool {
         .unwrap();
     crate::db::MIGRATOR.run(&pool).await.unwrap();
     pool
+}
+
+/// Run `job` while another connection has done `user_saves` and not committed yet. The
+/// commit comes once `job` is really waiting for it: what `job` read before is then old.
+pub async fn save_during<T>(pool: &PgPool, user_saves: &str, job: impl Future<Output = T>) -> T {
+    let mut user = pool.begin().await.unwrap();
+    sqlx::raw_sql(user_saves).execute(&mut *user).await.unwrap();
+    let commit = async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock')",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        user.commit().await.unwrap();
+    };
+    tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(job, commit).0
+    })
+    .await
+    .expect("the job never waited for the user, or never ended")
 }
