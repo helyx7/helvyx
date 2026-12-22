@@ -45,7 +45,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - Syntax coloring (#25) → `crates/server/src/highlight.rs` (hand-written tokenizer, `span.tok-*`), used by `documents_view.rs` (text documents, Markdown fences; shared with the notes preview); colors = `.tok-*` in `assets/dashboard.css`
 - API route → `crates/server/src/lib.rs` (trash: `crates/server/src/trash.rs` + `crates/core/src/trash.rs`)
 - UI look/behaviour → `crates/server/assets/dashboard.css` / `dashboard.js` / `src/dashboard.html`
-- PWA cache name → `CACHE` in `assets/sw.js` + `PWA_CACHE_VERSION` in `assets/dashboard.js` (same value, now `helvyx-shell-v26`, checked by a test)
+- PWA cache name → `CACHE` in `assets/sw.js` + `PWA_CACHE_VERSION` in `assets/dashboard.js` (same value, now `helvyx-shell-v27`, checked by a test)
 - notifications → `crates/notify/src/lib.rs`, `crates/ingest/src/reminders.rs`
 - CLI command → `crates/cli/src/main.rs`
 - task statuses and allowed transitions → `crates/core/src/task.rs` (`transition`, snooze presets, `postponed_due`; pure); diagram in `docs/domain/tasks.md`
