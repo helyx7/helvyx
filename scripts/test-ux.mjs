@@ -266,7 +266,7 @@ try {
       await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: system }] });
       await evaluate(saved === null ? `localStorage.removeItem("helvyx-theme")` : `localStorage.setItem("helvyx-theme", "${saved}")`);
       await go(`${BASE}/`);
-      seen.push(await evaluate(`document.documentElement.dataset.theme + document.querySelector('meta[name="theme-color"]').content`));
+      seen.push(await evaluate(`document.documentElement.dataset.theme + document.querySelector('meta[name="theme-color"]').content.replace(/^#fff$/, "#ffffff")`));
     }
     await evaluate(`localStorage.removeItem("helvyx-theme")`);
     await send("Emulation.setEmulatedMedia", { features: [] });
@@ -377,7 +377,9 @@ try {
         const box = { width: own.width + past("left") + past("right"), height: own.height + past("top") + past("bottom") };
         // As in the design check: a title in a row of 44 px or more counts the row.
         const row = el.matches(".task-title, .task-card-title") && el.closest("li, article, .task-row")?.getBoundingClientRect();
-        if ((box.height < 43.5 || box.width < 43.5) && !(row && row.height >= 43.5)) out.push("target " + Math.round(box.width) + "x" + Math.round(box.height) + " " + name(el));
+        // Seven day buttons cannot each be 44 px wide on the narrowest phones: 36 px is accepted there.
+        const narrowest = el.matches(".agenda-chip") && innerWidth < 360 ? 35.5 : 43.5;
+        if ((box.height < 43.5 || box.width < narrowest) && !(row && row.height >= 43.5)) out.push("target " + Math.round(box.width) + "x" + Math.round(box.height) + " " + name(el));
       }
     }
     return [...new Set(out)];
