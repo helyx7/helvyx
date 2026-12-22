@@ -421,8 +421,28 @@ async fn auth_mw(
     Ok(next.run(req).await)
 }
 
-async fn healthz() -> Json<Value> {
-    Json(json!({ "ok": true, "service": "helvyx" }))
+/// Public: says whether the hub is usable, never why it is not.
+async fn healthz(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    // Shorter than the shortest client limit (1 s). It covers the wait for a free connection too.
+    let limit = std::time::Duration::from_millis(800);
+    let ok = match tokio::time::timeout(limit, sqlx::query("SELECT 1").execute(&state.pool)).await {
+        Ok(Ok(_)) => true,
+        // The error is not logged: it can quote the server's address.
+        Ok(Err(_)) => {
+            tracing::warn!("/healthz : la base de données refuse la connexion ou la requête");
+            false
+        }
+        Err(_) => {
+            tracing::warn!("/healthz : pas de réponse de la base de données en 800 ms");
+            false
+        }
+    };
+    let status = if ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (status, Json(json!({ "ok": ok, "service": "helvyx" })))
 }
 
 async fn index(State(state): State<AppState>) -> Result<Response, AppError> {

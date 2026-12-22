@@ -112,7 +112,7 @@ Publiques :
 |---|---|
 | `GET /` | UI (HTML embarqué) |
 | `GET /app.css`, `GET /app.js` | styles et interface PWA embarqués |
-| `GET /healthz` | sonde de vie |
+| `GET /healthz` | sonde : 200 si la base répond en 800 ms, sinon 503 |
 | `POST /api/login` | session cookie `helvyx_session` |
 | `POST /api/notifications/action` | boutons ntfy (jeton à usage unique, 30 req/min) |
 | `GET /cal/{token}/helvyx.ics` | abonnement calendrier en lecture seule |
