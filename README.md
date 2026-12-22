@@ -72,7 +72,7 @@ réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’aff
 ./scripts/install.sh system   # serveur (Proxmox LXC, Pi) : service système (sudo)
 ```
 
-Le script compile en release, installe le binaire, crée la config et la base, démarre le service et affiche l'état. Pour un serveur, voir [docs/exploitation/SERVER.md](docs/exploitation/SERVER.md).
+La base PostgreSQL doit exister avant : voir « Base de données » dans [SERVER.md](docs/exploitation/SERVER.md). Le script compile en release, installe le binaire, crée la config, démarre le service et affiche l'état. Le même guide couvre l'installation sur un serveur.
 
 ```bash
 ./scripts/first-run.sh                # compte + première synchro + état
