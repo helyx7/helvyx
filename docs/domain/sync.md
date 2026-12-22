@@ -18,6 +18,8 @@ dans [ADDING-A-SOURCE.md](../guides/ADDING-A-SOURCE.md). Code : `crates/ingest/s
 ## Ce qui disparaît de la source
 
 Seul un flux ICS lu en entier peut retirer des événements, et seulement des événements à venir.
+Une réponse CalDAV lue en entier le peut aussi, avec les mêmes protections. Si le serveur CalDAV
+n'a pas pu donner une entrée (erreur 404 ou 500), rien n'est retiré.
 Helvyx garde ceux qui sont à la corbeille, archivés, masqués, annotés, ou liés à une
 tâche ou à une note. Un flux vide, inchangé (304) ou avec un bloc illisible sans UID ne retire
 rien. Un bloc illisible dont l'UID est connu protège seulement son propre événement.
@@ -41,7 +43,9 @@ Retirer une source de Helvyx efface ses éléments, événements, documents et t
 - L'URL d'un flux contient un jeton : elle reste dans `sources.config`, jamais copiée
   dans `items.url`. L'API ne montre que
   `hôte/…`, et les erreurs et journaux la masquent.
-- `https://` et `webcal://` seulement. Taille maximale : 20 Mo.
+- `https://` et `webcal://` seulement. Seule exception : `http://` est accepté pour CalDAV sur
+  une adresse IP de bouclage (`127.x.x.x` ou `[::1]`), quand `allow_private_ics = true`
+  (DavMail sur la même machine). Taille maximale : 20 Mo.
 - Une adresse privée (127.x, 10.x, 192.168.x, Tailscale 100.64/10, IPv6 locales) ou un nom local
   (`localhost`, `*.lan`, `*.local`, `*.internal`, `*.home.arpa`,
   `*.intranet`, `*.corp`, nom sans point) est refusé à l'ajout

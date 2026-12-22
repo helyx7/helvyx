@@ -90,4 +90,4 @@ site : `scripts/offsite.sh` le sauvegarde via `HELVYX_OFFSITE_EXTRA`.
 Helvyx : ajoute la source `caldav` (déjà supportée) ; la source `imap` n'existe
 pas encore, à ajouter seulement si le test passe. Recette :
 [`docs/guides/ADDING-A-SOURCE.md`](ADDING-A-SOURCE.md). Lecture seule au départ, et
-le mot de passe DavMail va dans la table `secrets`, jamais dans `sources.config`.
+Helvyx garde le mot de passe DavMail dans un fichier privé, jamais dans la base (ADR-017).

@@ -6042,7 +6042,7 @@
   const PROVIDERS = [
     { id: "outlook", tab: "agendas", name: "Outlook / Microsoft 365", hint: "Agenda pro ou perso", methods: [
       method("Lien ICS", "ics", "high", ["Ouvre Outlook sur le web.", "Paramètres → Calendrier → Calendriers partagés → « Publier un calendrier ».", "Choisis « Tous les détails », publie, puis copie le lien ICS.", secretLink], "https://outlook.office365.com/…/calendar.ics"),
-      method("DavMail (CalDAV)", "caldav", "self", ["Utile quand la publication ICS est bloquée par ton organisation.", "Installe DavMail et place-le derrière une adresse HTTPS que ton serveur Helvyx peut joindre.", "Colle l’adresse CalDAV du calendrier, ton identifiant et ton mot de passe."], "https://davmail.exemple.net/users/toi@exemple.net/calendar/"),
+      method("DavMail (CalDAV)", "caldav", "self", ["Utile quand la publication ICS est bloquée par ton organisation.", "Installe DavMail sur la machine de Helvyx et mets allow_private_ics = true dans config.toml. Sur une autre machine, il lui faut une adresse HTTPS.", "Colle l’adresse CalDAV du calendrier, ton identifiant et ton mot de passe."], "http://127.0.0.1:1080/users/toi@exemple.net/calendar/"),
     ] },
     { id: "google", tab: "agendas", name: "Google Calendar", hint: "Adresse secrète iCal", methods: [
       method("Lien ICS", "ics", "high", ["Ouvre Google Agenda sur ordinateur.", "Paramètres → clique sur ton agenda → « Intégrer l’agenda ».", "Copie « Adresse secrète au format iCal ».", secretLink], "https://calendar.google.com/calendar/ical/…/basic.ics"),
@@ -6059,7 +6059,7 @@
       method("Flux RSS", "rss", "fallback", ["Ouvre le forum ou les annonces du cours.", "Copie l’adresse du flux RSS (s’il est activé par ton établissement).", "Tu reçois les annonces, pas les échéances."], "https://moodle.exemple.org/rss/file.php/…"),
     ] },
     { id: "davmail", tab: "agendas", name: "DavMail", hint: "Passerelle Exchange", methods: [
-      method("CalDAV", "caldav", "self", ["Lance DavMail avec accès à ton compte Exchange ou Office 365.", "Publie-le en HTTPS, joignable depuis le serveur Helvyx (un accès sur réseau privé peut demander de l’autoriser dans config.toml).", "Colle l’adresse du calendrier et tes identifiants."], "https://davmail.exemple.net/users/toi@exemple.net/calendar/"),
+      method("CalDAV", "caldav", "self", ["Lance DavMail avec accès à ton compte Exchange ou Office 365.", "Sur la machine de Helvyx : mets allow_private_ics = true dans config.toml. Sur une autre machine : publie-le en HTTPS.", "Colle l’adresse du calendrier et tes identifiants."], "http://127.0.0.1:1080/users/toi@exemple.net/calendar/"),
     ] },
     { id: "nextcloud-cal", tab: "agendas", name: "Nextcloud (agenda)", hint: "CalDAV", methods: [
       method("CalDAV", "caldav", "high", ["Dans Nextcloud : Paramètres → Sécurité → crée un mot de passe d’application.", "Dans Agenda, ouvre le menu du calendrier → « Copier le lien privé ».", "Colle l’adresse, ton identifiant et le mot de passe d’application."], "https://cloud.exemple.net/remote.php/dav/calendars/toi/personal/"),
@@ -6150,7 +6150,7 @@
         const value = (name) => String(form.elements[name]?.value || "").trim();
         if (chosen.kind === "local") return value("path") ? { path: value("path") } : void report(false, "Aucun dossier disponible : configure local_roots sur le serveur.");
         const url = value("url");
-        const scheme = { ics: /^(https|webcal|webcals):\/\//i, rss: /^https?:\/\//i }[chosen.kind] || /^https:\/\//i;
+        const scheme = { ics: /^(https|webcal|webcals):\/\//i, rss: /^https?:\/\//i, caldav: /^(https:\/\/|http:\/\/(127\.|\[::1\]))/i }[chosen.kind] || /^https:\/\//i;
         if (!scheme.test(url)) return void report(false, `L’adresse doit commencer par https://${chosen.kind === "ics" ? " ou webcal://" : ""}.`);
         if (!account) return { url };
         const username = value("username");
