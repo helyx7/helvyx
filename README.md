@@ -58,7 +58,7 @@ réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’aff
 - Cœur et sources : config, base de données, auth, ICS, CalDAV, WebDAV, RSS, dossiers locaux, synchro manuelle ou automatique
 - Serveur : login, tableau de bord, tâches, notes, documents, calendrier ; créer, filtrer, se rappeler, changer l’échéance, terminer, garder en retard
 - Notifications ntfy et bureau : boutons, résumé quotidien, heures calmes
-- Interface et Android : PWA responsive, thème Signal Red, vue hors ligne, APK TWA signé dès la v0.3.1.0
+- Interface et Android : PWA responsive, thèmes Noir et rouge (défaut) ou Blanc et rouge, plus Automatique, vue hors ligne, APK TWA signé dès la v0.3.1.0
 
 **Pas encore**
 - Microsoft Graph (Outlook, Teams, SharePoint) — le plan B ICS est déjà là

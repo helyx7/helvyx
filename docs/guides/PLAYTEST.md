@@ -170,6 +170,12 @@ Passe chaque écran avec des données réelles, et essaie les deux tailles :
 - [ ] **Notes** — créer, épingler, taguer, chercher.
 - [ ] **Sur téléphone et sur ordinateur** — l'interface doit rester nette et
   utilisable dans les deux cas.
+- [ ] **Thème** — change le thème dans Réglages → Apparence (Noir et rouge,
+  Blanc et rouge ou Automatique).
+- [ ] **Menu** — sur ordinateur, une ligne sous l'en-tête ; sur téléphone,
+  une barre plate en bas.
+- [ ] **Bouton arrière de la souris** — il change de page.
+- [ ] **Fermer une fenêtre** — appuie sur le bouton arrière pour la fermer.
 
 En prime : une notification reçue, une source qui se resynchronise sans
 erreur, et la Corbeille si tu as supprimé quelque chose.
