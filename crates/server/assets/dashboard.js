@@ -723,6 +723,7 @@
     setupPullToRefresh(root.querySelector(".app-main"));
     sectionObserver.observe(document.getElementById("pageView"), { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
     setupSheetDrag(document.getElementById("moreDialog"));
+    setupSheetDrag(document.getElementById("taskComposer"));
     document.getElementById("pageView").addEventListener("animationend", (event) => {
       if (event.target === event.currentTarget) event.target.classList.remove(...VIEW_ENTER);
     });
@@ -977,7 +978,7 @@
     sheet.addEventListener("touchstart", (event) => {
       reset();
       const touch = event.touches[0];
-      const onHandle = touch.clientY - sheet.getBoundingClientRect().top <= 48 || event.target.closest(".sheet-head, .dialog-head");
+      const onHandle = touch.clientY - sheet.getBoundingClientRect().top <= 48 || event.target.closest(".sheet-head, .dialog-head, .task-form-head");
       const scrolled = sheet.scrollTop > 0 || sheet.querySelector(".sheet-body")?.scrollTop > 0;
       if (!PHONE.matches || event.touches.length !== 1 || !onHandle || scrolled) return;
       startX = touch.clientX;
@@ -1014,9 +1015,10 @@
     const viewport = window.visualViewport;
     if (!viewport) return;
     const update = () => {
-      const open = PHONE.matches && document.querySelector("dialog.sheet[open], dialog.more-options[open]");
+      const open = PHONE.matches && document.querySelector("dialog.sheet[open], dialog.more-options[open], #taskComposer[open]");
       const covered = open ? Math.max(0, Math.round(window.innerHeight - viewport.height * viewport.scale)) : 0;
       document.documentElement.style.setProperty("--kb-offset", `${covered}px`);
+      document.documentElement.classList.toggle("has-keyboard", covered > 120);
     };
     viewport.addEventListener("resize", update);
     document.addEventListener("focusin", update); // a sheet can open with the keyboard already up: no resize then
@@ -1547,7 +1549,7 @@
           ${decideTotal ? "" : `<div class="empty-state all-clear"><strong>Rien à rattraper</strong><p>Toutes tes échéances passées ont une suite.</p></div>`}
         </section>
         ${late.length ? `<section class="panel o6" aria-labelledby="lateHeading">${rubric("lateHeading", "Gardées en retard", late.length)}<div class="list">${late.map((task) => taskRow(task)).join("")}</div></section>` : ""}
-        <div class="o9 td-notices">${notificationsPanel(notices || [], notifyStatus, { limit: 3, compact: true, exclude: new Set(needsDecision.map((task) => Number(task.id))) })}</div>
+        <div class="o9 td-notices" data-fold="notices">${notificationsPanel(notices || [], notifyStatus, { limit: 3, compact: true, exclude: new Set(needsDecision.map((task) => Number(task.id))) })}</div>
       </div>
       <div class="td-col is-day">
         <section class="dt o1"><span class="dt-num" aria-hidden="true">${now.getDate()}</span>
@@ -1560,7 +1562,7 @@
           ${hiddenCalendars().size ? `<p class="calendar-hidden-note">${plural(hiddenCalendars().size, "agenda masqué", "agendas masqués")}</p>` : ""}
           <div class="day-foot"><button class="btn btn-quiet" type="button" onclick="HelvyxUI.navigate('calendar')">Voir l’agenda</button><button class="btn btn-quiet" type="button" onclick="HelvyxUI.openShutdown()">Clore la journée</button></div>
         </section>
-        <section class="panel o7 td-sync" aria-labelledby="sourceHealthHeading">
+        <section class="panel o7 td-sync" data-fold="sync" aria-labelledby="sourceHealthHeading">
           ${rubric("sourceHealthHeading", "Synchronisation", latestSync ? relativeAgo(latestSync) : "")}
           ${sources.length ? `<div class="sync-text"><p>${sourceErrors.length ? `<span class="rub p">${plural(sourceErrors.length, "source en erreur", "sources en erreur")}</span>` : esc(sourceSummary)}</p>
             ${sourceErrors.slice(0, 2).map((source) => `<p>${esc(source.name)} : ${esc(source.last_error_info?.message || source.last_error || "échec de synchronisation")}</p>`).join("")}
@@ -1580,8 +1582,8 @@
           <div class="list">${dueWeek.map((task) => `<div class="week-row" data-task-id="${Number(task.id)}"><time class="week-date" datetime="${esc(task.due_at)}">${dueChip(task, now, { weekday: "short", day: "numeric", month: "short" })}</time><span><button type="button" onclick="HelvyxUI.openTask(${Number(task.id)})">${esc(task.title)}</button>${task.category ? `<span class="sub">${esc(task.category)}</span>` : ""}</span></div>`).join("") || '<div class="empty-state"><strong>Aucune échéance cette semaine</strong></div>'}</div>
           <div class="day-foot"><button class="btn btn-quiet" type="button" onclick="HelvyxUI.navigate('tasks')">Toutes les tâches</button>${unscheduled.length ? `<span class="panel-count">dont ${unscheduled.length} sans échéance</span>` : ""}</div>
         </section>
-        ${stats?.days?.length ? `<section class="panel o8" aria-labelledby="weekGraphHeading">${rubric("weekGraphHeading", "Sept derniers jours")}${dayBars(stats.days.slice(-7))}</section>` : ""}
-        <section class="panel o9" aria-labelledby="recentHeading">
+        ${stats?.days?.length ? `<section class="panel o8" data-fold="week" aria-labelledby="weekGraphHeading">${rubric("weekGraphHeading", "Sept derniers jours")}${dayBars(stats.days.slice(-7))}</section>` : ""}
+        <section class="panel o9" data-fold="recent" aria-labelledby="recentHeading">
           ${rubric("recentHeading", "Récemment reçu", plural(dashboard.totals.items, "élément"))}
           <div class="activity-list">${recent.map((item) => itemRow(item, true)).join("") || emptyHtml("Rien de reçu pour l’instant.", "Les éléments de tes sources arrivent ici après une synchro.", "Voir les sources", () => navigate("settings"))}</div>
           <div class="day-foot"><button class="btn btn-quiet" type="button" onclick="HelvyxUI.navigate('inbox')">Tout voir</button><span class="panel-count">${plural(Number(dashboard.totals.unread) || 0, "non lu", "non lus")}</span></div>
@@ -1592,10 +1594,53 @@
       event.preventDefault();
       openTaskComposer({ title: event.target.title.value.trim() });
     });
+    if (PHONE.matches) foldRubrics(page);
+    rememberOpen(page, ".past-rest", "pastRestOpen");
     paintEngraving();
     hydrateMarkdown(page);
     focusTaskRow();
   }
+
+  // Phone: the rubrics marked data-fold become one line that opens on tap. The choice is kept on this device.
+  // A line still says it when something is wrong inside.
+  function foldRubrics(page) {
+    page.querySelectorAll("[data-fold]").forEach((block) => {
+      const header = block.querySelector(".panel-header");
+      if (!header) return;
+      const key = `fold-${block.dataset.fold}`;
+      const fold = document.createElement("details");
+      fold.className = "fold";
+      fold.open = readPref(key, "0") === "1";
+      const summary = document.createElement("summary");
+      const body = document.createElement("div");
+      body.className = "fold-body";
+      const alert = block.querySelector(".sync-text .rub, .notice-alert > span:not(.source-dot)");
+      const count = header.querySelector(".panel-count");
+      summary.append(header.querySelector(".panel-title"));
+      if (alert) summary.insertAdjacentHTML("beforeend", `<span class="panel-count rub">${esc(alert.textContent)}</span>`);
+      else if (count) summary.append(count);
+      const description = header.querySelector(".panel-description");
+      const action = header.querySelector("button");
+      const section = header.parentElement;
+      header.remove();
+      if (description) body.append(description);
+      body.append(...section.childNodes);
+      if (action) body.append(action);
+      fold.append(summary, body);
+      section.append(fold);
+      fold.addEventListener("toggle", () => writePref(key, fold.open ? "1" : "0"));
+    });
+  }
+
+  // A list kept open by the user stays open when the page redraws itself.
+  function rememberOpen(page, selector, key) {
+    const list = page.querySelector(selector);
+    if (!list) return;
+    if (!state.quietRefresh) state[key] = false;
+    list.open = Boolean(state[key]);
+    list.addEventListener("toggle", () => { state[key] = list.open; });
+  }
+  PHONE.addEventListener("change", () => { if (["today", "calendar"].includes(state.view)) refresh({ quiet: true }); });
 
   // ---------- À décider: past events (inbox) ----------
   // The inbox is a section on Today, never a blocking dialog. null = endpoint missing (older server): hidden.
@@ -1607,12 +1652,15 @@
 
   function pastEventsBlock(list) {
     if (!Array.isArray(list) || !list.length) return "";
+    const shown = PHONE.matches ? 3 : list.length;
+    const rest = list.length - shown;
     return `<div class="decide-sub">
       <div class="decide-sub-head">
         <h3 class="decide-sub-title">Événements passés <span class="panel-count is-danger">${list.length}</span></h3>
         ${list.length > 1 ? '<button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.archiveAllPastEvents(this)">Tout archiver</button>' : ""}
       </div>
-      <div class="list">${list.map(pastEventRow).join("")}</div>
+      <div class="list">${list.slice(0, shown).map(pastEventRow).join("")}</div>
+      ${rest > 0 ? `<details class="past-rest"><summary>${rest > 1 ? `Voir les ${rest} autres` : "Voir 1 autre"}</summary><div class="list">${list.slice(shown).map(pastEventRow).join("")}</div></details>` : ""}
     </div>`;
   }
 
@@ -3296,11 +3344,14 @@
         <button type="button" aria-pressed="${mode === "list"}" onclick="HelvyxUI.setAgendaMode('list')">${icons.tasks}<span>Liste</span></button>
       </div>
       ${caps.write ? `<button class="btn new-task-action" type="button" onclick="HelvyxUI.openEventDialog()">${icons.add}<span>Nouvel événement</span></button>` : ""}`;
-    const body = days.map(dayHtml).join("");
+    // Phone: this week starts at today, the days before are one tap away.
+    const past = PHONE.matches ? days.filter((day) => day.getTime() < today && days.at(-1).getTime() >= today) : [];
+    const pastDays = past.map(dayHtml).join("");
+    const body = `${pastDays ? `<details class="past-days"><summary>Jours passés</summary>${pastDays}</details>` : ""}${days.slice(past.length).map(dayHtml).join("")}`;
     const chips = `<nav class="agenda-chips" aria-label="Jours de la semaine">${days.map((day, index) => {
       const isToday = day.getTime() === today;
       const name = new Intl.DateTimeFormat("fr-CH", { weekday: "short" }).format(day).replace(".", "");
-      return `<button type="button" class="agenda-chip ${isToday ? "is-today" : ""}" aria-label="${esc(capitalize(name))} ${day.getDate()}" onclick="document.getElementById('agenda-day-${day.getDay() || 7}')?.scrollIntoView({ block: 'start', behavior: 'smooth' })"><span>${esc(name)}</span><strong>${day.getDate()}</strong></button>`;
+      return `<button type="button" class="agenda-chip ${isToday ? "is-today" : ""}" aria-label="${esc(capitalize(name))} ${day.getDate()}" onclick="const day = document.getElementById('agenda-day-${day.getDay() || 7}'); day?.closest('details')?.setAttribute('open', ''); day?.scrollIntoView({ block: 'start', behavior: 'smooth' })"><span>${esc(name)}</span><strong>${day.getDate()}</strong></button>`;
     }).join("")}</nav>`;
     const weekInRange = events.filter((event) => inWeek(occStart(event)));
     const allCalendarsHidden = hiddenCalendars().size > 0 && weekInRange.length > 0 && !visibleEvents(weekInRange).length && !weekTasks.length;
@@ -3319,10 +3370,12 @@
       ${chips}
       <div class="agenda agenda-${mode}">${allCalendarsHidden ? `<section class="panel">${emptyHtml("Tous les agendas sont masqués.", "Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.", "Tout afficher", () => showAllCalendars())}</section>` : body || `<section class="panel">${emptyHtml("Rien de prévu cette semaine.", "Les calendriers Moodle et Outlook apparaissent après leur synchronisation.", "Ajouter une tâche", () => openTaskComposer())}</section>`}</div>`;
     hydrateMarkdown(page);
+    rememberOpen(page, ".past-days", "pastDaysOpen");
     if (state.focusEvent) {
       const id = state.focusEvent;
       state.focusEvent = null;
       const card = document.querySelector(`#pageView [data-event-id="${id}"]`);
+      card?.closest("details.past-days")?.setAttribute("open", "");
       if (card) highlightRow(card);
       openEventDialog(id);
     }
@@ -4926,7 +4979,7 @@
     const now = new Date();
     document.querySelectorAll("[data-engraving]").forEach((box) => {
       box.innerHTML = window.HelvyxEngrave ? window.HelvyxEngrave.engrave({
-        date: now, hour: now.getHours() + now.getMinutes() / 60, H: PHONE.matches ? 170 : 270, sky: box.dataset.engraving || "sun",
+        date: now, hour: now.getHours() + now.getMinutes() / 60, H: PHONE.matches ? (innerHeight <= 800 ? 127 : 170) : 270, sky: box.dataset.engraving || "sun",
         mode: getComputedStyle(document.documentElement).getPropertyValue("--en").trim(),
       }) : "";
     });
