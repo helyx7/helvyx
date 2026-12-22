@@ -3,11 +3,17 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
-## [Non publié]
+## [0.3.1.7] - 2026-12-23
 
-- **Ajout rapide par l’API** : « 1er mars » est compris ; une date qui n’existe pas (« 31 février ») reste dans le titre, sans date ni heure, et la réponse le dit (`warning`).
+- **Tâche cochée** : elle reste cochée même si tu recharges ou fermes la page juste après ; « Annuler » marche toujours.
+- **Ajout rapide** : « 1er mars » est compris, une date qui n’existe pas (« 31 février ») est signalée (API : `warning`), et une heure impossible reste dans le titre.
+- **Recherche** : avec ou sans accents, et avec n’importe quelle apostrophe, elle trouve la même chose.
+- **Boîte de réception au clavier** : `e` et `#` marchent juste après avoir choisi une ligne avec Espace, et le clavier continue sur la ligne suivante.
 - **Dossiers** : un fichier de plus de 50 Mo n’est toujours pas importé, mais il est maintenant nommé dans le résultat de la synchronisation, dans Réglages, dans `helvyx doctor` et dans le journal.
-- **Notes** : l’API refuse d’écraser une note modifiée ailleurs entre-temps (`base_version`, réponse 409 avec la note actuelle).
+- **Widget pour ordinateur (#93)** : les tâches et l’agenda du jour dans la barre Waybar (Linux) ou SwiftBar (macOS). Guide : `docs/guides/WIDGET.md`.
+- **Petits défauts** : boutons des événements passés sur les téléphones étroits, « Retirer de Helvyx » aligné dans le menu Plus, « 1 tâche » au singulier.
+- **API des notes** : `base_version` permet de refuser l’écrasement d’une note modifiée ailleurs (réponse 409 avec la note actuelle). La page ne s’en sert pas encore.
+- **Code** : les nouveaux blocs de la page utilisent Tailwind, sans rien à installer pour compiler Helvyx (ADR-019).
 
 ## [0.3.1.6] - 2026-12-22
 

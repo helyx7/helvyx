@@ -4,7 +4,7 @@
 // are never cached — stale grades, dates or documents would be worse than an
 // error. Bump CACHE when the shell changes, with PWA_CACHE_VERSION in dashboard.js (a test compares them).
 
-const CACHE = 'helvyx-shell-v28';
+const CACHE = 'helvyx-shell-v29';
 const SHELL = [
   '/',
   '/app.css',
@@ -22,6 +22,9 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
+  // The browser drops a keepalive request that still waits on this worker when its page reloads, and a last decision
+  // is lost. So /api/ skips the worker where the browser can (Chromium 123+); the app also re-sends what was lost.
+  event.addRoutes?.({ condition: { urlPattern: '/api/*' }, source: 'network' });
   event.waitUntil(
     caches
       .open(CACHE)
