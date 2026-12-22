@@ -3953,17 +3953,23 @@
   async function inboxAct(action, extra = {}, ids = inboxTargets()) {
     if (!ids.length) return toast("Choisis d’abord un élément.");
     const meta = INBOX_ACTIONS[action];
+    // On screen the rows are grouped by source, so "next" is read from the page: the first row left after the last one treated.
+    const rows = [...document.querySelectorAll(".inbox-row")].map((row) => Number(row.dataset.id));
+    const last = rows.findLastIndex((id) => ids.includes(id));
+    const next = rows.slice(last + 1)[0] ?? rows.filter((id) => !ids.includes(id)).at(-1);
     try {
       await api("/api/inbox/action", { method: "POST", body: JSON.stringify({ ids, action, ...extra }) });
       // Keep the cursor where it was: the next item slides into place.
       inbox.selected.clear();
-      inbox.active = null;
+      inbox.active = inboxWide() ? next ?? null : null;
       document.querySelector("dialog.inbox-sheet")?.remove();
       const undo = meta.undo ? { label: "Annuler", run: async () => {
         try { await api("/api/inbox/action", { method: "POST", body: JSON.stringify({ ids, action: "restore" }) }); await refresh(); } catch (failure) { toast(failure.message); }
       } } : null;
       toast(ids.length > 1 ? `${meta.done.replace(/\.$/, "")} (${ids.length}).` : meta.done, undo);
       await refresh();
+      // The list was drawn again: the keyboard goes on from the next row, or from the page when nothing is left.
+      if (state.view === "inbox" && !document.querySelector("dialog[open]")) (document.querySelector(`.inbox-row[data-id="${next}"] .inbox-open`) || document.getElementById("pageView"))?.focus();
     } catch (failure) {
       toast(failure.message);
     }
@@ -6351,7 +6357,8 @@
   ];
 
   function typingTarget(target) {
-    return target && (target.isContentEditable || target.matches?.("input, textarea, select"));
+    // A checkbox or a radio button takes no letters: the shortcuts stay alive on it.
+    return target && (target.isContentEditable || target.matches?.("input:not([type=checkbox], [type=radio]), textarea, select"));
   }
 
   const PALETTE_RECENT_KEY = "helvyx-palette-recent";
