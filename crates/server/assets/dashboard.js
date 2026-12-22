@@ -44,7 +44,7 @@
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helvyx-shell-v26";
+  const PWA_CACHE_VERSION = "helvyx-shell-v27";
 
   const icons = {
     helvyx: '<svg viewBox="8 8 48 48" aria-hidden="true"><path fill="#f2f2f2" d="M12 12H20V24A4 4 0 0 0 24 28H40A12 12 0 0 1 52 40V52H44V40A4 4 0 0 0 40 36H24A12 12 0 0 1 12 24Z"/><path fill="#ff5268" d="M44 12H52V29.42A16 16 0 0 0 44 24.51ZM20 52H12V34.58A16 16 0 0 0 20 39.49Z"/></svg>',
@@ -458,6 +458,9 @@
     if (state.offlineTimer) clearInterval(state.offlineTimer);
     if (state.stream) state.stream.close();
     state.user = null;
+    backLayers.length = 0;
+    sectionLayer = null;
+    wantedPage = null;
     root.innerHTML = `
       <main class="login-shell">
         <form class="login-panel" id="loginForm" aria-labelledby="loginTitle">
@@ -959,25 +962,59 @@
 
   const PHONE = window.matchMedia("(max-width: 800px)");
 
-  // Back gesture: each opened layer (dialog, sheet, open note or document, settings section) is one history
-  // entry, so Android's back gesture or the browser's Back closes it instead of leaving the app.
+  // History: one entry per page, plus one per opened layer (dialog, sheet, open note or document, settings
+  // section), so Back (mouse, browser, Android) closes the layer first, then goes to the previous page.
+  // Each entry holds { view, depth }: depth is the number of layers open above that page.
   const backLayers = [];
-  let backSkip = 0;
-  function pushBackLayer(close) {
-    const layer = { close };
+  const viewScroll = {}; // where each page was scrolled when it was left
+  let traveling = false; // our own history.go() has not landed yet
+  let wantedPage = null; // page entry to write once no layer entry is left above the current page
+  function settleHistory() {
+    if (traveling) return;
+    let depth = history.state?.depth || 0;
+    const keep = wantedPage ? 0 : backLayers.length;
+    if (depth > keep) {
+      traveling = true;
+      history.go(keep - depth);
+      return;
+    }
+    if (wantedPage) {
+      const { view, replace } = wantedPage;
+      wantedPage = null;
+      if (replace || history.state?.view !== view) history[replace ? "replaceState" : "pushState"]({ view, depth: 0 }, "");
+    }
+    while (depth < backLayers.length) history.pushState({ view: state.view, depth: ++depth }, "");
+  }
+  function pushBackLayer(close, dialog) {
+    const layer = { close, dialog };
     backLayers.push(layer);
-    history.pushState({ helvyxLayer: backLayers.length }, "");
+    settleHistory();
     return () => { // the layer closed by itself: drop its history entry
       const index = backLayers.indexOf(layer);
       if (index < 0) return;
       backLayers.splice(index, 1);
-      backSkip += 1;
-      history.back();
+      settleHistory();
     };
   }
-  window.addEventListener("popstate", () => {
-    if (backSkip) { backSkip -= 1; return; }
-    backLayers.pop()?.close();
+  window.addEventListener("popstate", (event) => {
+    if (traveling) {
+      traveling = false;
+      settleHistory();
+      return;
+    }
+    if (!state.user) return; // login screen: nothing of the app comes back
+    const entry = event.state;
+    if (!entry?.view) { // an in-page anchor (table of contents): same page
+      history.replaceState({ view: state.view, depth: backLayers.length }, "");
+      return;
+    }
+    const keep = entry.view === state.view ? entry.depth : 0;
+    while (backLayers.length > keep) backLayers.pop().close();
+    if (entry.view !== state.view) {
+      if (entry.view === "settings") state.settingsSection = null;
+      showView(entry.view, viewScroll[entry.view]);
+    }
+    settleHistory(); // Forward onto the entry of a closed layer goes straight back to its page
   });
 
   // Every modal dialog: a visible Retour button on the phone, and a history entry.
@@ -994,7 +1031,7 @@
       const head = this.querySelector(".sheet-head, .dialog-head, .task-form-head, .palette-head");
       (head || this.firstElementChild || this).prepend(back);
     }
-    const drop = pushBackLayer(() => { if (this.open) this.close(); });
+    const drop = pushBackLayer(() => { if (this.open) this.close(); }, this);
     this.addEventListener("close", drop, { once: true });
   };
 
@@ -1094,15 +1131,30 @@
     viewEnterObserver.observe(page, { childList: true });
   }
 
-  function navigate(view) {
+  // A page change asked by the user (or the app): it adds one history entry, except for the first page
+  // after the login (and a redirect of it), which replaces the current one.
+  function navigate(view, { replace = !root.dataset.currentView } = {}) {
     if (view === "more") return openMoreMenu();
+    if (replace || view !== state.view) {
+      // Layers of the page being left lose their entry; a dialog that stays open gets one on the new page.
+      backLayers.splice(0, backLayers.length, ...backLayers.filter((layer) => layer.dialog?.open));
+      sectionLayer = null;
+      wantedPage = { view, replace };
+    }
+    // With problems pending, Réglages opens on État du hub (the dot's target); Back shows the menu.
+    if (view === "settings") state.settingsSection = state.healthProblems ? "status" : null;
+    const shown = showView(view);
+    settleHistory();
+    return shown;
+  }
+
+  // Renders a page without touching history.
+  async function showView(view, scroll = 0) {
     commitPendingAction();
     if (view === "notes" || view === "documents") notesUI.filter = view;
     if (root.dataset.currentView) animateViewSwitch(root.dataset.currentView, view);
     state.view = view;
     root.dataset.currentView = view;
-    // With problems pending, Réglages opens on État du hub (the dot's target).
-    if (view === "settings") state.settingsSection = state.healthProblems ? "status" : null;
     root.querySelectorAll("[data-view]").forEach((button) => {
       const active = button.dataset.view === view;
       button.setAttribute("aria-current", active ? "page" : "false");
@@ -1110,9 +1162,14 @@
     // The phone tab bar has no tab for these views: mark "Plus" as the current place.
     root.querySelector("[data-more]")?.setAttribute("aria-current", ["documents", "notes", "stats", "trash", "settings"].includes(view) ? "page" : "false");
     const main = root.querySelector(".app-main");
-    if (main) main.scrollTop = 0;
+    if (main) {
+      if (root.dataset.shownView) viewScroll[root.dataset.shownView] = main.scrollTop;
+      main.scrollTop = 0;
+    }
+    root.dataset.shownView = view;
     syncGliders(root);
-    return refresh();
+    await refresh();
+    if (scroll && main && state.view === view) main.scrollTop = scroll;
   }
 
   function primaryAction() {
@@ -5780,10 +5837,10 @@
   }
 
   // Every "Voir" opens the task the same way: Tâches, on the filter that contains it, row highlighted.
-  function openTask(id) {
+  function openTask(id, options) {
     state.focusTask = Number(id);
     state.taskQuery = "";
-    navigate("tasks");
+    navigate("tasks", options);
   }
 
   function filterForTask(task) {
@@ -5942,7 +5999,7 @@
     const id = state.focusTask;
     if (!id || state.view !== "today") return;
     const row = document.querySelector(`#pageView [data-task-id="${id}"]`);
-    if (!row) return openTask(id);
+    if (!row) return openTask(id, { replace: true });
     state.focusTask = null;
     highlightRow(row);
   }
