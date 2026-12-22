@@ -46,6 +46,12 @@ const cases = [
   // Not written as a date: plain text, nothing to tell.
   ["Acheter 10.50 de pain", "Acheter 10.50 de pain | -"],
   ["Écran 16/99", "Écran 16/99 | -"],
+  // An hour that does not exist is plain text too; a real date beside it is still read.
+  ["Révision 24h du Mans", "Révision 24h du Mans | -"],
+  ["Révision 24h du Mans 3 mars", "Révision 24h du Mans | 2027-03-03"],
+  ["Appel 14h75", "Appel 14h75 | -"],
+  ["Appel 25:00", "Appel 25:00 | -"],
+  ["Appel 23h59", "Appel | 2026-12-14 23:59"],
   // Unchanged.
   ["Facture 18/12/2027", "Facture | 2027-12-18"],
   ["Déclaration 18.12", "Déclaration | 2026-12-18"],

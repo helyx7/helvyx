@@ -2924,8 +2924,9 @@
     takeFolded(new RegExp(`\\s${every}\\s+jours?(?=\\s)`), () => { result.recurrence = { freq: "daily", interval: 1 }; });
     takeFolded(new RegExp(`\\s${every}\\s+semaines?(?=\\s)`), () => { result.recurrence = { freq: "weekly", interval: 1 }; });
     takeFolded(new RegExp(`\\s${every}\\s+mois(?=\\s)`), () => { result.recurrence = { freq: "monthly", interval: 1 }; });
-    takeFolded(/\s(?:a\s+)?(\d{1,2})\s*h\s*(\d{2})?(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2] || 0); });
-    if (hours === null) takeFolded(/\s(?:a\s+)?(\d{1,2}):(\d{2})(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2]); });
+    // Only an hour that exists: "24h du Mans" stays in the title.
+    takeFolded(/\s(?:a\s+)?([01]?\d|2[0-3])\s*h\s*([0-5]\d)?(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2] || 0); });
+    if (hours === null) takeFolded(/\s(?:a\s+)?([01]?\d|2[0-3]):([0-5]\d)(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2]); });
     if (hours === null) takeFolded(/\s(?:a\s+)?midi(?=\s)/, () => { hours = 12; });
     takeFolded(/\sce\s+soir(?=\s)/, () => { day = startOfLocalDay(now); if (hours === null) hours = 19; });
     takeFolded(/\s(?:aujourd'?hui|auj)(?=\s)/, () => { day = startOfLocalDay(now); });
@@ -2943,7 +2944,6 @@
     if (!day && repeatWeekdays) day = nextRepeatDay(repeatWeekdays, startOfLocalDay(now));
     if (!day && repeatMonthDay !== null) day = monthDayFrom(repeatMonthDay, startOfLocalDay(now));
     if (!day && result.recurrence) day = startOfLocalDay(now);
-    if (hours !== null && hours > 23) hours = null;
     if (day || hours !== null) {
       let due = new Date(day || startOfLocalDay(now));
       due.setHours(hours ?? 18, hours === null ? 0 : minutes, 0, 0);
