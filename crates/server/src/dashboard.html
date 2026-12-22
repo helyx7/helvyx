@@ -3,10 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#050506">
+<meta name="theme-color" content="#0e0c0c">
 <meta name="description" content="Helvyx — ton espace de travail personnel.">
 <link rel="manifest" href="/manifest.webmanifest">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
+<script>
+  (() => {
+    let saved = null;
+    try { saved = localStorage.getItem("helvyx-theme"); } catch { /* storage unavailable: noir */ }
+    const light = saved === "blanc" || saved === "light" || (saved === "auto" && matchMedia("(prefers-color-scheme: light)").matches);
+    document.documentElement.dataset.theme = light ? "blanc" : "noir";
+    document.querySelector('meta[name="theme-color"]').content = light ? "#ffffff" : "#0e0c0c";
+  })();
+</script>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png">
@@ -16,12 +25,14 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Helvyx">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="preload" href="/fonts/playfair.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/franklin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app.css">
 <title>Helvyx</title>
 </head>
 <body>
 <div id="root"></div>
-<script src="/numerals.js" defer></script>
+<script src="/engrave.js" defer></script>
 <script src="/app.js" defer></script>
 </body>
 </html>

@@ -12,8 +12,8 @@ use crate::{AppError, AppState, LoginReq, session_cookie};
 
 /// Page-only CSP: the inline style and script are the whole page; it may only
 /// call this server.
-const SETUP_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; \
-     script-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; \
+const SETUP_CSP: &str = "default-src 'none'; style-src 'self' 'unsafe-inline'; \
+     font-src 'self'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; \
      form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 pub(crate) async fn needed(state: &AppState) -> Result<bool, AppError> {

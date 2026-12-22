@@ -91,6 +91,23 @@ async fn fresh_install_needs_setup_and_root_redirects_to_it() {
     );
 }
 
+/// The shell of the app loads before the login: these files are public and typed.
+#[tokio::test]
+async fn shell_assets_are_public() {
+    let temp = TestDir::new();
+    let (app, _) = app(&temp).await;
+    for (path, kind) in [
+        ("/engrave.js", "text/javascript"),
+        ("/fonts/playfair.woff2", "font/woff2"),
+        ("/fonts/franklin.woff2", "font/woff2"),
+    ] {
+        let r = send(&app, "GET", path, None).await;
+        assert_eq!(r.status(), StatusCode::OK, "{path}");
+        let found = r.headers()[header::CONTENT_TYPE].to_str().unwrap();
+        assert!(found.starts_with(kind), "{path}: {found}");
+    }
+}
+
 #[tokio::test]
 async fn create_logs_in_then_setup_is_closed() {
     let temp = TestDir::new();
