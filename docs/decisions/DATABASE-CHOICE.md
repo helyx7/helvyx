@@ -1,5 +1,7 @@
 # SQLite or PostgreSQL? (issue #60)
 
+> Superseded by ADR-018 in [`DECISIONS.md`](DECISIONS.md) (#91): Helvyx moves to PostgreSQL. Kept for the reasons and the costs.
+
 Short answer: **stay on SQLite for now.** Switching costs about 8 to 12 working
 days, adds a second service to look after, and fixes no problem Helvyx has today.
 This page explains why, and gives a plan in case you still want PostgreSQL.

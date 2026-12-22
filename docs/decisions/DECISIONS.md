@@ -332,3 +332,60 @@ peut pas y écrire.
 **Conséquence** : `backup.sh` copie ce dossier (archive en 600), et la copie hors site le chiffre.
 Les sauvegardes faites avant cette version contiennent encore l'ancien mot de passe jusqu'à leur
 rotation.
+
+## ADR-018 — PostgreSQL à la place de SQLite
+
+**Date :** 2026-12-22. **Issue :** [#91](https://github.com/helyx7/helvyx/issues/91). Remplace la
+recommandation « rester sur SQLite » de [`DATABASE-CHOICE.md`](DATABASE-CHOICE.md) (#60).
+**Statut :** sur la branche `agent/postgres` seulement. La fusion et le déploiement sont une décision
+séparée du propriétaire.
+
+**Contexte** : les dates sont le cœur de Helvyx, et SQLite n'a pas de type date. Elles sont en texte,
+sous deux formes (`…Z` et `…+00:00`), et chaque comparaison passe par `julianday()`.
+
+**Décision** : PostgreSQL 16 ou plus récent est la seule base du hub. Pas de double moteur ni de
+`sqlx::Any` : deux dialectes, c'est deux fois les tests. Le pilote SQLite ne sert plus qu'à la
+commande qui copie une ancienne base.
+
+**Modèle de dates**
+- Un instant est un `timestamptz`, en UTC. La session est toujours en UTC.
+- Une ligne « journée entière » a aussi sa date civile, en `date` : `tasks.due_date`,
+  `events.start_date`, `events.end_date` (fin exclue, comme iCalendar). `NULL` pour une ligne avec heure.
+  La date est la vérité ; l'instant (`due_at`, `start_at`) en est déduit et sert à trier et comparer.
+- Un déclencheur remplit la date à chaque écriture : aucune requête ne peut l'oublier.
+- Le fuseau de l'utilisateur reste `calendar.timezone` de `config.toml`. Le hub le copie au démarrage
+  dans `settings` (`calendar.timezone`) pour le déclencheur. S'il a changé, les instants des journées
+  entières sont recalculés : le 24 décembre reste le 24 décembre. Les instants avec heure ne bougent pas.
+- La répétition (RRULE, « tous les lundis ») reste calculée en Rust, dans le fuseau de l'utilisateur.
+- En Rust, une colonne `timestamptz` se lit dans `helvyx_core::stamp::Stamp`, qui donne toujours la
+  forme `…Z`. L'API garde des dates en texte RFC 3339.
+
+**Autres choix**
+- Migrations dans `crates/core/migrations-pg/`, à partir d'un schéma de départ égal à SQLite 0023.
+  `crates/core/migrations/` ne change plus : la copie s'en sert pour reconnaître une ancienne base.
+- Recherche : `tsvector` + index GIN. Chaque mot est indexé deux fois, sans accent : tel quel (début de
+  mot, pendant la frappe) et avec la racine française (« devoirs » trouve « devoir »).
+- Les listes JSON (`labels`, `tags`, `config`) restent en `text` : l'API les renvoie telles quelles, et une
+  valeur abîmée ne doit pas bloquer une lecture. Les requêtes les lisent avec `IS JSON` puis `::jsonb`.
+- Les drapeaux 0/1 exposés par l'API restent des entiers.
+- PostgreSQL refuse le caractère NUL dans un texte : il est retiré de ce qui vient d'une source.
+- L'adresse de la base contient un mot de passe : c'est un secret (`HELVYX_DATABASE_URL`, ou
+  `secrets/database.env`), jamais écrit dans `config.toml` par le hub ni affiché.
+
+**Pour quelqu'un déjà sur SQLite**
+1. Mettre à jour vers la dernière version SQLite et la démarrer une fois (schéma 0023), puis l'arrêter.
+2. Créer une base PostgreSQL vide et donner son adresse au hub.
+3. `helvyx db import-sqlite <helvyx.db>` : essai à blanc, compte les lignes et n'écrit rien. Puis la même
+   commande avec `--apply` : une seule transaction, comparaison table par table, tout ou rien.
+4. Démarrer. Le fichier SQLite est seulement lu : le garder 30 jours. Revenir en arrière, c'est
+   réinstaller la version SQLite sur ce fichier (ce qui a été saisi depuis est perdu).
+
+Sans adresse de base, le hub refuse de démarrer et explique ces étapes ; il ne crée jamais une base
+vide en silence à côté d'un `helvyx.db` existant.
+
+**Conséquences** : un service de plus à installer, sauvegarder (`pg_dump`) et mettre à jour ; les tests
+demandent un PostgreSQL jetable ; restaurer n'est plus copier un fichier.
+
+**Écarté** : garder les deux moteurs ; rester sur SQLite avec les dates en entiers (règle le tri, pas les
+fuseaux ni les dates civiles) ; `start_at` à `NULL` pour une journée entière (chaque tri et chaque
+comparaison aurait deux cas).
