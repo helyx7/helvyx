@@ -23,6 +23,8 @@ réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’aff
 <td width="40%"><img src="docs/screenshots/agenda-desktop.png" alt="L’agenda de la semaine en thème Noir, avec les échéances sous chaque jour" width="100%"></td>
 <td width="20%"><img src="docs/screenshots/today-phone.png" alt="L’écran Aujourd’hui sur téléphone, avec la barre de menu en bas" width="100%"></td></tr></table>
 
+<p align="center"><img src="docs/screenshots/notes-desktop.png" alt="La page Notes en thème Noir : la liste des notes à gauche, le plan d’un exposé ouvert à droite" width="100%"></p>
+
 ## Fonctionnalités
 
 **Organiser**
@@ -34,6 +36,7 @@ réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’aff
 **Lire et écrire**
 - **Documents** : consulter et annoter PDF, images, texte et fichiers Office dans le navigateur
 - **Notes** : Markdown, `[[liens]]` vers notes et documents, rétroliens, épingler, étiquettes
+- **Texte gardé** : ce que tu tapes dans une note reste sur l’appareil si la page ou le serveur s’arrête, puis part dès que possible ; si la note a été modifiée ailleurs, Helvyx le dit et te laisse choisir
 - **Boîte de réception** : trier ce que les sources ont importé — lire, créer une tâche, planifier, archiver
 
 **Être prévenu**
@@ -43,6 +46,7 @@ réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’aff
 
 **Partout**
 - **PWA et APK Android** : installable sur Chrome, Android, Safari et iOS avec vue hors ligne ; APK TWA signée, mêmes données que la PWA
+- **Widget pour PC** : les tâches et l’agenda du jour dans Waybar (Linux) ou SwiftBar (macOS), voir [docs/guides/WIDGET.md](docs/guides/WIDGET.md)
 - **Téléphone** : barre de menu en bas, menu « Plus », bouton de recherche dédié
 - **Palette `Ctrl K` et raccourcis** : chercher dans tâches, événements, notes et documents, ou créer une tâche ; `?` ouvre la liste, `g` puis une lettre change de page
 
