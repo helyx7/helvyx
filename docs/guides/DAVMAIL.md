@@ -4,8 +4,9 @@ DavMail est une passerelle locale. Il se connecte à ton compte Microsoft 365
 et l'expose en **IMAP** (mails, port 1143) et **CalDAV** (agenda, port 1080),
 uniquement sur `127.0.0.1` du conteneur Helvyx.
 
-Helvyx ne lit pas encore IMAP ni CalDAV. Ce kit sert d'abord à savoir si le
-compte de l'école laisse passer. Le guide complet est dans l'issue #34.
+Helvyx sait déjà lire un agenda CalDAV (source `caldav`), mais ne lit pas
+encore l'IMAP (mails). Ce kit sert d'abord à savoir si le compte de l'école
+laisse passer. Le guide complet est dans l'issue #34.
 
 Les fichiers prêts à l'emploi :
 - `deploy/davmail.properties.example` : la configuration
@@ -86,6 +87,7 @@ site : `scripts/offsite.sh` le sauvegarde via `HELVYX_OFFSITE_EXTRA`.
 
 ## Et ensuite
 
-Helvyx : source `imap` / `caldav` seulement si le test passe. Recette :
+Helvyx : ajoute la source `caldav` (déjà supportée) ; la source `imap` n'existe
+pas encore, à ajouter seulement si le test passe. Recette :
 [`docs/guides/ADDING-A-SOURCE.md`](ADDING-A-SOURCE.md). Lecture seule au départ, et
 le mot de passe DavMail va dans la table `secrets`, jamais dans `sources.config`.

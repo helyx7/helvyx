@@ -107,15 +107,3 @@ jamais dans Git.
 
 - Moodle école : flux ICS connecté (4 événements, vacances et rendus).
 - Adresses Outlook : connues, en attente du choix A ou B.
-
-## Rappel de sécurité
-
-Voir l'issue #46 : le jeton dépend du mot de passe Moodle (pas de bouton de réinitialisation).
-
-```bash
-helvyx source list                          # repère l'id de la source Moodle
-helvyx source remove <id>
-read -rsp "Lien : " URL; echo             # le lien ne va pas dans l'historique du shell
-helvyx source add-ics "Moodle école" "$URL" --category École
-helvyx sync
-```
