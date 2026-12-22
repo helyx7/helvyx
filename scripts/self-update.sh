@@ -62,6 +62,13 @@ git -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$tag_obj" >/dev/null 2>
     outcome=refused; message="signature absente ou inconnue pour $tag"
     echo "!! $tag : signature absente ou inconnue, mise à jour refusée" >&2; exit 1
   }
+# La signature couvre le nom écrit dans l'objet, pas la référence : sans ce contrôle, un
+# ancien tag signé republié sous un nom plus récent ferait revenir le serveur en arrière.
+signed_name=$(git cat-file tag "$tag_obj" | sed -n '/^$/q; s/^tag //p')
+[ "$signed_name" = "$tag" ] || {
+  outcome=refused; message="$tag contient un autre tag signé ($signed_name)"
+  echo "!! $tag : l'objet signé s'appelle $signed_name, mise à jour refusée" >&2; exit 1
+}
 head=$(git rev-parse "$tag_obj^{commit}")
 [ "$(cat "$state/deployed" 2>/dev/null || true)" = "$head" ] && { outcome=uptodate; message="déjà à jour"; exit 0; }
 # Une version qui a déjà échoué n'est pas retentée ; supprimer $state/failed pour forcer.

@@ -54,6 +54,12 @@ echo marker > "$t/bin"
 if run; then echo "FAIL forged tag: should exit non-zero"; cat "$t/log"; exit 1; fi
 check "forged newer tag: refused" "$t/bin" marker; untag v0.0.0.25
 
+# An old tag, signed for real, published again under a newer name: refused (no downgrade).
+git -C "$t/origin" update-ref refs/tags/v9.9.9.9 "$(git -C "$t/origin" rev-parse refs/tags/v0.0.0.1)"
+rm -f "$t/state/deployed"; echo marker > "$t/bin"
+if run; then echo "FAIL replayed tag: should exit non-zero"; cat "$t/log"; exit 1; fi
+check "old signed tag under a newer name: refused" "$t/bin" marker; untag v9.9.9.9
+
 # A build that leaves a symlink where the binary goes: refused before the service stops.
 g "$t/origin" commit -qm c --allow-empty; tag key v0.0.0.4
 echo marker > "$t/bin"; touch "$t/builder/evil" "$t/victim"; echo planted > "$t/victim"
