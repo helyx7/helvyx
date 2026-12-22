@@ -5,19 +5,22 @@
 //
 //   cargo build -p helvyx-cli && node scripts/test-ux.mjs [screenshot-dir]
 //
-// Starts a throwaway server (temp data, port 8797; PORT, CDP_PORT, UX_ONLY=history|phone by env) with sample data, drives Chromium over the
+// Starts a throwaway server (temp data, free ports unless PORT / CDP_PORT are set; UX_ONLY=history|phone|theme) with sample data, drives Chromium over the
 // DevTools protocol (no npm package), writes one PNG per page and width plus results.json.
 // Needs `chromium` (or CHROMIUM=/path) and `sqlite3`. Exit code 1 when a check fails.
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const BIN = join(ROOT, "target/debug/helvyx");
 const OUT = resolve(process.argv[2] || join(tmpdir(), "helvyx-ux-shots"));
-const PORT = Number(process.env.PORT || 8797);
-const CDP_PORT = Number(process.env.CDP_PORT || 9337);
+// A free port unless given, so two checkouts can run side by side.
+const freePort = () => new Promise((done) => { const probe = createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => done(port)); }); });
+const PORT = Number(process.env.PORT) || await freePort();
+const CDP_PORT = Number(process.env.CDP_PORT) || await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const WIDTHS = [[320, 640], [360, 780], [390, 844], [768, 1024], [1024, 768], [1280, 800], [1920, 1080]];
 const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
@@ -89,7 +92,7 @@ const evaluate = async (expression) => {
 const until = async (expression) => {
   for (let i = 0; i < 50; i++) { if (await evaluate(`Boolean(${expression})`).catch(() => false)) return; await sleep(200); }
 };
-const loaded = '!document.querySelector("#pageView .skeleton, #pageView [aria-busy=\\"true\\"]") && document.querySelector("#pageView .page-head")';
+const loaded = '!document.querySelector("#pageView .skeleton, #pageView [aria-busy=\\"true\\"]") && document.querySelector("#pageView h1")';
 const go = async (url) => { await send("Page.navigate", { url }); await sleep(400); await until(loaded); await sleep(300); };
 const shot = async (name) => {
   const { data } = await send("Page.captureScreenshot", { format: "png" });
@@ -129,7 +132,7 @@ try {
   await size(1280, 800);
   await go(`${BASE}/`);
   await evaluate(`fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
-  const only = process.env.UX_ONLY; // quick runs: "history" (page history), "phone" (also the phone checks)
+  const only = process.env.UX_ONLY; // quick runs: "history", "phone", "theme" (history is always run)
   for (const [w, h] of only ? [] : WIDTHS) {
     await step(`${w}-resize`, () => size(w, h));
     for (const view of VIEWS) await step(`${w}-${view}`, async () => { await go(`${BASE}/?view=${view}`); await page(`${w}-${view}`); });
@@ -156,7 +159,7 @@ try {
     });
   }
 
-  if (only !== "history") {
+  if (!only || only === "phone") {
   // Phone (390 px): Retour visible, history.back() (= Android back) closes, origin panel, no sideways swipe.
   await step("390-resize", () => size(390, 844));
   await step("390-back-document", async () => {
@@ -225,12 +228,27 @@ try {
     record("390-no-side-swipe", { ok: before === (await evaluate(state)) });
   });
   }
+  // Theme set by the page itself before first paint: noir unless blanc, or auto on a light system.
+  await step("theme", async () => {
+    const seen = [];
+    for (const [saved, system] of [[null, "light"], ["light", "dark"], ["blanc", "dark"], ["dark", "light"], ["auto", "light"], ["auto", "dark"], ["rouge", "light"]]) {
+      await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: system }] });
+      await evaluate(saved === null ? `localStorage.removeItem("helvyx-theme")` : `localStorage.setItem("helvyx-theme", "${saved}")`);
+      await go(`${BASE}/`);
+      seen.push(await evaluate(`document.documentElement.dataset.theme + document.querySelector('meta[name="theme-color"]').content`));
+    }
+    await evaluate(`localStorage.removeItem("helvyx-theme")`);
+    await send("Emulation.setEmulatedMedia", { features: [] });
+    const expected = ["noir#0e0c0c", "blanc#ffffff", "blanc#ffffff", "noir#0e0c0c", "blanc#ffffff", "noir#0e0c0c", "noir#0e0c0c"];
+    record("theme", { ok: seen.join() === expected.join(), seen, expected });
+  });
+
   // Page history: the real mouse Back / Forward buttons, one visible step per press.
   const mouse = async (button) => {
     for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: 200, y: 300, button, clickCount: 1 });
     await sleep(900);
   };
-  const where = () => evaluate(`(document.querySelector('.app-shell [data-view][aria-current="page"]')?.dataset.view || "out") + (document.querySelector("dialog[open]") ? "+dialog" : "") + (document.querySelector(".settings-layout.is-open") ? "+section" : "")`);
+  const where = () => evaluate(`(document.querySelector('nav.index [data-view][aria-current="page"], .app-shell [data-view][aria-current="page"]')?.dataset.view || "out") + (document.querySelector("dialog[open]") ? "+dialog" : "") + (document.querySelector(".settings-layout.is-open") ? "+section" : "")`);
   const nav = async (view) => { await evaluate(`HelvyxUI.navigate("${view}")`); await sleep(600); };
   const length = () => evaluate("history.length");
   // `trail` collects where each action landed, so a failure shows the whole path.

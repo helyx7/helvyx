@@ -3,75 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#050506">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0e0c0c">
+<script>
+  (() => {
+    let saved = null;
+    try { saved = localStorage.getItem("helvyx-theme"); } catch { /* storage unavailable: noir */ }
+    const light = saved === "blanc" || saved === "light" || (saved === "auto" && matchMedia("(prefers-color-scheme: light)").matches);
+    document.documentElement.dataset.theme = light ? "blanc" : "noir";
+    document.querySelector('meta[name="theme-color"]').content = light ? "#ffffff" : "#0e0c0c";
+  })();
+</script>
 <title>Créer un compte · Helvyx</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
 <style>
-  *, *::before, *::after { box-sizing: border-box; }
-  :root {
-    --bg: #050506; --surface: #0c0c0f; --line: rgba(255, 255, 255, .07);
-    --field-line: #767682; --ink: #f7f7fa; --ink-2: #cfcfe0; --ink-3: #9494a6;
-    --accent: #ff2e4c; --accent-hover: #ff4763; --accent-ink: #ffffff; --rose: #ff8a9b;
-  }
-  html, body { margin: 0; min-height: 100%; }
-  body {
-    background: radial-gradient(120% 60% at 50% 0%, rgba(227, 30, 62, .16), transparent 60%), var(--bg);
-    color: var(--ink);
-    font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif;
-    display: grid; place-items: center; min-height: 100vh; padding: 24px 16px;
-  }
-  main {
-    width: 100%; max-width: 420px; background: var(--surface);
-    border: 1px solid var(--line); border-radius: 16px; padding: 28px 24px;
-  }
-  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
-  .brand img { width: 32px; height: 32px; }
-  .brand span { font-weight: 740; letter-spacing: .02em; }
-  h1 { font-size: clamp(24px, 1.6vw + 19px, 32px); font-weight: 740; line-height: 1.15; margin: 0 0 8px; }
-  p.lead { color: var(--ink-2); margin: 0 0 24px; }
-  label { display: block; font-weight: 600; margin: 16px 0 6px; }
-  .hint { display: block; color: var(--ink-3); font-size: 14px; margin-top: 4px; }
-  input {
-    width: 100%; font: inherit; color: var(--ink); background: var(--bg);
-    border: 1px solid var(--field-line); border-radius: 10px; padding: 12px 14px; min-height: 48px;
-  }
-  input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  button {
-    width: 100%; margin-top: 24px; min-height: 48px; font: inherit; font-weight: 700;
-    color: var(--accent-ink); background: linear-gradient(180deg, #e31e3e, #c71633);
-    border: 0; border-radius: 10px; cursor: pointer;
-  }
-  button:hover { background: var(--accent-hover); }
-  button[disabled] { opacity: .6; cursor: progress; }
-  .error { color: var(--rose); margin: 16px 0 0; min-height: 1.5em; }
-  .note { color: var(--ink-3); font-size: 14px; margin: 20px 0 0; }
-  @media (min-width: 900px) { main { padding: 36px 32px; } }
+  /* Only what the login classes do not cover. */
+  .hint { display: block; font-size: 14px; margin-top: 4px; opacity: .8; }
 </style>
 </head>
 <body>
-<main>
-  <div class="brand"><img src="/favicon.svg" alt=""><span>Helvyx</span></div>
+<main class="login-shell">
+<div class="login-panel">
+  <div class="brand"><img src="/favicon.svg" alt="" width="32" height="32"><span class="brand-name">Helvyx</span></div>
   <h1>Créer un compte</h1>
-  <p class="lead">Premier lancement : choisissez l'identifiant et le mot de passe de votre installation.</p>
+  <p>Premier lancement : choisissez l'identifiant et le mot de passe de votre installation.</p>
   <form id="setup" novalidate>
-    <label for="username">Identifiant</label>
-    <input id="username" name="username" autocomplete="username" autocapitalize="none"
+    <label class="login-field">Identifiant
+      <input id="username" name="username" autocomplete="username" autocapitalize="none"
            spellcheck="false" required maxlength="64" aria-describedby="username-hint">
+    </label>
     <span class="hint" id="username-hint">Sans espace, 64 caractères au plus.</span>
 
-    <label for="password">Mot de passe</label>
-    <input id="password" name="password" type="password" autocomplete="new-password"
+    <label class="login-field">Mot de passe
+      <input id="password" name="password" type="password" autocomplete="new-password"
            required minlength="10" aria-describedby="password-hint">
+    </label>
     <span class="hint" id="password-hint">10 caractères au moins.</span>
 
-    <label for="confirm">Confirmer le mot de passe</label>
-    <input id="confirm" name="confirm" type="password" autocomplete="new-password" required minlength="10">
+    <label class="login-field">Confirmer le mot de passe
+      <input id="confirm" name="confirm" type="password" autocomplete="new-password" required minlength="10">
+    </label>
 
-    <button type="submit">Créer un compte</button>
-    <p class="error" id="error" role="alert" aria-live="assertive"></p>
+    <button class="btn btn-primary" type="submit">Créer un compte</button>
+    <p class="login-error" id="error" role="alert" aria-live="assertive"></p>
   </form>
-  <p class="note">Ce compte sert seulement à vous identifier sur votre propre installation. Aucune donnée ne quitte ce serveur.</p>
+  <p class="hint">Ce compte sert seulement à vous identifier sur votre propre installation. Aucune donnée ne quitte ce serveur.</p>
+</div>
 </main>
 <script>
   const form = document.getElementById('setup');
