@@ -5,6 +5,8 @@ sont en haut.
 
 ## [Non publié]
 
+- **Notes** : l’API refuse d’écraser une note modifiée ailleurs entre-temps (`base_version`, réponse 409 avec la note actuelle).
+
 ## [0.3.1.6] - 2026-12-22
 
 - **Interface téléphone** : sur petit écran, les rubriques d’Aujourd’hui « Rappels », « Synchronisation », « Sept derniers jours » et « Récemment reçu » deviennent une ligne qui s’ouvre d’un tap ; l’état ouvert ou fermé est gardé sur l’appareil.

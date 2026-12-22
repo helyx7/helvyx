@@ -1,5 +1,6 @@
 use crate::task::TaskStatus;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use sqlx::FromRow;
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -109,6 +110,30 @@ pub struct Note {
     #[sqlx(default)]
     #[serde(default)]
     pub document_title: Option<String>,
+    /// Changes with the stored content. Opaque: compare it, nothing else. Set by [`Note::versioned`].
+    #[sqlx(default)]
+    #[serde(default)]
+    pub version: String,
+}
+
+impl Note {
+    /// Fills `version`: a hash of the stored fields. `updated_at` alone only has seconds.
+    pub fn versioned(mut self) -> Self {
+        let stored = serde_json::json!([
+            self.id,
+            self.item_id,
+            self.document_id,
+            self.title,
+            self.body_md,
+            self.tags,
+            self.pinned,
+            self.updated_at,
+            self.event_id,
+            self.category,
+        ]);
+        self.version = hex::encode(Sha256::digest(stored.to_string()));
+        self
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]

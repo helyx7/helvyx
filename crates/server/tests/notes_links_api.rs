@@ -311,3 +311,153 @@ async fn events_documents_and_notes_are_linked() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+/// One request on `/api/notes/{id}`: status and body.
+async fn patch(app: &axum::Router, cookie: &str, id: i64, body: Value) -> (u16, Value) {
+    let uri = format!("/api/notes/{id}");
+    let r = send(app, "PATCH", &uri, Some(cookie), Some(body)).await;
+    (r.status().as_u16(), json_of(r).await)
+}
+
+#[tokio::test]
+async fn every_write_of_a_note_changes_its_version() {
+    let temp = TestDir::new();
+    let (app, cookie, pool) = setup_with_pool(&temp).await;
+    sqlx::query("INSERT INTO items (id, external_id, title) VALUES (1, 'i', 'I')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let made = send(
+        &app,
+        "POST",
+        "/api/notes",
+        Some(&cookie),
+        Some(json!({"title": "N", "body_md": "un", "item_id": 1})),
+    )
+    .await;
+    let made = json_of(made).await;
+    let id = made["id"].as_i64().unwrap();
+    // Well within one second.
+    let mut versions = vec![made["version"].clone()];
+    for body in [
+        json!({"body_md": "deux"}),
+        json!({"pinned": true}),
+        json!({"tags": ["t"]}),
+    ] {
+        versions.push(patch(&app, &cookie, id, body).await.1["version"].clone());
+    }
+    for (i, version) in versions.iter().enumerate() {
+        assert!(version.is_string(), "{versions:?}");
+        assert!(!versions[..i].contains(version), "{versions:?}");
+    }
+    // The other replies that hold the note give the same one.
+    let last = versions.last().unwrap();
+    let list = json_of(send(&app, "GET", "/api/notes", Some(&cookie), None).await).await;
+    assert_eq!(&list["notes"][0]["version"], last);
+    let item = json_of(send(&app, "GET", "/api/items/1", Some(&cookie), None).await).await;
+    assert_eq!(&item["notes"][0]["version"], last);
+}
+
+#[tokio::test]
+async fn a_note_changed_elsewhere_is_not_overwritten() {
+    let temp = TestDir::new();
+    let (app, cookie, pool) = setup_with_pool(&temp).await;
+    let id = note(&app, &cookie, "N", "départ").await;
+    // Any write gives the version; this one is what both pages have on screen.
+    let base = patch(&app, &cookie, id, json!({"pinned": false})).await.1["version"].clone();
+
+    // Page A saves its text; page B still has the old version.
+    let (status, a) = patch(
+        &app,
+        &cookie,
+        id,
+        json!({"body_md": "texte A", "base_version": base}),
+    )
+    .await;
+    assert_eq!((status, &a["body_md"]), (200, &json!("texte A")));
+    for change in [
+        json!({"body_md": "texte B"}),
+        json!({"title": "B"}),
+        json!({"tags": ["b"]}),
+        json!({"pinned": true}),
+    ] {
+        let mut body = change.clone();
+        body["base_version"] = base.clone();
+        let (status, answer) = patch(&app, &cookie, id, body).await;
+        assert_eq!(status, 409, "{change}");
+        assert!(answer["error"].as_str().is_some_and(|e| !e.is_empty()));
+        assert_eq!(answer["note"], a, "the current note, unchanged by {change}");
+    }
+
+    // With the version from the 409, the same change goes through.
+    let retry = json!({"pinned": true, "base_version": a["version"]});
+    let (status, b) = patch(&app, &cookie, id, retry).await;
+    assert_eq!(
+        (status, &b["body_md"], &b["pinned"]),
+        (200, &json!("texte A"), &json!(true))
+    );
+
+    // An old page, or a script: no base_version, or null, writes as before.
+    for body in [
+        json!({"body_md": "x"}),
+        json!({"body_md": "y", "base_version": null}),
+    ] {
+        assert_eq!(patch(&app, &cookie, id, body).await.0, 200);
+    }
+
+    // A linked event deleted for good rewrites the note too.
+    sqlx::raw_sql(
+        "INSERT INTO events (id, uid, title, start_at) VALUES (1, 'e', 'E', '2026-12-22T09:00:00Z');
+         UPDATE notes SET event_id = 1",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let before = patch(&app, &cookie, id, json!({})).await.1["version"].clone();
+    sqlx::query("DELETE FROM events")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let late = json!({"body_md": "z", "base_version": before});
+    assert_eq!(patch(&app, &cookie, id, late.clone()).await.0, 409);
+
+    // Notes have no trash: a deleted note is gone, with or without a version.
+    let uri = format!("/api/notes/{id}");
+    send(&app, "DELETE", &uri, Some(&cookie), None).await;
+    assert_eq!(patch(&app, &cookie, id, late).await.0, 404);
+}
+
+#[tokio::test]
+async fn two_writes_at_once_give_one_winner() {
+    let temp = TestDir::new();
+    let (app, cookie, pool) = setup_with_pool(&temp).await;
+    let id = note(&app, &cookie, "N", "départ").await;
+    let mut version = patch(&app, &cookie, id, json!({})).await.1["version"].clone();
+    for round in 0..20 {
+        let save = |who: &str| json!({"body_md": format!("{who}{round}"), "base_version": version});
+        let (a, b) = tokio::join!(
+            patch(&app, &cookie, id, save("A")),
+            patch(&app, &cookie, id, save("B")),
+        );
+        let (won, lost) = if a.0 == 200 { (a, b) } else { (b, a) };
+        assert_eq!((won.0, lost.0), (200, 409), "round {round}");
+        assert_eq!(lost.1["note"], won.1, "the loser gets what was kept");
+        version = won.1["version"].clone();
+    }
+
+    // The request really waits for the other write, then sees it.
+    let mut other = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    sqlx::query("UPDATE notes SET body_md = 'autre appareil'")
+        .execute(&mut *other)
+        .await
+        .unwrap();
+    let mine = json!({"body_md": "le mien", "base_version": version});
+    let ((status, answer), ()) = tokio::join!(patch(&app, &cookie, id, mine), async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        other.commit().await.unwrap();
+    });
+    assert_eq!(
+        (status, &answer["note"]["body_md"]),
+        (409, &json!("autre appareil"))
+    );
+}
