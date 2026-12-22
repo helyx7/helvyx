@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand};
 use helvyx_core::config::Config;
 use helvyx_core::db;
 use helvyx_core::models::Source;
+use helvyx_core::stamp::Stamp;
 use helvyx_ingest::Engine;
 use helvyx_ingest::manage::{self, SourceError};
 use helvyx_notify::Notifier;
@@ -31,6 +32,11 @@ enum Cmd {
     User {
         #[command(subcommand)]
         cmd: UserCmd,
+    },
+    /// Move data into the PostgreSQL database.
+    Db {
+        #[command(subcommand)]
+        cmd: DbCmd,
     },
     /// Manage ingestion sources.
     Source {
@@ -100,6 +106,18 @@ enum UserCmd {
 }
 
 #[derive(Subcommand)]
+enum DbCmd {
+    /// Copy an old SQLite `helvyx.db` into the empty PostgreSQL database.
+    /// Without --apply: does the copy, checks it, and cancels it.
+    ImportSqlite {
+        file: std::path::PathBuf,
+        /// Keep the copy.
+        #[arg(long)]
+        apply: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum SourceCmd {
     AddLocal {
         name: String,
@@ -135,6 +153,7 @@ async fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Serve { bind, port } => serve(bind, port).await,
         Cmd::User { cmd } => user(cmd).await,
+        Cmd::Db { cmd } => database(cmd).await,
         Cmd::Source { cmd } => source(cmd).await,
         Cmd::Sync { source, quiet } => sync(source, quiet).await,
         Cmd::Doctor { json } => doctor(json).await,
@@ -237,6 +256,31 @@ fn read_password_line(mut input: impl std::io::BufRead) -> Result<String> {
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
+async fn database(cmd: DbCmd) -> Result<()> {
+    let DbCmd::ImportSqlite { file, apply } = cmd;
+    let cfg = Config::load()?;
+    let pool = db::open(&cfg).await?;
+    let report =
+        helvyx_core::sqlite_import::import(&file, &pool, db::time_zone(&cfg).name(), apply).await?;
+    println!("{:<22} {:>8} {:>8}", "table", "SQLite", "copiées");
+    for t in &report {
+        println!(
+            "{:<22} {:>8} {:>8}  ✓ identique",
+            t.table, t.source, t.copied
+        );
+    }
+    let rows: usize = report.iter().map(|t| t.copied).sum();
+    if apply {
+        println!("\n✓ {rows} lignes importées. Le fichier SQLite n'a pas été modifié : garde-le.");
+    } else {
+        println!(
+            "\nEssai : {rows} lignes copiées et vérifiées, puis annulées. Rien n'est enregistré."
+        );
+        println!("→ arrête le hub, puis relance avec --apply");
+    }
+    Ok(())
+}
+
 async fn user(cmd: UserCmd) -> Result<()> {
     let cfg = Config::load()?;
     let pool = db::connect(&cfg).await?;
@@ -265,7 +309,7 @@ async fn user(cmd: UserCmd) -> Result<()> {
             println!("utilisateur créé : {} (id {})", user.username, user.id);
         }
         UserCmd::List => {
-            let rows: Vec<(i64, String, String)> =
+            let rows: Vec<(i64, String, Stamp)> =
                 sqlx::query_as("SELECT id, username, created_at FROM users ORDER BY id")
                     .fetch_all(&pool)
                     .await?;
@@ -371,7 +415,7 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
     let engine = Engine::new(cfg.clone(), pool.clone(), notifier, tx);
 
     let outcomes = if let Some(id) = source {
-        let s: Source = sqlx::query_as("SELECT * FROM sources WHERE id = ?")
+        let s: Source = sqlx::query_as("SELECT * FROM sources WHERE id = $1")
             .bind(id)
             .fetch_optional(&pool)
             .await?
@@ -404,7 +448,7 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
 }
 
 /// Notifier with the runtime settings saved from the UI applied.
-async fn notifier_for(cfg: &Config, pool: &sqlx::SqlitePool) -> Notifier {
+async fn notifier_for(cfg: &Config, pool: &sqlx::PgPool) -> Notifier {
     let notifier = Notifier::from_config(cfg);
     match helvyx_core::notifications::load_settings(pool, &cfg.notifications).await {
         Ok(s) => notifier.apply_settings(&s),
@@ -493,10 +537,10 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
             None => println!("rien aujourd'hui : pas d'échéance, de retard ni d'événement"),
         },
         NotifyCmd::History { limit } => {
-            type HistoryRow = (i64, String, String, String, Option<String>, Option<String>);
+            type HistoryRow = (i64, String, String, String, Stamp, Option<String>);
             let rows: Vec<HistoryRow> = sqlx::query_as(
                 "SELECT id, kind, status, title, COALESCE(sent_at, created_at), error
-                 FROM notifications ORDER BY id DESC LIMIT ?",
+                 FROM notifications ORDER BY id DESC LIMIT $1",
             )
             .bind(limit.clamp(1, 500))
             .fetch_all(&pool)
@@ -505,10 +549,7 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
                 println!("aucune notification");
             }
             for (id, kind, status, title, at, error) in rows {
-                println!(
-                    "#{id:<5} {:<20} {kind:<8} {status:<8} {title}",
-                    at.unwrap_or_default()
-                );
+                println!("#{id:<5} {at:<20} {kind:<8} {status:<8} {title}");
                 if let Some(e) = error {
                     println!("       ! {e}");
                 }

@@ -5,9 +5,10 @@
 //! calendar id). They are stored in `sources.config` only and never leave
 //! this module except through [`url_hint`] (host only).
 
-use helvyx_core::{config::Config, models::Source};
+use chrono::DateTime;
+use helvyx_core::{config::Config, models::Source, stamp::Stamp};
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
@@ -237,7 +238,7 @@ pub async fn test_source(
         last_status: None,
         last_error: None,
         unreadable_note: None,
-        created_at: String::new(),
+        created_at: DateTime::UNIX_EPOCH.into(),
         http_etag: None,
         http_last_modified: None,
         color: None,
@@ -329,13 +330,13 @@ pub fn resolve_local_path(raw: &str, roots: Option<&[PathBuf]>) -> Result<PathBu
 }
 
 async fn existing(
-    pool: &SqlitePool,
+    pool: &PgPool,
     kind: &str,
     field: &str,
     value: &str,
 ) -> Result<Option<i64>, SourceError> {
     let sql = format!(
-        "SELECT id FROM sources WHERE kind = ? AND json_extract(config, '$.{field}') = ? LIMIT 1"
+        "SELECT id FROM sources WHERE kind = $1 AND json_field(config, '{field}') = $2 LIMIT 1"
     );
     let row: Option<(i64,)> = sqlx::query_as(&sql)
         .bind(kind)
@@ -345,15 +346,10 @@ async fn existing(
     Ok(row.map(|r| r.0))
 }
 
-async fn insert(
-    pool: &SqlitePool,
-    kind: &str,
-    name: &str,
-    config: String,
-) -> Result<i64, SourceError> {
+async fn insert(pool: &PgPool, kind: &str, name: &str, config: String) -> Result<i64, SourceError> {
     let row: Option<(i64,)> = sqlx::query_as(
-        "INSERT INTO sources (kind, name, config) VALUES (?, ?, ?)
-         ON CONFLICT(kind, config) DO NOTHING RETURNING id",
+        "INSERT INTO sources (kind, name, config) VALUES ($1, $2, $3)
+         ON CONFLICT (kind, md5(config)) DO NOTHING RETURNING id",
     )
     .bind(kind)
     .bind(name)
@@ -366,7 +362,7 @@ async fn insert(
 /// Validate and store a source of any kind. A CalDAV or WebDAV password goes to
 /// its own private file under `data_dir`, never to the database.
 pub async fn add(
-    pool: &SqlitePool,
+    pool: &PgPool,
     data_dir: &Path,
     name: &str,
     kind: &str,
@@ -393,7 +389,7 @@ pub async fn add(
 }
 
 pub async fn add_ics(
-    pool: &SqlitePool,
+    pool: &PgPool,
     data_dir: &Path,
     name: &str,
     url: &str,
@@ -409,7 +405,7 @@ pub async fn add_ics(
 }
 
 pub async fn add_local(
-    pool: &SqlitePool,
+    pool: &PgPool,
     data_dir: &Path,
     name: &str,
     path: &str,
@@ -426,23 +422,19 @@ pub async fn add_local(
 
 /// Delete a source and (by cascade) its items, events, documents and tasks.
 /// Returns its name and how many items were removed.
-pub async fn remove(
-    pool: &SqlitePool,
-    data_dir: &Path,
-    id: i64,
-) -> Result<(String, i64), SourceError> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT name FROM sources WHERE id = ?")
+pub async fn remove(pool: &PgPool, data_dir: &Path, id: i64) -> Result<(String, i64), SourceError> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT name FROM sources WHERE id = $1")
         .bind(id)
         .fetch_optional(pool)
         .await?;
     let Some((name,)) = row else {
         return Err(SourceError::NotFound);
     };
-    let (items,): (i64,) = sqlx::query_as("SELECT count(*) FROM items WHERE source_id = ?")
+    let (items,): (i64,) = sqlx::query_as("SELECT count(*) FROM items WHERE source_id = $1")
         .bind(id)
         .fetch_one(pool)
         .await?;
-    sqlx::query("DELETE FROM sources WHERE id = ?")
+    sqlx::query("DELETE FROM sources WHERE id = $1")
         .bind(id)
         .execute(pool)
         .await?;
@@ -452,14 +444,14 @@ pub async fn remove(
 
 /// Rename, re-categorise or enable/disable a source.
 pub async fn update(
-    pool: &SqlitePool,
+    pool: &PgPool,
     id: i64,
     name: Option<&str>,
     category: Option<Option<&str>>,
     enabled: Option<bool>,
     color: Option<Option<i64>>,
 ) -> Result<(), SourceError> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT config FROM sources WHERE id = ?")
+    let row: Option<(String,)> = sqlx::query_as("SELECT config FROM sources WHERE id = $1")
         .bind(id)
         .fetch_optional(pool)
         .await?;
@@ -468,7 +460,7 @@ pub async fn update(
     };
     if let Some(name) = name {
         let name = clean_name(name)?;
-        sqlx::query("UPDATE sources SET name = ? WHERE id = ?")
+        sqlx::query("UPDATE sources SET name = $1 WHERE id = $2")
             .bind(name)
             .bind(id)
             .execute(pool)
@@ -481,21 +473,21 @@ pub async fn update(
         value["category"] = serde_json::json!(category);
         // The category is written into items only on a real fetch: forget the
         // validators so the next sync is not a 304 that keeps the old category.
-        sqlx::query("UPDATE sources SET config = ?, http_etag = NULL, http_last_modified = NULL WHERE id = ?")
+        sqlx::query("UPDATE sources SET config = $1, http_etag = NULL, http_last_modified = NULL WHERE id = $2")
             .bind(value.to_string())
             .bind(id)
             .execute(pool)
             .await?;
     }
     if let Some(enabled) = enabled {
-        sqlx::query("UPDATE sources SET enabled = ? WHERE id = ?")
+        sqlx::query("UPDATE sources SET enabled = $1 WHERE id = $2")
             .bind(enabled as i64)
             .bind(id)
             .execute(pool)
             .await?;
     }
     if let Some(color) = color {
-        sqlx::query("UPDATE sources SET color = ? WHERE id = ?")
+        sqlx::query("UPDATE sources SET color = $1 WHERE id = $2")
             .bind(clean_color(color)?)
             .bind(id)
             .execute(pool)
@@ -529,7 +521,7 @@ pub struct SourceView {
     pub enabled: bool,
     /// `moodle.example.ch/…` for feeds, the folder path for local sources.
     pub location: String,
-    pub last_sync_at: Option<String>,
+    pub last_sync_at: Option<Stamp>,
     pub last_status: Option<String>,
     pub last_error: Option<String>,
     /// `last_error` in plain French with a next step; the raw text is its `detail` (#28).
@@ -539,9 +531,9 @@ pub struct SourceView {
     pub items: i64,
     pub events: i64,
     pub documents: i64,
-    pub created_at: String,
+    pub created_at: Stamp,
     /// Next automatic sync (filled by the API; `None` when disabled).
-    pub next_sync_at: Option<String>,
+    pub next_sync_at: Option<Stamp>,
     /// Chosen calendar hue; `None` for the automatic colour.
     pub color: Option<i64>,
 }
@@ -553,11 +545,11 @@ struct SourceRow {
     name: String,
     config: String,
     enabled: i64,
-    last_sync_at: Option<String>,
+    last_sync_at: Option<Stamp>,
     last_status: Option<String>,
     last_error: Option<String>,
     unreadable_note: Option<String>,
-    created_at: String,
+    created_at: Stamp,
     items: i64,
     events: i64,
     documents: i64,
@@ -607,15 +599,15 @@ const VIEW_SQL: &str = "SELECT s.id, s.kind, s.name, s.config, s.enabled, s.last
         s.color
      FROM sources s";
 
-pub async fn list_views(pool: &SqlitePool) -> Result<Vec<SourceView>, SourceError> {
+pub async fn list_views(pool: &PgPool) -> Result<Vec<SourceView>, SourceError> {
     let rows: Vec<SourceRow> = sqlx::query_as(&format!("{VIEW_SQL} ORDER BY s.id"))
         .fetch_all(pool)
         .await?;
     Ok(rows.into_iter().map(to_view).collect())
 }
 
-pub async fn view(pool: &SqlitePool, id: i64) -> Result<SourceView, SourceError> {
-    let row: Option<SourceRow> = sqlx::query_as(&format!("{VIEW_SQL} WHERE s.id = ?"))
+pub async fn view(pool: &PgPool, id: i64) -> Result<SourceView, SourceError> {
+    let row: Option<SourceRow> = sqlx::query_as(&format!("{VIEW_SQL} WHERE s.id = $1"))
         .bind(id)
         .fetch_optional(pool)
         .await?;
@@ -667,18 +659,9 @@ pub fn folder_choices(roots: &[PathBuf]) -> Vec<FolderChoice> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::sqlite::SqlitePoolOptions;
 
-    async fn pool() -> SqlitePool {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations")
-            .run(&pool)
-            .await
-            .unwrap();
+    async fn pool() -> PgPool {
+        let pool = helvyx_core::testdb::pool().await;
         pool
     }
 
@@ -768,7 +751,7 @@ mod tests {
             matches!(add_ics(&pool, &no_dir(), "Bis", url, None, false).await, Err(SourceError::Duplicate(d)) if d == id)
         );
 
-        sqlx::query("UPDATE sources SET last_error = ? WHERE id = ?")
+        sqlx::query("UPDATE sources SET last_error = $1 WHERE id = $2")
             .bind(format!("échec ({url})"))
             .bind(id)
             .execute(&pool)
@@ -822,7 +805,7 @@ mod tests {
         let id = add(&pool, &dir, "Cloud", "caldav", &input, false, None)
             .await
             .unwrap();
-        let (config,): (String,) = sqlx::query_as("SELECT config FROM sources WHERE id = ?")
+        let (config,): (String,) = sqlx::query_as("SELECT config FROM sources WHERE id = $1")
             .bind(id)
             .fetch_one(&pool)
             .await
@@ -836,7 +819,7 @@ mod tests {
         update(&pool, id, None, Some(Some("École")), None, None)
             .await
             .unwrap();
-        let (config,): (String,) = sqlx::query_as("SELECT config FROM sources WHERE id = ?")
+        let (config,): (String,) = sqlx::query_as("SELECT config FROM sources WHERE id = $1")
             .bind(id)
             .fetch_one(&pool)
             .await

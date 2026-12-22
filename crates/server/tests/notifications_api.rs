@@ -1,5 +1,6 @@
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, Response, StatusCode, header};
+use helvyx_core::stamp::Stamp;
 use helvyx_core::{auth, config::Config, notifications};
 use helvyx_server::{AppState, build_state, router};
 use serde_json::{Value, json};
@@ -55,6 +56,7 @@ async fn json_of(r: Response<Body>) -> Value {
 async fn setup(temp: &TestDir) -> (AppState, axum::Router, String) {
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
@@ -155,6 +157,7 @@ async fn settings_are_validated_saved_and_survive_a_restart() {
     let (state2, _app2, _c) = {
         let mut cfg = Config::default();
         cfg.paths.data_dir = temp.0.join("data");
+        cfg.database.url = helvyx_core::testdb::url().await;
         let s = build_state(cfg).await.unwrap();
         let a = router(s.clone());
         (s, a, ())
@@ -217,7 +220,7 @@ async fn action_token_completes_or_postpones_once_without_login() {
     .fetch_one(&state.pool)
     .await
     .unwrap();
-    sqlx::query("INSERT INTO notifications (task_id, title, status, dedupe_key) VALUES (?, 'r', 'pending', ?)")
+    sqlx::query("INSERT INTO notifications (task_id, title, status, dedupe_key) VALUES ($1, 'r', 'pending', $2)")
         .bind(a)
         .bind(format!("task:{a}:x:1"))
         .execute(&state.pool)
@@ -237,7 +240,7 @@ async fn action_token_completes_or_postpones_once_without_login() {
     .await;
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(json_of(r).await["message"], "Terminé : A");
-    let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = ?")
+    let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = $1")
         .bind(a)
         .fetch_one(&state.pool)
         .await
@@ -281,8 +284,8 @@ async fn action_token_completes_or_postpones_once_without_login() {
     )
     .await;
     assert_eq!(r.status(), StatusCode::OK);
-    let (due, managed): (String, i64) =
-        sqlx::query_as("SELECT due_at, managed_by_source FROM tasks WHERE id = ?")
+    let (due, managed): (Stamp, i64) =
+        sqlx::query_as("SELECT due_at, managed_by_source FROM tasks WHERE id = $1")
             .bind(b)
             .fetch_one(&state.pool)
             .await
@@ -344,6 +347,7 @@ async fn startup_marks_interrupted_sends_failed() {
     // Restart on the same data dir.
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     let restarted = build_state(cfg).await.unwrap();
     let (status, error): (String, Option<String>) =
         sqlx::query_as("SELECT status, error FROM notifications WHERE title = 'coupé'")

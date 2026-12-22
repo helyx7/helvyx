@@ -354,7 +354,7 @@ commande qui copie une ancienne base.
   La date est la vérité ; l'instant (`due_at`, `start_at`) en est déduit et sert à trier et comparer.
 - Un déclencheur remplit la date à chaque écriture : aucune requête ne peut l'oublier.
 - Le fuseau de l'utilisateur reste `calendar.timezone` de `config.toml`. Le hub le copie au démarrage
-  dans `settings` (`calendar.timezone`) pour le déclencheur. S'il a changé, les instants des journées
+  dans la table `user_time_zone` pour le déclencheur. S'il a changé, les instants des journées
   entières sont recalculés : le 24 décembre reste le 24 décembre. Les instants avec heure ne bougent pas.
 - La répétition (RRULE, « tous les lundis ») reste calculée en Rust, dans le fuseau de l'utilisateur.
 - En Rust, une colonne `timestamptz` se lit dans `helvyx_core::stamp::Stamp`, qui donne toujours la
@@ -364,9 +364,10 @@ commande qui copie une ancienne base.
 - Migrations dans `crates/core/migrations-pg/`, à partir d'un schéma de départ égal à SQLite 0023.
   `crates/core/migrations/` ne change plus : la copie s'en sert pour reconnaître une ancienne base.
 - Recherche : `tsvector` + index GIN. Chaque mot est indexé deux fois, sans accent : tel quel (début de
-  mot, pendant la frappe) et avec la racine française (« devoirs » trouve « devoir »).
+  mot, pendant la frappe) et avec la racine française (« devoirs » trouve « devoir »). Même règle pour les
+  éléments et les notes : tous les mots doivent être présents, dans n'importe quel ordre.
 - Les listes JSON (`labels`, `tags`, `config`) restent en `text` : l'API les renvoie telles quelles, et une
-  valeur abîmée ne doit pas bloquer une lecture. Les requêtes les lisent avec `IS JSON` puis `::jsonb`.
+  valeur abîmée ne doit pas bloquer une lecture (fonctions SQL `json_list` et `json_field`).
 - Les drapeaux 0/1 exposés par l'API restent des entiers.
 - PostgreSQL refuse le caractère NUL dans un texte : il est retiré de ce qui vient d'une source.
 - L'adresse de la base contient un mot de passe : c'est un secret (`HELVYX_DATABASE_URL`, ou
@@ -380,8 +381,8 @@ commande qui copie une ancienne base.
 4. Démarrer. Le fichier SQLite est seulement lu : le garder 30 jours. Revenir en arrière, c'est
    réinstaller la version SQLite sur ce fichier (ce qui a été saisi depuis est perdu).
 
-Sans adresse de base, le hub refuse de démarrer et explique ces étapes ; il ne crée jamais une base
-vide en silence à côté d'un `helvyx.db` existant.
+Sans adresse de base, ou avec une base vide à côté d'un `helvyx.db` existant, le hub refuse de démarrer et
+explique ces étapes : il ne repart jamais de zéro en silence.
 
 **Conséquences** : un service de plus à installer, sauvegarder (`pg_dump`) et mettre à jour ; les tests
 demandent un PostgreSQL jetable ; restaurer n'est plus copier un fichier.

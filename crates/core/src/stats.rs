@@ -10,9 +10,10 @@ use anyhow::{Result, anyhow};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 use crate::recurrence::{RRule, is_excluded, parse_exdates, to_utc};
+use crate::stamp::Stamp;
 use crate::task::TaskStatus;
 
 /// Weeks of completed tasks shown, the current week included.
@@ -43,8 +44,8 @@ pub const STREAK_WINDOW: i64 = 366;
 /// title, start, end, rrule, category, exdates.
 type CourseRow = (
     String,
-    String,
-    Option<String>,
+    DateTime<Utc>,
+    Option<DateTime<Utc>>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -180,7 +181,7 @@ pub struct SourceCount {
 #[derive(Debug, Serialize)]
 pub struct SyncError {
     pub source: String,
-    pub started_at: String,
+    pub started_at: Stamp,
     /// Raw error text (masked when stored); the viewer shows `friendly` first.
     pub error: String,
     pub friendly: crate::syncerr::Friendly,
@@ -199,7 +200,7 @@ pub struct LibraryStats {
 /// module label, when the server knows one; events without one fall back to
 /// their category.
 pub async fn compute(
-    pool: &SqlitePool,
+    pool: &PgPool,
     tz: Tz,
     now: DateTime<Utc>,
     module_of: &(dyn Fn(&str) -> Option<String> + Sync),
@@ -222,7 +223,7 @@ pub async fn compute(
 }
 
 async fn tasks(
-    pool: &SqlitePool,
+    pool: &PgPool,
     tz: Tz,
     now: DateTime<Utc>,
     this_monday: NaiveDate,
@@ -230,17 +231,16 @@ async fn tasks(
     let first_week = this_monday - Duration::weeks(DONE_WEEKS - 1);
     let since = midnight_utc(tz, first_week)?;
 
-    let done_at: Vec<(String,)> = sqlx::query_as(
+    let done_at: Vec<(DateTime<Utc>,)> = sqlx::query_as(
         "SELECT done_at FROM tasks
-         WHERE status = 'done' AND done_at IS NOT NULL AND julianday(done_at) >= julianday(?)
+         WHERE status = 'done' AND done_at IS NOT NULL AND done_at >= $1
            AND trashed_at IS NULL AND purged = 0",
     )
-    .bind(since.to_rfc3339())
+    .bind(since)
     .fetch_all(pool)
     .await?;
     let mut per_week = vec![0i64; DONE_WEEKS as usize];
-    for (raw,) in done_at {
-        let Some(at) = parse_utc(&raw) else { continue };
+    for (at,) in done_at {
         let index = (monday_of(local_date(at, tz)) - first_week).num_days() / 7;
         if let Ok(index) = usize::try_from(index)
             && let Some(slot) = per_week.get_mut(index)
@@ -263,42 +263,35 @@ async fn tasks(
              AND trashed_at IS NULL AND purged = 0) AS open,
            (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
              AND trashed_at IS NULL AND purged = 0
-             AND due_at IS NOT NULL AND julianday(due_at) < julianday(?)
-             AND (remind_at IS NULL OR julianday(remind_at) <= julianday(?))) AS overdue",
+             AND due_at IS NOT NULL AND due_at < $1
+             AND (remind_at IS NULL OR remind_at <= $2)) AS overdue",
     )
-    .bind(now.to_rfc3339())
-    .bind(now.to_rfc3339())
+    .bind(now)
+    .bind(now)
     .fetch_one(pool)
     .await?;
 
     let delay_since = now - Duration::days(DELAY_DAYS);
-    let delay_rows: Vec<(String, String, i64)> = sqlx::query_as(
+    let delay_rows: Vec<(DateTime<Utc>, DateTime<Utc>, i64)> = sqlx::query_as(
         "SELECT due_at, done_at, due_all_day FROM tasks
          WHERE status = 'done' AND due_at IS NOT NULL AND done_at IS NOT NULL
-           AND julianday(done_at) >= julianday(?)
+           AND done_at >= $1
            AND trashed_at IS NULL AND purged = 0",
     )
-    .bind(delay_since.to_rfc3339())
+    .bind(delay_since)
     .fetch_all(pool)
     .await?;
     let delays: Vec<f64> = delay_rows
         .iter()
-        .filter_map(|(due, done, all_day)| {
-            Some(delay_days(
-                tz,
-                parse_utc(due)?,
-                parse_utc(done)?,
-                *all_day != 0,
-            ))
-        })
+        .map(|(due, done, all_day)| delay_days(tz, *due, *done, *all_day != 0))
         .collect();
     let sample = delays.len() as i64;
     let avg = (!delays.is_empty()).then(|| delays.iter().sum::<f64>() / delays.len() as f64);
 
     let rows: Vec<(String, i64, i64)> = sqlx::query_as(
-        "SELECT coalesce(NULLIF(trim(category), ''), ?) AS category,
-                coalesce(sum(status IN ('open', 'late')), 0) AS open,
-                coalesce(sum(status = 'done'), 0) AS done
+        "SELECT coalesce(NULLIF(trim(category), ''), $1) AS category,
+                count(*) FILTER (WHERE status IN ('open', 'late')) AS open,
+                count(*) FILTER (WHERE status = 'done') AS done
          FROM tasks
          WHERE status IN ('open', 'late', 'done') AND trashed_at IS NULL AND purged = 0
          GROUP BY 1",
@@ -332,7 +325,7 @@ async fn tasks(
 }
 
 async fn courses(
-    pool: &SqlitePool,
+    pool: &PgPool,
     tz: Tz,
     this_monday: NaiveDate,
     module_of: &(dyn Fn(&str) -> Option<String> + Sync),
@@ -347,24 +340,19 @@ async fn courses(
     let rows: Vec<CourseRow> = sqlx::query_as(
         "SELECT title, start_at, end_at, rrule, category, exdates FROM events
              WHERE hidden = 0 AND archived = 0 AND trashed_at IS NULL AND purged = 0 AND all_day = 0
-               AND julianday(start_at) < julianday(?)
-               AND (rrule IS NOT NULL OR julianday(start_at) >= julianday(?))",
+               AND start_at < $1
+               AND (rrule IS NOT NULL OR start_at >= $2)",
     )
-    .bind(to.to_rfc3339())
-    .bind(from.to_rfc3339())
+    .bind(to)
+    .bind(from)
     .fetch_all(pool)
     .await?;
 
     let mut weeks = vec![0f64; total];
     let mut modules: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     let mut unparsed_series = 0i64;
-    for (title, start_raw, end_raw, rrule, category, exdates) in rows {
-        let Some(start) = parse_utc(&start_raw) else {
-            continue;
-        };
-        let duration = end_raw
-            .as_deref()
-            .and_then(parse_utc)
+    for (title, start, end, rrule, category, exdates) in rows {
+        let duration = end
             .map(|end| end - start)
             .filter(|d| *d > Duration::zero())
             .unwrap_or_else(Duration::zero);
@@ -431,7 +419,7 @@ async fn courses(
 }
 
 async fn imports(
-    pool: &SqlitePool,
+    pool: &PgPool,
     tz: Tz,
     now: DateTime<Utc>,
     today: NaiveDate,
@@ -439,11 +427,11 @@ async fn imports(
     let first_day = today - Duration::days(IMPORT_DAYS - 1);
     let since = midnight_utc(tz, first_day)?;
 
-    let created: Vec<(String, Option<i64>)> = sqlx::query_as(
+    let created: Vec<(DateTime<Utc>, Option<i64>)> = sqlx::query_as(
         "SELECT created_at, source_id FROM items \
-         WHERE julianday(created_at) >= julianday(?) AND status NOT IN ('trashed', 'purged')",
+         WHERE created_at >= $1 AND status NOT IN ('trashed', 'purged')",
     )
-    .bind(since.to_rfc3339())
+    .bind(since)
     .fetch_all(pool)
     .await?;
     let names: HashMap<i64, String> =
@@ -455,8 +443,7 @@ async fn imports(
 
     let mut per_day = vec![0i64; IMPORT_DAYS as usize];
     let mut per_source: HashMap<String, i64> = HashMap::new();
-    for (raw, source_id) in created {
-        let Some(at) = parse_utc(&raw) else { continue };
+    for (at, source_id) in created {
         let index = (local_date(at, tz) - first_day).num_days();
         let Ok(index) = usize::try_from(index) else {
             continue;
@@ -485,13 +472,13 @@ async fn imports(
     by_source.sort_by(|a, b| b.count.cmp(&a.count).then(a.source.cmp(&b.source)));
 
     let error_since = now - Duration::days(ERROR_DAYS);
-    let errors: Vec<(String, String, Option<String>)> = sqlx::query_as(
+    let errors: Vec<(String, Stamp, Option<String>)> = sqlx::query_as(
         "SELECT s.name, r.started_at, r.error FROM sync_runs r
          JOIN sources s ON s.id = r.source_id
-         WHERE r.status = 'error' AND julianday(r.started_at) >= julianday(?)
-         ORDER BY r.started_at DESC LIMIT ?",
+         WHERE r.status = 'error' AND r.started_at >= $1
+         ORDER BY r.started_at DESC LIMIT $2",
     )
-    .bind(error_since.to_rfc3339())
+    .bind(error_since)
     .bind(ERROR_LIMIT)
     .fetch_all(pool)
     .await?;
@@ -520,17 +507,17 @@ async fn imports(
     })
 }
 
-async fn library(pool: &SqlitePool, tz: Tz, today: NaiveDate) -> Result<LibraryStats> {
+async fn library(pool: &PgPool, tz: Tz, today: NaiveDate) -> Result<LibraryStats> {
     let since = midnight_utc(tz, today - Duration::days(LIBRARY_DAYS - 1))?;
     let (documents, documents_added, notes, notes_added): (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT
            (SELECT count(*) FROM documents),
-           (SELECT count(*) FROM documents WHERE julianday(created_at) >= julianday(?)),
+           (SELECT count(*) FROM documents WHERE created_at >= $1),
            (SELECT count(*) FROM notes),
-           (SELECT count(*) FROM notes WHERE julianday(created_at) >= julianday(?))",
+           (SELECT count(*) FROM notes WHERE created_at >= $2)",
     )
-    .bind(since.to_rfc3339())
-    .bind(since.to_rfc3339())
+    .bind(since)
+    .bind(since)
     .fetch_one(pool)
     .await?;
     Ok(LibraryStats {
@@ -545,46 +532,43 @@ async fn library(pool: &SqlitePool, tz: Tz, today: NaiveDate) -> Result<LibraryS
 /// Monday of the week containing `day`.
 /// Per-day done, planned and late counts, the heatmap, the window totals and the streak.
 async fn daily(
-    pool: &SqlitePool,
+    pool: &PgPool,
     tz: Tz,
     now: DateTime<Utc>,
     today: NaiveDate,
 ) -> Result<(Vec<DayStat>, Vec<DayCount>, DoneWindow, Streak)> {
     let first = today - Duration::days(STREAK_WINDOW - 1);
-    let since = midnight_utc(tz, first)?.to_rfc3339();
+    let since = midnight_utc(tz, first)?;
 
-    let done: Vec<(String, Option<String>, i64)> = sqlx::query_as(
+    let done: Vec<(DateTime<Utc>, Option<DateTime<Utc>>, i64)> = sqlx::query_as(
         "SELECT done_at, due_at, due_all_day FROM tasks
-         WHERE status = 'done' AND done_at IS NOT NULL AND julianday(done_at) >= julianday(?)
+         WHERE status = 'done' AND done_at IS NOT NULL AND done_at >= $1
            AND trashed_at IS NULL AND purged = 0",
     )
-    .bind(&since)
+    .bind(since)
     .fetch_all(pool)
     .await?;
 
-    let due: Vec<(String, TaskStatus, Option<String>)> = sqlx::query_as(
+    let due: Vec<(DateTime<Utc>, TaskStatus, Option<DateTime<Utc>>)> = sqlx::query_as(
         "SELECT due_at, status, done_at FROM tasks
-         WHERE due_at IS NOT NULL AND julianday(due_at) >= julianday(?)
+         WHERE due_at IS NOT NULL AND due_at >= $1
            AND trashed_at IS NULL AND purged = 0",
     )
-    .bind(&since)
+    .bind(since)
     .fetch_all(pool)
     .await?;
 
     let window_first = today - Duration::days(DAYS_WINDOW - 1);
     let mut done_per_day: BTreeMap<NaiveDate, i64> = BTreeMap::new();
     let (mut window_done, mut with_due, mut on_time) = (0i64, 0i64, 0i64);
-    for (done_raw, due_raw, all_day) in &done {
-        let Some(at) = parse_utc(done_raw) else {
-            continue;
-        };
+    for (at, due_at, all_day) in done {
         let day = local_date(at, tz);
         *done_per_day.entry(day).or_default() += 1;
         if day >= window_first {
             window_done += 1;
-            if let Some(due_at) = due_raw.as_deref().and_then(parse_utc) {
+            if let Some(due_at) = due_at {
                 with_due += 1;
-                if delay_days(tz, due_at, at, *all_day != 0) <= 0.0 {
+                if delay_days(tz, due_at, at, all_day != 0) <= 0.0 {
                     on_time += 1;
                 }
             }
@@ -593,16 +577,10 @@ async fn daily(
 
     let mut planned: BTreeMap<NaiveDate, i64> = BTreeMap::new();
     let mut late: BTreeMap<NaiveDate, i64> = BTreeMap::new();
-    for (due_raw, status, done_raw) in &due {
-        let Some(due_at) = parse_utc(due_raw) else {
-            continue;
-        };
+    for (due_at, status, done_at) in due {
         let day = local_date(due_at, tz);
         *planned.entry(day).or_default() += 1;
-        let done_after_due = done_raw
-            .as_deref()
-            .and_then(parse_utc)
-            .is_some_and(|d| d > due_at);
+        let done_after_due = done_at.is_some_and(|d| d > due_at);
         let open = match status {
             TaskStatus::Open | TaskStatus::Late => true,
             TaskStatus::Done | TaskStatus::Dismissed => false,
@@ -673,13 +651,6 @@ fn midnight_utc(tz: Tz, day: NaiveDate) -> Result<DateTime<Utc>> {
     to_utc(tz, day.and_time(NaiveTime::MIN)).ok_or_else(|| anyhow!("minuit introuvable pour {day}"))
 }
 
-/// Stored timestamps are RFC 3339 (`...Z`). Date-only values are not parsed here.
-fn parse_utc(raw: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(raw)
-        .ok()
-        .map(|d| d.with_timezone(&Utc))
-}
-
 /// Days from due to done. An all-day due date (stored at 23:59 local) counts
 /// whole calendar days in the local timezone; a timed one counts the exact gap.
 fn delay_days(tz: Tz, due: DateTime<Utc>, done: DateTime<Utc>, all_day: bool) -> f64 {
@@ -720,28 +691,23 @@ mod tests {
         at(2026, 12, 9, 12, 0)
     }
 
-    async fn pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    async fn pool() -> PgPool {
+        let pool = crate::testdb::pool().await;
         pool
     }
 
-    async fn stats_of(pool: &SqlitePool) -> Stats {
+    async fn stats_of(pool: &PgPool) -> Stats {
         compute(pool, zurich(), now(), &|_| None).await.unwrap()
     }
 
-    async fn done_task(pool: &SqlitePool, due: DateTime<Utc>, done: DateTime<Utc>, all_day: bool) {
+    async fn done_task(pool: &PgPool, due: DateTime<Utc>, done: DateTime<Utc>, all_day: bool) {
         sqlx::query(
             "INSERT INTO tasks (title, status, due_at, due_all_day, done_at, origin)
-             VALUES ('t', 'done', ?, ?, ?, 'manual')",
+             VALUES ('t', 'done', $1, $2, $3, 'manual')",
         )
-        .bind(due.to_rfc3339())
+        .bind(due)
         .bind(all_day as i64)
-        .bind(done.to_rfc3339())
+        .bind(done)
         .execute(pool)
         .await
         .unwrap();
@@ -798,10 +764,10 @@ mod tests {
         // Mondays 7, 14, 21 Dec (COUNT=3) and 28 Dec would follow: 14 Dec is deleted.
         sqlx::query(
             "INSERT INTO events (uid, title, start_at, end_at, rrule, exdates)
-             VALUES ('reseaux', 'Réseaux', ?, ?, 'FREQ=WEEKLY;COUNT=3', ?)",
+             VALUES ('reseaux', 'Réseaux', $1, $2, 'FREQ=WEEKLY;COUNT=3', $3)",
         )
-        .bind(at(2026, 12, 7, 10, 0).to_rfc3339())
-        .bind(at(2026, 12, 7, 11, 0).to_rfc3339())
+        .bind(at(2026, 12, 7, 10, 0))
+        .bind(at(2026, 12, 7, 11, 0))
         .bind(r#"["2026-12-14T09:00:00Z"]"#)
         .execute(&pool)
         .await
@@ -819,10 +785,10 @@ mod tests {
         let pool = pool().await;
         sqlx::query(
             "INSERT INTO events (uid, title, start_at, end_at, rrule)
-             VALUES ('bogus', 'Atelier', ?, ?, 'FREQ=BOGUS')",
+             VALUES ('bogus', 'Atelier', $1, $2, 'FREQ=BOGUS')",
         )
-        .bind(at(2026, 12, 8, 10, 0).to_rfc3339())
-        .bind(at(2026, 12, 8, 11, 0).to_rfc3339())
+        .bind(at(2026, 12, 8, 10, 0))
+        .bind(at(2026, 12, 8, 11, 0))
         .execute(&pool)
         .await
         .unwrap();
@@ -833,18 +799,18 @@ mod tests {
     }
 
     async fn insert_task(
-        pool: &SqlitePool,
+        pool: &PgPool,
         status: &str,
         due: DateTime<Utc>,
         done: Option<DateTime<Utc>>,
     ) {
         sqlx::query(
             "INSERT INTO tasks (title, status, due_at, due_all_day, done_at, origin)
-             VALUES ('t', ?, ?, 0, ?, 'manual')",
+             VALUES ('t', $1, $2, 0, $3, 'manual')",
         )
         .bind(status)
-        .bind(due.to_rfc3339())
-        .bind(done.map(|d| d.to_rfc3339()))
+        .bind(due)
+        .bind(done)
         .execute(pool)
         .await
         .unwrap();

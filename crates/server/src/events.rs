@@ -10,9 +10,10 @@ use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use helvyx_core::models::Event;
 use helvyx_core::recurrence::{RRule, is_excluded, parse_exdates, to_utc};
+use helvyx_core::stamp::Stamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct EventView {
@@ -20,8 +21,8 @@ pub struct EventView {
     pub uid: String,
     pub item_id: Option<i64>,
     pub title: String,
-    pub start_at: String,
-    pub end_at: Option<String>,
+    pub start_at: Stamp,
+    pub end_at: Option<Stamp>,
     pub all_day: bool,
     pub location: Option<String>,
     pub description: Option<String>,
@@ -40,9 +41,9 @@ pub struct EventView {
     pub note: Option<String>,
     pub manual: bool,
     pub editable: bool,
-    pub created_at: String,
-    pub updated_at: Option<String>,
-    pub trashed_at: Option<String>,
+    pub created_at: Stamp,
+    pub updated_at: Option<Stamp>,
+    pub trashed_at: Option<Stamp>,
     pub archived: bool,
     /// Matching Obsidian note and school module (see `enrichment.rs`).
     pub note_title: Option<String>,
@@ -120,11 +121,10 @@ fn view(
 
 /// The series itself (no expansion).
 pub(crate) fn series_view(e: &Event) -> EventView {
-    let start = utc(&e.start_at).unwrap_or_else(Utc::now);
     view(
         e,
-        start,
-        e.end_at.as_deref().and_then(utc),
+        e.start_at.at(),
+        e.end_at.as_ref().map(Stamp::at),
         e.rrule.is_some(),
     )
 }
@@ -137,10 +137,8 @@ pub fn expand(
     to: DateTime<Utc>,
     max: usize,
 ) -> Vec<EventView> {
-    let Some(start) = utc(&e.start_at) else {
-        return Vec::new();
-    };
-    let end = e.end_at.as_deref().and_then(utc);
+    let start = e.start_at.at();
+    let end = e.end_at.as_ref().map(Stamp::at);
     let duration = end
         .map(|x| x - start)
         .filter(|d| *d >= Duration::zero())
@@ -216,7 +214,7 @@ pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at,
         coalesce(description, (SELECT body_md FROM items WHERE items.id = item_id)) AS description,
         (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
         (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name,
-        (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
+        (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS bigint) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
     FROM events";
 
 pub async fn list(
@@ -234,16 +232,16 @@ pub async fn list(
     }
     let rows: Vec<Event> = sqlx::query_as(&format!(
         "{EVENT_SELECT}
-         WHERE purged = 0 AND (? OR hidden = 0)
-           AND trashed_at IS NULL AND (? OR archived = 0)
-           AND julianday(start_at) < julianday(?)
-           AND (rrule IS NOT NULL OR julianday(coalesce(end_at, start_at)) >= julianday(?))
-         ORDER BY julianday(start_at)"
+         WHERE purged = 0 AND ($1 OR hidden = 0)
+           AND trashed_at IS NULL AND ($2 OR archived = 0)
+           AND start_at < $3
+           AND (rrule IS NOT NULL OR coalesce(end_at, start_at) >= $4)
+         ORDER BY start_at"
     ))
     .bind(q.include_hidden)
     .bind(q.include_hidden)
-    .bind(to.to_rfc3339())
-    .bind(from.to_rfc3339())
+    .bind(to)
+    .bind(from)
     .fetch_all(&state.pool)
     .await?;
     let mut out: Vec<EventView> = Vec::new();
@@ -265,14 +263,14 @@ pub async fn list(
 }
 
 /// Fills `source_kind` and `item_kind` (the UI's origin chip) from each event's item.
-async fn with_origin(pool: &SqlitePool, events: &mut [EventView]) -> Result<(), sqlx::Error> {
+async fn with_origin(pool: &PgPool, events: &mut [EventView]) -> Result<(), sqlx::Error> {
     let mut ids: Vec<i64> = events.iter().filter_map(|e| e.item_id).collect();
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
         return Ok(());
     }
-    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(
+    let mut qb: sqlx::QueryBuilder<sqlx::Postgres> = sqlx::QueryBuilder::new(
         "SELECT i.id, i.kind, s.kind FROM items i LEFT JOIN sources s ON s.id = i.source_id WHERE i.id IN (",
     );
     let mut sep = qb.separated(", ");
@@ -290,13 +288,13 @@ async fn with_origin(pool: &SqlitePool, events: &mut [EventView]) -> Result<(), 
     Ok(())
 }
 
-async fn fetch(pool: &SqlitePool, id: i64) -> Result<Event, AppError> {
+async fn fetch(pool: &PgPool, id: i64) -> Result<Event, AppError> {
     sqlx::query_as(
         "SELECT *,
          (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
          (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name,
-         (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
-         FROM events WHERE id = ?",
+         (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS bigint) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
+         FROM events WHERE id = $1",
     )
         .bind(id)
         .fetch_optional(pool)
@@ -311,8 +309,8 @@ pub async fn get(
     let mut event = series_view(&fetch(&state.pool, id).await?);
     with_origin(&state.pool, std::slice::from_mut(&mut event)).await?;
     let linked_notes = sqlx::query_as(
-        "SELECT id, title, category, updated_at FROM notes WHERE event_id = ?
-         ORDER BY pinned DESC, julianday(updated_at) DESC, id DESC",
+        "SELECT id, title, category, updated_at FROM notes WHERE event_id = $1
+         ORDER BY pinned DESC, updated_at DESC, id DESC",
     )
     .bind(id)
     .fetch_all(&state.pool)
@@ -321,7 +319,7 @@ pub async fn get(
         "SELECT d.id, d.title AS filename, d.mime, d.size AS size_bytes, i.category
          FROM event_documents l JOIN documents d ON d.id = l.document_id
          LEFT JOIN items i ON i.id = d.item_id
-         WHERE l.event_id = ? ORDER BY julianday(l.created_at) DESC, d.id DESC",
+         WHERE l.event_id = $1 ORDER BY l.created_at DESC, d.id DESC",
     )
     .bind(id)
     .fetch_all(&state.pool)
@@ -347,7 +345,7 @@ struct LinkedNote {
     id: i64,
     title: String,
     category: String,
-    updated_at: String,
+    updated_at: Stamp,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -360,15 +358,15 @@ struct LinkedDocument {
 }
 
 /// An event that was not deleted for good.
-pub(crate) async fn exists(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE id = ? AND purged = 0)")
+pub(crate) async fn exists(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE id = $1 AND purged = 0)")
         .bind(id)
         .fetch_one(pool)
         .await
 }
 
-pub(crate) async fn document_exists(pool: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM documents WHERE id = ?)")
+pub(crate) async fn document_exists(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM documents WHERE id = $1)")
         .bind(id)
         .fetch_one(pool)
         .await
@@ -391,7 +389,7 @@ pub async fn link_document(
     if !exists(&state.pool, id).await? || !document_exists(&state.pool, req.document_id).await? {
         return Err(AppError::not_found());
     }
-    sqlx::query("INSERT OR IGNORE INTO event_documents (event_id, document_id) VALUES (?, ?)")
+    sqlx::query("INSERT INTO event_documents (event_id, document_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
         .bind(id)
         .bind(req.document_id)
         .execute(&state.pool)
@@ -405,7 +403,7 @@ pub async fn unlink_document(
     State(state): State<AppState>,
     Path((id, doc_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, AppError> {
-    sqlx::query("DELETE FROM event_documents WHERE event_id = ? AND document_id = ?")
+    sqlx::query("DELETE FROM event_documents WHERE event_id = $1 AND document_id = $2")
         .bind(id)
         .bind(doc_id)
         .execute(&state.pool)
@@ -420,7 +418,7 @@ pub async fn linked_tasks(
 ) -> Result<Json<Vec<TaskView>>, AppError> {
     fetch(&state.pool, id).await?;
     let ids: Vec<(i64,)> =
-        sqlx::query_as("SELECT id FROM tasks WHERE event_id = ? ORDER BY status, position, id")
+        sqlx::query_as("SELECT id FROM tasks WHERE event_id = $1 ORDER BY status, position, id")
             .bind(id)
             .fetch_all(&state.pool)
             .await?;
@@ -566,14 +564,14 @@ pub async fn create(
         "INSERT INTO events
          (uid, title, start_at, end_at, all_day, location, description, category, color, rrule,
           reminder_minutes, manual, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1, now())
          RETURNING id",
     )
     .bind(uid)
     .bind(title)
-    .bind(fmt(start))
-    .bind(end.map(fmt))
-    .bind(all_day)
+    .bind(start)
+    .bind(end)
+    .bind(all_day as i64)
     .bind(clean_text(req.location, 200, "lieu")?)
     .bind(clean_text(req.description, 20_000, "description")?)
     .bind(clean_category(req.category)?)
@@ -654,31 +652,33 @@ pub async fn update(
         let all_day = p.all_day.unwrap_or(current.all_day != 0);
         let start_raw = match (&p.start_at, all_day) {
             (Some(s), _) => s.clone(),
-            (None, true) => utc(&current.start_at)
-                .map(|d| d.with_timezone(&tz).date_naive().to_string())
-                .unwrap_or_else(|| current.start_at.clone()),
-            (None, false) => current.start_at.clone(),
+            (None, true) => current
+                .start_at
+                .at()
+                .with_timezone(&tz)
+                .date_naive()
+                .to_string(),
+            (None, false) => current.start_at.to_string(),
         };
         let end_raw = match &p.end_at {
             Some(e) => e.clone(),
             None if all_day && p.all_day.is_some() => None,
-            None => current.end_at.clone(),
+            None => current.end_at.clone().map(Into::into),
         };
         Some(resolve_span(&start_raw, end_raw.as_deref(), all_day, tz)?)
     } else {
         None
     };
 
-    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> = sqlx::QueryBuilder::new(
-        "UPDATE events SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')",
-    );
+    let mut qb: sqlx::QueryBuilder<sqlx::Postgres> =
+        sqlx::QueryBuilder::new("UPDATE events SET updated_at = now()");
     if let Some(t) = p.title {
         qb.push(", title = ").push_bind(clean_title(&t)?);
     }
     if let Some((s, e, all_day)) = span {
-        qb.push(", start_at = ").push_bind(fmt(s));
-        qb.push(", end_at = ").push_bind(e.map(fmt));
-        qb.push(", all_day = ").push_bind(all_day);
+        qb.push(", start_at = ").push_bind(s);
+        qb.push(", end_at = ").push_bind(e);
+        qb.push(", all_day = ").push_bind(all_day as i64);
     }
     if let Some(v) = p.location {
         qb.push(", location = ")
@@ -702,7 +702,7 @@ pub async fn update(
             .push_bind(clean_reminder(v)?);
     }
     if let Some(v) = p.hidden {
-        qb.push(", hidden = ").push_bind(v);
+        qb.push(", hidden = ").push_bind(v as i64);
     }
     if let Some(v) = p.note {
         qb.push(", note = ")
@@ -719,11 +719,11 @@ pub async fn update(
 
 /// The event and the moved occurrences of its series (uid `<UID>#<instant>`):
 /// a series is trashed or archived as a whole.
-pub(crate) async fn with_moved(pool: &SqlitePool, id: i64) -> Result<Vec<i64>, sqlx::Error> {
+pub(crate) async fn with_moved(pool: &PgPool, id: i64) -> Result<Vec<i64>, sqlx::Error> {
     let rows: Vec<(i64,)> = sqlx::query_as(
         "SELECT b.id FROM events a
          JOIN events b ON b.id = a.id OR substr(b.uid, 1, length(a.uid) + 1) = a.uid || '#'
-         WHERE a.id = ?",
+         WHERE a.id = $1",
     )
     .bind(id)
     .fetch_all(pool)
@@ -740,7 +740,7 @@ pub async fn delete(
     for id in with_moved(&state.pool, id).await? {
         helvyx_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
         sqlx::query(
-            "UPDATE events SET trashed_at = coalesce(trashed_at, strftime('%Y-%m-%dT%H:%M:%SZ','now')) WHERE id = ? AND purged = 0",
+            "UPDATE events SET trashed_at = coalesce(trashed_at, now()) WHERE id = $1 AND purged = 0",
         )
         .bind(id)
         .execute(&state.pool)
@@ -772,14 +772,14 @@ pub async fn past(
     Ok(Json(out))
 }
 
-async fn inbox_rows(pool: &SqlitePool, days: i64) -> Result<Vec<Event>, sqlx::Error> {
+async fn inbox_rows(pool: &PgPool, days: i64) -> Result<Vec<Event>, sqlx::Error> {
     let now = Utc::now();
     sqlx::query_as(&format!(
-        "{EVENT_SELECT} AS e WHERE {} ORDER BY julianday(e.start_at) DESC, e.id DESC LIMIT 500",
+        "{EVENT_SELECT} AS e WHERE {} ORDER BY e.start_at DESC, e.id DESC LIMIT 500",
         helvyx_core::trash::PAST_EVENT_FILTER
     ))
-    .bind(now.to_rfc3339())
-    .bind((now - Duration::days(days)).to_rfc3339())
+    .bind(now)
+    .bind(now - Duration::days(days))
     .fetch_all(pool)
     .await
 }
@@ -794,7 +794,7 @@ pub struct Decide {
     title: Option<String>,
 }
 
-const NOW_SQL: &str = "strftime('%Y-%m-%dT%H:%M:%SZ','now')";
+const NOW_SQL: &str = "now()";
 
 pub async fn decide(
     State(state): State<AppState>,
@@ -826,8 +826,8 @@ pub async fn decide(
             let mut tx = pool.begin().await?;
             let (task_id,): (i64,) = sqlx::query_as(
                 "INSERT INTO tasks (title, due_at, due_all_day, event_id, origin, managed_by_source, position, updated_at)
-                 VALUES (?, ?, 0, ?, 'manual', 0, (SELECT coalesce(max(position), 0) + 1 FROM tasks),
-                         strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+                 VALUES ($1, $2, 0, $3, 'manual', 0, (SELECT coalesce(max(position), 0) + 1 FROM tasks),
+                         now())
                  RETURNING id",
             )
             .bind(title)
@@ -836,7 +836,7 @@ pub async fn decide(
             .fetch_one(&mut *tx)
             .await?;
             sqlx::query(&format!(
-                "UPDATE events SET decided_at = {NOW_SQL} WHERE id = ?"
+                "UPDATE events SET decided_at = {NOW_SQL} WHERE id = $1"
             ))
             .bind(id)
             .execute(&mut *tx)
@@ -848,7 +848,7 @@ pub async fn decide(
         "archive" => {
             for id in with_moved(pool, id).await? {
                 sqlx::query(&format!(
-                    "UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = ?"
+                    "UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = $1"
                 ))
                 .bind(id)
                 .execute(pool)
@@ -860,7 +860,7 @@ pub async fn decide(
             for id in with_moved(pool, id).await? {
                 helvyx_ingest::reminders::cancel_event_reminders(pool, id).await?;
                 sqlx::query(&format!(
-                    "UPDATE events SET trashed_at = {NOW_SQL}, decided_at = {NOW_SQL} WHERE id = ?"
+                    "UPDATE events SET trashed_at = {NOW_SQL}, decided_at = {NOW_SQL} WHERE id = $1"
                 ))
                 .bind(id)
                 .execute(pool)
@@ -906,7 +906,7 @@ pub async fn decide_all(
     let mut tx = state.pool.begin().await?;
     for id in &ids {
         sqlx::query(&format!(
-            "UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = ?"
+            "UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = $1"
         ))
         .bind(id)
         .execute(&mut *tx)

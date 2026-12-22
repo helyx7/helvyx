@@ -28,9 +28,10 @@ impl Drop for TestDir {
     }
 }
 
-async fn app(temp: &TestDir) -> (axum::Router, sqlx::SqlitePool) {
+async fn app(temp: &TestDir) -> (axum::Router, sqlx::PgPool) {
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     let state = build_state(cfg).await.unwrap();

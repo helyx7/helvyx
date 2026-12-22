@@ -344,20 +344,12 @@ END:VCALENDAR]]></cal:calendar-data></d:prop></d:propstat></d:response>
             ]),
             answer(&[&a, &event("b", "STATUS:CANCELLED\n")]),
         ]);
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations")
-            .run(&pool)
-            .await
-            .unwrap();
+        let pool = helvyx_core::testdb::pool().await;
         let config = serde_json::json!({
             "url": format!("{base}/cal/"), "username": "alice", "password": "SECRET",
         });
         sqlx::query(
-            "INSERT INTO sources (id, kind, name, config) VALUES (1, 'caldav', 'Agenda', ?)",
+            "INSERT INTO sources (id, kind, name, config) VALUES (1, 'caldav', 'Agenda', $1)",
         )
         .bind(config.to_string())
         .execute(&pool)

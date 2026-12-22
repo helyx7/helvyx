@@ -36,5 +36,6 @@ quick-xml.workspace = true
 csv.workspace = true
 
 [dev-dependencies]
+helvyx-core = { path = "../core", features = ["testdb"] }
 tower = { workspace = true, features = ["util"] }
 helvyx-ingest = { path = "../ingest" }

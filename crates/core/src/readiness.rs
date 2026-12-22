@@ -6,7 +6,7 @@
 use crate::config::Config;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -56,7 +56,7 @@ pub struct Readiness {
     pub android_ready: bool,
 }
 
-pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
+pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
     let mut checks = Vec::new();
 
     checks.push(Check::new(
@@ -127,8 +127,10 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         "Base de données",
         Status::Ok,
         format!(
-            "{} ({items} éléments, {docs} documents)",
-            cfg.db_path().display()
+            "PostgreSQL {} ({items} éléments, {docs} documents)",
+            crate::db::server_version(pool)
+                .await
+                .unwrap_or_else(|| "injoignable".into())
         ),
         None,
     ));
@@ -197,7 +199,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         ));
     }
 
-    let last: Option<(String, String)> = sqlx::query_as(
+    let last: Option<(crate::stamp::Stamp, String)> = sqlx::query_as(
         "SELECT finished_at, status FROM sync_runs
          WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1",
     )
@@ -228,7 +230,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
                 if ok { Status::Ok } else { Status::Warn },
                 format!(
                     "{} ({})",
-                    age.map(human_age).unwrap_or_else(|| finished.clone()),
+                    age.map(human_age).unwrap_or_else(|| finished.to_string()),
                     status
                 ),
                 if ok { None } else { Some("helvyx sync") },
@@ -304,7 +306,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
     let failed = count(
         pool,
         "SELECT count(*) FROM notifications WHERE status = 'failed'
-         AND julianday(created_at) > julianday('now', '-7 days')",
+         AND created_at > now() - interval '7 days'",
     )
     .await;
     let settings = crate::notifications::load_settings(pool, &cfg.notifications)
@@ -568,7 +570,7 @@ fn summarize(kinds: &[&str]) -> String {
         .join(", ")
 }
 
-async fn count(pool: &SqlitePool, sql: &str) -> i64 {
+async fn count(pool: &PgPool, sql: &str) -> i64 {
     sqlx::query_as::<_, (i64,)>(sql)
         .fetch_one(pool)
         .await

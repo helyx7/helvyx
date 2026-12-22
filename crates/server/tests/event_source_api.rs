@@ -55,6 +55,7 @@ async fn events_say_which_source_they_come_from() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     let state: AppState = build_state(cfg).await.unwrap();
@@ -171,6 +172,7 @@ async fn feed_puts_a_moved_slot_on_the_series_time() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "feed-token".into();
@@ -207,6 +209,7 @@ async fn feed_drops_a_moved_occurrence_when_its_series_is_gone() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "feed-token".into();
@@ -256,6 +259,7 @@ async fn dashboard_compares_dates_as_instants_not_text() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     let state: AppState = build_state(cfg).await.unwrap();
@@ -288,12 +292,12 @@ async fn dashboard_compares_dates_as_instants_not_text() {
         .execute(&state.pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, due_at) VALUES (1, 1, 'x', 'assignment', 'Rendu', ?)")
+    sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, due_at) VALUES (1, 1, 'x', 'assignment', 'Rendu', $1)")
         .bind(&past)
         .execute(&state.pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO events (id, uid, title, start_at) VALUES (1, 'e', 'Passé', ?)")
+    sqlx::query("INSERT INTO events (id, uid, title, start_at) VALUES (1, 'e', 'Passé', $1)")
         .bind(&past)
         .execute(&state.pool)
         .await

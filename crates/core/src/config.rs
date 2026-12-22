@@ -44,6 +44,7 @@ pub enum SecretSource {
 pub struct SecretSources {
     pub ntfy_token: SecretSource,
     pub calendar_token: SecretSource,
+    pub database_url: SecretSource,
 }
 
 /// Where the automatic update writes its last result. The file lives in a
@@ -109,11 +110,24 @@ impl Default for ServerConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct DatabaseConfig {
-    /// Optional override; defaults to <data_dir>/helvyx.db
+    /// `postgres://user:password@host/base`. A secret: `HELVYX_DATABASE_URL` or `secrets/database.env`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    /// SQLite file of the versions before PostgreSQL; defaults to <data_dir>/helvyx.db.
+    /// Only read, to find data that was not imported yet.
     pub path: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for DatabaseConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DatabaseConfig")
+            .field("url", &redacted(&self.url))
+            .field("path", &self.path)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -321,7 +335,7 @@ impl Config {
         Ok(cfg)
     }
 
-    /// Directory of the secret files (`ntfy.env`, `calendar.env`): `HELVYX_SECRETS_DIR`,
+    /// Directory of the secret files (`ntfy.env`, `calendar.env`, `database.env`): `HELVYX_SECRETS_DIR`,
     /// else `secrets/` next to config.toml (`/srv/helvyx/secrets` on the server).
     pub fn secrets_dir() -> PathBuf {
         if let Ok(p) = std::env::var("HELVYX_SECRETS_DIR") {
@@ -360,6 +374,7 @@ impl Config {
                 &mut self.notifications.ntfy_token,
             ),
             calendar_token: pick("HELVYX_CALENDAR_TOKEN", files, &mut self.calendar.token),
+            database_url: pick("HELVYX_DATABASE_URL", files, &mut self.database.url),
         };
     }
 
@@ -377,6 +392,11 @@ impl Config {
                 "calendar.token",
                 self.secret_sources.calendar_token,
                 "calendar.env",
+            ),
+            (
+                "database.url",
+                self.secret_sources.database_url,
+                "database.env",
             ),
         ] {
             if source == SecretSource::Config {
@@ -430,7 +450,8 @@ impl Config {
         Ok(())
     }
 
-    pub fn db_path(&self) -> PathBuf {
+    /// The old SQLite file (see [`DatabaseConfig::path`]).
+    pub fn sqlite_path(&self) -> PathBuf {
         self.database
             .path
             .clone()
@@ -628,14 +649,15 @@ pub fn broken_secret_files() -> Vec<&'static str> {
     read_secret_files(&Config::secrets_dir()).broken
 }
 
-/// `KEY=VALUE` lines of `ntfy.env` and `calendar.env` (the files systemd
+/// `KEY=VALUE` lines of the secret files (the files systemd
 /// loads too), so a command run by hand sees the same secrets as the service.
 /// A missing file is fine; one that is there but cannot be used is reported.
 fn read_secret_files(dir: &Path) -> SecretFiles {
     // Each file must give a non-empty value for its own variable; otherwise it is broken.
-    const EXPECTED: [(&str, &str); 2] = [
+    const EXPECTED: [(&str, &str); 3] = [
         ("ntfy.env", "HELVYX_NTFY_TOKEN"),
         ("calendar.env", "HELVYX_CALENDAR_TOKEN"),
+        ("database.env", "HELVYX_DATABASE_URL"),
     ];
     let mut out = SecretFiles::default();
     for (name, expected) in EXPECTED {
@@ -653,7 +675,7 @@ fn read_secret_files(dir: &Path) -> SecretFiles {
                 continue;
             };
             let key = key.trim();
-            if !matches!(key, "HELVYX_NTFY_TOKEN" | "HELVYX_CALENDAR_TOKEN") {
+            if !EXPECTED.iter().any(|(_, known)| *known == key) {
                 continue;
             }
             let value = value.trim().trim_matches(|c| c == '"' || c == '\'');

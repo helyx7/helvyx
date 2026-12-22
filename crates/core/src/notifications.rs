@@ -7,12 +7,12 @@ use crate::db;
 use anyhow::Result;
 use chrono::{Duration, Utc};
 use sha2::{Digest, Sha256};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 /// Effective settings: `config.toml` defaults overlaid by the saved runtime
 /// settings. A corrupt or invalid saved value is ignored (and logged).
 pub async fn load_settings(
-    pool: &SqlitePool,
+    pool: &PgPool,
     cfg: &NotificationsConfig,
 ) -> Result<NotificationSettings> {
     let defaults = NotificationSettings::from_config(cfg);
@@ -28,7 +28,7 @@ pub async fn load_settings(
     }
 }
 
-pub async fn save_settings(pool: &SqlitePool, settings: &NotificationSettings) -> Result<()> {
+pub async fn save_settings(pool: &PgPool, settings: &NotificationSettings) -> Result<()> {
     db::set_setting(
         pool,
         NotificationSettings::KEY,
@@ -52,12 +52,12 @@ fn hash_token(token: &str) -> String {
 }
 
 /// Create a single-use action token for `task_id`. Only its hash is stored.
-pub async fn create_action_token(pool: &SqlitePool, task_id: i64, action: &str) -> Result<String> {
+pub async fn create_action_token(pool: &PgPool, task_id: i64, action: &str) -> Result<String> {
     let token = crate::config::random_hex(24);
-    let expires = (Utc::now() + Duration::days(ACTION_TTL_DAYS)).to_rfc3339();
+    let expires = Utc::now() + Duration::days(ACTION_TTL_DAYS);
     sqlx::query(
         "INSERT INTO notification_actions (token_hash, task_id, action, expires_at)
-         VALUES (?, ?, ?, ?)",
+         VALUES ($1, $2, $3, $4)",
     )
     .bind(hash_token(&token))
     .bind(task_id)
@@ -72,31 +72,37 @@ pub async fn create_action_token(pool: &SqlitePool, task_id: i64, action: &str) 
 ///
 /// Using any button of a task also burns the task's other buttons, so
 /// "Terminer" then "Reporter" from an older push cannot undo each other.
-pub async fn redeem_action_token(pool: &SqlitePool, token: &str) -> Result<Option<(i64, String)>> {
+pub async fn redeem_action_token(pool: &PgPool, token: &str) -> Result<Option<(i64, String)>> {
     let token = token.trim();
     if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Ok(None);
     }
-    let now = Utc::now().to_rfc3339();
-    // One transaction: the redeem and the sibling burn commit together, so
-    // two buttons of the same task pressed at once cannot both succeed (the
-    // second UPDATE waits for the write lock, then finds its token burned).
+    let now = Utc::now();
+    // One transaction holding the task's row: two buttons of the same task pressed at
+    // once cannot both succeed (the second waits here, then finds its token burned).
     let mut tx = pool.begin().await?;
+    sqlx::query(
+        "SELECT 1 FROM tasks
+         WHERE id = (SELECT task_id FROM notification_actions WHERE token_hash = $1) FOR UPDATE",
+    )
+    .bind(hash_token(token))
+    .execute(&mut *tx)
+    .await?;
     let row: Option<(i64, String)> = sqlx::query_as(
-        "UPDATE notification_actions SET used_at = ?
-         WHERE token_hash = ? AND used_at IS NULL AND julianday(expires_at) > julianday(?)
+        "UPDATE notification_actions SET used_at = $1
+         WHERE token_hash = $2 AND used_at IS NULL AND expires_at > $3
          RETURNING task_id, action",
     )
-    .bind(&now)
+    .bind(now)
     .bind(hash_token(token))
-    .bind(&now)
+    .bind(now)
     .fetch_optional(&mut *tx)
     .await?;
     if let Some((task_id, _)) = &row {
         sqlx::query(
-            "UPDATE notification_actions SET used_at = ? WHERE task_id = ? AND used_at IS NULL",
+            "UPDATE notification_actions SET used_at = $1 WHERE task_id = $2 AND used_at IS NULL",
         )
-        .bind(&now)
+        .bind(now)
         .bind(task_id)
         .execute(&mut *tx)
         .await?;
@@ -109,7 +115,7 @@ pub async fn redeem_action_token(pool: &SqlitePool, token: &str) -> Result<Optio
 /// `sent_at` was claimed but the process stopped before the result was saved.
 /// It may or may not have reached the phone, so it is marked `failed` and
 /// never re-sent automatically (no double push).
-pub async fn fail_interrupted_sends(pool: &SqlitePool) -> Result<u64> {
+pub async fn fail_interrupted_sends(pool: &PgPool) -> Result<u64> {
     let done = sqlx::query(
         "UPDATE notifications SET status = 'failed', error = 'interrompu avant envoi'
          WHERE status = 'sending' AND sent_at IS NULL",
@@ -120,13 +126,13 @@ pub async fn fail_interrupted_sends(pool: &SqlitePool) -> Result<u64> {
 }
 
 /// Drop expired or used tokens older than the TTL.
-pub async fn prune_action_tokens(pool: &SqlitePool) -> Result<u64> {
-    let cutoff = (Utc::now() - Duration::days(ACTION_TTL_DAYS)).to_rfc3339();
+pub async fn prune_action_tokens(pool: &PgPool) -> Result<u64> {
+    let cutoff = Utc::now() - Duration::days(ACTION_TTL_DAYS);
     let done = sqlx::query(
         "DELETE FROM notification_actions
-         WHERE julianday(expires_at) < julianday(?) OR (used_at IS NOT NULL AND julianday(used_at) < julianday(?))",
+         WHERE expires_at < $1 OR (used_at IS NOT NULL AND used_at < $2)",
     )
-    .bind(Utc::now().to_rfc3339())
+    .bind(Utc::now())
     .bind(cutoff)
     .execute(pool)
     .await?;
@@ -136,15 +142,9 @@ pub async fn prune_action_tokens(pool: &SqlitePool) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::sqlite::SqlitePoolOptions;
 
-    async fn pool() -> SqlitePool {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    async fn pool() -> PgPool {
+        let pool = crate::testdb::pool().await;
         sqlx::query("INSERT INTO tasks (id, title) VALUES (1, 'T')")
             .execute(&pool)
             .await
@@ -172,25 +172,7 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_buttons_of_one_task_redeem_only_once() {
-        // File database with several connections, so the two redeems really
-        // run on separate connections (an in-memory pool has only one).
-        let path = std::env::temp_dir().join(format!("helvyx-redeem-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let opts = sqlx::sqlite::SqliteConnectOptions::new()
-            .filename(&path)
-            .create_if_missing(true)
-            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-            .busy_timeout(std::time::Duration::from_secs(10));
-        let pool = SqlitePoolOptions::new()
-            .max_connections(4)
-            .connect_with(opts)
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        sqlx::query("INSERT INTO tasks (id, title) VALUES (1, 'T')")
-            .execute(&pool)
-            .await
-            .unwrap();
+        let pool = pool().await;
         for _ in 0..20 {
             let done = create_action_token(&pool, 1, ACTION_COMPLETE)
                 .await
@@ -207,10 +189,6 @@ mod tests {
                 .filter(|r| r.is_some())
                 .count();
             assert_eq!(wins, 1);
-        }
-        pool.close().await;
-        for ext in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
         }
     }
 

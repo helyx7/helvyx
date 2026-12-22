@@ -6,7 +6,7 @@ use crate::db;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 pub const KEY: &str = "cleanup";
 /// Keys a client may set, in display order.
@@ -95,7 +95,7 @@ impl CleanupSettings {
 }
 
 /// Saved overrides (a JSON object holding any subset of [`KEYS`]).
-pub async fn overrides(pool: &SqlitePool) -> Result<Map<String, Value>> {
+pub async fn overrides(pool: &PgPool) -> Result<Map<String, Value>> {
     let raw = db::get_setting(pool, KEY).await?;
     Ok(raw
         .and_then(|r| serde_json::from_str::<Value>(&r).ok())
@@ -107,7 +107,7 @@ pub async fn overrides(pool: &SqlitePool) -> Result<Map<String, Value>> {
 }
 
 /// Effective settings: `defaults` (from config.toml) overlaid by the valid saved overrides.
-pub async fn load(pool: &SqlitePool, defaults: &CleanupSettings) -> Result<CleanupSettings> {
+pub async fn load(pool: &PgPool, defaults: &CleanupSettings) -> Result<CleanupSettings> {
     let mut out = defaults.clone();
     for (key, value) in overrides(pool).await? {
         if let Some(n) = value.as_i64()
@@ -119,41 +119,41 @@ pub async fn load(pool: &SqlitePool, defaults: &CleanupSettings) -> Result<Clean
     Ok(out)
 }
 
-/// Change some keys (`None` gives a key back to its default). Each key is one atomic
-/// SQL update of the stored object, all in one transaction, so two requests that
-/// touch different keys at the same moment cannot drop each other's value.
-pub async fn apply_changes(pool: &SqlitePool, changes: &[(String, Option<i64>)]) -> Result<()> {
+/// Change some keys (`None` gives a key back to its default). The stored object is
+/// locked while it is changed, so two requests that touch different keys at the
+/// same moment cannot drop each other's value.
+pub async fn apply_changes(pool: &PgPool, changes: &[(String, Option<i64>)]) -> Result<()> {
+    if let Some((key, _)) = changes.iter().find(|(k, _)| !KEYS.contains(&k.as_str())) {
+        anyhow::bail!("unknown cleanup key {key}");
+    }
     let mut tx = pool.begin().await?;
-    for (key, value) in changes {
-        if !KEYS.contains(&key.as_str()) {
-            anyhow::bail!("unknown cleanup key {key}");
-        }
-        let path = format!("$.{key}");
-        let base = "CASE WHEN json_valid(settings.value) AND json_type(settings.value) = 'object'
-                         THEN settings.value ELSE '{}' END";
-        let sql = match value {
-            Some(_) => format!(
-                "INSERT INTO settings (key, value) VALUES (?1, json_set('{{}}', ?2, ?3))
-                 ON CONFLICT(key) DO UPDATE SET value = json_set({base}, ?2, ?3)"
-            ),
-            None => format!(
-                "INSERT INTO settings (key, value) VALUES (?1, '{{}}')
-                 ON CONFLICT(key) DO UPDATE SET value = json_remove({base}, ?2)"
-            ),
-        };
-        let query = sqlx::query(&sql).bind(KEY).bind(&path);
-        match value {
-            Some(days) => query.bind(days),
-            None => query,
-        }
+    // The row must exist to be locked.
+    sqlx::query("INSERT INTO settings (key, value) VALUES ($1, '{}') ON CONFLICT (key) DO NOTHING")
+        .bind(KEY)
         .execute(&mut *tx)
         .await?;
+    let raw: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = $1 FOR UPDATE")
+        .bind(KEY)
+        .fetch_one(&mut *tx)
+        .await?;
+    // A damaged value is replaced.
+    let mut map: Map<String, Value> = serde_json::from_str(&raw).unwrap_or_default();
+    for (key, value) in changes {
+        match value {
+            Some(days) => map.insert(key.clone(), Value::from(*days)),
+            None => map.remove(key),
+        };
     }
+    sqlx::query("UPDATE settings SET value = $1 WHERE key = $2")
+        .bind(serde_json::to_string(&map)?)
+        .bind(KEY)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(())
 }
 
-pub async fn save_overrides(pool: &SqlitePool, map: &Map<String, Value>) -> Result<()> {
+pub async fn save_overrides(pool: &PgPool, map: &Map<String, Value>) -> Result<()> {
     db::set_setting(pool, KEY, &serde_json::to_string(map)?).await
 }
 
@@ -161,13 +161,8 @@ pub async fn save_overrides(pool: &SqlitePool, map: &Map<String, Value>) -> Resu
 mod tests {
     use super::*;
 
-    async fn pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    async fn pool() -> PgPool {
+        let pool = crate::testdb::pool().await;
         pool
     }
 

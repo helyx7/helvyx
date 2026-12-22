@@ -8,9 +8,9 @@ use axum::Json;
 use axum::extract::{Query, State};
 use helvyx_core::inbox::INBOX_WHERE;
 use helvyx_core::models::Item;
+use helvyx_core::stamp::Stamp;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::Connection;
 
 #[derive(Deserialize)]
 pub struct InboxQuery {
@@ -22,8 +22,8 @@ pub async fn list(
     Query(q): Query<InboxQuery>,
 ) -> Result<Json<Value>, AppError> {
     let items: Vec<Item> = sqlx::query_as(&format!(
-        "SELECT i.* FROM items i WHERE {INBOX_WHERE} AND (? IS NULL OR i.source_id = ?)
-         ORDER BY (i.status = 'new') DESC, julianday(i.fetched_at) DESC, i.id DESC LIMIT 500"
+        "SELECT i.* FROM items i WHERE {INBOX_WHERE} AND ($1 IS NULL OR i.source_id = $2)
+         ORDER BY (i.status = 'new') DESC, i.fetched_at DESC, i.id DESC LIMIT 500"
     ))
     .bind(q.source)
     .bind(q.source)
@@ -31,9 +31,10 @@ pub async fn list(
     .await?;
     // Groups: one per source, items without a source under "Autres".
     let sources: Vec<(Option<i64>, String, i64, i64)> = sqlx::query_as(&format!(
-        "SELECT i.source_id, coalesce(s.name, 'Autres'), count(*), coalesce(sum(i.status = 'new'), 0)
+        "SELECT i.source_id, coalesce(s.name, 'Autres'), count(*), count(*) FILTER (WHERE i.status = 'new')
          FROM items i LEFT JOIN sources s ON s.id = i.source_id
-         WHERE {INBOX_WHERE} GROUP BY i.source_id ORDER BY 2 COLLATE NOCASE"
+         WHERE {INBOX_WHERE} GROUP BY i.source_id, s.name
+         ORDER BY lower(coalesce(s.name, 'Autres'))"
     ))
     .fetch_all(&state.pool)
     .await?;
@@ -75,7 +76,7 @@ pub struct ActionBody {
     due_date: Option<String>,
 }
 
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%SZ','now')";
+const NOW: &str = "now()";
 
 pub async fn action(
     State(state): State<AppState>,
@@ -94,19 +95,22 @@ pub async fn action(
         _ => None,
     };
     // One transaction for the whole batch: all of it applies, or none of it.
-    // IMMEDIATE takes the write lock up front, so a read-then-write batch cannot
-    // fail with SQLITE_BUSY halfway through.
-    let mut conn = state.pool.acquire().await?;
-    let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
+    // Every row is locked up front, in id order: two batches on the same items wait
+    // for each other instead of deadlocking.
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("SELECT 1 FROM items WHERE id = ANY($1) ORDER BY id FOR UPDATE")
+        .bind(&body.ids)
+        .execute(&mut *tx)
+        .await?;
     // Only items the action applies to: documents and notes never move.
-    let in_inbox = format!("{INBOX_WHERE} AND i.id = ?");
+    let in_inbox = format!("{INBOX_WHERE} AND i.id = $1");
     let mut count = 0u64;
     let mut tasks = Vec::new();
     for id in &body.ids {
         let changed = match body.action.as_str() {
             "read" => sqlx::query(&format!(
                 "UPDATE items AS i SET status = 'read', read_at = {NOW}, updated_at = {NOW}
-                 WHERE i.status = 'new' AND i.kind NOT IN ('document', 'note') AND i.id = ?"
+                 WHERE i.status = 'new' AND i.kind NOT IN ('document', 'note') AND i.id = $1"
             ))
             .bind(id)
             .execute(&mut *tx)
@@ -130,7 +134,7 @@ pub async fn action(
             .rows_affected(),
             "restore" => sqlx::query(&format!(
                 "UPDATE items SET status = 'new', trashed_at = NULL, decided_at = NULL, updated_at = {NOW}
-                 WHERE id = ? AND status IN ('trashed', 'archived', 'sorted')
+                 WHERE id = $1 AND status IN ('trashed', 'archived', 'sorted')
                    AND kind NOT IN ('document', 'note')"
             ))
             .bind(id)
@@ -162,12 +166,12 @@ pub async fn action(
 /// keeps that task. The insert checks for an existing task in the same
 /// statement, so two actions on one item cannot both create a task.
 async fn make_task(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: i64,
-    due: Option<&(String, bool)>,
+    due: Option<&(Stamp, bool)>,
 ) -> Result<Option<i64>, AppError> {
     let found: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(&format!(
-        "SELECT i.title, i.summary, i.category FROM items i WHERE {INBOX_WHERE} AND i.id = ?"
+        "SELECT i.title, i.summary, i.category FROM items i WHERE {INBOX_WHERE} AND i.id = $1"
     ))
     .bind(id)
     .fetch_optional(&mut **tx)
@@ -180,16 +184,16 @@ async fn make_task(
         "INSERT INTO tasks
          (item_id, title, description, due_at, due_all_day, category, status,
           managed_by_source, origin, position, updated_at)
-         SELECT ?, ?, ?, ?, ?, ?, 'open', 0, 'manual',
+         SELECT $1, $2, $3, $4, $5, $6, 'open', 0, 'manual',
                 (SELECT coalesce(max(position), 0) + 1 FROM tasks), {NOW}
-         WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE item_id = ?)
+         WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE item_id = $7)
          RETURNING id"
     ))
     .bind(id)
     .bind(title)
     .bind(summary)
     .bind(due.map(|d| d.0.clone()))
-    .bind(due.is_some_and(|d| d.1))
+    .bind(due.is_some_and(|d| d.1) as i64)
     .bind(category)
     .bind(id)
     .fetch_optional(&mut **tx)
@@ -197,7 +201,7 @@ async fn make_task(
     let task_id = match created {
         Some((task_id,)) => task_id,
         None => {
-            sqlx::query_as::<_, (i64,)>("SELECT id FROM tasks WHERE item_id = ? LIMIT 1")
+            sqlx::query_as::<_, (i64,)>("SELECT id FROM tasks WHERE item_id = $1 LIMIT 1")
                 .bind(id)
                 .fetch_one(&mut **tx)
                 .await?
@@ -205,7 +209,7 @@ async fn make_task(
         }
     };
     sqlx::query(&format!(
-        "UPDATE items SET status = 'sorted', decided_at = {NOW}, updated_at = {NOW} WHERE id = ?"
+        "UPDATE items SET status = 'sorted', decided_at = {NOW}, updated_at = {NOW} WHERE id = $1"
     ))
     .bind(id)
     .execute(&mut **tx)

@@ -4,6 +4,7 @@
 
 use crate::models::Task;
 use crate::recurrence::to_utc;
+use crate::stamp::Stamp;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Timelike, Utc, Weekday};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 /// `tasks.status`. The trash is not a status: see [`TaskState::trashed_at`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
-#[sqlx(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum TaskStatus {
     Open,
     /// Kept overdue on purpose.
@@ -22,7 +23,7 @@ pub enum TaskStatus {
 }
 
 /// What [`transition`] needs to know about a task.
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone)]
 pub struct TaskState {
     pub status: TaskStatus,
     pub trashed_at: Option<String>,
@@ -63,15 +64,20 @@ pub enum TaskRefusal {
 
 impl Task {
     pub fn state(&self) -> TaskState {
-        TaskState {
-            status: self.status,
-            trashed_at: self.trashed_at.clone(),
-            due_at: self.due_at.clone(),
-        }
+        TaskState::new(self.status, self.trashed_at.clone(), self.due_at.clone())
     }
 }
 
 impl TaskState {
+    /// From the columns of a `tasks` row.
+    pub fn new(status: TaskStatus, trashed_at: Option<Stamp>, due_at: Option<Stamp>) -> Self {
+        Self {
+            status,
+            trashed_at: trashed_at.map(Into::into),
+            due_at: due_at.map(Into::into),
+        }
+    }
+
     pub fn require_not_trashed(&self) -> Result<(), TaskRefusal> {
         if self.trashed_at.is_some() {
             return Err(TaskRefusal::Trashed);
@@ -544,7 +550,7 @@ mod tests {
 
     #[tokio::test]
     async fn json_and_sql_values_are_the_ones_already_stored() {
-        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let pool = crate::testdb::pool().await;
         for (status, text) in [
             (Open, "open"),
             (Late, "late"),
@@ -556,7 +562,7 @@ mod tests {
                 serde_json::from_value::<TaskStatus>(text.into()).unwrap(),
                 status
             );
-            let (stored, read): (String, TaskStatus) = sqlx::query_as("SELECT ?, ?")
+            let (stored, read): (String, TaskStatus) = sqlx::query_as("SELECT $1, $2")
                 .bind(status)
                 .bind(text)
                 .fetch_one(&pool)

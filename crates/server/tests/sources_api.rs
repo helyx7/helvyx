@@ -67,6 +67,7 @@ async fn setup(temp: &TestDir) -> (axum::Router, String, PathBuf) {
 
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
@@ -355,6 +356,7 @@ async fn failing_feeds_never_leak_the_token() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
@@ -412,7 +414,7 @@ async fn failing_feeds_never_leak_the_token() {
     ];
     for (name, url, expect) in feeds {
         let (id,): (i64,) = sqlx::query_as(
-            "INSERT INTO sources (kind, name, config) VALUES ('ics', ?, ?) RETURNING id",
+            "INSERT INTO sources (kind, name, config) VALUES ('ics', $1, $2) RETURNING id",
         )
         .bind(name)
         .bind(json!({ "url": url }).to_string())
@@ -539,6 +541,7 @@ async fn unreadable_events_are_a_readiness_warning_not_an_error() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
@@ -635,6 +638,7 @@ async fn source_test_reports_a_failure_in_french_without_secrets() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.sources.allow_private_ics = true;
     // https to a closed local port: a real connection failure, without Internet.
     for kind in ["ics", "rss", "caldav", "webdav"] {

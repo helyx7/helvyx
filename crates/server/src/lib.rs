@@ -18,7 +18,7 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, SubsecRound, Utc};
 use futures::StreamExt;
 use helvyx_core::auth;
 use helvyx_core::config::Config;
@@ -30,6 +30,7 @@ use helvyx_core::models::{
 };
 use helvyx_core::notifications;
 use helvyx_core::schedule;
+use helvyx_core::stamp::Stamp;
 use helvyx_core::task::{
     Snooze, TaskAction, TaskRefusal, TaskStatus, UnknownSnooze, postponed_due, transition,
 };
@@ -38,7 +39,7 @@ use helvyx_ingest::manage::{self, SourceError, SourceInput, SourceView};
 use helvyx_notify::Notifier;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -49,7 +50,7 @@ use tower_http::trace::TraceLayer;
 #[derive(Clone)]
 pub struct AppState {
     pub cfg: Arc<Config>,
-    pub pool: SqlitePool,
+    pub pool: PgPool,
     pub tx: broadcast::Sender<String>,
     pub notifier: Notifier,
     pub engine: Arc<Engine>,
@@ -167,6 +168,13 @@ impl IntoResponse for AppError {
 
 impl From<sqlx::Error> for AppError {
     fn from(e: sqlx::Error) -> Self {
+        // PostgreSQL text cannot hold a NUL character: the request is wrong, not the hub.
+        if e.as_database_error()
+            .and_then(|d| d.code())
+            .is_some_and(|code| code == "22021")
+        {
+            return Self::bad("le texte contient un caractère interdit");
+        }
         Self::internal(e)
     }
 }
@@ -734,26 +742,26 @@ async fn health_report(
 }
 
 async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let now = Utc::now().to_rfc3339();
+    let now = Utc::now();
     let totals: Totals = sqlx::query_as(
         "SELECT
            (SELECT count(*) FROM items WHERE status NOT IN ('trashed', 'purged')) AS items,
            (SELECT count(*) FROM items WHERE status = 'new') AS unread,
            (SELECT count(*) FROM documents) AS documents,
            (SELECT count(*) FROM notes) AS notes,
-           (SELECT count(*) FROM events WHERE julianday(start_at) >= julianday(?) AND hidden = 0 AND archived = 0
+           (SELECT count(*) FROM events WHERE start_at >= $1 AND hidden = 0 AND archived = 0
              AND trashed_at IS NULL AND purged = 0) AS events_upcoming,
            (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
              AND trashed_at IS NULL AND purged = 0) AS tasks_open,
            (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
              AND trashed_at IS NULL AND purged = 0
-             AND due_at IS NOT NULL AND julianday(due_at) < julianday(?)
-             AND (remind_at IS NULL OR julianday(remind_at) <= julianday(?))) AS tasks_overdue,
-           0 AS past_events, 0 AS trash",
+             AND due_at IS NOT NULL AND due_at < $2
+             AND (remind_at IS NULL OR remind_at <= $3)) AS tasks_overdue,
+           0::bigint AS past_events, 0::bigint AS trash",
     )
-    .bind(&now)
-    .bind(&now)
-    .bind(&now)
+    .bind(now)
+    .bind(now)
+    .bind(now)
     .fetch_one(&state.pool)
     .await?;
     let mut totals = totals;
@@ -782,28 +790,28 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     .fetch_all(&state.pool)
     .await?;
 
-    let since = (Utc::now() - Duration::days(30)).to_rfc3339();
+    let since = Utc::now() - Duration::days(30);
     let per_day: Vec<DayRow> = sqlx::query_as(
-        "SELECT substr(created_at, 1, 10) AS day, count(*) AS count
-         FROM items WHERE julianday(created_at) >= julianday(?) AND status NOT IN ('trashed', 'purged') GROUP BY 1 ORDER BY 1",
+        "SELECT to_char(created_at, 'YYYY-MM-DD') AS day, count(*) AS count
+         FROM items WHERE created_at >= $1 AND status NOT IN ('trashed', 'purged') GROUP BY 1 ORDER BY 1",
     )
     .bind(since)
     .fetch_all(&state.pool)
     .await?;
 
     let upcoming: Vec<Item> = sqlx::query_as(
-        "SELECT * FROM items WHERE due_at IS NOT NULL AND julianday(due_at) >= julianday(?) AND status != 'done' AND status NOT IN ('trashed', 'purged')
-         ORDER BY julianday(due_at) LIMIT 8",
+        "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at >= $1 AND status != 'done' AND status NOT IN ('trashed', 'purged')
+         ORDER BY due_at LIMIT 8",
     )
-    .bind(&now)
+    .bind(now)
     .fetch_all(&state.pool)
     .await?;
 
     let overdue: Vec<Item> = sqlx::query_as(
-        "SELECT * FROM items WHERE due_at IS NOT NULL AND julianday(due_at) < julianday(?) AND status != 'done' AND status NOT IN ('trashed', 'purged')
-         ORDER BY julianday(due_at) LIMIT 8",
+        "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at < $1 AND status != 'done' AND status NOT IN ('trashed', 'purged')
+         ORDER BY due_at LIMIT 8",
     )
-    .bind(&now)
+    .bind(now)
     .fetch_all(&state.pool)
     .await?;
 
@@ -876,17 +884,15 @@ async fn list_items(
 ) -> Result<Json<Vec<Item>>, AppError> {
     let limit = q.limit.unwrap_or(50).clamp(1, 500);
     let offset = q.offset.unwrap_or(0).max(0);
-    let search =
-        q.q.as_ref()
-            .map(|s| format!("\"{}\"", s.replace('"', "\"\"")));
     let rows: Vec<Item> = sqlx::query_as(
         "SELECT * FROM items i
          WHERE i.status NOT IN ('trashed', 'purged')
-           AND (? IS NULL OR i.category = ?)
-           AND (? IS NULL OR i.kind = ?)
-           AND (? IS NULL OR i.status = ?)
-           AND (? IS NULL OR i.id IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?))
-         ORDER BY i.fetched_at DESC LIMIT ? OFFSET ?",
+           AND ($1 IS NULL OR i.category = $2)
+           AND ($3 IS NULL OR i.kind = $4)
+           AND ($5 IS NULL OR i.status = $6)
+           AND ($7 IS NULL OR search_vector(i.title || ' ' || coalesce(i.summary, '') || ' ' || coalesce(i.body_md, ''))
+                @@ search_query($8))
+         ORDER BY i.fetched_at DESC LIMIT $9 OFFSET $10",
     )
     .bind(&q.category)
     .bind(&q.category)
@@ -894,8 +900,8 @@ async fn list_items(
     .bind(&q.kind)
     .bind(&q.status)
     .bind(&q.status)
-    .bind(&search)
-    .bind(&search)
+    .bind(&q.q)
+    .bind(&q.q)
     .bind(limit)
     .bind(offset)
     .fetch_all(&state.pool)
@@ -907,27 +913,28 @@ async fn get_item(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
-    let item: Item = sqlx::query_as("SELECT * FROM items WHERE id = ?")
+    let item: Item = sqlx::query_as("SELECT * FROM items WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(AppError::not_found)?;
     let documents: Vec<Document> =
-        sqlx::query_as("SELECT * FROM documents WHERE item_id = ? ORDER BY id")
+        sqlx::query_as("SELECT * FROM documents WHERE item_id = $1 ORDER BY id")
             .bind(id)
             .fetch_all(&state.pool)
             .await?;
-    let notes: Vec<Note> = sqlx::query_as("SELECT * FROM notes WHERE item_id = ? ORDER BY id DESC")
-        .bind(id)
-        .fetch_all(&state.pool)
-        .await?;
+    let notes: Vec<Note> =
+        sqlx::query_as("SELECT * FROM notes WHERE item_id = $1 ORDER BY id DESC")
+            .bind(id)
+            .fetch_all(&state.pool)
+            .await?;
     let events: Vec<Event> =
-        sqlx::query_as("SELECT * FROM events WHERE item_id = ? ORDER BY start_at")
+        sqlx::query_as("SELECT * FROM events WHERE item_id = $1 ORDER BY start_at")
             .bind(id)
             .fetch_all(&state.pool)
             .await?;
     let tasks: Vec<Task> = sqlx::query_as(&format!(
-        "{} WHERE item_id = ? ORDER BY id",
+        "{} WHERE item_id = $1 ORDER BY id",
         tasks::TASK_SELECT
     ))
     .bind(id)
@@ -951,9 +958,9 @@ async fn patch_item(
     Json(p): Json<ItemPatch>,
 ) -> Result<Json<Value>, AppError> {
     sqlx::query(
-        "UPDATE items SET status = coalesce(?, status), priority = coalesce(?, priority),
-         category = coalesce(?, category), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
-         WHERE id = ?",
+        "UPDATE items SET status = coalesce($1, status), priority = coalesce($2, priority),
+         category = coalesce($3, category), updated_at = now()
+         WHERE id = $4",
     )
     .bind(&p.status)
     .bind(p.priority)
@@ -968,14 +975,14 @@ async fn patch_item(
 /// Remind later: keep the due date, hide the task from the active lists until
 /// `remind`. `status` comes from [`TaskAction::Snooze`].
 async fn snooze_until(
-    pool: &sqlx::SqlitePool,
+    pool: &sqlx::PgPool,
     task_id: i64,
     status: TaskStatus,
     remind: DateTime<Utc>,
 ) -> Result<(), AppError> {
-    sqlx::query("UPDATE tasks SET status = ?, remind_at = ? WHERE id = ?")
+    sqlx::query("UPDATE tasks SET status = $1, remind_at = $2 WHERE id = $3")
         .bind(status)
-        .bind(remind.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .bind(remind)
         .bind(task_id)
         .execute(pool)
         .await?;
@@ -999,7 +1006,7 @@ async fn task_action(
     Path(id): Path<i64>,
     Json(req): Json<TaskActionRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let current: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+    let current: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -1015,7 +1022,7 @@ async fn task_action(
         "keep_overdue" => {
             let status = next_status(TaskAction::KeepOverdue)?;
             if status != current.status {
-                sqlx::query("UPDATE tasks SET status = ?, remind_at = NULL WHERE id = ?")
+                sqlx::query("UPDATE tasks SET status = $1, remind_at = NULL WHERE id = $2")
                     .bind(status)
                     .bind(id)
                     .execute(&state.pool)
@@ -1030,17 +1037,14 @@ async fn task_action(
                 .as_deref()
                 .ok_or_else(|| AppError::bad("choisis une nouvelle échéance"))?;
             let due_at = parse_task_due(raw)?;
-            let due = DateTime::parse_from_rfc3339(&due_at)
-                .map_err(|_| AppError::bad("date invalide"))?
-                .with_timezone(&Utc);
-            if due <= Utc::now() {
+            if due_at.at() <= Utc::now() {
                 return Err(AppError::bad(
                     "la nouvelle échéance doit être dans le futur",
                 ));
             }
             sqlx::query(
-                "UPDATE tasks SET due_at = ?, due_all_day = 0, status = ?, done_at = NULL,
-                 remind_at = NULL, managed_by_source = 0 WHERE id = ?",
+                "UPDATE tasks SET due_at = $1, due_all_day = 0, status = $2, done_at = NULL,
+                 remind_at = NULL, managed_by_source = 0 WHERE id = $3",
             )
             .bind(due_at)
             .bind(status)
@@ -1052,7 +1056,7 @@ async fn task_action(
         "dismiss" => {
             let status = next_status(TaskAction::Dismiss)?;
             if status != current.status {
-                sqlx::query("UPDATE tasks SET status = ?, remind_at = NULL, dismissed_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?")
+                sqlx::query("UPDATE tasks SET status = $1, remind_at = NULL, dismissed_at = now() WHERE id = $2")
                     .bind(status)
                     .bind(id)
                     .execute(&state.pool)
@@ -1069,9 +1073,7 @@ async fn task_action(
                     let tz = state.notifier.timezone();
                     Snooze::parse(preset)?.target(Utc::now(), tz)
                 }
-                (None, Some(raw)) => DateTime::parse_from_rfc3339(&parse_task_due(raw)?)
-                    .map_err(|_| AppError::bad("date de rappel invalide"))?
-                    .with_timezone(&Utc),
+                (None, Some(raw)) => parse_task_due(raw)?.at(),
                 (None, None) => return Err(AppError::bad("choisis quand te le rappeler")),
             };
             if remind <= Utc::now() {
@@ -1081,7 +1083,7 @@ async fn task_action(
         }
         "cancel_reminder" => {
             next_status(TaskAction::CancelReminder)?;
-            sqlx::query("UPDATE tasks SET remind_at = NULL WHERE id = ?")
+            sqlx::query("UPDATE tasks SET remind_at = NULL WHERE id = $1")
                 .bind(id)
                 .execute(&state.pool)
                 .await?;
@@ -1095,12 +1097,12 @@ async fn task_action(
                 // A source task whose item still exists follows its source
                 // again (title/date updates), like before it was closed.
                 sqlx::query(
-                    "UPDATE tasks SET status = ?, done_at = NULL, remind_at = NULL,
+                    "UPDATE tasks SET status = $1, done_at = NULL, remind_at = NULL,
                      managed_by_source = CASE
                          WHEN origin = 'source' AND item_id IS NOT NULL
                               AND EXISTS (SELECT 1 FROM items WHERE items.id = tasks.item_id)
                          THEN 1 ELSE managed_by_source END,
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ? AND purged = 0",
+                     updated_at = now() WHERE id = $2 AND purged = 0",
                 )
                 .bind(status)
                 .bind(id)
@@ -1118,19 +1120,17 @@ async fn task_action(
     Ok(Json(value))
 }
 
-pub(crate) fn parse_task_due(raw: &str) -> Result<String, AppError> {
+pub(crate) fn parse_task_due(raw: &str) -> Result<Stamp, AppError> {
     let date = DateTime::parse_from_rfc3339(raw)
         .map_err(|_| AppError::bad("date invalide : utilise une date ISO avec fuseau"))?;
-    Ok(date
-        .with_timezone(&Utc)
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    Ok(date.with_timezone(&Utc).trunc_subsecs(0).into())
 }
 
 pub(crate) async fn cancel_pending_task_reminders(
-    pool: &SqlitePool,
+    pool: &PgPool,
     task_id: i64,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE ?")
+    sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE $1")
         .bind(format!("task:{task_id}:%"))
         .execute(pool)
         .await?;
@@ -1150,7 +1150,7 @@ async fn list_documents(
     State(state): State<AppState>,
     Query(q): Query<DocumentQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> =
+    let mut qb: sqlx::QueryBuilder<sqlx::Postgres> =
         sqlx::QueryBuilder::new("SELECT d.* FROM documents d WHERE 1 = 1");
     if let Some(text) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
         let like = format!(
@@ -1159,7 +1159,7 @@ async fn list_documents(
                 .replace('%', "\\%")
                 .replace('_', "\\_")
         );
-        qb.push(" AND d.title LIKE ")
+        qb.push(" AND d.title ILIKE ")
             .push_bind(like)
             .push(" ESCAPE '\\'");
     }
@@ -1217,7 +1217,7 @@ async fn document_file(
     Path(id): Path<i64>,
     Query(query): Query<DocumentFileQuery>,
 ) -> Result<Response, AppError> {
-    let doc: Document = sqlx::query_as("SELECT * FROM documents WHERE id = ?")
+    let doc: Document = sqlx::query_as("SELECT * FROM documents WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -1266,7 +1266,7 @@ async fn document_view(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
-    let doc: Document = sqlx::query_as("SELECT * FROM documents WHERE id = ?")
+    let doc: Document = sqlx::query_as("SELECT * FROM documents WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -1413,9 +1413,7 @@ async fn list_sources(State(state): State<AppState>) -> Result<Json<Vec<SourceVi
     let (_, _, next) =
         schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
     for v in &mut views {
-        v.next_sync_at = v
-            .enabled
-            .then(|| next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        v.next_sync_at = v.enabled.then(|| next.trunc_subsecs(0).into());
     }
     Ok(Json(views))
 }
@@ -1507,7 +1505,7 @@ async fn create_source(
 
     let mut sync = Value::Null;
     if req.sync.unwrap_or(true) {
-        let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = ?")
+        let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = $1")
             .bind(id)
             .fetch_one(&state.pool)
             .await?;
@@ -1612,7 +1610,7 @@ async fn sync_source(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
-    let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = ?")
+    let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -1712,8 +1710,8 @@ async fn list_notifications(
         ));
     }
     let rows: Vec<Notification> = sqlx::query_as(
-        "SELECT * FROM notifications WHERE (? = 'all' OR status = ?)
-         ORDER BY COALESCE(sent_at, created_at) DESC, id DESC LIMIT ?",
+        "SELECT * FROM notifications WHERE ($1 = 'all' OR status = $2)
+         ORDER BY COALESCE(sent_at, created_at) DESC, id DESC LIMIT $3",
     )
     .bind(status)
     .bind(status)
@@ -1745,7 +1743,7 @@ async fn notification_settings_json(state: &AppState) -> Result<Value, AppError>
         sqlx::query_as("SELECT count(*) FROM notifications WHERE status = 'pending'")
             .fetch_one(&state.pool)
             .await?;
-    let (last_sent,): (Option<String>,) =
+    let (last_sent,): (Option<Stamp>,) =
         sqlx::query_as("SELECT max(sent_at) FROM notifications WHERE status = 'sent'")
             .fetch_one(&state.pool)
             .await?;
@@ -1809,7 +1807,7 @@ async fn notification_action(
             message: "lien expiré ou déjà utilisé : ouvre Helvyx".into(),
         });
     };
-    let task: Option<Task> = sqlx::query_as(&format!("{} WHERE id = ?", tasks::TASK_SELECT))
+    let task: Option<Task> = sqlx::query_as(&format!("{} WHERE id = $1", tasks::TASK_SELECT))
         .bind(task_id)
         .fetch_optional(&state.pool)
         .await?;
@@ -1982,21 +1980,14 @@ async fn calendar_feed(
         if moved.is_some() && !live.contains(master) {
             continue;
         }
-        let Ok(start) = DateTime::parse_from_rfc3339(&e.start_at) else {
-            continue;
-        };
-        let end = e
-            .end_at
-            .as_deref()
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok());
         let excluded = helvyx_core::recurrence::parse_exdates(e.exdates.as_deref());
         events.push(helvyx_core::ics::IcsEvent {
             uid: e.uid,
             title: e.title,
             description: e.description,
             location: e.location,
-            start: start.with_timezone(&Utc),
-            end: end.map(|d| d.with_timezone(&Utc)),
+            start: e.start_at.at(),
+            end: e.end_at.map(|d| d.at()),
             all_day: e.all_day != 0,
             rrule: e.rrule,
             cancelled: false,
@@ -2064,8 +2055,8 @@ pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
 }
 
 #[allow(dead_code)]
-async fn annotations_for(pool: &SqlitePool, doc: i64) -> Result<Vec<Annotation>, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM annotations WHERE document_id = ? ORDER BY page, id")
+async fn annotations_for(pool: &PgPool, doc: i64) -> Result<Vec<Annotation>, sqlx::Error> {
+    sqlx::query_as("SELECT * FROM annotations WHERE document_id = $1 ORDER BY page, id")
         .bind(doc)
         .fetch_all(pool)
         .await

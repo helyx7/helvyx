@@ -59,6 +59,7 @@ async fn setup(
 ) -> (AppState, axum::Router, String, Vec<i64>) {
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
@@ -72,15 +73,14 @@ async fn setup(
     for (title, mime, bytes) in files {
         let rel = format!("documents/{title}");
         std::fs::write(state.cfg.paths.data_dir.join(&rel), bytes).unwrap();
-        let id = sqlx::query("INSERT INTO documents (item_id, title, path, mime, sha256, size) VALUES (NULL, ?, ?, ?, 'x', ?)")
+        let id = sqlx::query_scalar::<_, i64>("INSERT INTO documents (item_id, title, path, mime, sha256, size) VALUES (NULL, $1, $2, $3, 'x', $4) RETURNING id")
             .bind(*title)
             .bind(&rel)
             .bind(*mime)
             .bind(bytes.len() as i64)
-            .execute(&state.pool)
+            .fetch_one(&state.pool)
             .await
-            .unwrap()
-            .last_insert_rowid();
+            .unwrap();
         ids.push(id);
     }
     let app = router(state.clone());

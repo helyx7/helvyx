@@ -3,7 +3,7 @@ use argon2::Argon2;
 use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use sha2::{Digest, Sha256};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 use crate::models::User;
 
@@ -64,76 +64,71 @@ pub fn check_password(password: &str, min: usize) -> Result<()> {
     Ok(())
 }
 
-pub async fn create_user(pool: &SqlitePool, username: &str, password: &str) -> Result<User> {
+pub async fn create_user(pool: &PgPool, username: &str, password: &str) -> Result<User> {
     check_username(username)?;
     check_password(password, 8)?;
     let hash = hash_password(password)?;
-    let id = sqlx::query(
-        "INSERT INTO users (username, password_hash, created_at)
-         VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
+    Ok(
+        sqlx::query_as("INSERT INTO users (username, password_hash) VALUES ($1, $2) RETURNING *")
+            .bind(username)
+            .bind(hash)
+            .fetch_one(pool)
+            .await?,
     )
-    .bind(username)
-    .bind(hash)
-    .execute(pool)
-    .await?
-    .last_insert_rowid();
-
-    get_user(pool, id)
-        .await?
-        .ok_or_else(|| anyhow!("user vanished"))
 }
 
-/// Create the first account, only while the table is empty. One statement, so
-/// two concurrent calls cannot both insert: SQLite runs writes one at a time.
+/// Create the first account, only while the table is empty. The lock
+/// makes a second concurrent call wait, then see the first account.
 /// Returns `None` when an account already exists.
 pub async fn create_first_user(
-    pool: &SqlitePool,
+    pool: &PgPool,
     username: &str,
     password: &str,
 ) -> Result<Option<User>> {
     check_username(username)?;
     check_password(password, SETUP_MIN_PASSWORD)?;
     let hash = hash_password(password)?;
-    let done = sqlx::query(
-        "INSERT INTO users (username, password_hash, created_at)
-         SELECT ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ','now')
-         WHERE NOT EXISTS (SELECT 1 FROM users)",
+    let mut tx = pool.begin().await?;
+    sqlx::query("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await?;
+    let user = sqlx::query_as(
+        "INSERT INTO users (username, password_hash)
+         SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM users) RETURNING *",
     )
     .bind(username)
     .bind(hash)
-    .execute(pool)
+    .fetch_optional(&mut *tx)
     .await?;
-    if done.rows_affected() == 0 {
-        return Ok(None);
-    }
-    get_user(pool, done.last_insert_rowid()).await
+    tx.commit().await?;
+    Ok(user)
 }
 
-pub async fn get_user(pool: &SqlitePool, id: i64) -> Result<Option<User>> {
+pub async fn get_user(pool: &PgPool, id: i64) -> Result<Option<User>> {
     Ok(
-        sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = ?")
+        sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
             .bind(id)
             .fetch_optional(pool)
             .await?,
     )
 }
 
-pub async fn find_user(pool: &SqlitePool, username: &str) -> Result<Option<User>> {
+pub async fn find_user(pool: &PgPool, username: &str) -> Result<Option<User>> {
     Ok(
-        sqlx::query_as::<_, User>("SELECT * FROM users WHERE username = ?")
+        sqlx::query_as::<_, User>("SELECT * FROM users WHERE username = $1")
             .bind(username)
             .fetch_optional(pool)
             .await?,
     )
 }
 
-pub async fn create_session(pool: &SqlitePool, user_id: i64, hours: i64) -> Result<String> {
+pub async fn create_session(pool: &PgPool, user_id: i64, hours: i64) -> Result<String> {
     let token = new_token();
     let hash = token_hash(&token);
     sqlx::query(
         "INSERT INTO sessions (token_hash, user_id, created_at, expires_at)
-         VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ','now'),
-                 strftime('%Y-%m-%dT%H:%M:%SZ','now', ?))",
+         VALUES ($1, $2, now(),
+                 now() + $3::interval)",
     )
     .bind(hash)
     .bind(user_id)
@@ -143,12 +138,12 @@ pub async fn create_session(pool: &SqlitePool, user_id: i64, hours: i64) -> Resu
     Ok(token)
 }
 
-pub async fn user_for_session(pool: &SqlitePool, token: &str) -> Result<Option<User>> {
+pub async fn user_for_session(pool: &PgPool, token: &str) -> Result<Option<User>> {
     let hash = token_hash(token);
     let row = sqlx::query_as::<_, User>(
         "SELECT u.* FROM users u
          JOIN sessions s ON s.user_id = u.id
-         WHERE s.token_hash = ? AND s.expires_at > strftime('%Y-%m-%dT%H:%M:%SZ','now')",
+         WHERE s.token_hash = $1 AND s.expires_at > now()",
     )
     .bind(hash)
     .fetch_optional(pool)
@@ -156,8 +151,8 @@ pub async fn user_for_session(pool: &SqlitePool, token: &str) -> Result<Option<U
     Ok(row)
 }
 
-pub async fn delete_session(pool: &SqlitePool, token: &str) -> Result<()> {
-    sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
+pub async fn delete_session(pool: &PgPool, token: &str) -> Result<()> {
+    sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
         .bind(token_hash(token))
         .execute(pool)
         .await?;
@@ -165,13 +160,13 @@ pub async fn delete_session(pool: &SqlitePool, token: &str) -> Result<()> {
 }
 
 /// Create the agent token (read-only, GET/HEAD only). Replaces any previous one.
-pub async fn create_agent_token(pool: &SqlitePool) -> Result<String> {
+pub async fn create_agent_token(pool: &PgPool) -> Result<String> {
     let token = new_token();
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM agent_tokens")
         .execute(&mut *tx)
         .await?;
-    sqlx::query("INSERT INTO agent_tokens (token_hash) VALUES (?)")
+    sqlx::query("INSERT INTO agent_tokens (token_hash) VALUES ($1)")
         .bind(token_hash(&token))
         .execute(&mut *tx)
         .await?;
@@ -179,23 +174,24 @@ pub async fn create_agent_token(pool: &SqlitePool) -> Result<String> {
     Ok(token)
 }
 
-pub async fn revoke_agent_tokens(pool: &SqlitePool) -> Result<u64> {
+pub async fn revoke_agent_tokens(pool: &PgPool) -> Result<u64> {
     Ok(sqlx::query("DELETE FROM agent_tokens")
         .execute(pool)
         .await?
         .rows_affected())
 }
 
-pub async fn agent_token_valid(pool: &SqlitePool, token: &str) -> Result<bool> {
-    let row: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM agent_tokens WHERE token_hash = ?")
-        .bind(token_hash(token))
-        .fetch_optional(pool)
-        .await?;
-    Ok(row.is_some())
+pub async fn agent_token_valid(pool: &PgPool, token: &str) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM agent_tokens WHERE token_hash = $1)")
+            .bind(token_hash(token))
+            .fetch_one(pool)
+            .await?,
+    )
 }
 
 /// The single local account. Agent requests act as it, read-only.
-pub async fn sole_user(pool: &SqlitePool) -> Result<Option<User>> {
+pub async fn sole_user(pool: &PgPool) -> Result<Option<User>> {
     Ok(
         sqlx::query_as::<_, User>("SELECT * FROM users ORDER BY id LIMIT 1")
             .fetch_optional(pool)
@@ -203,16 +199,14 @@ pub async fn sole_user(pool: &SqlitePool) -> Result<Option<User>> {
     )
 }
 
-pub async fn purge_expired_sessions(pool: &SqlitePool) -> Result<u64> {
-    let r = sqlx::query(
-        "DELETE FROM sessions WHERE expires_at <= strftime('%Y-%m-%dT%H:%M:%SZ','now')",
-    )
-    .execute(pool)
-    .await?;
+pub async fn purge_expired_sessions(pool: &PgPool) -> Result<u64> {
+    let r = sqlx::query("DELETE FROM sessions WHERE expires_at <= now()")
+        .execute(pool)
+        .await?;
     Ok(r.rows_affected())
 }
 
-pub async fn user_count(pool: &SqlitePool) -> Result<i64> {
+pub async fn user_count(pool: &PgPool) -> Result<i64> {
     let row: (i64,) = sqlx::query_as("SELECT count(*) FROM users")
         .fetch_one(pool)
         .await?;
@@ -225,15 +219,10 @@ mod tests {
 
     #[tokio::test]
     async fn create_user_stores_an_argon2id_hash_never_the_password() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let pool = crate::testdb::pool().await;
         let password = "correct-horse-battery";
         let user = create_user(&pool, "admin", password).await.unwrap();
-        let (stored,): (String,) = sqlx::query_as("SELECT password_hash FROM users WHERE id = ?")
+        let (stored,): (String,) = sqlx::query_as("SELECT password_hash FROM users WHERE id = $1")
             .bind(user.id)
             .fetch_one(&pool)
             .await
@@ -244,13 +233,8 @@ mod tests {
         assert!(!verify_password(&stored, "wrong-password"));
     }
 
-    async fn memory_pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    async fn memory_pool() -> PgPool {
+        let pool = crate::testdb::pool().await;
         pool
     }
 

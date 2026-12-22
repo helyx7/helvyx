@@ -6,9 +6,10 @@
 
 use crate::config::Config;
 use crate::readiness::{self, Check, Status};
+use crate::stamp::Stamp;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 /// A source with no successful sync for this long is "muette".
 pub const SILENT_HOURS: i64 = 24;
@@ -201,7 +202,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             technical: None,
             level: Level::Error,
             title: "Base de données abîmée".into(),
-            detail: "la vérification d'intégrité SQLite échoue".into(),
+            detail: "PostgreSQL ne répond pas ou signale des pages abîmées".into(),
             action: "Ne pas continuer à écrire : sauvegarder le dossier de données, puis vérifier avec helvyx doctor".into(),
         });
     }
@@ -388,16 +389,16 @@ type SourceRow = (
     String,
     String,
     bool,
-    Option<String>,
-    Option<String>,
+    Option<Stamp>,
+    Option<Stamp>,
     Option<String>,
     Option<String>,
 );
 
 /// Read the facts from the database and the data directory.
-pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Facts {
+pub async fn gather(cfg: &Config, pool: &PgPool, now: DateTime<Utc>) -> Facts {
     let rows: Vec<SourceRow> = sqlx::query_as(
-        "SELECT s.id, s.name, s.kind, s.enabled, s.last_sync_at,
+        "SELECT s.id, s.name, s.kind, s.enabled <> 0, s.last_sync_at,
                 (SELECT max(r.finished_at) FROM sync_runs r WHERE r.source_id = s.id AND r.status = 'ok'),
                 s.last_status, s.last_error
              FROM sources s ORDER BY s.id",
@@ -413,8 +414,8 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
                     name,
                     kind,
                     enabled,
-                    last_sync_at,
-                    last_success_at,
+                    last_sync_at: last_sync_at.map(Into::into),
+                    last_success_at: last_success_at.map(Into::into),
                     last_status,
                     last_error,
                 }
@@ -423,14 +424,13 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
         .collect();
     let (failed_sends,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM notifications WHERE status = 'failed'
-         AND julianday(created_at) > julianday(?, ?)",
+         AND created_at > $1",
     )
-    .bind(now.to_rfc3339())
-    .bind(format!("-{FAILED_WINDOW_HOURS} hours"))
+    .bind(now - chrono::Duration::hours(FAILED_WINDOW_HOURS))
     .fetch_one(pool)
     .await
     .unwrap_or((0,));
-    let (last_sent_at,): (Option<String>,) =
+    let (last_sent_at,): (Option<Stamp>,) =
         sqlx::query_as("SELECT max(sent_at) FROM notifications WHERE status = 'sent'")
             .fetch_one(pool)
             .await
@@ -440,14 +440,21 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
             .fetch_one(pool)
             .await
             .unwrap_or((0,));
-    // quick_check is a full scan but cheap for a personal hub; "ok" is the only good answer.
-    let integrity: Vec<(String,)> = sqlx::query_as("PRAGMA quick_check")
-        .fetch_all(pool)
+    // Damaged pages PostgreSQL has met so far (0 when the server runs without checksums).
+    // No answer at all is a problem too.
+    let integrity_ok = sqlx::query_scalar::<_, bool>(
+        "SELECT coalesce(checksum_failures, 0) = 0 FROM pg_stat_database
+         WHERE datname = current_database()",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or(false);
+    let db_bytes: Option<i64> = sqlx::query_scalar("SELECT pg_database_size(current_database())")
+        .fetch_one(pool)
         .await
-        .unwrap_or_default();
-    let integrity_ok = integrity.len() == 1 && integrity[0].0 == "ok";
+        .ok();
     let (migrations_applied, migrations_latest): (i64, Option<i64>) =
-        sqlx::query_as("SELECT count(*), max(version) FROM _sqlx_migrations WHERE success = 1")
+        sqlx::query_as("SELECT count(*), max(version) FROM _sqlx_migrations WHERE success")
             .fetch_one(pool)
             .await
             .unwrap_or((0, None));
@@ -455,16 +462,16 @@ pub async fn gather(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Fact
     Facts {
         sources,
         failed_sends,
-        last_sent_at,
+        last_sent_at: last_sent_at.map(Into::into),
         pending,
         integrity_ok,
         disk_free_gb: crate::readiness::free_gb(data_dir),
         backup_age_days: crate::readiness::newest_backup_age_days(&data_dir.join("backups")),
-        db_bytes: std::fs::metadata(cfg.db_path()).ok().map(|m| m.len()),
+        db_bytes: db_bytes.map(|b| b as u64),
         update: read_update_status(&cfg.update.status_file),
         migrations_applied,
         migrations_latest,
-        migrations_expected: sqlx::migrate!("./migrations").migrations.len() as i64,
+        migrations_expected: crate::db::MIGRATOR.migrations.len() as i64,
         running_version: crate::app_version().to_string(),
     }
 }
@@ -475,7 +482,7 @@ pub fn read_update_status(path: &std::path::Path) -> Option<UpdateStatus> {
 }
 
 /// Gather the facts and the readiness checks, then build the report.
-pub async fn report(cfg: &Config, pool: &SqlitePool, now: DateTime<Utc>) -> Health {
+pub async fn report(cfg: &Config, pool: &PgPool, now: DateTime<Utc>) -> Health {
     let facts = gather(cfg, pool, now).await;
     let checks = readiness::check(cfg, pool).await.checks;
     assemble(facts, &checks, now)
@@ -674,17 +681,12 @@ mod tests {
 
     #[tokio::test]
     async fn gather_counts_only_recent_failed_sends() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        let recent = (now() - Duration::hours(2)).to_rfc3339();
-        let old = (now() - Duration::days(3)).to_rfc3339();
-        for (status, created) in [("failed", &recent), ("failed", &old), ("sent", &recent)] {
+        let pool = crate::testdb::pool().await;
+        let recent = now() - Duration::hours(2);
+        let old = now() - Duration::days(3);
+        for (status, created) in [("failed", recent), ("failed", old), ("sent", recent)] {
             sqlx::query(
-                "INSERT INTO notifications (title, status, created_at, sent_at) VALUES ('t', ?, ?, ?)",
+                "INSERT INTO notifications (title, status, created_at, sent_at) VALUES ('t', $1, $2, $3)",
             )
             .bind(status)
             .bind(created)
@@ -696,7 +698,7 @@ mod tests {
         let cfg = Config::default();
         let facts = gather(&cfg, &pool, now()).await;
         assert_eq!(facts.failed_sends, 1);
-        assert_eq!(facts.last_sent_at.as_deref(), Some(recent.as_str()));
+        assert_eq!(facts.last_sent_at.as_deref(), Some(&*Stamp::from(recent)));
         assert!(facts.integrity_ok);
     }
 
@@ -720,36 +722,32 @@ mod tests {
 
     #[tokio::test]
     async fn gather_reports_last_success_and_migrations() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        let ok_at = (now() - Duration::hours(3)).to_rfc3339();
-        let source_id = sqlx::query("INSERT INTO sources (kind, name) VALUES ('ics', 'Moodle')")
-            .execute(&pool)
-            .await
-            .unwrap()
-            .last_insert_rowid();
-        sqlx::query("INSERT INTO sync_runs (source_id, started_at, finished_at, status) VALUES (?, ?, ?, 'ok')")
+        let pool = crate::testdb::pool().await;
+        let ok_at = now() - Duration::hours(3);
+        let source_id: i64 = sqlx::query_scalar(
+            "INSERT INTO sources (kind, name) VALUES ('ics', 'Moodle') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO sync_runs (source_id, started_at, finished_at, status) VALUES ($1, $2, $3, 'ok')")
             .bind(source_id)
-            .bind(&ok_at)
-            .bind(&ok_at)
+            .bind(ok_at)
+            .bind(ok_at)
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO sync_runs (source_id, started_at, finished_at, status) VALUES (?, ?, ?, 'error')")
+        sqlx::query("INSERT INTO sync_runs (source_id, started_at, finished_at, status) VALUES ($1, $2, $3, 'error')")
             .bind(source_id)
-            .bind((now() - Duration::hours(1)).to_rfc3339())
-            .bind((now() - Duration::hours(1)).to_rfc3339())
+            .bind(now() - Duration::hours(1))
+            .bind(now() - Duration::hours(1))
             .execute(&pool)
             .await
             .unwrap();
         let facts = gather(&Config::default(), &pool, now()).await;
         assert_eq!(
             facts.sources[0].last_success_at.as_deref(),
-            Some(ok_at.as_str())
+            Some(&*Stamp::from(ok_at))
         );
         assert_eq!(facts.migrations_applied, facts.migrations_expected);
         assert!(facts.migrations_latest.is_some());

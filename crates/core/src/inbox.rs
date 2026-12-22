@@ -4,28 +4,28 @@
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 /// SQL condition (alias `i`) selecting the inbox.
 pub const INBOX_WHERE: &str = "i.status IN ('new', 'read') AND i.kind NOT IN ('document', 'note')";
 
 /// `(new, total)` items in the inbox.
-pub async fn counts(pool: &SqlitePool) -> Result<(i64, i64)> {
+pub async fn counts(pool: &PgPool) -> Result<(i64, i64)> {
     Ok(sqlx::query_as(&format!(
-        "SELECT coalesce(sum(i.status = 'new'), 0), count(*) FROM items i WHERE {INBOX_WHERE}"
+        "SELECT count(*) FILTER (WHERE i.status = 'new'), count(*) FROM items i WHERE {INBOX_WHERE}"
     ))
     .fetch_one(pool)
     .await?)
 }
 
 /// Read items older than `days` leave the inbox as archived. Returns the count.
-pub async fn archive_read(pool: &SqlitePool, now: DateTime<Utc>, days: i64) -> Result<u64> {
-    let cutoff = (now - chrono::Duration::days(days)).to_rfc3339();
+pub async fn archive_read(pool: &PgPool, now: DateTime<Utc>, days: i64) -> Result<u64> {
+    let cutoff = now - chrono::Duration::days(days);
     let done = sqlx::query(
-        "UPDATE items SET status = 'archived', decided_at = ?
-         WHERE status = 'read' AND read_at IS NOT NULL AND julianday(read_at) < julianday(?)",
+        "UPDATE items SET status = 'archived', decided_at = $1
+         WHERE status = 'read' AND read_at IS NOT NULL AND read_at < $2",
     )
-    .bind(now.to_rfc3339())
+    .bind(now)
     .bind(cutoff)
     .execute(pool)
     .await?;
@@ -37,13 +37,8 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
 
-    async fn pool() -> SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    async fn pool() -> PgPool {
+        let pool = crate::testdb::pool().await;
         pool
     }
 
@@ -51,7 +46,7 @@ mod tests {
     async fn only_items_read_more_than_the_delay_ago_are_archived() {
         let pool = pool().await;
         let now = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
-        let ago = |d: i64| (now - chrono::Duration::days(d)).to_rfc3339();
+        let ago = |d: i64| now - chrono::Duration::days(d);
         for (id, status, read_at) in [
             (1, "read", Some(ago(8))),
             (2, "read", Some(ago(6))),
@@ -59,7 +54,7 @@ mod tests {
             (4, "sorted", Some(ago(30))),
         ] {
             sqlx::query(
-                "INSERT INTO items (id, external_id, title, status, read_at) VALUES (?, ?, 'x', ?, ?)",
+                "INSERT INTO items (id, external_id, title, status, read_at) VALUES ($1, $2, 'x', $3, $4)",
             )
             .bind(id)
             .bind(format!("e{id}"))
@@ -145,7 +140,7 @@ mod tests {
             (5, "event", "archived"),
         ] {
             sqlx::query(
-                "INSERT INTO items (id, external_id, kind, title, status) VALUES (?, ?, ?, 'x', ?)",
+                "INSERT INTO items (id, external_id, kind, title, status) VALUES ($1, $2, $3, 'x', $4)",
             )
             .bind(id)
             .bind(format!("e{id}"))
