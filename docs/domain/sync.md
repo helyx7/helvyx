@@ -43,7 +43,8 @@ Retirer une source de Helvyx efface ses éléments, événements, documents et t
 - L'URL d'un flux contient un jeton : elle reste dans `sources.config`, jamais copiée
   dans `items.url`. L'API ne montre que
   `hôte/…`, et les erreurs et journaux la masquent.
-- `https://` et `webcal://` seulement. Seule exception : `http://` est accepté pour CalDAV sur
+- `https://`, `webcal://` et `webcals://` seulement (les deux derniers convertis en `https://`).
+  Seule exception : `http://` est accepté pour CalDAV sur
   une adresse IP de bouclage (`127.x.x.x` ou `[::1]`), quand `allow_private_ics = true`
   (DavMail sur la même machine). Taille maximale : 20 Mo.
 - Une adresse privée (127.x, 10.x, 192.168.x, Tailscale 100.64/10, IPv6 locales) ou un nom local
@@ -57,6 +58,8 @@ Retirer une source de Helvyx efface ses éléments, événements, documents et t
 
 Depuis le web, un dossier doit être sous `[sources] local_roots`, liens symboliques résolus.
 Sans cette clé, seule la CLI peut en ajouter ; elle n'a pas cette limite.
+Helvyx lit six niveaux de dossiers au plus. Il ignore les fichiers et dossiers cachés (nom commençant par
+un point) et n'importe pas un fichier de plus de 50 Mo.
 
 Les notes Markdown donnent des tâches : lignes d'un tableau sous un titre « Échéances », et cases
 avec `📅 AAAA-MM-JJ` ou `@due(AAAA-MM-JJ)`. Les échéances de plus de 7 jours sont ignorées.
