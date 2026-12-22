@@ -738,6 +738,7 @@
       window.addEventListener("pagehide", () => { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); });
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "hidden") { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); }
+        else if (state.user) sendStoredDecisions();
       });
       window.addEventListener("offline", () => setServerOnline(false));
       window.addEventListener("online", () => retryConnection());
@@ -750,7 +751,7 @@
       state.openComposer = false;
       openTaskComposer();
     }
-    checkUnsentAction();
+    sendStoredDecisions();
     if (state.timer) clearInterval(state.timer);
     state.timer = setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -2265,9 +2266,10 @@
   const UNDOABLE = ["complete", "keep_overdue", "dismiss"];
 
   function hidePendingRows() {
-    const pending = state.pendingAction;
+    const waiting = new Set(storedDecisions().map((entry) => entry.id));
+    if (state.pendingAction) waiting.add(state.pendingAction.id);
     document.querySelectorAll("#pageView [data-task-id]").forEach((row) => {
-      row.hidden = Boolean(pending && Number(row.dataset.taskId) === pending.id);
+      row.hidden = waiting.has(Number(row.dataset.taskId));
       row.classList.remove("is-completing");
       row.querySelector(".task-mark")?.classList.remove("is-popping");
     });
@@ -2279,53 +2281,104 @@
     if (!pending) return null;
     clearTimeout(pending.timer);
     state.pendingAction = null;
-    const body = JSON.stringify({ action: pending.action });
+    // From here "Annuler" is over: any start may send it again (sendStoredDecisions).
+    storeDecision({ ...pending.entry, until: 0 });
+    const request = { method: "POST", body: JSON.stringify({ action: pending.action }) };
     if (keepalive) {
-      // The page may die before the reply: remember the action, clear it on success,
-      // and check it against the server on the next start (checkUnsentAction).
-      storeUnsentAction(pending);
-      fetch(`/api/tasks/${pending.id}/action`, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" }, body })
-        .then((response) => { if (response.ok) storeUnsentAction(null); })
+      // The page may die before the reply: the decision stays stored until the server has it.
+      fetch(`/api/tasks/${pending.id}/action`, { ...request, credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" } })
+        .then((response) => { if (response.ok) forgetDecision(pending.id); })
         .catch(() => {});
       return null;
     }
-    return api(`/api/tasks/${pending.id}/action`, { method: "POST", body })
-      .then(() => refresh({ quiet: true }))
+    return api(`/api/tasks/${pending.id}/action`, request)
+      .then(() => {
+        forgetDecision(pending.id);
+        return refresh({ quiet: true });
+      })
       .catch((failure) => {
+        if (canRetry(failure) && storedDecisions().some((entry) => entry.id === pending.id)) {
+          toast("Serveur injoignable : ton action est gardée sur cet appareil et partira dès son retour.");
+          return;
+        }
+        forgetDecision(pending.id);
         hidePendingRows();
         toast(`L’action n’a pas pu être enregistrée : ${failure.message}`);
       });
   }
 
+  // Decisions the server has not confirmed yet, kept on this device from the click on:
+  // { id, action, until: end of the "Annuler" delay (0 once it is over), before: the task as it was seen }.
   const UNSENT_KEY = "helvyx-unsent-action";
   const ACTION_RESULT = { complete: "done", keep_overdue: "late", dismiss: "dismissed" };
 
-  function storeUnsentAction(pending) {
+  function storedDecisions() {
     try {
-      if (pending) localStorage.setItem(UNSENT_KEY, JSON.stringify({ id: pending.id, action: pending.action }));
-      else localStorage.removeItem(UNSENT_KEY);
-    } catch { /* storage unavailable: nothing to remember */ }
+      // Up to v0.3.1.6 the key held one object.
+      return [JSON.parse(localStorage.getItem(UNSENT_KEY) || "[]")].flat().filter((entry) => entry?.id);
+    } catch { return []; }
   }
 
-  // After boot: if a decision sent while the app was closing never reached the server, say so.
-  async function checkUnsentAction() {
-    let unsent = null;
-    try { unsent = JSON.parse(localStorage.getItem(UNSENT_KEY) || "null"); } catch { return; }
-    if (!unsent) return;
+  function writeDecisions(list) {
     try {
-      const tasks = await api("/api/tasks?view=all&recent_done=true");
-      const task = tasks.find((item) => Number(item.id) === Number(unsent.id));
-      storeUnsentAction(null);
-      if (task && task.status !== ACTION_RESULT[unsent.action]) {
-        toast(`Une action sur « ${task.title} » n’a pas été enregistrée à la fermeture. Refais-la si besoin.`);
+      if (list.length) localStorage.setItem(UNSENT_KEY, JSON.stringify(list));
+      else localStorage.removeItem(UNSENT_KEY);
+    } catch { /* storage unavailable: the decision is only sent the normal way */ }
+  }
+
+  const forgetDecision = (id) => writeDecisions(storedDecisions().filter((entry) => entry.id !== id));
+  const storeDecision = (decision) => writeDecisions([...storedDecisions().filter((entry) => entry.id !== decision.id), decision]);
+  const taskStamp = (task) => JSON.stringify([task.status, task.due_at ?? null, task.updated_at ?? null]);
+  const canRetry = (failure) => failure.offline || failure.unauthorized || failure.status >= 500;
+
+  // At each start, reconnection and return to the app: sends what the server does not have. It reads the task first, so a
+  // decision that arrived is never sent twice and a change made elsewhere since then wins.
+  async function sendStoredDecisions() {
+    if (state.sendingDecisions || !storedDecisions().length) return;
+    state.sendingDecisions = true;
+    clearTimeout(state.decisionTimer);
+    let sent = false;
+    try {
+      for (const { id, action, until, before } of storedDecisions()) {
+        if (until > Date.now()) continue; // another tab may still cancel it
+        try {
+          const task = await api(`/api/tasks/${id}`);
+          if (task.status !== ACTION_RESULT[action]) {
+            if (task.trashed_at || !before || taskStamp(task) !== before) {
+              toast(`« ${task.title} » a changé entre-temps : ton action faite avant la fermeture n’a pas été appliquée.`);
+            } else {
+              await api(`/api/tasks/${id}/action`, { method: "POST", body: JSON.stringify({ action }) });
+              toast(TASK_MESSAGES[action]);
+            }
+          }
+        } catch (failure) {
+          if (canRetry(failure)) return; // kept for the next start
+        }
+        forgetDecision(id);
+        sent = true;
       }
-    } catch { /* offline: keep the flag for the next start */ }
+      const next = Math.min(...storedDecisions().map((entry) => entry.until || Infinity));
+      // A clock set back must not hold a decision for longer than the delay itself.
+      if (Number.isFinite(next)) state.decisionTimer = setTimeout(releaseDecisions, Math.min(Math.max(next - Date.now(), 0), UNDO_DELAY) + 1000);
+    } finally {
+      state.sendingDecisions = false;
+      if (sent) refresh({ quiet: true });
+    }
+  }
+
+  // The delay of a page that died (crash, battery) is over: its decision may go. A cancelled one is no longer stored.
+  function releaseDecisions() {
+    writeDecisions(storedDecisions().map((entry) => (entry.id === state.pendingAction?.id ? entry : { ...entry, until: 0 })));
+    sendStoredDecisions();
   }
 
   // Today and Tâches: hide the row, wait UNDO_DELAY, then send. "Annuler" in the toast cancels.
   function deferTaskAction(id, action) {
     commitPendingAction();
-    state.pendingAction = { id, action, timer: setTimeout(() => commitPendingAction(), UNDO_DELAY) };
+    const task = state.taskIndex.get(id);
+    const entry = { id, action, until: Date.now() + UNDO_DELAY, before: task ? taskStamp(task) : null };
+    storeDecision(entry);
+    state.pendingAction = { id, action, entry, timer: setTimeout(() => commitPendingAction(), UNDO_DELAY) };
     const rows = action === "complete" ? document.querySelectorAll(`#pageView .task-row[data-task-id="${id}"]`) : [];
     rows.forEach((row) => {
       row.classList.add("is-completing");
@@ -2342,6 +2395,7 @@
         }
         clearTimeout(state.pendingAction.timer);
         state.pendingAction = null;
+        forgetDecision(id);
         hidePendingRows();
         toast("Action annulée. Rien n’a changé.");
       },

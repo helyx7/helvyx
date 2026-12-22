@@ -22,6 +22,9 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
+  // The browser drops a keepalive request that still waits on this worker when its page reloads, and a last decision
+  // is lost. So /api/ skips the worker where the browser can (Chromium 123+); the app also re-sends what was lost.
+  event.addRoutes?.({ condition: { urlPattern: '/api/*' }, source: 'network' });
   event.waitUntil(
     caches
       .open(CACHE)
