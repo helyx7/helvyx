@@ -91,6 +91,21 @@ env -i PATH="$t/stub:/usr/bin:/bin" HOME="$t" LOG="$t/restic.log" FAILMARK="$t/f
 nothing_secret || fail "local+env: secret printed"
 ok "backup.sh: never loads restic.env, even when it exists"
 
+# 2b. The DavMail folder and the source passwords are copied too, and nothing is readable
+# by others, even when the caller's umask is open. DavMail's log is left out.
+clean; rm -rf "$t/data/backups"
+mkdir -p "$t/davmail" "$t/data/source-secrets" "$t/data/blobs"
+echo token > "$t/davmail/.env.oauth"; echo log > "$t/davmail/davmail.log"; echo pw > "$t/data/source-secrets/3"
+(umask 022; local_backup) || fail "local davmail: should exit 0"
+tar -xOzf "$t"/data/backups/davmail-*.tar.gz davmail/.env.oauth 2>/dev/null | grep -qx token || fail "local davmail: token file missing"
+tar -tzf "$t"/data/backups/davmail-*.tar.gz | grep -q 'davmail\.log' && fail "local davmail: the log must be left out"
+tar -xOzf "$t"/data/backups/source-secrets-*.tar.gz source-secrets/3 | grep -qx pw || fail "local: source passwords missing"
+open=$(find "$t/data/backups" -perm /077); [ -z "$open" ] || fail "local: readable by others: $open"
+rm -rf "$t/davmail" "$t/data/source-secrets" "$t/data/blobs" "$t/data/backups"
+clean; local_backup || fail "local without davmail: should exit 0"
+[ -z "$(find "$t/data/backups" -name 'davmail-*' -o -name 'source-secrets-*')" ] || fail "local: empty archive made"
+ok "backup.sh: davmail and source passwords included when present, copies private"
+
 # --- offsite.sh: root unit, restic credentials ---------------------------------------
 # 3. No env file: notice, exit 0, restic not called.
 clean

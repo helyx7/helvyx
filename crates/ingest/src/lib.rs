@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
+pub mod dav_secret;
 pub mod manage;
 pub mod reminders;
 pub mod scheduler;
@@ -230,9 +231,9 @@ impl Engine {
         let unreadable = fetched.unreadable;
         let refreshed = fetched.items.is_some();
         if let Some(items) = fetched.items {
-            // An ICS feed is a full snapshot: remember what it still contains,
+            // An ICS feed or a CalDAV answer is a full snapshot: remember what it still contains,
             // and what it could not read (those events are not vanished).
-            let seen: Vec<String> = if source.kind == "ics" {
+            let seen: Vec<String> = if matches!(source.kind.as_str(), "ics" | "caldav") {
                 items
                     .iter()
                     .map(|i| i.external_id.clone())

@@ -560,7 +560,7 @@ async fn manual_events_crud_and_recurring_expansion() {
     app.bad(
         "POST",
         "/api/events",
-        json!({"title":"x","start_at":"2026-12-01T10:00:00Z","rrule":"FREQ=YEARLY"}),
+        json!({"title":"x","start_at":"2026-12-01T10:00:00Z","rrule":"FREQ=HOURLY"}),
     )
     .await;
     app.bad(
@@ -1130,7 +1130,7 @@ async fn monthly_task_keeps_the_31st_and_unsupported_rrule_is_flagged() {
 
     sqlx::query(
         "INSERT INTO events (id, uid, title, start_at, rrule, reminder_minutes)
-         VALUES (9, 'sync-9', 'Atelier', ?, 'FREQ=MONTHLY;BYSETPOS=-1;BYDAY=FR', 10)",
+         VALUES (9, 'sync-9', 'Atelier', ?, 'FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1', 10)",
     )
     .bind((Utc::now() + Duration::minutes(5)).to_rfc3339())
     .execute(&app.state.pool)

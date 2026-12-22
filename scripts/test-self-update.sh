@@ -54,6 +54,12 @@ echo marker > "$t/bin"
 if run; then echo "FAIL forged tag: should exit non-zero"; cat "$t/log"; exit 1; fi
 check "forged newer tag: refused" "$t/bin" marker; untag v0.0.0.25
 
+# An old tag, signed for real, published again under a newer name: refused (no downgrade).
+git -C "$t/origin" update-ref refs/tags/v9.9.9.9 "$(git -C "$t/origin" rev-parse refs/tags/v0.0.0.1)"
+rm -f "$t/state/deployed"; echo marker > "$t/bin"
+if run; then echo "FAIL replayed tag: should exit non-zero"; cat "$t/log"; exit 1; fi
+check "old signed tag under a newer name: refused" "$t/bin" marker; untag v9.9.9.9
+
 # A build that leaves a symlink where the binary goes: refused before the service stops.
 g "$t/origin" commit -qm c --allow-empty; tag key v0.0.0.4
 echo marker > "$t/bin"; touch "$t/builder/evil" "$t/victim"; echo planted > "$t/victim"
@@ -81,3 +87,16 @@ echo "ok  state dir 711, status file 644"
 ln -s "$t/victim" "$t/data/update-status.json.tmp"; echo marker > "$t/bin"; run
 [ ! -e "$t/victim" ] && [ "$(cat "$t/bin")" = marker ] && [ -L "$t/data/update-status.json.tmp" ]
 echo "ok  data dir never written (planted symlink not followed)"
+
+# update.sh on the server: hands over to the signed update, never pulls or builds itself.
+upd=$(dirname "$src")/update.sh
+printf '#!/bin/sh\necho "$*" >> "%s/sudo"\n' "$t" > "$t/stub/sudo"; chmod +x "$t/stub/sudo"
+mkdir -p "$t/manual/scripts"; git init -q "$t/manual"; : > "$t/helvyx.service"
+sed "s|/etc/systemd/system/helvyx.service|$t/helvyx.service|g" "$upd" > "$t/manual/scripts/update.sh"
+g "$t/manual" add -A; g "$t/manual" commit -qm a
+rm -f "$t/builder/cwd"
+HOME="$t/builder" PATH="$t/stub:$PATH" bash "$t/manual/scripts/update.sh" > "$t/log" 2>&1 \
+  || { echo "FAIL update.sh on the server"; cat "$t/log"; exit 1; }
+[ ! -e "$t/builder/cwd" ] || { echo "FAIL update.sh built unsigned code"; exit 1; }
+grep -qx 'systemctl start helvyx-update.service' "$t/sudo" || { echo "FAIL update.sh must start the signed update"; cat "$t/sudo"; exit 1; }
+echo "ok  update.sh on the server only starts the signed update"

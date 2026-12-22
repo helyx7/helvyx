@@ -105,10 +105,21 @@ pub fn normalize_ics_url(raw: &str, allow_private: bool) -> Result<String, Sourc
 }
 
 /// A CalDAV or WebDAV folder address: always ends with `/` (servers redirect
-/// otherwise, and redirects are refused), no login inside, no query.
-fn normalize_dav_url(raw: &str, allow_private: bool) -> Result<String, SourceError> {
-    let mut url = url::Url::parse(&normalize_ics_url(raw, allow_private)?)
-        .map_err(|_| invalid("adresse invalide"))?;
+/// otherwise, and redirects are refused), no login inside, no query. CalDAV also
+/// takes `http://` on a loopback IP (DavMail on this machine) when private
+/// addresses are allowed: that traffic never leaves the machine.
+fn normalize_dav_url(kind: &str, raw: &str, allow_private: bool) -> Result<String, SourceError> {
+    let local = url::Url::parse(raw.trim()).ok().filter(|url| {
+        raw.len() <= 4096
+            && kind == "caldav"
+            && allow_private
+            && crate::sources::caldav::is_loopback_http(url)
+    });
+    let mut url = match local {
+        Some(url) => url,
+        None => url::Url::parse(&normalize_ics_url(raw, allow_private)?)
+            .map_err(|_| invalid("adresse invalide"))?,
+    };
     if !url.username().is_empty() || url.password().is_some() {
         return Err(invalid(
             "mets l'identifiant et le mot de passe dans leurs champs, pas dans l'adresse",
@@ -134,8 +145,8 @@ pub struct SourceInput {
     pub category: Option<String>,
 }
 
-/// Validate the settings of one kind. Returns the JSON stored in
-/// `sources.config` and the field that identifies the source (for duplicates).
+/// Validate the settings of one kind. Returns the JSON for `sources.config` (the
+/// password still inside: [`add`] takes it out before storing) and the field that identifies the source (for duplicates).
 fn checked_config(
     kind: &str,
     input: &SourceInput,
@@ -153,7 +164,7 @@ fn checked_config(
             ))
         }
         "caldav" | "webdav" => {
-            let url = normalize_dav_url(url, allow_private)?;
+            let url = normalize_dav_url(kind, url, allow_private)?;
             let username = input.username.as_deref().unwrap_or_default().trim();
             let password = input.password.as_deref().unwrap_or_default();
             if username.is_empty() || password.is_empty() {
@@ -352,9 +363,11 @@ async fn insert(
     row.map(|r| r.0).ok_or(SourceError::Duplicate(0))
 }
 
-/// Validate and store a source of any kind.
+/// Validate and store a source of any kind. A CalDAV or WebDAV password goes to
+/// its own private file under `data_dir`, never to the database.
 pub async fn add(
     pool: &SqlitePool,
+    data_dir: &Path,
     name: &str,
     kind: &str,
     input: &SourceInput,
@@ -362,16 +375,26 @@ pub async fn add(
     roots: Option<&[PathBuf]>,
 ) -> Result<i64, SourceError> {
     let name = clean_name(name)?;
-    let (config, key) = checked_config(kind, input, allow_private, roots)?;
+    let (mut config, key) = checked_config(kind, input, allow_private, roots)?;
+    let password = config.as_object_mut().and_then(|c| c.remove("password"));
     let value = config[key].as_str().unwrap_or_default();
     if let Some(id) = existing(pool, kind, key, value).await? {
         return Err(SourceError::Duplicate(id));
     }
-    insert(pool, kind, &name, config.to_string()).await
+    let id = insert(pool, kind, &name, config.to_string()).await?;
+    if let Some(password) = password.as_ref().and_then(|p| p.as_str())
+        && let Err(e) = crate::dav_secret::store(data_dir, id, password)
+    {
+        // A source without its password could never sync: undo the insert.
+        remove(pool, data_dir, id).await?;
+        return Err(SourceError::Internal(e));
+    }
+    Ok(id)
 }
 
 pub async fn add_ics(
     pool: &SqlitePool,
+    data_dir: &Path,
     name: &str,
     url: &str,
     category: Option<&str>,
@@ -382,11 +405,12 @@ pub async fn add_ics(
         category: category.map(Into::into),
         ..Default::default()
     };
-    add(pool, name, "ics", &input, allow_private, None).await
+    add(pool, data_dir, name, "ics", &input, allow_private, None).await
 }
 
 pub async fn add_local(
     pool: &SqlitePool,
+    data_dir: &Path,
     name: &str,
     path: &str,
     category: Option<&str>,
@@ -397,12 +421,16 @@ pub async fn add_local(
         category: category.map(Into::into),
         ..Default::default()
     };
-    add(pool, name, "local", &input, false, roots).await
+    add(pool, data_dir, name, "local", &input, false, roots).await
 }
 
 /// Delete a source and (by cascade) its items, events, documents and tasks.
 /// Returns its name and how many items were removed.
-pub async fn remove(pool: &SqlitePool, id: i64) -> Result<(String, i64), SourceError> {
+pub async fn remove(
+    pool: &SqlitePool,
+    data_dir: &Path,
+    id: i64,
+) -> Result<(String, i64), SourceError> {
     let row: Option<(String,)> = sqlx::query_as("SELECT name FROM sources WHERE id = ?")
         .bind(id)
         .fetch_optional(pool)
@@ -418,6 +446,7 @@ pub async fn remove(pool: &SqlitePool, id: i64) -> Result<(String, i64), SourceE
         .bind(id)
         .execute(pool)
         .await?;
+    crate::dav_secret::remove(data_dir, id);
     Ok((name, items))
 }
 
@@ -653,6 +682,11 @@ mod tests {
         pool
     }
 
+    /// For the kinds without a password: nothing is written there.
+    fn no_dir() -> PathBuf {
+        PathBuf::from("/nonexistent")
+    }
+
     #[test]
     fn ics_url_rules() {
         assert!(
@@ -727,11 +761,11 @@ mod tests {
     async fn add_dedupes_and_view_never_exposes_url() {
         let pool = pool().await;
         let url = "https://moodle.ex.ch/calendar/export.php?authtoken=SECRET";
-        let id = add_ics(&pool, " Moodle ", url, Some("École"), false)
+        let id = add_ics(&pool, &no_dir(), " Moodle ", url, Some("École"), false)
             .await
             .unwrap();
         assert!(
-            matches!(add_ics(&pool, "Bis", url, None, false).await, Err(SourceError::Duplicate(d)) if d == id)
+            matches!(add_ics(&pool, &no_dir(), "Bis", url, None, false).await, Err(SourceError::Duplicate(d)) if d == id)
         );
 
         sqlx::query("UPDATE sources SET last_error = ? WHERE id = ?")
@@ -763,26 +797,29 @@ mod tests {
             ("Moodle école", None, false)
         );
 
-        let (name, items) = remove(&pool, id).await.unwrap();
+        let (name, items) = remove(&pool, &no_dir(), id).await.unwrap();
         assert_eq!((name.as_str(), items), ("Moodle école", 0));
         assert!(matches!(
-            remove(&pool, id).await,
+            remove(&pool, &no_dir(), id).await,
             Err(SourceError::NotFound)
         ));
     }
 
     #[tokio::test]
-    async fn dav_password_is_stored_but_never_shown() {
+    async fn dav_password_is_in_its_own_file_and_never_shown() {
         let pool = pool().await;
+        let dir = std::env::temp_dir().join(format!("helvyx-dav-add-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = |id: i64| dir.join("source-secrets").join(id.to_string());
         let mut input = SourceInput {
             url: Some("https://cloud.ex.ch/dav/cal?x=1#y".into()),
             username: Some("alice".into()),
             ..Default::default()
         };
-        let missing = add(&pool, "Cloud", "caldav", &input, false, None).await;
+        let missing = add(&pool, &dir, "Cloud", "caldav", &input, false, None).await;
         assert!(matches!(missing, Err(SourceError::Invalid(_))));
         input.password = Some("SECRET".into());
-        let id = add(&pool, "Cloud", "caldav", &input, false, None)
+        let id = add(&pool, &dir, "Cloud", "caldav", &input, false, None)
             .await
             .unwrap();
         let (config,): (String,) = sqlx::query_as("SELECT config FROM sources WHERE id = ?")
@@ -794,6 +831,7 @@ mod tests {
             config.contains("https://cloud.ex.ch/dav/cal/\""),
             "{config}"
         );
+        assert!(!config.contains("SECRET"), "{config}");
         // The password survives a change of category.
         update(&pool, id, None, Some(Some("École")), None, None)
             .await
@@ -803,7 +841,8 @@ mod tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert!(config.contains("SECRET"));
+        assert!(!config.contains("SECRET"), "{config}");
+        assert_eq!(std::fs::read_to_string(file(id)).unwrap(), "SECRET");
         let json = serde_json::to_string(&list_views(&pool).await.unwrap()).unwrap();
         assert!(
             !json.contains("SECRET") && !json.contains("alice"),
@@ -817,8 +856,70 @@ mod tests {
             "https://192.168.1.2/dav/",
         ] {
             input.url = Some(bad.into());
-            let r = add(&pool, "X", "webdav", &input, false, None).await;
+            let r = add(&pool, &dir, "X", "webdav", &input, false, None).await;
             assert!(matches!(r, Err(SourceError::Invalid(_))), "{bad}");
         }
+
+        // The file goes away with its source.
+        remove(&pool, &dir, id).await.unwrap();
+        assert!(!file(id).exists());
+        // No file can be written: the source is refused, not left without a password.
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, "").unwrap();
+        input.url = Some("https://cloud.ex.ch/dav/".into());
+        let r = add(&pool, &dir, "X", "webdav", &input, false, None).await;
+        assert!(matches!(r, Err(SourceError::Internal(_))));
+        assert!(list_views(&pool).await.unwrap().is_empty());
+        std::fs::remove_file(&dir).unwrap();
+    }
+
+    #[test]
+    fn http_is_accepted_only_for_caldav_on_a_loopback_ip_with_private_addresses_allowed() {
+        let check = |kind: &str, url: &str, allow_private: bool| {
+            let input = SourceInput {
+                url: Some(url.into()),
+                username: Some("alice".into()),
+                password: Some("SECRET".into()),
+                ..Default::default()
+            };
+            checked_config(kind, &input, allow_private, None)
+                .map(|(config, _)| config["url"].as_str().unwrap_or_default().to_string())
+        };
+        for (url, stored) in [
+            (
+                "http://127.0.0.1:1080/users/a/calendar",
+                "http://127.0.0.1:1080/users/a/calendar/",
+            ),
+            ("http://127.8.9.1:1080/c/?x=1#y", "http://127.8.9.1:1080/c/"),
+            ("http://[::1]:1080/c/", "http://[::1]:1080/c/"),
+        ] {
+            assert_eq!(check("caldav", url, true).unwrap(), stored);
+            assert!(
+                check("caldav", url, false).is_err(),
+                "{url}: private addresses not allowed"
+            );
+            for kind in ["webdav", "ics", "rss"] {
+                assert!(check(kind, url, true).is_err(), "{kind} {url}");
+            }
+        }
+        for url in [
+            "http://localhost:1080/c/",
+            "http://davmail.localhost:1080/c/",
+            "http://192.168.1.2:1080/c/",
+            "http://10.0.0.5/c/",
+            "http://100.64.0.1/c/",
+            "http://[fd12::1]/c/",
+            "http://[::ffff:127.0.0.1]/c/",
+            "http://0.0.0.0:1080/c/",
+            "http://127.0.0.1.example.ch/c/",
+            "http://cloud.example.ch/c/",
+            "http://a:b@127.0.0.1:1080/c/",
+            "http://a@127.0.0.1:1080/c/",
+            "ftp://127.0.0.1/c/",
+        ] {
+            assert!(check("caldav", url, true).is_err(), "{url}");
+        }
+        // https keeps working as before.
+        assert!(check("caldav", "https://127.0.0.1:1080/c/", true).is_ok());
     }
 }

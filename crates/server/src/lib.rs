@@ -1467,7 +1467,7 @@ struct CreateSourceReq {
     url: Option<String>,
     #[serde(default)]
     path: Option<String>,
-    /// CalDAV and WebDAV only. Stored with the source, never returned or logged.
+    /// CalDAV and WebDAV only. The password goes to its own file; neither is returned or logged.
     #[serde(default)]
     username: Option<String>,
     #[serde(default)]
@@ -1493,6 +1493,7 @@ async fn create_source(
     };
     let id = manage::add(
         &state.pool,
+        &state.cfg.paths.data_dir,
         &req.name,
         &req.kind,
         &input,
@@ -1599,7 +1600,7 @@ async fn delete_source(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
-    let (name, items) = manage::remove(&state.pool, id).await?;
+    let (name, items) = manage::remove(&state.pool, &state.cfg.paths.data_dir, id).await?;
     tracing::info!("source #{id} removed from the web UI ({items} items)");
     let _ = state.tx.send("refresh".into());
     Ok(Json(
@@ -2017,6 +2018,13 @@ async fn calendar_feed(
 pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
     let cfg = Arc::new(cfg);
     let pool = db::connect(&cfg).await?;
+    // Passwords stored in the database by older versions (#34). A failure is not
+    // fatal: such a source still syncs, and the next start tries again.
+    match helvyx_ingest::dav_secret::move_out_of_database(&pool, &cfg.paths.data_dir).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!("{n} mot(s) de passe de source sorti(s) de la base"),
+        Err(e) => tracing::warn!("moving source passwords out of the database failed: {e}"),
+    }
     // Crash recovery: a push claimed before a crash/restart is marked failed,
     // never re-sent automatically (it may already be on the phone).
     match notifications::fail_interrupted_sends(&pool).await {
