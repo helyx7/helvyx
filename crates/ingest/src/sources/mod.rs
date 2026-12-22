@@ -163,12 +163,12 @@ pub fn fetcher(cfg: &Config, source: &Source) -> Result<Box<dyn SourceFetcher>> 
             source.http_last_modified.clone(),
         )?)),
         "caldav" => Ok(Box::new(CalDav::from_config(
-            &source.config,
+            &crate::dav_secret::full_config(&cfg.paths.data_dir, source)?,
             tz,
             cfg.sources.allow_private_ics,
         )?)),
         "webdav" => Ok(Box::new(WebDav::from_config(
-            &source.config,
+            &crate::dav_secret::full_config(&cfg.paths.data_dir, source)?,
             cfg.sources.allow_private_ics,
         )?)),
         other => bail!("source kind '{other}' is not implemented yet"),

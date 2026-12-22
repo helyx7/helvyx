@@ -289,7 +289,16 @@ async fn source(cmd: SourceCmd) -> Result<()> {
             category,
         } => {
             // The CLI is the admin path: no local_roots restriction.
-            match manage::add_local(&pool, &name, &path, category.as_deref(), None).await {
+            match manage::add_local(
+                &pool,
+                &cfg.paths.data_dir,
+                &name,
+                &path,
+                category.as_deref(),
+                None,
+            )
+            .await
+            {
                 Ok(_) => println!("source locale ajoutée : {name}"),
                 Err(SourceError::Duplicate(id)) => {
                     println!("source locale déjà présente (#{id}) : {name}")
@@ -304,6 +313,7 @@ async fn source(cmd: SourceCmd) -> Result<()> {
         } => {
             match manage::add_ics(
                 &pool,
+                &cfg.paths.data_dir,
                 &name,
                 &url,
                 category.as_deref(),
@@ -337,7 +347,7 @@ async fn source(cmd: SourceCmd) -> Result<()> {
                 );
             }
         }
-        SourceCmd::Remove { id } => match manage::remove(&pool, id).await {
+        SourceCmd::Remove { id } => match manage::remove(&pool, &cfg.paths.data_dir, id).await {
             Ok((name, items)) => {
                 println!("source supprimée : {name} (#{id}) et ses {items} élément(s) importé(s)")
             }

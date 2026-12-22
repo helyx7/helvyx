@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
+pub mod dav_secret;
 pub mod manage;
 pub mod reminders;
 pub mod scheduler;
