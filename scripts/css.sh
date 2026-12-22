@@ -29,7 +29,7 @@ build() { "$BIN" --input crates/server/assets/css/tailwind.css --output "$1" --m
 if [ "${1:-}" = "--check" ]; then
   FRESH="$(mktemp)"
   trap 'rm -f "$FRESH"' EXIT
-  build "$FRESH" 2>/dev/null
+  LOG="$(build "$FRESH" 2>&1)" || { echo "$LOG" >&2; echo "css.sh: the sources in crates/server/assets/css/ do not compile" >&2; exit 1; }
   cmp --silent "$FRESH" "$OUT" || { echo "css.sh: $OUT is stale, run: bash scripts/css.sh" >&2; exit 1; }
   echo "css.sh: $OUT is up to date"
 else

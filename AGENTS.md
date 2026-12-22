@@ -1,7 +1,8 @@
 # AGENTS.md — travailler sur Helvyx
 
 Helvyx est un hub personnel auto-hébergé : un binaire Rust (axum, SQLite) qui importe des
-calendriers et des dossiers, et sert une PWA en HTML/CSS/JS sans étape de build.
+calendriers et des dossiers, et sert une PWA en HTML/CSS/JS. `cargo build` n'a besoin ni de Node, ni du
+réseau : le CSS est compilé par `scripts/css.sh` et gardé dans Git, le JavaScript est servi tel quel.
 
 Ce fichier dit comment travailler. Les fichiers du dépôt sont dans [`MAP.md`](MAP.md) ; les règles
 métier sont dans [`docs/domain/`](docs/domain/).

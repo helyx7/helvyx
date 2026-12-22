@@ -335,7 +335,7 @@ rotation.
 
 ## ADR-019 — Tailwind CSS pour les styles, fichier compilé dans Git
 
-**Date :** 2026-12-22. **État :** pilote sur Aujourd'hui, les autres écrans attendent un accord.
+**Date :** 2026-12-22. **État :** acceptée pour les nouveaux blocs seulement.
 
 **Contexte** : `dashboard.css` faisait 1 939 lignes. Le style d'un bloc y était écrit à plusieurs endroits (règle
 partagée, règle Almanach, règle téléphone), et il fallait les lire tous pour changer une marge. L'ADR-003 excluait
@@ -349,7 +349,15 @@ toute étape de build.
 - Les couleurs restent des variables d'`almanach.css`. Le thème Tailwind leur donne seulement un nom ; ses propres
   couleurs et tailles ne sont pas chargées.
 - Pas de « preflight » : la remise à zéro existante reste seule.
-- L'ancien CSS est dans la couche `almanach`, avant `utilities` : une classe utilitaire gagne toujours.
+- L'ancien CSS est dans la couche `almanach`, avant `utilities` : une classe utilitaire gagne,
+  sauf contre une règle `!important` de l'ancien CSS.
+
+- Tailwind sert aux nouveaux blocs. Les anciens écrans restent comme ils sont : le propriétaire du projet l'a décidé après
+  le pilote sur Aujourd'hui, qui reste en place.
+
+**Bilan du pilote** : aucun gain de taille. Le CSS passe de 214 667 à 185 760 octets, mais l'ancien fichier seulement
+minifié en fait 185 953. Le style d'un bloc se lit à un seul endroit, au prix de longues listes de classes et d'une étape
+de plus. Ce n'est pas assez pour convertir le reste.
 
 **Rejeté** : le préfixe `tw:` (aucun nom ne se croise aujourd'hui) ; `@apply` partout (le même CSS, écrit autrement).
 
