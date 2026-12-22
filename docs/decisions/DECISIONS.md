@@ -316,3 +316,19 @@ garder en retard bloquait aussi la date, sans rien dire.
 (bruit pour le cas courant, où l'utilisateur n'a pas touché la date) ; garder un drapeau unique.
 **Tests :** un par situation, dans `crates/ingest/src/lib.rs` (tableau dans
 [`docs/domain/tasks.md`](../domain/tasks.md#tâche-qui-suit-sa-source)).
+
+## ADR-017 — Mot de passe CalDAV/WebDAV : un fichier privé par source
+
+**Contexte** : le mot de passe était dans `sources.config`, donc en clair dans la base et dans
+chacune de ses copies (#34).
+
+**Décision** : `<data_dir>/source-secrets/<id>` (dossier 700, fichier 600), écrit par le hub. Au
+démarrage, les anciens mots de passe sortent de la base, qui est réécrite (`VACUUM`).
+
+**Rejeté** : la table `secrets` chiffrée. La clé serait sur le même disque et lisible par le même
+compte : une dépendance de plus, sans protection de plus. `/srv/helvyx/secrets` : à root, le hub ne
+peut pas y écrire.
+
+**Conséquence** : `backup.sh` copie ce dossier (archive en 600), et la copie hors site le chiffre.
+Les sauvegardes faites avant cette version contiennent encore l'ancien mot de passe jusqu'à leur
+rotation.
