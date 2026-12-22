@@ -5,6 +5,12 @@ sont en haut.
 
 ## [Non publié]
 
+- **Nouvelle apparence « Almanach »** : la page prend l’air d’un almanach imprimé, avec une grande date, une gravure qui suit la saison et l’heure, les titres en Playfair et le texte en Libre Franklin.
+- **Deux thèmes** : noir et rouge, blanc et rouge, plus un mode automatique qui suit l’appareil ; le choix est conservé par appareil dans les Réglages.
+- **Menu dans la page** : une seule ligne sous l’en-tête sur ordinateur, barre plate en bas sur téléphone ; la page s’élargit sur les grands écrans.
+- **Sept derniers jours** : des barres à la place des cercles (faites, prévues, en retard).
+- **Précédent et Suivant** : les boutons de la souris, les gestes du navigateur et d’Android permettent de passer d’une page à l’autre ; une fenêtre ouverte se ferme d’abord.
+
 ## [0.3.1.4] - 2026-12-22
 
 - **Mise à jour plus sûre (#34)** : un ancien tag signé republié sous un nom plus récent est refusé ; sur un serveur, la mise à jour manuelle passe aussi par un tag signé.

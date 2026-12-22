@@ -58,7 +58,7 @@ réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’aff
 - Cœur et sources : config, base de données, auth, ICS, CalDAV, WebDAV, RSS, dossiers locaux, synchro manuelle ou automatique
 - Serveur : login, tableau de bord, tâches, notes, documents, calendrier ; créer, filtrer, se rappeler, changer l’échéance, terminer, garder en retard
 - Notifications ntfy et bureau : boutons, résumé quotidien, heures calmes
-- Interface et Android : PWA responsive, thème Signal Red, vue hors ligne, APK TWA signé dès la v0.3.1.0
+- Interface et Android : PWA responsive, thèmes Noir et rouge (défaut) ou Blanc et rouge, plus Automatique, vue hors ligne, APK TWA signé dès la v0.3.1.0
 
 **Pas encore**
 - Microsoft Graph (Outlook, Teams, SharePoint) — le plan B ICS est déjà là
@@ -168,3 +168,4 @@ cargo test --workspace
 Code sous **GNU AGPL-3.0-or-later** (`LICENSE`) : si tu modifies Helvyx et le fais tourner
 pour d'autres, même seulement sur un serveur, tu dois publier tes changements.
 Le nom et le logo ne sont pas couverts par la licence : voir `TRADEMARKS.md`.
+Polices et méthode de design : voir [docs/CREDITS.md](docs/CREDITS.md).

@@ -149,7 +149,7 @@ Règle JSON dans `tasks.recurrence` (`crates/core/src/recurrence.rs`) : `daily`,
 Seules les tâches `open` reçoivent les rappels automatiques (`lead_days`, jour même, 30 min avant une
 échéance avec heure, échéance dépassée depuis 7 jours au plus). Une tâche `late` ne reçoit que le
 rappel demandé. Une tâche importée avec une échéance déjà passée ne déclenche pas
-« En retard ». Reporter le rappel d'une tâche `open` ne suspend pas ces rappels automatiques.
+« En retard ». « Me rappeler » sur une tâche `open` ne suspend pas ces rappels automatiques.
 
 Clé de dédup du retard : `task:<id>:<AAAA-MM-JJTHH:MM:SS+00:00>:overdue` (`overdue_key()`,
 `crates/ingest/src/reminders.rs`). La migration 0011 construit la même chaîne en SQL : garder

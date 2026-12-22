@@ -197,7 +197,7 @@ Quand une tâche ouverte dépasse son échéance, le serveur envoie une seule
 notification ntfy urgente. Elle arrive même si Helvyx est fermé ou que
 l'écran du téléphone est verrouillé. En touchant la notification, Helvyx s'ouvre
 sur l'adresse Tailscale : Tailscale doit donc être connecté pour accéder aux
-détails et choisir « Terminer », « Garder en retard » ou « Reporter ».
+détails et choisir « Terminer », « Garder en retard » ou « Me rappeler ».
 
 Le serveur doit être allumé et connecté à Internet pour envoyer ce rappel.
 S'il était arrêté, il rattrape les échéances récentes à son redémarrage.

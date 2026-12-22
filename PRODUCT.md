@@ -54,7 +54,7 @@ Success means the owner never misses a deadline because it was hidden in another
 ## Brand Commitments
 
 - Name: Helvyx. The mark is an "H" built from two red/orange uprights and a pale crossbar (`crates/server/assets/icon.svg`).
-- Identity: red/black, with a dark theme only. The team lead and AGENTS.md describe this as binding.
+- Identity: red with black or white, in the Almanach look (a printed almanac page: large date, engraving, thin rules). Two themes — Noir et rouge (default) and Blanc et rouge — plus Automatique, which follows the device; chosen by the owner in Réglages > Apparence, kept per device, decided on 2026-12-22. The team lead and AGENTS.md describe this as binding.
 - Voice: informal French, addressing the user as "tu". The tone is calm and reassuring about data safety ("rien n'est supprimé", "la source reste intacte").
 - Layout commitments: Today-first, and a fixed app shell where only the content area scrolls.
 
