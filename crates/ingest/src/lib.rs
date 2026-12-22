@@ -184,9 +184,11 @@ impl Engine {
                 return Vec::new();
             }
         };
-        let sources = match sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE enabled = 1")
-            .fetch_all(&self.pool)
-            .await
+        let sources = match sqlx::query_as::<_, Source>(
+            "SELECT * FROM sources WHERE enabled = 1 ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await
         {
             Ok(s) => s,
             Err(e) => {
@@ -1771,6 +1773,20 @@ mod http_cache_tests {
             .await
             .unwrap()
             .0
+    }
+
+    #[tokio::test]
+    async fn sources_sync_in_id_order_whatever_was_updated_last() {
+        let (engine, pool) = feed_engine(1).await;
+        sqlx::raw_sql(
+            "INSERT INTO sources (id, kind, name, config) VALUES (2, 'ics', 'B', '{}'), (3, 'rss', 'C', '{}');
+             UPDATE sources SET last_status = 'ok' WHERE id = 1",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let names: Vec<String> = engine.sync_all().await.into_iter().map(|s| s.0).collect();
+        assert_eq!(names, ["Moodle", "B", "C"]);
     }
 
     #[tokio::test]
