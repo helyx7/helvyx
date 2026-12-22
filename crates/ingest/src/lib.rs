@@ -65,6 +65,15 @@ fn open_lock_file(data_dir: &Path) -> std::io::Result<std::fs::File> {
         .open(data_dir.join("sync.lock"))
 }
 
+/// id, status, trashed_at, due_at, source_due_at.
+type SourceTaskRow = (
+    i64,
+    TaskStatus,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
 impl Engine {
     pub fn new(
         cfg: Arc<Config>,
@@ -653,13 +662,7 @@ impl Engine {
         new_due: Option<&str>,
         all_day: bool,
     ) -> Result<()> {
-        let task: Option<(
-            i64,
-            TaskStatus,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-        )> = sqlx::query_as(
+        let task: Option<SourceTaskRow> = sqlx::query_as(
             "SELECT id, status, trashed_at, due_at, source_due_at FROM tasks
                  WHERE item_id = ? AND origin = 'source' AND purged = 0 LIMIT 1",
         )
