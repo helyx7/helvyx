@@ -368,6 +368,7 @@ impl Engine {
                         AND coalesce(note, '') = '')
              AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = items.id)
              AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.item_id = items.id)
+             AND NOT EXISTS (SELECT 1 FROM notes n JOIN events e ON e.id = n.event_id WHERE e.item_id = items.id)
              AND NOT EXISTS (SELECT 1 FROM tasks t JOIN events e ON e.id = t.event_id WHERE e.item_id = items.id)",
         )
         .bind(&ids)
@@ -683,7 +684,12 @@ impl Engine {
         all_day: bool,
     ) -> Result<()> {
         // Locked: a date the user sets meanwhile must not be read as untouched.
+        // The item first, like the removal of a source, which goes from the item to its task.
         let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT 1 FROM items WHERE id = $1 FOR UPDATE")
+            .bind(item_id)
+            .execute(&mut *tx)
+            .await?;
         let task: Option<SourceTaskRow> = sqlx::query_as(
             "SELECT id, status, trashed_at, due_at, source_due_at FROM tasks
                  WHERE item_id = $1 AND origin = 'source' AND purged = 0 LIMIT 1 FOR UPDATE",

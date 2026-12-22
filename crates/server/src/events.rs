@@ -904,6 +904,11 @@ pub async fn decide_all(
     .map(|e| e.id)
     .collect();
     let mut tx = state.pool.begin().await?;
+    // Same order as the automatic archive: neither waits for the other in a circle.
+    sqlx::query("SELECT 1 FROM events WHERE id = ANY($1) ORDER BY id FOR UPDATE")
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
     for id in &ids {
         sqlx::query(&format!(
             "UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = $1"
