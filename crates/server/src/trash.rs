@@ -155,7 +155,8 @@ pub async fn delete_one(
     if !matches!(kind.as_str(), "task" | "event" | "item") {
         return Err(kind_error());
     }
-    match trash::can_delete_for_good(&state.pool, &kind, id)
+    let mut tx = state.pool.begin().await?;
+    match trash::can_delete_for_good(&mut tx, &kind, id)
         .await
         .map_err(AppError::internal)?
     {
@@ -168,12 +169,13 @@ pub async fn delete_one(
         Some(true) => {}
     }
     let found = match kind.as_str() {
-        "task" => trash::delete_task_for_good(&state.pool, id).await,
-        "event" => trash::delete_event_for_good(&state.pool, id).await,
-        "item" => trash::delete_item_for_good(&state.pool, id).await,
+        "task" => trash::delete_task_for_good(&mut tx, id).await,
+        "event" => trash::delete_event_for_good(&mut tx, id).await,
+        "item" => trash::delete_item_for_good(&mut tx, id).await,
         _ => return Err(kind_error()),
     }
     .map_err(AppError::internal)?;
+    tx.commit().await?;
     if !found {
         return Err(AppError::not_found());
     }

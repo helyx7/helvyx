@@ -646,7 +646,7 @@ impl Engine {
                     sqlx::query(
                         "UPDATE tasks SET status = $1, done_at = now(),
                          updated_at = now()
-                         WHERE id = $2",
+                         WHERE id = $2 AND managed_by_source = 1 AND status IN ('open', 'late')",
                     )
                     .bind(status)
                     .bind(task_id)
@@ -675,12 +675,14 @@ impl Engine {
         new_due: Option<DateTime<Utc>>,
         all_day: bool,
     ) -> Result<()> {
+        // Locked: a date the user sets meanwhile must not be read as untouched.
+        let mut tx = self.pool.begin().await?;
         let task: Option<SourceTaskRow> = sqlx::query_as(
             "SELECT id, status, trashed_at, due_at, source_due_at FROM tasks
-                 WHERE item_id = $1 AND origin = 'source' AND purged = 0 LIMIT 1",
+                 WHERE item_id = $1 AND origin = 'source' AND purged = 0 LIMIT 1 FOR UPDATE",
         )
         .bind(item_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
         let Some((task_id, status, trashed_at, due_at, source_due)) = task else {
             return Ok(());
@@ -692,7 +694,7 @@ impl Engine {
             sqlx::query("UPDATE tasks SET source_due_at = $1 WHERE id = $2")
                 .bind(new_due)
                 .bind(task_id)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await?;
             if due_at != new_due {
                 sqlx::query(
@@ -700,9 +702,10 @@ impl Engine {
                      WHERE id = $1 AND status IN ('read', 'sorted', 'archived')",
                 )
                 .bind(item_id)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await?;
             }
+            tx.commit().await?;
             return Ok(());
         }
         let state = TaskState::new(status, trashed_at, new_due.map(Into::into));
@@ -710,7 +713,7 @@ impl Engine {
         let status = transition(&state, TaskAction::SourceDueChange, Utc::now()).unwrap_or(status);
         sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE $1")
             .bind(format!("task:{task_id}:%"))
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
         sqlx::query(
             "UPDATE tasks SET due_at = $1, source_due_at = $2, due_all_day = $3, status = $4,
@@ -721,8 +724,9 @@ impl Engine {
         .bind(all_day as i64 * new_due.is_some() as i64)
         .bind(status)
         .bind(task_id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -1189,6 +1193,22 @@ mod trash_sync_tests {
     }
 
     #[tokio::test]
+    async fn a_date_the_user_sets_during_the_sync_wins() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, due_in(5)).await.unwrap();
+        let user = "UPDATE tasks SET due_at = '2099-01-01T08:00:00Z', managed_by_source = 0";
+        let sync = engine.upsert(&source, due_in(2));
+        helvyx_core::testdb::save_during(&engine.pool, user, sync)
+            .await
+            .unwrap();
+        let kept: bool = sqlx::query_scalar("SELECT due_at = '2099-01-01T08:00:00Z' FROM tasks")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        assert!(kept, "the source date replaced the user's");
+    }
+
+    #[tokio::test]
     async fn a_removed_source_date_clears_an_untouched_task_only() {
         let (engine, source) = engine().await;
         engine.upsert(&source, due_in(5)).await.unwrap();
@@ -1498,13 +1518,14 @@ mod trash_sync_tests {
             .fetch_one(pool)
             .await
             .unwrap();
+        let mut db = pool.acquire().await.unwrap();
         assert!(
-            helvyx_core::trash::delete_event_for_good(pool, event_id)
+            helvyx_core::trash::delete_event_for_good(&mut db, event_id)
                 .await
                 .unwrap()
         );
         assert!(
-            helvyx_core::trash::delete_task_for_good(pool, task_id)
+            helvyx_core::trash::delete_task_for_good(&mut db, task_id)
                 .await
                 .unwrap()
         );

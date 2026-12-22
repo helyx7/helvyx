@@ -9,7 +9,7 @@
 use crate::task::{TaskAction, TaskState, TaskStatus, transition};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 /// Trashed rows older than this are deleted for good by the worker.
 pub const PURGE_DAYS: i64 = 30;
@@ -63,24 +63,29 @@ async fn cancel_pending(db: impl sqlx::PgExecutor<'_>, prefix: &str, id: i64) ->
 
 /// May the API delete this row for good? Only what the Corbeille shows: trashed
 /// rows, archived events, done and retired tasks. `None` when the row does not
-/// exist (or is already a tombstone) or the kind is unknown.
-pub async fn can_delete_for_good(pool: &PgPool, kind: &str, id: i64) -> Result<Option<bool>> {
+/// exist (or is already a tombstone) or the kind is unknown. The row stays locked until the
+/// transaction of `db` ends: delete in the same one, or a restore can come in between.
+pub async fn can_delete_for_good(
+    db: &mut PgConnection,
+    kind: &str,
+    id: i64,
+) -> Result<Option<bool>> {
     let row: Option<(bool,)> = match kind {
         "task" => sqlx::query_as(
-            "SELECT (trashed_at IS NOT NULL OR status IN ('done', 'dismissed')) FROM tasks WHERE id = $1 AND purged = 0",
+            "SELECT (trashed_at IS NOT NULL OR status IN ('done', 'dismissed')) FROM tasks WHERE id = $1 AND purged = 0 FOR UPDATE",
         )
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(db)
         .await?,
         "event" => sqlx::query_as(
-            "SELECT (trashed_at IS NOT NULL OR archived = 1) FROM events WHERE id = $1 AND purged = 0",
+            "SELECT (trashed_at IS NOT NULL OR archived = 1) FROM events WHERE id = $1 AND purged = 0 FOR UPDATE",
         )
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(db)
         .await?,
-        "item" => sqlx::query_as("SELECT (status = 'trashed') FROM items WHERE id = $1")
+        "item" => sqlx::query_as("SELECT (status = 'trashed') FROM items WHERE id = $1 FOR UPDATE")
             .bind(id)
-            .fetch_optional(pool)
+            .fetch_optional(db)
             .await?,
         _ => None,
     };
@@ -88,24 +93,23 @@ pub async fn can_delete_for_good(pool: &PgPool, kind: &str, id: i64) -> Result<O
 }
 
 /// Delete a task for good: manual rows disappear, source rows keep a tombstone.
-pub async fn delete_task_for_good(pool: &PgPool, id: i64) -> Result<bool> {
-    let mut tx = pool.begin().await?;
+pub async fn delete_task_for_good(db: &mut PgConnection, id: i64) -> Result<bool> {
     // FOR UPDATE: the status must not change between the read and the write.
     let Some((origin, status, trashed_at, due_at)): Option<(String, TaskStatus, _, _)> =
         sqlx::query_as(
             "SELECT origin, status, trashed_at, due_at FROM tasks WHERE id = $1 FOR UPDATE",
         )
         .bind(id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut *db)
         .await?
     else {
         return Ok(false);
     };
-    cancel_pending(&mut *tx, "task", id).await?;
+    cancel_pending(&mut *db, "task", id).await?;
     if origin == "manual" {
         sqlx::query("DELETE FROM tasks WHERE id = $1")
             .bind(id)
-            .execute(&mut *tx)
+            .execute(&mut *db)
             .await?;
     } else {
         let state = TaskState::new(status, trashed_at, due_at);
@@ -116,32 +120,31 @@ pub async fn delete_task_for_good(pool: &PgPool, id: i64) -> Result<bool> {
         )
         .bind(status)
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await?;
     }
-    tx.commit().await?;
     Ok(true)
 }
 
 /// Delete an event for good: manual rows disappear, synced rows keep a tombstone.
-pub async fn delete_event_for_good(pool: &PgPool, id: i64) -> Result<bool> {
+pub async fn delete_event_for_good(db: &mut PgConnection, id: i64) -> Result<bool> {
     let Some((manual,)): Option<(i64,)> = sqlx::query_as("SELECT manual FROM events WHERE id = $1")
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *db)
         .await?
     else {
         return Ok(false);
     };
-    cancel_pending(pool, "event", id).await?;
+    cancel_pending(&mut *db, "event", id).await?;
     if manual != 0 {
         sqlx::query("DELETE FROM events WHERE id = $1")
             .bind(id)
-            .execute(pool)
+            .execute(&mut *db)
             .await?;
     } else {
         sqlx::query("UPDATE events SET purged = 1, hidden = 1, trashed_at = NULL, archived = 0 WHERE id = $1")
             .bind(id)
-            .execute(pool)
+            .execute(&mut *db)
             .await?;
     }
     Ok(true)
@@ -149,12 +152,12 @@ pub async fn delete_event_for_good(pool: &PgPool, id: i64) -> Result<bool> {
 
 /// Delete an inbox item for good: its source still has it, so the row stays as
 /// a tombstone (`status = 'purged'`) that no list shows and sync never revives.
-pub async fn delete_item_for_good(pool: &PgPool, id: i64) -> Result<bool> {
+pub async fn delete_item_for_good(db: &mut PgConnection, id: i64) -> Result<bool> {
     let done = sqlx::query(
         "UPDATE items SET status = 'purged', trashed_at = NULL WHERE id = $1 AND status = 'trashed'",
     )
     .bind(id)
-    .execute(pool)
+    .execute(&mut *db)
     .await?;
     Ok(done.rows_affected() > 0)
 }
@@ -179,31 +182,40 @@ pub async fn purge_expired_after(pool: &PgPool, days: i64) -> Result<usize> {
 }
 
 async fn purge_older_than(pool: &PgPool, cond: &str) -> Result<usize> {
+    // The rows are locked while listed: one restored in the meantime is no longer in the list.
     let mut count = 0;
-    let tasks: Vec<(i64,)> = sqlx::query_as(&format!(
-        "SELECT id FROM tasks WHERE trashed_at IS NOT NULL AND purged = 0 AND {cond}"
+    let mut tx = pool.begin().await?;
+    let tasks: Vec<i64> = sqlx::query_scalar(&format!(
+        "SELECT id FROM tasks WHERE trashed_at IS NOT NULL AND purged = 0 AND {cond}
+         ORDER BY id FOR UPDATE"
     ))
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
-    for (id,) in tasks {
-        count += delete_task_for_good(pool, id).await? as usize;
+    for id in tasks {
+        count += delete_task_for_good(&mut tx, id).await? as usize;
     }
-    let events: Vec<(i64,)> = sqlx::query_as(&format!(
-        "SELECT id FROM events WHERE trashed_at IS NOT NULL AND purged = 0 AND {cond}"
+    tx.commit().await?;
+    let mut tx = pool.begin().await?;
+    let events: Vec<i64> = sqlx::query_scalar(&format!(
+        "SELECT id FROM events WHERE trashed_at IS NOT NULL AND purged = 0 AND {cond}
+         ORDER BY id FOR UPDATE"
     ))
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
-    for (id,) in events {
-        count += delete_event_for_good(pool, id).await? as usize;
+    for id in events {
+        count += delete_event_for_good(&mut tx, id).await? as usize;
     }
-    let items: Vec<(i64,)> = sqlx::query_as(&format!(
-        "SELECT id FROM items WHERE status = 'trashed' AND {cond}"
+    tx.commit().await?;
+    let mut tx = pool.begin().await?;
+    let items: Vec<i64> = sqlx::query_scalar(&format!(
+        "SELECT id FROM items WHERE status = 'trashed' AND {cond} ORDER BY id FOR UPDATE"
     ))
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
-    for (id,) in items {
-        count += delete_item_for_good(pool, id).await? as usize;
+    for id in items {
+        count += delete_item_for_good(&mut tx, id).await? as usize;
     }
+    tx.commit().await?;
     Ok(count)
 }
 
@@ -212,21 +224,27 @@ async fn purge_older_than(pool: &PgPool, cond: &str) -> Result<usize> {
 /// events already linked to a task and hidden ones are left alone.
 pub async fn archive_past_events(pool: &PgPool, now: DateTime<Utc>, days: i64) -> Result<usize> {
     let cutoff = now - chrono::Duration::days(days);
-    let ids: Vec<(i64,)> = sqlx::query_as(&format!(
-        "SELECT e.id FROM events e WHERE {PAST_EVENT_FILTER}"
+    // Lock, then decide: the UPDATE reads the tasks again, a task just made is seen.
+    let mut tx = pool.begin().await?;
+    let ids: Vec<i64> = sqlx::query_scalar(&format!(
+        "SELECT e.id FROM events e WHERE {PAST_EVENT_FILTER} ORDER BY e.id FOR UPDATE"
     ))
     .bind(cutoff)
     .bind(DateTime::UNIX_EPOCH)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
-    for (id,) in &ids {
-        sqlx::query("UPDATE events SET archived = 1, decided_at = $1 WHERE id = $2")
-            .bind(now)
-            .bind(id)
-            .execute(pool)
-            .await?;
-    }
-    Ok(ids.len())
+    let done = sqlx::query(&format!(
+        "UPDATE events AS e SET archived = 1, decided_at = $3
+         WHERE e.id = ANY($4) AND {PAST_EVENT_FILTER}"
+    ))
+    .bind(cutoff)
+    .bind(DateTime::UNIX_EPOCH)
+    .bind(now)
+    .bind(&ids)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(done.rows_affected() as usize)
 }
 
 #[cfg(test)]
@@ -303,5 +321,49 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left, vec![("récente".to_string(),)]);
+    }
+
+    #[tokio::test]
+    async fn what_the_user_restores_during_the_purge_stays() {
+        for (table, row) in [
+            (
+                "events",
+                "(uid, title, start_at, manual, trashed_at) VALUES ('e', 'E', now(), 1,",
+            ),
+            (
+                "tasks",
+                "(title, origin, trashed_at) VALUES ('T', 'manual',",
+            ),
+        ] {
+            let pool = pool().await;
+            let old = format!("INSERT INTO {table} {row} now() - interval '40 days')");
+            sqlx::query(&old).execute(&pool).await.unwrap();
+            let restore = format!("UPDATE {table} SET trashed_at = NULL");
+            crate::testdb::save_during(&pool, &restore, purge_expired_after(&pool, 30))
+                .await
+                .unwrap();
+            let left: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(left, 1, "{table}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_event_that_gets_a_task_during_the_auto_archive_stays() {
+        let pool = pool().await;
+        sqlx::query(
+            "INSERT INTO events (uid, title, start_at) VALUES ('e', 'E', now() - interval '9 days')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        // Like the decision "task" of the past-events inbox.
+        let task = "INSERT INTO tasks (title, event_id) SELECT 'Préparer', id FROM events;
+                    UPDATE events SET decided_at = now()";
+        let archive = archive_past_events(&pool, Utc::now(), 2);
+        let archived = crate::testdb::save_during(&pool, task, archive).await;
+        assert_eq!(archived.unwrap(), 0);
     }
 }
