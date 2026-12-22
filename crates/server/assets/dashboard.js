@@ -1956,8 +1956,8 @@
 
   function taskPassesFilters(task) {
     const filters = state.taskFilters;
-    const query = (state.taskQuery || "").trim().toLocaleLowerCase("fr");
-    if (query && !`${task.title} ${task.category || ""} ${taskTags(task).join(" ")} ${task.description || ""}`.toLocaleLowerCase("fr").includes(query)) return false;
+    const query = fold((state.taskQuery || "").trim());
+    if (query && !fold(`${task.title} ${task.category || ""} ${taskTags(task).join(" ")} ${task.description || ""}`).includes(query)) return false;
     if (filters.priority !== "" && String(Number(task.priority) || 0) !== filters.priority) return false;
     if (filters.category && (task.category || "") !== filters.category) return false;
     if (filters.tag && !taskTags(task).includes(filters.tag)) return false;
