@@ -1404,7 +1404,7 @@
     return `<details class="desc" data-desc-key="${esc(key)}"><summary><span class="desc-preview">${esc(preview)}</span><span class="desc-toggle is-more">Lire la suite</span><span class="desc-toggle is-less">Réduire</span></summary><div class="doc-rendered" data-md>${esc(value)}</div></details>`;
   }
 
-  function taskRow(task, context = "list", rank = 0) {
+  function taskRow(task, context = "list") {
     const id = Number(task.id);
     // "dialog" rows live in the overdue dialog while the same task is also on Today:
     // each context needs its own element ids.
@@ -1414,8 +1414,8 @@
     const done = task.status === "done";
     state.taskIndex.set(id, task);
     const due = task.due_at
-      ? `<time class="${isOverdue(task) ? "is-overdue" : ""}" datetime="${esc(task.due_at)}">${dueLabel(task)}</time>`
-      : '<span>Sans échéance</span>';
+      ? `<time class="m-due ${isOverdue(task) || task.status === "late" ? "is-overdue" : ""}" datetime="${esc(task.due_at)}">${dueLabel(task)}</time>`
+      : '<span class="m-due">Sans échéance</span>';
     const actions = active ? `
       <div class="task-actions">
         <button class="btn btn-small btn-complete" type="button" onclick="HelvyxUI.taskAction(${id},'complete',this,'${prefix}')">${icons.check}<span>Terminée</span></button>
@@ -1435,8 +1435,7 @@
         </label>
         <button class="btn btn-primary btn-small" type="button" onclick="HelvyxUI.saveReschedule(${id},'${prefix}',this)">Enregistrer</button>
       </div>` : "";
-    return `<article class="task-row ${isOverdue(task) ? "is-overdue" : ""} ${done ? "is-done" : ""} ${review ? "review-row" : ""} ${rank ? "is-ranked" : ""}" data-task-id="${id}">
-      ${rank ? `<span class="task-rank" aria-hidden="true">${String(rank).padStart(2, "0")}</span>` : ""}
+    return `<article class="task-row ${isOverdue(task) ? "is-overdue" : ""} ${done ? "is-done" : ""} ${review ? "review-row" : ""}" data-task-id="${id}">
       ${review
         ? `<span class="task-mark is-decide" aria-hidden="true">${icons.clock}</span>`
         : active
@@ -1445,7 +1444,7 @@
       <div class="task-copy">
         <button class="task-title" type="button" onclick="HelvyxUI.openTaskDetail(${id})">${esc(task.title)}</button>
         ${descriptionBlock(task.description, "", `task-${id}`)}
-        <div class="task-meta">${originChip(task, "task")}${taskTag(task)}${priorityTag(task)}${due}${task.category ? `<span>${esc(task.category)}</span>` : ""}${checklistBadge(task)}</div>
+        <div class="task-meta">${originChip(task, "task")}<span class="m-state">${taskTag(task)}</span>${Number(task.priority) ? `<span class="m-prio">${priorityTag(task)}</span>` : ""}${due}${task.category ? `<span class="m-cat">${esc(task.category)}</span>` : ""}${checklistBadge(task)}</div>
         ${actions}
       </div>
     </article>`;
@@ -1548,14 +1547,7 @@
           ${decideTotal ? "" : `<div class="empty-state all-clear"><strong>Rien à rattraper</strong><p>Toutes tes échéances passées ont une suite.</p></div>`}
         </section>
         ${late.length ? `<section class="panel o6" aria-labelledby="lateHeading">${rubric("lateHeading", "Gardées en retard", late.length)}<div class="list">${late.map((task) => taskRow(task)).join("")}</div></section>` : ""}
-        <section class="panel o7" aria-labelledby="sourceHealthHeading">
-          ${rubric("sourceHealthHeading", "Synchronisation", latestSync ? relativeAgo(latestSync) : "")}
-          ${sources.length ? `<div class="sync-text"><p>${sourceErrors.length ? `<span class="rub p">${plural(sourceErrors.length, "source en erreur", "sources en erreur")}</span>` : esc(sourceSummary)}</p>
-            ${sourceErrors.slice(0, 2).map((source) => `<p>${esc(source.name)} : ${esc(source.last_error_info?.message || source.last_error || "échec de synchronisation")}</p>`).join("")}
-            ${sourceWarnings.slice(0, 2).map((source) => `<p>${esc(source.name)} : ${esc(source.unreadable_note)}</p>`).join("")}
-            <p class="sub">${dashboard.sync?.next_sync_at ? `Prochain passage : ${formatDate(dashboard.sync.next_sync_at, { weekday: "short" })}` : "Prochain passage selon le planning"}</p></div>
-            <div class="day-foot"><button class="btn btn-quiet" type="button" onclick="HelvyxUI.navigate('settings')">Voir dans Réglages</button></div>` : sourcesEmptyState()}
-        </section>
+        <div class="o9 td-notices">${notificationsPanel(notices || [], notifyStatus, { limit: 3, compact: true, exclude: new Set(needsDecision.map((task) => Number(task.id))) })}</div>
       </div>
       <div class="td-col is-day">
         <section class="dt o1"><span class="dt-num" aria-hidden="true">${now.getDate()}</span>
@@ -1568,7 +1560,14 @@
           ${hiddenCalendars().size ? `<p class="calendar-hidden-note">${plural(hiddenCalendars().size, "agenda masqué", "agendas masqués")}</p>` : ""}
           <div class="day-foot"><button class="btn btn-quiet" type="button" onclick="HelvyxUI.navigate('calendar')">Voir l’agenda</button><button class="btn btn-quiet" type="button" onclick="HelvyxUI.openShutdown()">Clore la journée</button></div>
         </section>
-        <div class="o9 td-notices">${notificationsPanel(notices || [], notifyStatus, { limit: 3, compact: true, exclude: new Set(needsDecision.map((task) => Number(task.id))) })}</div>
+        <section class="panel o7 td-sync" aria-labelledby="sourceHealthHeading">
+          ${rubric("sourceHealthHeading", "Synchronisation", latestSync ? relativeAgo(latestSync) : "")}
+          ${sources.length ? `<div class="sync-text"><p>${sourceErrors.length ? `<span class="rub p">${plural(sourceErrors.length, "source en erreur", "sources en erreur")}</span>` : esc(sourceSummary)}</p>
+            ${sourceErrors.slice(0, 2).map((source) => `<p>${esc(source.name)} : ${esc(source.last_error_info?.message || source.last_error || "échec de synchronisation")}</p>`).join("")}
+            ${sourceWarnings.slice(0, 2).map((source) => `<p>${esc(source.name)} : ${esc(source.unreadable_note)}</p>`).join("")}
+            <p class="sub">${dashboard.sync?.next_sync_at ? `Prochain passage : ${formatDate(dashboard.sync.next_sync_at, { weekday: "short" })}` : "Prochain passage selon le planning"}</p></div>
+            <div class="day-foot"><button class="btn btn-quiet" type="button" onclick="HelvyxUI.navigate('settings')">Voir dans Réglages</button></div>` : sourcesEmptyState()}
+        </section>
       </div>
       <div class="td-col">
         <section class="panel o3" aria-labelledby="towerHeading">
@@ -1711,6 +1710,8 @@
     const start = new Date(occStart(event));
     const end = occEnd(event) ? new Date(occEnd(event)) : null;
     if (!event.all_day && start <= now && end && end > now) return `En cours · finit à ${timeLabel(end)}`;
+    const minutes = Math.round((start - now) / 60000);
+    if (!event.all_day && minutes >= 60 && minutes < 1440) return `Dans ${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")}`;
     return relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, now);
   }
 
@@ -1741,7 +1742,7 @@
       const date = new Date(`${row.day}T12:00:00`);
       const text = `${capitalize(formatDay(date))} : ${plural(row.done, "faite")}, ${plural(row.plan, "prévue")}, ${row.late} en retard`;
       const name = names ? `${capitalize(new Intl.DateTimeFormat("fr-CH", { weekday: "short" }).format(date).replace(".", ""))} ` : "";
-      return `<div class="ink-day ${row.day === today ? "is-today" : ""}" role="img" aria-label="${esc(text)}" title="${esc(text)}"><span class="ink-bar">${row.done + row.late + row.plan ? `<b>${row.done}</b>` : ""}${part("late", row.late)}${part("plan", row.plan)}${part("done", row.done)}</span><span class="ink-name">${name}${date.getDate()}</span></div>`;
+      return `<div class="ink-day ${row.day === today ? "is-today" : ""}" role="img" aria-label="${esc(text)}" title="${esc(text)}"><span class="ink-bar">${row.done ? `<b>${row.done}</b>` : ""}${part("late", row.late)}${part("plan", row.plan)}${part("done", row.done)}</span><span class="ink-name">${name}${date.getDate()}</span></div>`;
     }).join("")}</div>
     <p class="ink-key" aria-hidden="true"><span><i class="done"></i>faites</span><span><i class="plan"></i>prévues</span><span><i class="late"></i>en retard</span></p>`;
   }
@@ -2187,11 +2188,16 @@
       target.replaceChildren(emptyState(title, hint, label, action));
       return;
     }
-    // Open tasks first (overdue, then by due date, no date last), then done ones: the tower order.
+    // Open tasks first (by due date, no date last), then done ones; one group per moment.
     const ordered = [...tasks].sort((a, b) =>
       (a.status === "done") - (b.status === "done")
       || String(a.due_at || "9999").localeCompare(String(b.due_at || "9999")));
-    target.innerHTML = ordered.map((task, i) => taskRow(task, "list", i + 1)).join("");
+    const groupOf = (task) => (task.status === "late" ? "late" : taskBucket(task) || "dismissed");
+    const groups = [["overdue", "À décider"], ["late", "Gardées en retard"], ["today", "Aujourd’hui"], ["week", "Cette semaine"], ["later", "Plus tard"], ["done", "Terminées"], ["dismissed", "Retirées"]];
+    target.innerHTML = groups.map(([key, label]) => {
+      const rows = ordered.filter((task) => groupOf(task) === key);
+      return rows.length ? `<section class="task-group" data-group="${key}" aria-labelledby="group-${key}"><h2 id="group-${key}">${label} <span>${rows.length}</span></h2>${rows.map((task) => taskRow(task)).join("")}</section>` : "";
+    }).join("");
     hydrateMarkdown(target);
     hidePendingRows();
   }
@@ -3274,11 +3280,10 @@
       const dayEvents = weekEvents.filter((event) => eventOnDay(event, day));
       const dayTasks = weekTasks.filter((task) => sameDay(task.due_at, day));
       const isToday = day.getTime() === today;
-      const weekday = new Intl.DateTimeFormat("fr-CH", { weekday: mode === "week" ? "short" : "long" }).format(day).replace(".", "");
-      const dayLabel = new Intl.DateTimeFormat("fr-CH", { day: "numeric", month: mode === "week" ? undefined : "long" }).format(day);
+      const weekday = new Intl.DateTimeFormat("fr-CH", { weekday: "long" }).format(day);
       if (mode === "list" && !dayEvents.length && !dayTasks.length && !isToday) return "";
       return `<section class="agenda-day ${isToday ? "is-today" : ""}" id="agenda-day-${day.getDay() || 7}" aria-label="${esc(formatDay(day))}">
-        <h2 class="agenda-day-head"><span class="agenda-day-name">${esc(capitalize(weekday))}</span><span class="agenda-day-num">${esc(dayLabel)}</span>${isToday ? '<span class="tag is-label">Aujourd’hui</span>' : ""}</h2>
+        <h2 class="agenda-day-head"><span class="agenda-day-num">${day.getDate()}</span><span class="agenda-day-name">${esc(capitalize(weekday))}</span>${isToday ? '<span class="tag is-label">Aujourd’hui</span>' : ""}</h2>
         <div class="agenda-day-items">
           ${dayEvents.map((event) => eventCard(event, linkedItems)).join("")}
           ${dayTasks.length ? `<div class="agenda-tasks"><span class="agenda-tasks-label">Échéances</span>${dayTasks.map(agendaTaskChip).join("")}</div>` : ""}
