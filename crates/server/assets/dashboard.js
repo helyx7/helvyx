@@ -1429,8 +1429,8 @@
         </details>
       </div>
       <div class="reschedule-form" id="reschedule-${prefix}-${id}" hidden>
-        <div class="snooze-row">${[["1h", "Dans 1 h"], ["evening", "Ce soir"], ["tomorrow", "Demain 8 h"], ["monday", "Lundi 8 h"]].map(([preset, label]) => `<button type="button" onclick="HelvyxUI.snoozeTask(${id},'${preset}',this,'${prefix}')">${label}</button>`).join("")}</div>
-        <label>Ou une date précise
+        <div class="snooze-row"><span class="agenda-tasks-label">Me rappeler</span>${[["1h", "Dans 1 h"], ["evening", "Ce soir"], ["tomorrow", "Demain 8 h"], ["monday", "Lundi 8 h"]].map(([preset, label]) => `<button type="button" onclick="HelvyxUI.snoozeTask(${id},'${preset}',this,'${prefix}')">${label}</button>`).join("")}</div>
+        <label>Ou une nouvelle échéance
         <input id="reschedule-date-${prefix}-${id}" type="datetime-local" value="${rescheduleDateValue(task.due_at)}">
         </label>
         <button class="btn btn-primary btn-small" type="button" onclick="HelvyxUI.saveReschedule(${id},'${prefix}',this)">Enregistrer</button>
@@ -1890,12 +1890,10 @@
     return `<span class="checklist-count ${count.done === count.total ? "is-complete" : ""}" title="Liste de contrôle">${icons.tasks}<span>${count.done}/${count.total}</span><span class="visually-hidden"> éléments cochés</span></span>`;
   }
 
-  // Cards: priority as 1–3 marks plus a hidden label (shape, not colour alone).
+  // Cards: the same words as the list.
   function priorityMark(task) {
     const priority = Number(task.priority) || 0;
-    if (priority < 2 && priority !== 1) return "";
-    const marks = { 3: "!!!", 2: "!!", 1: "↓" }[priority];
-    return `<span class="prio-mark p${priority}" title="${PRIORITY_LABEL[priority]}" aria-label="Priorité ${PRIORITY_LABEL[priority].toLowerCase()}">${marks}</span>`;
+    return priority ? `<span class="prio-mark p${priority}">${PRIORITY_LABEL[priority]}</span>` : "";
   }
 
   function priorityTag(task) {
@@ -1994,7 +1992,7 @@
         <button type="button" aria-pressed="${mode === "list"}" onclick="HelvyxUI.setTaskMode('list')">${icons.tasks}<span>Liste</span></button>
         <button type="button" aria-pressed="${mode === "board"}" onclick="HelvyxUI.setTaskMode('board')">${icons.today}<span>Tableau</span></button>
       </div>
-      <button class="btn btn-primary new-task-action" type="button" onclick="HelvyxUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>`;
+      <button class="btn new-task-action" type="button" onclick="HelvyxUI.openTaskComposer()">${icons.add}<span>Nouvelle tâche</span></button>`;
     setTaskBadge(tasks);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader("Tâches", "Organise, priorise et déplace tes tâches. Une décision explicite quand une échéance est dépassée.", actions)}
@@ -2345,7 +2343,7 @@
     try {
       const updated = await api(`/api/tasks/${id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset }) });
       await refresh({ quiet: true });
-      toast(`Reportée : ${updated?.remind_at ? formatDate(updated.remind_at, { weekday: "long" }) : button.textContent}.`);
+      toast(`Rappel : ${updated?.remind_at ? formatDate(updated.remind_at, { weekday: "long" }) : button.textContent}.`);
     } catch (failure) {
       button.disabled = false;
       toast(failure.message);
@@ -2668,7 +2666,7 @@
       try {
         const updated = await api(`/api/tasks/${task.id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset: button.dataset.snooze }) });
         sheet.close();
-        toast(`Reportée : ${updated?.remind_at ? formatDate(updated.remind_at, { weekday: "long" }) : button.textContent}.`);
+        toast(`Rappel : ${updated?.remind_at ? formatDate(updated.remind_at, { weekday: "long" }) : button.textContent}.`);
         refresh({ quiet: true });
       } catch (failure) {
         error.textContent = failure.message;
@@ -3297,7 +3295,7 @@
         <button type="button" aria-pressed="${mode === "week"}" onclick="HelvyxUI.setAgendaMode('week')">${icons.calendar}<span>Semaine</span></button>
         <button type="button" aria-pressed="${mode === "list"}" onclick="HelvyxUI.setAgendaMode('list')">${icons.tasks}<span>Liste</span></button>
       </div>
-      ${caps.write ? `<button class="btn btn-primary new-task-action" type="button" onclick="HelvyxUI.openEventDialog()">${icons.add}<span>Nouvel événement</span></button>` : ""}`;
+      ${caps.write ? `<button class="btn new-task-action" type="button" onclick="HelvyxUI.openEventDialog()">${icons.add}<span>Nouvel événement</span></button>` : ""}`;
     const body = days.map(dayHtml).join("");
     const chips = `<nav class="agenda-chips" aria-label="Jours de la semaine">${days.map((day, index) => {
       const isToday = day.getTime() === today;
@@ -3886,7 +3884,7 @@
       ${item.url ? `<p>${sourceLink(item.url)}</p>` : ""}
       ${sheet ? `<div class="inbox-actions is-sheet" data-id="${Number(item.id)}">
         ${unread ? '<button class="btn" type="button" data-act="read">Lu</button>' : ""}
-        <button class="btn btn-primary" type="button" data-act="task">Créer une tâche</button>
+        <button class="btn" type="button" data-act="task">Créer une tâche</button>
         <button class="btn" type="button" data-act="plan">Planifier</button>
         <button class="btn" type="button" data-act="archive">Archiver</button>
         <button class="btn btn-quiet" type="button" data-act="trash">Corbeille</button></div>` : ""}
@@ -3922,7 +3920,7 @@
         <label class="inbox-all"><input type="checkbox" id="inboxAll" aria-label="Tout choisir"><span id="inboxSel">Tout choisir</span></label>
         <div class="inbox-actions">
           <button class="btn" type="button" data-act="read">Lu</button>
-          <button class="btn btn-primary" type="button" data-act="task">Créer une tâche</button>
+          <button class="btn" type="button" data-act="task">Créer une tâche</button>
           <button class="btn" type="button" data-act="plan">Planifier</button>
           <button class="btn" type="button" data-act="archive">Archiver <kbd>e</kbd></button>
           <button class="btn btn-quiet" type="button" data-act="trash">Corbeille <kbd>#</kbd></button>
@@ -4458,7 +4456,7 @@
     if (!notesUI.notes.some((n) => n.id === notesUI.active)) notesUI.active = null;
     if (!docs.some((doc) => doc.id === notesUI.doc)) notesUI.doc = null;
     const hasActive = () => notesUI.active != null || notesUI.doc != null;
-    page.innerHTML = `${pageHeader("Notes &amp; Docs", `${plural(notesUI.notes.length, "note")} · ${plural(docs.length, "document")}. Tout ce que tu gardes, au même endroit.`, `<button class="btn btn-primary btn-small" type="button" id="noteNew">${icons.add}<span>Nouvelle note</span></button>`)}
+    page.innerHTML = `${pageHeader("Notes &amp; Docs", `${plural(notesUI.notes.length, "note")} · ${plural(docs.length, "document")}. Tout ce que tu gardes, au même endroit.`, `<button class="btn btn-small" type="button" id="noteNew">${icons.add}<span>Nouvelle note</span></button>`)}
       <div class="knowledge-shell notes-layout${hasActive() ? " has-active" : ""}" id="knowledgeView">
         <section class="notes-side" aria-label="Liste des notes et documents">
           <div class="search-bar">${icons.search}<label class="visually-hidden" for="noteSearch">Rechercher</label><input id="noteSearch" type="search" value="${esc(notesUI.q)}" placeholder="Rechercher…"></div>
@@ -4668,6 +4666,7 @@
     const baseline = top + plot;
     const slot = width / bars.length;
     const barWidth = Math.min(26, slot * 0.62);
+    const hatch = `ink-${fold(name).replace(/[^a-z]+/g, "-")}`; // engraved bars, the current one solid
     const body = bars.map((bar, index) => {
       const value = Number(bar.value) || 0;
       const x = index * slot + (slot - barWidth) / 2;
@@ -4675,13 +4674,14 @@
       const h = value > 0 ? Math.max(2, (value / max) * plot) : 0;
       const shown = `${statNumber(value, digits)}${unit}`;
       const rect = h
-        ? `<rect class="chart-bar${bar.current ? " is-current" : ""}" x="${x.toFixed(1)}" y="${(baseline - h).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${h.toFixed(1)}" rx="3"><title>${esc(bar.title)} : ${esc(shown)}</title></rect>`
+        ? `<rect class="chart-bar${bar.current ? " is-current" : ""}" x="${x.toFixed(1)}" y="${(baseline - h).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${h.toFixed(1)}"${bar.current ? "" : ` fill="url(#${hatch})"`}><title>${esc(bar.title)} : ${esc(shown)}</title></rect>`
         : "";
       return `${rect}<text class="chart-value" x="${center.toFixed(1)}" y="${(baseline - h - 6).toFixed(1)}" text-anchor="middle">${esc(value ? shown : "0")}</text><text class="chart-label" x="${center.toFixed(1)}" y="${height - 6}" text-anchor="middle">${esc(bar.label)}</text>`;
     }).join("");
+    const defs = `<defs><pattern id="${hatch}" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 1h4" stroke="var(--ink)" stroke-width="1.600"/></pattern></defs>`;
     const summary = bars.map((bar) => `${bar.title} ${statNumber(bar.value, digits)}${unit}`).join(", ");
     // Scrolls sideways on narrow screens: the svg never shrinks below 320px, so its text stays 12px.
-    return `<div class="chart-scroll"><svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(`${name} : ${summary}`)}"><line class="chart-base" x1="0" x2="${width}" y1="${baseline}" y2="${baseline}"/>${body}</svg></div>`;
+    return `<div class="chart-scroll"><svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(`${name} : ${summary}`)}">${defs}<line class="chart-base" x1="0" x2="${width}" y1="${baseline}" y2="${baseline}"/>${body}</svg></div>`;
   }
 
   // A thin horizontal meter; `share` is 0 to 1 of the longest row.
@@ -5481,7 +5481,7 @@
       ${settingsRow("Jours de rappel avant l’échéance", "De 0 à 60, séparés par des virgules (10 au maximum).", `<input id="leadDays" name="lead_days" inputmode="numeric" autocomplete="off" value="${esc(days)}" placeholder="7, 3, 1" aria-describedby="leadDaysHint">`, { forId: "leadDays", helpId: "leadDaysHint" })}
       ${settingsRow("Heures calmes : début", "Laisse les deux heures vides pour les désactiver.", time("quietStart", "quiet_start", status.quiet_start, 'aria-describedby="quietHint"'), { forId: "quietStart", helpId: "quietHint" })}
       ${settingsRow("Heures calmes : fin", "Aucune notification entre le début et la fin.", time("quietEnd", "quiet_end", status.quiet_end, 'aria-describedby="quietHint"'), { forId: "quietEnd" })}
-      ${typeof status.ntfy_actions === "boolean" ? notifySwitch("ntfy_actions", "Boutons dans la notification", "Terminer ou reporter sans ouvrir Helvyx.", status.ntfy_actions) : ""}
+      ${typeof status.ntfy_actions === "boolean" ? notifySwitch("ntfy_actions", "Boutons dans la notification", "Terminer ou choisir un rappel sans ouvrir Helvyx.", status.ntfy_actions) : ""}
       <div class="form-error" id="notifyFormError" role="alert"></div>
       <p class="save-status" id="notifySaveStatus" role="status" aria-live="polite"></p>
     </form>`;
