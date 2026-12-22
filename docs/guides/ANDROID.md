@@ -352,6 +352,20 @@ pkg install openssh
 ssh admin@10.0.0.x        # via WireGuard, ou l'IP Tailscale
 ```
 
+### Mettre à jour l'APK
+
+Un nouvel APK ne sert que si change l'icône, le nom, les couleurs de l'écran de
+départ ou l'adresse. Les pages viennent du serveur : une nouvelle version de
+Helvyx s'affiche sans nouveau APK (voir le début de la section).
+
+1. Dans `twa-manifest.json`, augmenter `appVersionCode` (entier, toujours plus
+   haut que le précédent) et `appVersion`. Même `packageId`, même keystore : avec
+   une autre clé, Android refuse la mise à jour (voir « Clé de signature »).
+2. `bubblewrap build`, puis comparer l'empreinte de l'APK avec celle déclarée
+   dans `assetlinks.json` (voir « Construire et installer »).
+3. Copier `app-release-signed.apk` sur le téléphone (USB, Syncthing ou autre voie
+   privée), l'ouvrir et choisir « Mettre à jour ». Pas besoin de désinstaller.
+
 ---
 
 ## iPhone (bonus)
