@@ -786,7 +786,7 @@ kbd { display: inline-flex; align-items: center; min-height: 20px; padding: 0 6p
 .row-more > summary svg { width: 18px; height: 18px; }
 .row-more > summary:hover, .row-more[open] > summary { background: var(--surface-hover); color: var(--text); }
 .row-more .move-menu-list { position: absolute; z-index: 5; right: 0; min-width: 200px; box-shadow: none; }
-.row-more .task-dismiss { color: var(--muted); }
+.row-more .task-dismiss { margin-inline-start: 0; color: var(--muted); }
 span.task-mark.is-decide { color: var(--danger); }
 span.task-mark.is-decide svg { width: 15px; height: 15px; }
 @media (pointer: coarse) {
