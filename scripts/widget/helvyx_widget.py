@@ -128,7 +128,8 @@ def summary(tasks, events, now):
                 agenda.append((start, f"journée {clean(event['title'])}"))
         elif begin < end and (begin >= start or (finish or begin) >= now):
             agenda.append((begin, f"{clock(begin)} {clean(event['title'])}"))
-            if (finish or begin) >= now and (following is None or begin < following):
+            # One begun on an earlier day comes last: a week-long event must not hide the next course.
+            if (finish or begin) >= now and (following is None or (begin < start, begin) < (following < start, following)):
                 following = begin
     rows = lambda pairs: [row for _, row in sorted(pairs, key=lambda pair: pair[0])]
     text = [f"{len(late)} en retard"] if late else []
@@ -241,7 +242,8 @@ def self_check():
     long = event("camp", "2026-12-20T08:00:00Z", "2026-12-24T16:00:00Z")
     over = event("fini", "2026-12-21T22:00:00Z", "2026-12-22T01:00:00Z")
     later = event("cours", "2026-12-22T15:00:00Z", "2026-12-22T16:00:00Z")
-    assert summary([], [long, over, later], now) == ("normal", "20.12 09:00", [("Agenda", ["20.12 09:00 camp", "16:00 cours"])])
+    assert summary([], [long, over, later], now) == ("normal", "16:00", [("Agenda", ["20.12 09:00 camp", "16:00 cours"])])
+    assert summary([], [later, long], now)[1] == "16:00"  # a long event never hides the next one, in any order
     night = datetime(2026, 12, 22, 0, 30).astimezone()
     assert summary([], [over], night)[1:] == ("21.12 23:00", [("Agenda", ["21.12 23:00 fini"])])
     # A date Python cannot convert to local time is only a far date.

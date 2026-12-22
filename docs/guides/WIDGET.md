@@ -5,7 +5,7 @@ et ne modifie rien. Il lui faut Python 3.9 ou plus, sans rien d'autre à install
 
 | Ce que tu vois | Classe CSS | Quand |
 |---|---|---|
-| `2 tâches · 14:00` | `normal` | des tâches dues aujourd'hui, puis l'heure du prochain événement (ou de celui en cours) ; avec sa date s'il a commencé un autre jour : `21.12 23:00` |
+| `2 tâches · 14:00` | `normal` | des tâches dues aujourd'hui, puis l'heure du prochain événement (ou de celui en cours) ; s'il n'en reste pas d'autre, celui commencé un autre jour, avec sa date : `21.12 23:00` |
 | `Agenda` | `normal` | aujourd'hui, seulement des événements sur la journée entière ou déjà terminés |
 | `Rien de prévu` | `empty` | aucune tâche ni événement aujourd'hui |
 | `1 en retard · 2 tâches` | `late` | au moins une tâche en retard, « gardée en retard » comprise |
