@@ -715,7 +715,7 @@ async fn event_reminders_are_queued_once_and_cancelled_on_edit() {
         String,
         String,
         String,
-        String,
+        chrono::DateTime<Utc>,
         i64,
     ) = sqlx::query_as(
         "SELECT kind, title, body, click, dedupe_key, expires_at, event_id FROM notifications",
@@ -734,12 +734,7 @@ async fn event_reminders_are_queued_once_and_cancelled_on_edit() {
     assert_eq!(body, "Rue 3");
     assert_eq!(click, format!("https://h.test/?event={id}"));
     assert_eq!(key, format!("event:{id}:{}:30", start.to_rfc3339()));
-    assert_eq!(
-        chrono::DateTime::parse_from_rfc3339(&expires)
-            .unwrap()
-            .with_timezone(&Utc),
-        start
-    );
+    assert_eq!(expires, start);
 
     // Editing drops the pending push; the (still open) window queues a fresh one.
     app.ok(
@@ -1719,7 +1714,7 @@ async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for
     let temp = TestDir::new();
     let app = App::new(&temp).await;
     let pool = app.state.pool.clone();
-    let days_ago = |d: i64| (Utc::now() - Duration::days(d)).to_rfc3339();
+    let days_ago = |d: i64| Utc::now() - Duration::days(d);
     sqlx::query(
         "INSERT INTO tasks (id, title, origin, status, dismissed_at) VALUES
          (950, 'Retirée hier', 'manual', 'dismissed', $1),
@@ -1897,10 +1892,11 @@ async fn inbox_holds_only_unsorted_items_and_sorting_takes_them_out() {
         Some(json!({"ids": [6], "action": "plan", "due_date": "2026-12-20"})),
     )
     .await;
-    let (due_all_day,): (bool,) = sqlx::query_as("SELECT due_all_day FROM tasks WHERE item_id = 6")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let (due_all_day,): (bool,) =
+        sqlx::query_as("SELECT due_all_day = 1 FROM tasks WHERE item_id = 6")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert!(due_all_day);
     let (status,): (String,) = sqlx::query_as("SELECT status FROM items WHERE id = 6")
         .fetch_one(&pool)
@@ -2033,13 +2029,9 @@ async fn trashed_and_purged_items_leave_every_item_list_and_count() {
         .execute(&pool)
         .await
         .unwrap();
-    let soon = (Utc::now() + Duration::days(1)).to_rfc3339();
-    let past = (Utc::now() - Duration::days(1)).to_rfc3339();
-    for (id, status, due) in [
-        (1, "new", soon.clone()),
-        (2, "trashed", soon.clone()),
-        (3, "purged", past.clone()),
-    ] {
+    let soon = Utc::now() + Duration::days(1);
+    let past = Utc::now() - Duration::days(1);
+    for (id, status, due) in [(1, "new", soon), (2, "trashed", soon), (3, "purged", past)] {
         sqlx::query(
             "INSERT INTO items (id, source_id, external_id, kind, title, status, due_at)
              VALUES ($1, 1, $2, 'task', 'Devoir', $3, $4)",
@@ -2626,10 +2618,10 @@ async fn task_actions_follow_the_state_diagram() {
                     .unwrap();
                 sqlx::query(
                     "INSERT INTO tasks (id, title, status, due_at, remind_at, done_at, dismissed_at, trashed_at, origin)
-                     VALUES (1, 'T', ?1, '2020-01-01T10:00:00Z', '2099-01-01T08:00:00Z',
-                             iif(?1 = 'done', '2020-01-02T10:00:00Z', NULL),
-                             iif(?1 = 'dismissed', '2020-01-02T10:00:00Z', NULL),
-                             iif(?2, '2020-01-03T10:00:00Z', NULL), 'source')",
+                     VALUES (1, 'T', $1, '2020-01-01T10:00:00Z', '2099-01-01T08:00:00Z',
+                             CASE WHEN $1 = 'done' THEN '2020-01-02T10:00:00Z'::timestamptz END,
+                             CASE WHEN $1 = 'dismissed' THEN '2020-01-02T10:00:00Z'::timestamptz END,
+                             CASE WHEN $2 THEN '2020-01-03T10:00:00Z'::timestamptz END, 'source')",
                 )
                 .bind(from)
                 .bind(in_trash)

@@ -4,9 +4,10 @@ set -euo pipefail
 name=helvyx-pg-test
 case "${1:-}" in
   start)
-    docker run -d --rm --name "$name" --tmpfs /var/lib/postgresql/data \
+    docker run -d --rm --name "$name" --memory 2g --tmpfs /var/lib/postgresql/data \
       -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=test postgres:17-alpine \
-      -c max_connections=400 -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null
+      -c max_connections=400 -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+      -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=128MB -c shared_buffers=64MB >/dev/null
     for _ in $(seq 60); do
       # Over TCP: the first start answers on its socket, then restarts.
       docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres && exit 0

@@ -123,8 +123,8 @@ fn ids(v: &Value) -> Vec<i64> {
         .collect()
 }
 
-fn ago(d: Duration) -> String {
-    (Utc::now() - d).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+fn ago(d: Duration) -> chrono::DateTime<Utc> {
+    Utc::now() - d
 }
 
 async fn insert_event(app: &App, id: i64, title: &str, start: Duration) {
@@ -755,7 +755,7 @@ async fn documents_support_limit_offset_search_and_source_filter() {
     // 350 documents: no silent cap at 300.
     for n in 0..350 {
         let item = [1, 2, 3][n % 3];
-        sqlx::query("INSERT INTO documents (item_id, title, path, sha256, created_at) VALUES ($1, $2, 'p', $3, $4)")
+        sqlx::query("INSERT INTO documents (item_id, title, path, sha256, created_at) VALUES ($1, $2, 'p', $3, $4::timestamptz)")
             .bind(item)
             .bind(if n == 7 { "Cours_100%.pdf".to_string() } else { format!("doc-{n}.pdf") })
             .bind(format!("h{n}"))
@@ -943,8 +943,8 @@ async fn trashing_a_series_hides_its_moved_occurrences() {
             .bind(id)
             .bind(uid)
             .bind(title)
-            .bind(&start)
-            .bind(&end)
+            .bind(start)
+            .bind(end)
             .bind(if id == 1 { Some("FREQ=WEEKLY") } else { None })
             .execute(&app.state.pool)
             .await

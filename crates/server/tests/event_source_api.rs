@@ -90,6 +90,11 @@ async fn events_say_which_source_they_come_from() {
         .execute(&state.pool)
         .await
         .unwrap();
+    // A row inserted with its own id does not move the counter.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('events', 'id'), 1)")
+        .execute(&state.pool)
+        .await
+        .unwrap();
     let (status, manual) = call(
         &app,
         &cookie,
@@ -285,20 +290,18 @@ async fn dashboard_compares_dates_as_instants_not_text() {
         .to_string();
     // One hour ago, written at +14:00: as text it sorts after "now" (+00:00), as an instant it is past.
     let east = FixedOffset::east_opt(14 * 3600).unwrap();
-    let past = (Utc::now() - Duration::hours(1))
-        .with_timezone(&east)
-        .to_rfc3339();
+    let past = (Utc::now() - Duration::hours(1)).with_timezone(&east);
     sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Cours', '{}')")
         .execute(&state.pool)
         .await
         .unwrap();
     sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, due_at) VALUES (1, 1, 'x', 'assignment', 'Rendu', $1)")
-        .bind(&past)
+        .bind(past)
         .execute(&state.pool)
         .await
         .unwrap();
     sqlx::query("INSERT INTO events (id, uid, title, start_at) VALUES (1, 'e', 'Passé', $1)")
-        .bind(&past)
+        .bind(past)
         .execute(&state.pool)
         .await
         .unwrap();

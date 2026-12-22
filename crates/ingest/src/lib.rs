@@ -43,7 +43,7 @@ pub struct Engine {
     health_cache: std::sync::Mutex<Option<(std::time::Instant, helvyx_core::health::Health)>>,
 }
 
-/// Readiness spawns tailscale and systemctl and runs a SQLite check: the report
+/// Readiness spawns tailscale and systemctl and runs database checks: the report
 /// is reused for this long, by the dot, the pane and the alert loop.
 const HEALTH_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 

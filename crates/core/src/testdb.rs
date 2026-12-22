@@ -1,9 +1,10 @@
-//! A fresh, migrated database per test, on a throwaway PostgreSQL. They are never dropped at the
-//! end: the server itself is meant to be deleted (`scripts/test-db.sh`).
+//! A fresh, migrated database per test, on a throwaway PostgreSQL. The databases of a run
+//! are dropped by the next one: they live in memory (`scripts/test-db.sh`).
 
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Connection, PgConnection, PgPool};
 use std::sync::atomic::{AtomicU32, Ordering};
+use tokio::sync::OnceCell;
 
 const DEFAULT_SERVER: &str = "postgres://postgres:test@127.0.0.1:55432";
 
@@ -19,6 +20,8 @@ pub async fn url() -> String {
     let mut admin = PgConnection::connect(&format!("{server}/postgres"))
         .await
         .expect("PostgreSQL de test absent : lance scripts/test-db.sh start");
+    static SWEPT: OnceCell<()> = OnceCell::const_new();
+    SWEPT.get_or_init(|| sweep(&mut admin)).await;
     // A process id comes back after a while: an old database may have this name.
     for sql in [
         format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"),
@@ -28,6 +31,25 @@ pub async fn url() -> String {
     }
     admin.close().await.unwrap();
     format!("{server}/{name}")
+}
+
+/// Drop the databases of the test processes that have ended.
+async fn sweep(admin: &mut PgConnection) {
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT datname::text FROM pg_database WHERE datname LIKE 'helvyx\\_test\\_%'",
+    )
+    .fetch_all(&mut *admin)
+    .await
+    .unwrap();
+    for name in names {
+        let pid = name.split('_').nth(2).unwrap_or_default();
+        if !std::path::Path::new("/proc").join(pid).exists() {
+            // Another run may be dropping it too.
+            let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {name}"))
+                .execute(&mut *admin)
+                .await;
+        }
+    }
 }
 
 /// A new database with the schema and no rows.

@@ -1,6 +1,6 @@
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, Response, StatusCode, header};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{Duration, Utc};
 use helvyx_core::{auth, config::Config};
 use helvyx_server::{build_state, router};
 use serde_json::{Value, json};
@@ -44,11 +44,6 @@ async fn body_json(response: Response<Body>) -> Value {
         .await
         .expect("read response body");
     serde_json::from_slice(&bytes).expect("valid JSON response")
-}
-
-/// RFC 3339 in the format the database stores.
-fn ts(at: DateTime<Utc>) -> String {
-    at.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 async fn logged_in_app(temp: &TestDir) -> (sqlx::PgPool, axum::Router, String) {
@@ -184,7 +179,7 @@ async fn stats_payload_has_the_documented_shape() {
         )
         .bind(source_id)
         .bind(external)
-        .bind(ts(created))
+        .bind(created)
         .execute(&pool)
         .await
         .expect("insert item");
@@ -195,8 +190,8 @@ async fn stats_payload_has_the_documented_shape() {
         "INSERT INTO tasks (title, status, due_at, done_at, category, origin)
          VALUES ('Rapport', 'done', $1, $2, 'Maths', 'manual')",
     )
-    .bind(ts(now - Duration::days(4)))
-    .bind(ts(now - Duration::days(1)))
+    .bind(now - Duration::days(4))
+    .bind(now - Duration::days(1))
     .execute(&pool)
     .await
     .expect("insert done task");
@@ -205,9 +200,9 @@ async fn stats_payload_has_the_documented_shape() {
         "INSERT INTO tasks (title, status, due_at, done_at, trashed_at, origin)
          VALUES ('Supprimée', 'done', $1, $2, $3, 'manual')",
     )
-    .bind(ts(now - Duration::days(1)))
-    .bind(ts(now - Duration::days(1)))
-    .bind(ts(now))
+    .bind(now - Duration::days(1))
+    .bind(now - Duration::days(1))
+    .bind(now)
     .execute(&pool)
     .await
     .expect("insert trashed task");
@@ -215,7 +210,7 @@ async fn stats_payload_has_the_documented_shape() {
     sqlx::query(
         "INSERT INTO tasks (title, status, due_at, origin) VALUES ('En retard', 'open', $1, 'manual')",
     )
-    .bind(ts(now - Duration::days(2)))
+    .bind(now - Duration::days(2))
     .execute(&pool)
     .await
     .expect("insert overdue task");
@@ -224,8 +219,8 @@ async fn stats_payload_has_the_documented_shape() {
     sqlx::query(
         "INSERT INTO events (uid, title, start_at, end_at) VALUES ('one', 'Cours ponctuel', $1, $2)",
     )
-    .bind(ts(now + Duration::days(1)))
-    .bind(ts(now + Duration::days(1) + Duration::hours(2)))
+    .bind(now + Duration::days(1))
+    .bind(now + Duration::days(1) + Duration::hours(2))
     .execute(&pool)
     .await
     .expect("insert one-off event");
@@ -233,8 +228,8 @@ async fn stats_payload_has_the_documented_shape() {
         "INSERT INTO events (uid, title, start_at, end_at, rrule, category)
          VALUES ('weekly', 'Labo', $1, $2, 'FREQ=WEEKLY', 'Réseaux')",
     )
-    .bind(ts(now - Duration::days(7)))
-    .bind(ts(now - Duration::days(7) + Duration::hours(1)))
+    .bind(now - Duration::days(7))
+    .bind(now - Duration::days(7) + Duration::hours(1))
     .execute(&pool)
     .await
     .expect("insert weekly event");
@@ -244,7 +239,7 @@ async fn stats_payload_has_the_documented_shape() {
         "INSERT INTO sync_runs (source_id, started_at, status, error) VALUES ($1, $2, 'error', 'Connexion refusée')",
     )
     .bind(source_id)
-    .bind(ts(now - Duration::days(1)))
+    .bind(now - Duration::days(1))
     .execute(&pool)
     .await
     .expect("insert sync run");

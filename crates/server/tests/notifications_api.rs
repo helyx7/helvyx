@@ -104,7 +104,7 @@ async fn notification_routes_require_login() {
 #[tokio::test]
 async fn settings_are_validated_saved_and_survive_a_restart() {
     let temp = TestDir::new();
-    let (_state, app, cookie) = setup(&temp).await;
+    let (state, app, cookie) = setup(&temp).await;
 
     let got = json_of(
         send(
@@ -153,11 +153,11 @@ async fn settings_are_validated_saved_and_survive_a_restart() {
     assert_eq!(saved["settings"]["digest_time"], "06:45");
     assert_eq!(saved["settings"]["lead_days"], json!([2, 1]));
 
-    // New process on the same data dir: settings come back from SQLite.
+    // New process on the same data dir and database: settings come back.
     let (state2, _app2, _c) = {
         let mut cfg = Config::default();
         cfg.paths.data_dir = temp.0.join("data");
-        cfg.database.url = helvyx_core::testdb::url().await;
+        cfg.database.url = state.cfg.database.url.clone();
         let s = build_state(cfg).await.unwrap();
         let a = router(s.clone());
         (s, a, ())
@@ -342,12 +342,13 @@ async fn startup_marks_interrupted_sends_failed() {
     .execute(&state.pool)
     .await
     .unwrap();
+    let url = state.cfg.database.url.clone();
     drop(state);
 
     // Restart on the same data dir.
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
-    cfg.database.url = helvyx_core::testdb::url().await;
+    cfg.database.url = url;
     let restarted = build_state(cfg).await.unwrap();
     let (status, error): (String, Option<String>) =
         sqlx::query_as("SELECT status, error FROM notifications WHERE title = 'coupé'")
