@@ -5212,7 +5212,7 @@
       return `<div class="cat-row"><span class="cat-name">${esc(r.category)}</span><span class="cat-bar" aria-hidden="true">${segs}</span><span class="cat-count">${r.total}</span></div>`;
     }).join("");
     return `<section class="panel stats-panel" aria-labelledby="catHeading">
-      <header class="panel-header"><div><h2 class="panel-title" id="catHeading">Charge par catégorie</h2></div><span class="panel-count">${total} tâches</span></header>
+      <header class="panel-header"><div><h2 class="panel-title" id="catHeading">Charge par catégorie</h2></div><span class="panel-count">${plural(total, "tâche")}</span></header>
       <div class="cat-list">${bars}</div>
     </section>`;
   }
