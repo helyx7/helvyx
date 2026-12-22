@@ -7,6 +7,7 @@ sont en haut.
 
 - **Ajout rapide par l’API** : « 1er mars » est compris ; une date qui n’existe pas (« 31 février ») reste dans le titre, sans date ni heure, et la réponse le dit (`warning`).
 - **Dossiers** : un fichier de plus de 50 Mo n’est toujours pas importé, mais il est maintenant nommé dans le résultat de la synchronisation, dans Réglages, dans `helvyx doctor` et dans le journal.
+- **Notes** : l’API refuse d’écraser une note modifiée ailleurs entre-temps (`base_version`, réponse 409 avec la note actuelle).
 
 ## [0.3.1.6] - 2026-12-22
 

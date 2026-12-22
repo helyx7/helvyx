@@ -944,6 +944,7 @@ async fn get_item(
         .bind(id)
         .fetch_all(&state.pool)
         .await?;
+    let notes: Vec<Note> = notes.into_iter().map(Note::versioned).collect();
     let events: Vec<Event> =
         sqlx::query_as("SELECT * FROM events WHERE item_id = ? ORDER BY start_at")
             .bind(id)
