@@ -241,7 +241,16 @@ pub fn warn_unsupported_once(event_id: i64, error: &str) {
 pub struct RRule {
     pub freq: Freq,
     pub interval: u32,
+    /// Weekly only.
     pub byday: Vec<Weekday>,
+    /// Monthly steps of twelve: `interval` counts years.
+    pub yearly: bool,
+    /// Monthly: `2TU` is (2, Tue), the last Friday is (-1, Fri).
+    pub nth: Option<(i8, Weekday)>,
+    /// Monthly: day of the month, when it is not simply the day of the start.
+    pub month_day: Option<u32>,
+    /// Yearly: month, when it is not simply the month of the start.
+    pub month: Option<u32>,
     pub count: Option<u32>,
     pub until: Option<DateTime<Utc>>,
 }
@@ -259,6 +268,31 @@ fn parse_byday(v: &str) -> Option<Vec<Weekday>> {
             _ => None,
         })
         .collect()
+}
+
+/// `2TU` or `-1FR`, or a bare day placed by `BYSETPOS` (older Exchange).
+fn parse_nth(byday: &str, setpos: Option<&str>) -> Option<(i8, Weekday)> {
+    let byday = byday.trim();
+    // `get`: the text comes from a feed and may cut inside a character.
+    let split = byday.len().checked_sub(2)?;
+    let (ordinal, day) = (byday.get(..split)?, byday.get(split..)?);
+    let ordinal = match (ordinal, setpos) {
+        ("", Some(pos)) => pos.trim(),
+        (ordinal, None) => ordinal,
+        _ => return None,
+    };
+    let n = ordinal.parse().ok().filter(|n| matches!(n, -1 | 1..=5))?;
+    Some((n, *parse_byday(day)?.first()?))
+}
+
+/// The `n`th `day` of a month (-1 = the last one); `None` when it has no such day.
+fn nth_weekday(year: i32, month: u32, n: i8, day: Weekday) -> Option<NaiveDate> {
+    if let Ok(n) = u8::try_from(n) {
+        return NaiveDate::from_weekday_of_month_opt(year, month, day, n);
+    }
+    (4..=5)
+        .rev()
+        .find_map(|n| NaiveDate::from_weekday_of_month_opt(year, month, day, n))
 }
 
 fn byday_code(d: Weekday) -> &'static str {
@@ -290,15 +324,20 @@ fn parse_until(v: &str, tz: Tz) -> Option<DateTime<Utc>> {
 }
 
 impl RRule {
-    /// Parse the supported subset. Any other part (BYMONTHDAY, BYSETPOS,
-    /// YEARLY…) is an error: synced events are then shown unexpanded.
+    /// Parse the supported subset: what Outlook and Moodle write for a repeat. Any
+    /// other part or list is an error: synced events are then shown unexpanded.
     pub fn parse(raw: &str, tz: Tz) -> Result<Self, String> {
         let raw = raw.trim().trim_start_matches("RRULE:");
         let mut freq = None;
+        let (mut byday, mut setpos) = (None, None);
         let mut rule = RRule {
             freq: Freq::Daily,
             interval: 1,
             byday: Vec::new(),
+            yearly: false,
+            nth: None,
+            month_day: None,
+            month: None,
             count: None,
             until: None,
         };
@@ -310,9 +349,14 @@ impl RRule {
                         "DAILY" => Freq::Daily,
                         "WEEKLY" => Freq::Weekly,
                         "MONTHLY" => Freq::Monthly,
+                        "YEARLY" => {
+                            rule.yearly = true;
+                            Freq::Monthly
+                        }
                         _ => {
                             return Err(
-                                "répétition : FREQ doit être DAILY, WEEKLY ou MONTHLY".into()
+                                "répétition : FREQ doit être DAILY, WEEKLY, MONTHLY ou YEARLY"
+                                    .into(),
                             );
                         }
                     })
@@ -325,9 +369,25 @@ impl RRule {
                         .filter(|n| (1..=365).contains(n))
                         .ok_or("répétition : INTERVAL entre 1 et 365")?
                 }
-                "BYDAY" => {
-                    rule.byday = parse_byday(&v.to_ascii_uppercase())
-                        .ok_or("répétition : BYDAY invalide (MO,TU,…)")?
+                "BYDAY" => byday = Some(v.to_ascii_uppercase()),
+                "BYSETPOS" => setpos = Some(v),
+                "BYMONTHDAY" => {
+                    rule.month_day = Some(
+                        v.trim()
+                            .parse()
+                            .ok()
+                            .filter(|n| (1..=31).contains(n))
+                            .ok_or("répétition : BYMONTHDAY entre 1 et 31")?,
+                    )
+                }
+                "BYMONTH" => {
+                    rule.month = Some(
+                        v.trim()
+                            .parse()
+                            .ok()
+                            .filter(|n| (1..=12).contains(n))
+                            .ok_or("répétition : BYMONTH entre 1 et 12")?,
+                    )
                 }
                 "COUNT" => {
                     rule.count = Some(
@@ -347,8 +407,28 @@ impl RRule {
             }
         }
         rule.freq = freq.ok_or("répétition : FREQ manquant")?;
-        if !rule.byday.is_empty() && rule.freq != Freq::Weekly {
-            return Err("répétition : BYDAY seulement avec FREQ=WEEKLY".into());
+        match (rule.freq, byday) {
+            (Freq::Weekly, Some(days)) => {
+                rule.byday = parse_byday(&days).ok_or("répétition : BYDAY invalide (MO,TU,…)")?;
+            }
+            (Freq::Monthly, Some(day)) => {
+                let nth = parse_nth(&day, setpos.take());
+                rule.nth = Some(nth.ok_or("répétition : BYDAY invalide (2TU, -1FR…)")?);
+            }
+            (Freq::Daily, Some(_)) => {
+                return Err("répétition : BYDAY impossible avec FREQ=DAILY".into());
+            }
+            (_, None) => {}
+        }
+        // Without BYMONTH, a yearly BYDAY or BYMONTHDAY means something else (RFC 5545).
+        let placed = rule.nth.is_some() || rule.month_day.is_some();
+        if setpos.is_some()
+            || (rule.nth.is_some() && rule.month_day.is_some())
+            || (rule.month_day.is_some() && rule.freq != Freq::Monthly)
+            || (rule.month.is_some() && !rule.yearly)
+            || (rule.yearly && placed && rule.month.is_none())
+        {
+            return Err("répétition : combinaison de règles non prise en charge".into());
         }
         if rule.count.is_some() && rule.until.is_some() {
             return Err("répétition : COUNT et UNTIL ne peuvent pas être combinés".into());
@@ -363,6 +443,7 @@ impl RRule {
             match self.freq {
                 Freq::Daily => "DAILY",
                 Freq::Weekly => "WEEKLY",
+                Freq::Monthly if self.yearly => "YEARLY",
                 Freq::Monthly => "MONTHLY",
             }
         )];
@@ -378,6 +459,15 @@ impl RRule {
                     .collect::<Vec<_>>()
                     .join(",")
             ));
+        }
+        if let Some((n, day)) = self.nth {
+            parts.push(format!("BYDAY={n}{}", byday_code(day)));
+        }
+        if let Some(day) = self.month_day {
+            parts.push(format!("BYMONTHDAY={day}"));
+        }
+        if let Some(month) = self.month {
+            parts.push(format!("BYMONTH={month}"));
         }
         if let Some(c) = self.count {
             parts.push(format!("COUNT={c}"));
@@ -434,14 +524,24 @@ impl RRule {
                 }
             }
             Freq::Monthly => {
+                // The first instance is DTSTART itself, then every matching day after it.
+                if !push(first, &mut out) {
+                    return out;
+                }
                 // RFC 5545: months without that day are skipped, not clamped.
-                let day = first.day();
+                let day = self.month_day.unwrap_or(first.day());
+                let month = self.month.unwrap_or(first.month());
+                let step = self.interval * if self.yearly { 12 } else { 1 };
                 for k in 0..5_000u32 {
-                    let (y, m) = add_months(first.year(), first.month(), k * self.interval);
-                    let Some(date) = NaiveDate::from_ymd_opt(y, m, day) else {
+                    let (y, m) = add_months(first.year(), month, k * step);
+                    let date = match self.nth {
+                        Some((n, weekday)) => nth_weekday(y, m, n, weekday),
+                        None => NaiveDate::from_ymd_opt(y, m, day),
+                    };
+                    let Some(next) = date.map(|d| d.and_time(first.time())) else {
                         continue;
                     };
-                    if !push(date.and_time(first.time()), &mut out) {
+                    if next > first && !push(next, &mut out) {
                         break;
                     }
                 }
@@ -671,13 +771,86 @@ mod tests {
         );
         assert!(RRule::parse("RRULE:FREQ=DAILY;WKST=MO", TZ).is_ok());
         for bad in [
-            "FREQ=YEARLY",
-            "FREQ=MONTHLY;BYMONTHDAY=1",
+            "FREQ=HOURLY",
+            "FREQ=MONTHLY;BYMONTHDAY=1,15",
+            "FREQ=MONTHLY;BYDAY=MO",
+            "FREQ=MONTHLY;BYDAY=6MO",
+            "FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1",
+            "FREQ=WEEKLY;BYDAY=2MO",
+            "FREQ=WEEKLY;BYMONTHDAY=3",
+            "FREQ=MONTHLY;BYMONTH=3",
+            "FREQ=YEARLY;BYMONTH=13",
             "INTERVAL=2",
             "FREQ=DAILY;BYDAY=MO",
             "FREQ=DAILY;COUNT=2;UNTIL=20270101",
         ] {
             assert!(RRule::parse(bad, TZ).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn outlook_monthly_and_yearly_rules_give_the_right_days() {
+        for (raw, start, expected) in [
+            (
+                "FREQ=MONTHLY;BYDAY=2TU",
+                "2026-09-08 10:00",
+                ["2026-09-08", "2026-10-13", "2026-11-10"],
+            ),
+            // Older Exchange spelling of the same rule.
+            (
+                "FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2",
+                "2026-09-08 10:00",
+                ["2026-09-08", "2026-10-13", "2026-11-10"],
+            ),
+            (
+                "FREQ=MONTHLY;BYDAY=-1FR",
+                "2026-09-25 10:00",
+                ["2026-09-25", "2026-10-30", "2026-11-27"],
+            ),
+            // No fifth Monday in some months: skipped.
+            (
+                "FREQ=MONTHLY;BYDAY=5MO",
+                "2026-08-31 10:00",
+                ["2026-08-31", "2026-11-30", "2027-03-29"],
+            ),
+            (
+                "FREQ=MONTHLY;BYMONTHDAY=15",
+                "2026-09-15 10:00",
+                ["2026-09-15", "2026-10-15", "2026-11-15"],
+            ),
+            (
+                "FREQ=YEARLY",
+                "2026-03-04 10:00",
+                ["2026-03-04", "2027-03-04", "2028-03-04"],
+            ),
+            (
+                "FREQ=YEARLY;BYMONTHDAY=4;BYMONTH=3",
+                "2026-03-04 10:00",
+                ["2026-03-04", "2027-03-04", "2028-03-04"],
+            ),
+            (
+                "FREQ=YEARLY;BYDAY=1MO;BYMONTH=9",
+                "2026-09-07 10:00",
+                ["2026-09-07", "2027-09-06", "2028-09-04"],
+            ),
+        ] {
+            let r = RRule::parse(raw, TZ).unwrap();
+            let from = local(start);
+            let days: Vec<String> = r
+                .occurrences(
+                    from,
+                    Duration::hours(1),
+                    TZ,
+                    from,
+                    from + Duration::days(1200),
+                    3,
+                )
+                .into_iter()
+                .map(|d| d.with_timezone(&TZ).format("%Y-%m-%d").to_string())
+                .collect();
+            assert_eq!(days, expected, "{raw}");
+            // The canonical text means the same rule.
+            assert_eq!(RRule::parse(&r.to_rrule_string(), TZ).unwrap(), r, "{raw}");
         }
     }
 

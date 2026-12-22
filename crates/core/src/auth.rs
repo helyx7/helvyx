@@ -44,15 +44,22 @@ pub fn check_username(username: &str) -> Result<()> {
     if n == 0 || n > 64 {
         return Err(anyhow!("l'identifiant doit faire entre 1 et 64 caractères"));
     }
-    if username.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(anyhow!("l'identifiant ne doit contenir ni espace ni caractère invisible"));
+    if username
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(anyhow!(
+            "l'identifiant ne doit contenir ni espace ni caractère invisible"
+        ));
     }
     Ok(())
 }
 
 pub fn check_password(password: &str, min: usize) -> Result<()> {
     if password.chars().count() < min {
-        return Err(anyhow!("le mot de passe doit faire au moins {min} caractères"));
+        return Err(anyhow!(
+            "le mot de passe doit faire au moins {min} caractères"
+        ));
     }
     Ok(())
 }
@@ -271,10 +278,22 @@ mod tests {
     #[tokio::test]
     async fn first_user_only_while_table_is_empty() {
         let pool = memory_pool().await;
-        let err = create_first_user(&pool, "admin", "123456789").await.unwrap_err();
+        let err = create_first_user(&pool, "admin", "123456789")
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("10 caractères"), "{err}");
-        assert!(create_first_user(&pool, "admin", "1234567890").await.unwrap().is_some());
-        assert!(create_first_user(&pool, "other", "1234567890").await.unwrap().is_none());
+        assert!(
+            create_first_user(&pool, "admin", "1234567890")
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            create_first_user(&pool, "other", "1234567890")
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(user_count(&pool).await.unwrap(), 1);
     }
 }
