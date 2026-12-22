@@ -5,6 +5,8 @@ sont en haut.
 
 ## [Non publié]
 
+- **Ajout rapide par l’API** : « 1er mars » est compris ; une date qui n’existe pas (« 31 février ») reste dans le titre, sans date ni heure, et la réponse le dit (`warning`).
+
 ## [0.3.1.6] - 2026-12-22
 
 - **Interface téléphone** : sur petit écran, les rubriques d’Aujourd’hui « Rappels », « Synchronisation », « Sept derniers jours » et « Récemment reçu » deviennent une ligne qui s’ouvre d’un tap ; l’état ouvert ou fermé est gardé sur l’appareil.

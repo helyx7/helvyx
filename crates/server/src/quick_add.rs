@@ -44,6 +44,16 @@ pub struct Quick {
     pub priority: i64,
     /// Task only: "tous les lundis", "chaque jour", "le 1er du mois"… (the task's `recurrence`).
     pub recurrence: Option<Recurrence>,
+    /// A date that does not exist, as typed ("31 février"). Then nothing is dated or repeated.
+    pub impossible: Option<String>,
+}
+
+impl Quick {
+    /// What the user must know, in French.
+    fn warning(&self) -> Option<String> {
+        let date = self.impossible.as_ref()?;
+        Some(format!("« {date} » n’existe pas"))
+    }
 }
 
 /// A token: the original text, and its lowercase, accent-free form for matching.
@@ -75,6 +85,13 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         })
         .collect();
 
+    // A day that does not exist never becomes another one: the words stay in the title, without
+    // date, hour or repeat, and the answer says so. Tags and priority are still read.
+    let impossible = (0..toks.len()).find_map(|i| match date_at(&toks, i, today) {
+        Some((used, None)) => Some(join(&toks[i..i + used])),
+        _ => None,
+    });
+
     let mut kept: Vec<&str> = Vec::new();
     let mut day: Option<NaiveDate> = None;
     let mut start: Option<NaiveTime> = None;
@@ -86,7 +103,11 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
 
     let mut i = 0;
     while i < toks.len() {
-        let found = piece_at(&toks, i, today).or_else(|| filler_at(&toks, i, today));
+        let found = piece_at(&toks, i, today)
+            .or_else(|| filler_at(&toks, i, today))
+            .filter(|(_, piece)| {
+                impossible.is_none() || matches!(piece, Piece::Tag(_) | Piece::Urgent)
+            });
         let Some((used, piece)) = found else {
             kept.push(toks[i].orig);
             i += 1;
@@ -144,6 +165,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             tags,
             priority,
             recurrence: repeat.clone(),
+            impossible,
         },
         (Some(s), None) => Quick {
             kind: Kind::Task,
@@ -153,6 +175,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             tags,
             priority,
             recurrence: repeat.clone(),
+            impossible,
         },
         (None, _) => Quick {
             kind: Kind::Task,
@@ -162,8 +185,17 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             tags,
             priority,
             recurrence: repeat,
+            impossible,
         },
     }
+}
+
+/// The words as typed, without the punctuation that ends them.
+fn join(toks: &[Tok]) -> String {
+    let words: Vec<&str> = toks.iter().map(|t| t.orig).collect();
+    let text = words.join(" ");
+    text.trim_end_matches([',', ';', ':', '?', '.', '!'])
+        .to_string()
 }
 
 /// The next occurrence after `from` (used when today's time has already passed).
@@ -219,6 +251,7 @@ fn normalize(token: &str) -> String {
     let folded: String = token
         .to_lowercase()
         .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c)) // accents typed as separate characters
         .map(|c| match c {
             'é' | 'è' | 'ê' | 'ë' => 'e',
             'à' | 'â' => 'a',
@@ -287,17 +320,22 @@ fn piece_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> 
         }
         return Some((1, Piece::Day(today + Duration::days(days))));
     }
-    if let Some(d) = numeric_date(n, today) {
-        return Some((1, Piece::Day(d)));
+    let (used, date) = date_at(toks, i, today)?;
+    date.map(|d| (used, Piece::Day(d)))
+}
+
+/// "18.12", "18/12/2027", "18 décembre", "1er mars 2027" at token `i`: how many tokens it uses,
+/// and the date, `None` when that day does not exist. `None` outside: not written as a date.
+fn date_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Option<NaiveDate>)> {
+    let n = toks[i].n.as_str();
+    if let Some((day_no, month, year)) = numeric_date(n) {
+        return Some((1, full_date(day_no, month, year, today)));
     }
-    // "18 décembre" or "18 décembre 2027".
-    let day_no = num(n).filter(|d| (1..=31).contains(d));
-    if let (Some(day_no), Some(month)) = (day_no, toks.get(i + 1).and_then(|x| month_of(&x.n))) {
-        let year = toks.get(i + 2).and_then(|y| year_of(&y.n));
-        let used = if year.is_some() { 3 } else { 2 };
-        return full_date(day_no, month, year, today).map(|d| (used, Piece::Day(d)));
-    }
-    None
+    let day_no = ordinal(n).filter(|d| *d < 100)?;
+    let month = month_of(&toks.get(i + 1)?.n)?;
+    let year = toks.get(i + 2).and_then(|y| year_of(&y.n));
+    let used = if year.is_some() { 3 } else { 2 };
+    Some((used, full_date(day_no, month, year, today)))
 }
 
 /// A filler word ("le", "de", "vers", "à") just before a date or time is dropped with it.
@@ -481,8 +519,9 @@ fn parse_time(n: &str) -> Option<NaiveTime> {
     NaiveTime::from_hms_opt(h, m, 0)
 }
 
-/// "18.12", "18/12", "18/12/2027", "18.12.27".
-fn numeric_date(n: &str, today: NaiveDate) -> Option<NaiveDate> {
+/// "18.12", "18/12", "18/12/2027", "18.12.27": day, month, year. Numbers that cannot be a day and
+/// a month ("10.50", "16/99") are not a date.
+fn numeric_date(n: &str) -> Option<(u32, u32, Option<i32>)> {
     let parts: Vec<&str> = n.split(['/', '.']).collect();
     if parts.len() != 2 && parts.len() != 3 {
         return None;
@@ -493,7 +532,7 @@ fn numeric_date(n: &str, today: NaiveDate) -> Option<NaiveDate> {
         None => None,
         Some(y) => Some(year_of(y)?),
     };
-    full_date(day_no, month, year, today)
+    ((1..=31).contains(&day_no) && (1..=12).contains(&month)).then_some((day_no, month, year))
 }
 
 fn year_of(s: &str) -> Option<i32> {
@@ -504,18 +543,13 @@ fn year_of(s: &str) -> Option<i32> {
     }
 }
 
-/// Without a year: this year, or next year when the date has already passed.
+/// Without a year: this year or the next, whichever has that day and is not over.
 fn full_date(day_no: u32, month: u32, year: Option<i32>, today: NaiveDate) -> Option<NaiveDate> {
     match year {
         Some(y) => NaiveDate::from_ymd_opt(y, month, day_no),
-        None => {
-            let d = NaiveDate::from_ymd_opt(today.year(), month, day_no)?;
-            if d < today {
-                NaiveDate::from_ymd_opt(today.year() + 1, month, day_no)
-            } else {
-                Some(d)
-            }
-        }
+        None => (today.year()..=today.year() + 1)
+            .filter_map(|y| NaiveDate::from_ymd_opt(y, month, day_no))
+            .find(|d| *d >= today),
     }
 }
 
@@ -614,7 +648,8 @@ fn check_length(text: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Returns `{"kind": "task", "task": …}` or `{"kind": "event", "event": …}`.
+/// Returns `{"kind": "task", "task": …}` or `{"kind": "event", "event": …}`. A task whose text
+/// holds an impossible date also has `"warning"`: the French sentence to show.
 pub async fn create(
     State(state): State<AppState>,
     body: Result<Json<QuickAddBody>, JsonRejection>,
@@ -624,6 +659,7 @@ pub async fn create(
     let tz = state.notifier.timezone();
     check_length(&req.text)?;
     let parsed = parse_quick_add(&req.text, Utc::now(), tz);
+    let warning = parsed.warning();
     match parsed.kind {
         Kind::Task => {
             let (due_at, due_date) = match parsed.when {
@@ -641,7 +677,11 @@ pub async fn create(
             }))
             .map_err(|_| AppError::bad("texte invalide"))?;
             let (status, Json(task)) = tasks::create(State(state.clone()), Ok(Json(body))).await?;
-            Ok((status, Json(json!({ "kind": "task", "task": task }))))
+            let mut answer = json!({ "kind": "task", "task": task });
+            if let Some(warning) = warning {
+                answer["warning"] = warning.into();
+            }
+            Ok((status, Json(answer)))
         }
         Kind::Event => {
             let Some(When::At(start)) = parsed.when else {
@@ -842,6 +882,165 @@ mod tests {
             assert_eq!(&got, expected, "input: {input}");
         }
         assert!(cases.len() >= 20);
+    }
+
+    /// Shared with the page's parser (`scripts/test-quick-add.mjs`): same input, same answer.
+    #[test]
+    fn dates_agree_with_the_page() {
+        let late = DateTime::parse_from_rfc3339("2027-12-14T09:00:00Z").unwrap();
+        let cases: &[(&str, &str, &str, Option<&str>)] = &[
+            (
+                "Rendre dossier aujourd'hui 18h",
+                "Rendre dossier",
+                "2026-12-14 18:00",
+                None,
+            ),
+            (
+                "Rendre dossier aujourd’hui 18h",
+                "Rendre dossier",
+                "2026-12-14 18:00",
+                None,
+            ),
+            (
+                "Mail au prof aujourd’hui",
+                "Mail au prof",
+                "2026-12-14",
+                None,
+            ),
+            (
+                "L’exposé d’été 3 mars",
+                "L’exposé d’été",
+                "2027-03-03",
+                None,
+            ),
+            ("Loyer 1er mars", "Loyer", "2027-03-01", None),
+            ("Loyer le 1er mars", "Loyer", "2027-03-01", None),
+            ("Loyer 1er mars 14h", "Loyer", "2027-03-01 14:00", None),
+            ("Loyer 1 mars", "Loyer", "2027-03-01", None),
+            ("Loyer 1er mars 2028", "Loyer", "2028-03-01", None),
+            ("Remise 18 décembre", "Remise", "2026-12-18", None),
+            ("Remise 18 décembre 2027", "Remise", "2027-12-18", None),
+            (
+                "Dossier le 31 février",
+                "Dossier le 31 février",
+                "-",
+                Some("« 31 février » n’existe pas"),
+            ),
+            (
+                "Dossier 31 février 14h",
+                "Dossier 31 février 14h",
+                "-",
+                Some("« 31 février » n’existe pas"),
+            ),
+            (
+                "Dossier 30 février 2028",
+                "Dossier 30 février 2028",
+                "-",
+                Some("« 30 février 2028 » n’existe pas"),
+            ),
+            (
+                "Dossier 31 avril #cours",
+                "Dossier 31 avril",
+                "-",
+                Some("« 31 avril » n’existe pas"),
+            ),
+            (
+                "Dossier 32 mars",
+                "Dossier 32 mars",
+                "-",
+                Some("« 32 mars » n’existe pas"),
+            ),
+            (
+                "Sortie 31.02",
+                "Sortie 31.02",
+                "-",
+                Some("« 31.02 » n’existe pas"),
+            ),
+            (
+                "Sortie 31/02/2027",
+                "Sortie 31/02/2027",
+                "-",
+                Some("« 31/02/2027 » n’existe pas"),
+            ),
+            (
+                "Dossier 29 février 2027",
+                "Dossier 29 février 2027",
+                "-",
+                Some("« 29 février 2027 » n’existe pas"),
+            ),
+            ("Dossier 29 février 2028", "Dossier", "2028-02-29", None),
+            (
+                "Dossier 29 février",
+                "Dossier 29 février",
+                "-",
+                Some("« 29 février » n’existe pas"),
+            ),
+            ("Acheter 10.50 de pain", "Acheter 10.50 de pain", "-", None),
+            ("Écran 16/99", "Écran 16/99", "-", None),
+            ("Révision 24h du Mans", "Révision 24h du Mans", "-", None),
+            (
+                "Révision 24h du Mans 3 mars",
+                "Révision 24h du Mans",
+                "2027-03-03",
+                None,
+            ),
+            ("Appel 14h75", "Appel 14h75", "-", None),
+            ("Appel 25:00", "Appel 25:00", "-", None),
+            ("Appel 23h59", "Appel", "2026-12-14 23:59", None),
+            ("Facture 18/12/2027", "Facture", "2027-12-18", None),
+            ("Déclaration 18.12", "Déclaration", "2026-12-18", None),
+            ("Payer le 1er du mois", "Payer", "2027-01-01", None),
+            // Accents typed as separate characters.
+            ("Dossier 1er fe\u{301}vrier", "Dossier", "2027-02-01", None),
+        ];
+        let mut wrong = Vec::new();
+        let mut check = |input: &str, now, title: &str, due: &str, warning: Option<&str>| {
+            let q = parse_quick_add(input, now, TZ);
+            let when = match &q.when {
+                None => "-".to_string(),
+                Some(When::Day(d)) => d.to_string(),
+                Some(When::At(t)) => t.format("%Y-%m-%d %H:%M").to_string(),
+            };
+            let got = (q.title.as_str(), when.as_str(), q.warning());
+            if got != (title, due, warning.map(String::from)) {
+                wrong.push(format!("{input}: {got:?}"));
+            }
+        };
+        for (input, title, due, warning) in cases {
+            check(input, now(), title, due, *warning);
+        }
+        check(
+            "Dossier 29 février",
+            late.with_timezone(&Utc),
+            "Dossier",
+            "2028-02-29",
+            None,
+        );
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn an_impossible_date_makes_no_event_and_no_repeat() {
+        for (input, expected) in [
+            (
+                "Cours 31 février 14h-16h",
+                "task | Cours 31 février 14h-16h | -",
+            ),
+            (
+                "Bilan tous les lundis 31.02",
+                "task | Bilan tous les lundis 31.02 | -",
+            ),
+            (
+                "Dossier 31 avril #cours urgent",
+                "task | Dossier 31 avril | - #cours p3",
+            ),
+        ] {
+            assert_eq!(
+                show(&parse_quick_add(input, now(), TZ)),
+                expected,
+                "{input}"
+            );
+        }
     }
 
     #[test]
