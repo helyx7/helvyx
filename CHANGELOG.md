@@ -5,13 +5,11 @@ sont en haut.
 
 ## [Non publié]
 
-- **Notes** : ce que tu écris n’est plus perdu si la page est rechargée, si le navigateur se ferme d’un coup ou si le serveur est coupé ; le texte reste sur l’appareil et part dès que possible.
-- **Note modifiée sur deux appareils** : Helvyx le dit et te laisse choisir, garder les deux textes ou prendre l’autre version. Une note sans titre ne s’appelle plus « Sans titre » pour de vrai.
 - **Tâche cochée** : elle reste cochée même si tu recharges ou fermes la page juste après ; « Annuler » marche toujours.
 - **Ajout rapide** : « 1er mars » est compris, une date qui n’existe pas (« 31 février ») est signalée, et une heure impossible reste dans le titre.
 - **Recherche** : avec ou sans accents, et avec n’importe quelle apostrophe, elle trouve la même chose.
 - **Boîte de réception au clavier** : `e` et `#` marchent juste après avoir choisi une ligne avec Espace, et le clavier continue sur la ligne suivante.
-- **Petits défauts** : boutons des événements passés sur les téléphones étroits, « Retirer de Helvyx » aligné dans le menu Plus, « 1 tâche » au singulier, ligne d’état des notes sur petit écran.
+- **Petits défauts** : boutons des événements passés sur les téléphones étroits, « Retirer de Helvyx » aligné dans le menu Plus, « 1 tâche » au singulier.
 - **Code** : les nouveaux blocs de la page utilisent Tailwind, sans rien à installer pour compiler Helvyx (ADR-019).
 
 ## [0.3.1.6] - 2026-12-22

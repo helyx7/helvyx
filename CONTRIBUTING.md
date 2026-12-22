@@ -27,11 +27,9 @@ bash scripts/css.sh                  # après un changement de style : recompile
 node scripts/test-filters.mjs        # recherches
 node scripts/test-quick-add.mjs      # dates de l'ajout rapide
 node scripts/test-leave.mjs          # une tâche cochée survit au départ de la page
-node scripts/test-notes.mjs          # le texte d'une note n'est jamais perdu
 ```
 
-`test-leave` et `test-notes` ont besoin de Chromium et de Node 22 ou plus. La CI ne les lance pas :
-lance-les toi-même.
+`test-leave` a besoin de Chromium et de Node 22 ou plus. La CI ne le lance pas : lance-le toi-même.
 
 L'interface est embarquée dans le binaire. `cargo build` n'a besoin ni de Node, ni du réseau. Le
 JavaScript est servi tel quel, sans dépendance npm : garde-le comme ça. Le CSS est compilé par
