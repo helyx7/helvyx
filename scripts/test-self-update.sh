@@ -87,3 +87,16 @@ echo "ok  state dir 711, status file 644"
 ln -s "$t/victim" "$t/data/update-status.json.tmp"; echo marker > "$t/bin"; run
 [ ! -e "$t/victim" ] && [ "$(cat "$t/bin")" = marker ] && [ -L "$t/data/update-status.json.tmp" ]
 echo "ok  data dir never written (planted symlink not followed)"
+
+# update.sh on the server: hands over to the signed update, never pulls or builds itself.
+upd=$(dirname "$src")/update.sh
+printf '#!/bin/sh\necho "$*" >> "%s/sudo"\n' "$t" > "$t/stub/sudo"; chmod +x "$t/stub/sudo"
+mkdir -p "$t/manual/scripts"; git init -q "$t/manual"; : > "$t/helvyx.service"
+sed "s|/etc/systemd/system/helvyx.service|$t/helvyx.service|g" "$upd" > "$t/manual/scripts/update.sh"
+g "$t/manual" add -A; g "$t/manual" commit -qm a
+rm -f "$t/builder/cwd"
+HOME="$t/builder" PATH="$t/stub:$PATH" bash "$t/manual/scripts/update.sh" > "$t/log" 2>&1 \
+  || { echo "FAIL update.sh on the server"; cat "$t/log"; exit 1; }
+[ ! -e "$t/builder/cwd" ] || { echo "FAIL update.sh built unsigned code"; exit 1; }
+grep -qx 'systemctl start helvyx-update.service' "$t/sudo" || { echo "FAIL update.sh must start the signed update"; cat "$t/sudo"; exit 1; }
+echo "ok  update.sh on the server only starts the signed update"
