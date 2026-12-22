@@ -25,6 +25,17 @@ pub struct DavCfg {
     pub category: Option<String>,
 }
 
+/// `http://` on a literal loopback IP (127.0.0.0/8, ::1). A name such as
+/// `localhost` does not count: it can resolve to something else.
+pub(crate) fn is_loopback_http(url: &Url) -> bool {
+    url.scheme() == "http"
+        && match url.host() {
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            _ => false,
+        }
+}
+
 /// An authenticated connection to one DAV host.
 pub(super) struct Dav<'a> {
     cfg: &'a DavCfg,
@@ -44,12 +55,7 @@ impl<'a> Dav<'a> {
             Url::parse(&cfg.url).map_err(|_| anyhow::anyhow!("adresse du {label} invalide"))?;
         // Basic Auth over plain HTTP would show the password to the network. Loopback
         // never leaves the machine (local DavMail), and still needs `allow_private`.
-        let loopback = match base.host() {
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-            _ => false,
-        };
-        if base.scheme() != "https" && !(base.scheme() == "http" && loopback) {
+        if base.scheme() != "https" && !is_loopback_http(&base) {
             bail!("adresse invalide : https:// est obligatoire pour envoyer un mot de passe");
         }
         let client = client(

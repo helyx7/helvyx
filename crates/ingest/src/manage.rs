@@ -105,10 +105,21 @@ pub fn normalize_ics_url(raw: &str, allow_private: bool) -> Result<String, Sourc
 }
 
 /// A CalDAV or WebDAV folder address: always ends with `/` (servers redirect
-/// otherwise, and redirects are refused), no login inside, no query.
-fn normalize_dav_url(raw: &str, allow_private: bool) -> Result<String, SourceError> {
-    let mut url = url::Url::parse(&normalize_ics_url(raw, allow_private)?)
-        .map_err(|_| invalid("adresse invalide"))?;
+/// otherwise, and redirects are refused), no login inside, no query. CalDAV also
+/// takes `http://` on a loopback IP (DavMail on this machine) when private
+/// addresses are allowed: that traffic never leaves the machine.
+fn normalize_dav_url(kind: &str, raw: &str, allow_private: bool) -> Result<String, SourceError> {
+    let local = url::Url::parse(raw.trim()).ok().filter(|url| {
+        raw.len() <= 4096
+            && kind == "caldav"
+            && allow_private
+            && crate::sources::caldav::is_loopback_http(url)
+    });
+    let mut url = match local {
+        Some(url) => url,
+        None => url::Url::parse(&normalize_ics_url(raw, allow_private)?)
+            .map_err(|_| invalid("adresse invalide"))?,
+    };
     if !url.username().is_empty() || url.password().is_some() {
         return Err(invalid(
             "mets l'identifiant et le mot de passe dans leurs champs, pas dans l'adresse",
@@ -153,7 +164,7 @@ fn checked_config(
             ))
         }
         "caldav" | "webdav" => {
-            let url = normalize_dav_url(url, allow_private)?;
+            let url = normalize_dav_url(kind, url, allow_private)?;
             let username = input.username.as_deref().unwrap_or_default().trim();
             let password = input.password.as_deref().unwrap_or_default();
             if username.is_empty() || password.is_empty() {
@@ -820,5 +831,55 @@ mod tests {
             let r = add(&pool, "X", "webdav", &input, false, None).await;
             assert!(matches!(r, Err(SourceError::Invalid(_))), "{bad}");
         }
+    }
+
+    #[test]
+    fn http_is_accepted_only_for_caldav_on_a_loopback_ip_with_private_addresses_allowed() {
+        let check = |kind: &str, url: &str, allow_private: bool| {
+            let input = SourceInput {
+                url: Some(url.into()),
+                username: Some("alice".into()),
+                password: Some("SECRET".into()),
+                ..Default::default()
+            };
+            checked_config(kind, &input, allow_private, None)
+                .map(|(config, _)| config["url"].as_str().unwrap_or_default().to_string())
+        };
+        for (url, stored) in [
+            (
+                "http://127.0.0.1:1080/users/a/calendar",
+                "http://127.0.0.1:1080/users/a/calendar/",
+            ),
+            ("http://127.8.9.1:1080/c/?x=1#y", "http://127.8.9.1:1080/c/"),
+            ("http://[::1]:1080/c/", "http://[::1]:1080/c/"),
+        ] {
+            assert_eq!(check("caldav", url, true).unwrap(), stored);
+            assert!(
+                check("caldav", url, false).is_err(),
+                "{url}: private addresses not allowed"
+            );
+            for kind in ["webdav", "ics", "rss"] {
+                assert!(check(kind, url, true).is_err(), "{kind} {url}");
+            }
+        }
+        for url in [
+            "http://localhost:1080/c/",
+            "http://davmail.localhost:1080/c/",
+            "http://192.168.1.2:1080/c/",
+            "http://10.0.0.5/c/",
+            "http://100.64.0.1/c/",
+            "http://[fd12::1]/c/",
+            "http://[::ffff:127.0.0.1]/c/",
+            "http://0.0.0.0:1080/c/",
+            "http://127.0.0.1.example.ch/c/",
+            "http://cloud.example.ch/c/",
+            "http://a:b@127.0.0.1:1080/c/",
+            "http://a@127.0.0.1:1080/c/",
+            "ftp://127.0.0.1/c/",
+        ] {
+            assert!(check("caldav", url, true).is_err(), "{url}");
+        }
+        // https keeps working as before.
+        assert!(check("caldav", "https://127.0.0.1:1080/c/", true).is_ok());
     }
 }
