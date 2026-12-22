@@ -332,6 +332,13 @@ async fn task_filters_search_and_sorting() {
         ids(&app.ok("GET", "/api/tasks?q=50%25", None).await),
         vec![a]
     );
+    // Accents and case are ignored on both sides, in the title and the description, inside a word.
+    for (q, found) in [("MOT%20CLE", b), ("%C3%A0lph%C3%A2", a), ("harli", c)] {
+        let path = format!("/api/tasks?status=all&q={q}");
+        assert_eq!(ids(&app.ok("GET", &path, None).await), vec![found], "{q}");
+    }
+    let none = app.ok("GET", "/api/tasks?status=all&q=a_p", None).await;
+    assert!(ids(&none).is_empty(), "_ is not a wildcard");
     assert_eq!(
         ids(&app
             .ok(

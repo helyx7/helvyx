@@ -8,6 +8,7 @@ sont en haut.
 - **PostgreSQL (#91)** : la base passe de SQLite à PostgreSQL 16 ou plus récent (ADR-018). **À faire avant la mise à jour** : créer la base, donner son adresse (`secrets/database.env`), puis copier l'ancienne avec `helvyx db import-sqlite` (essai à blanc par défaut). Étapes dans `docs/exploitation/SERVER.md`, « Base de données ».
 - **Dates (#91)** : instants en UTC ; une journée entière garde sa date même si le fuseau change.
 - **Sauvegarde (#91)** : `backup.sh` utilise `pg_dump` ; `restore-db.sh` remet une copie ; `helvyx doctor` signale l'absence de `pg_dump` et ne compte plus que les copies de la base.
+- **Recherche dans l'API** : `q` ignore les accents pour les tâches et les documents ; « echeance » trouve « échéance ».
 
 ## [0.3.1.6] - 2026-12-22
 

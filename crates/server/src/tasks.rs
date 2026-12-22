@@ -509,17 +509,11 @@ pub async fn list(
         qb.push(" AND event_id = ").push_bind(e);
     }
     if let Some(text) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        let like = format!(
-            "%{}%",
-            text.replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_")
-        );
-        qb.push(" AND (title ILIKE ")
-            .push_bind(like.clone())
-            .push(" ESCAPE '\\' OR coalesce(description, '') ILIKE ")
-            .push_bind(like)
-            .push(" ESCAPE '\\')");
+        qb.push(" AND (strpos(lower(unaccent(title)), lower(unaccent(")
+            .push_bind(text)
+            .push("))) > 0 OR strpos(lower(unaccent(description)), lower(unaccent(")
+            .push_bind(text)
+            .push("))) > 0)");
     }
     let desc = match q.order.as_deref() {
         None => None,

@@ -136,11 +136,11 @@ Authentifiées (cookie) :
 | `GET /api/trash` | `{tasks, events, items, archived, done, dismissed, purge_days}` |
 | `POST /api/trash/{task\|event\|item}/{id}/restore` | restaure |
 | `DELETE /api/trash/{task\|event\|item}/{id}`, `DELETE /api/trash` | supprime pour de bon ([trash.md](../domain/trash.md#supprimer-pour-de-bon)), vide → `{count}` |
-| `GET /api/tasks?view=active|review|late|reminders|done|dismissed|history|all&recent_done=true` | listes et files de décision ; `recent_done` ajoute les tâches finies récemment (`done_task_days`) |
+| `GET /api/tasks?view=active|review|late|reminders|done|dismissed|history|all&recent_done=true` | listes et files de décision ; `q` : partie du titre ou de la description, sans tenir compte des accents ni de la casse ; `recent_done` ajoute les tâches finies récemment (`done_task_days`) |
 | `POST /api/tasks` | créer une tâche manuelle ou liée à un élément (`description` acceptée) |
 | `PATCH /api/tasks/{id}` | modifier une tâche active (`description` : `null` efface, 4000 caractères max) |
 | `POST /api/tasks/{id}/action` | `complete`, `reopen`, `keep_overdue`, `reschedule`, `snooze`, `cancel_reminder`, `dismiss` ([effets](../domain/tasks.md#actions-post-apitasksidaction)) |
-| `GET /api/documents?limit=&offset=&q=&source=` | liste des documents (1000 par défaut) |
+| `GET /api/documents?limit=&offset=&q=&source=` | liste des documents (1000 par défaut) ; `q` : partie du titre, sans tenir compte des accents ni de la casse |
 | `GET /api/documents/{id}/file` | téléchargement/affichage du blob |
 | `GET|POST /api/notes`, `PATCH|DELETE /api/notes/{id}` | notes (`GET` : `q`, `tag`, `sort`=updated\|title ; titres triés sans accents) |
 | `POST /api/notes/render` | aperçu Markdown d’un brouillon (même rendu que la liste de documents) |

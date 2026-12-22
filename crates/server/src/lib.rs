@@ -1176,15 +1176,9 @@ async fn list_documents(
     let mut qb: sqlx::QueryBuilder<sqlx::Postgres> =
         sqlx::QueryBuilder::new("SELECT d.* FROM documents d WHERE 1 = 1");
     if let Some(text) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        let like = format!(
-            "%{}%",
-            text.replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_")
-        );
-        qb.push(" AND d.title ILIKE ")
-            .push_bind(like)
-            .push(" ESCAPE '\\'");
+        qb.push(" AND strpos(lower(unaccent(d.title)), lower(unaccent(")
+            .push_bind(text)
+            .push("))) > 0");
     }
     if let Some(source) = q.source {
         qb.push(" AND d.item_id IN (SELECT id FROM items WHERE source_id = ")

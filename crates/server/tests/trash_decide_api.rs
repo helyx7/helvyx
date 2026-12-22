@@ -816,6 +816,22 @@ async fn documents_support_limit_offset_search_and_source_filter() {
             .len(),
         11
     );
+    // Accents are ignored on both sides, inside a word too, also when stored decomposed (macOS).
+    sqlx::query("UPDATE documents SET title = CASE sha256 WHEN 'h8' THEN 'Rééchéancier.pdf' ELSE U&'E\\0301che\\0301ance.pdf' END WHERE sha256 IN ('h8', 'h9')")
+        .execute(pool)
+        .await
+        .unwrap();
+    for (q, found) in [
+        ("echeanc", 2),
+        ("%C3%A9ch%C3%A9ance", 1),
+        ("D%C3%B3c-12", 11),
+        ("s_1", 1),
+        ("c_u", 0),
+    ] {
+        let path = format!("/api/documents?q={q}");
+        let rows = app.ok("GET", &path, None).await;
+        assert_eq!(rows.as_array().unwrap().len(), found, "{q}");
+    }
     let src2 = app.ok("GET", "/api/documents?source=2", None).await;
     assert_eq!(src2.as_array().unwrap().len(), 116);
     assert!(src2.as_array().unwrap().iter().all(|d| d["item_id"] == 3));
