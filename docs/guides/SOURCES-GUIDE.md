@@ -273,16 +273,16 @@ l'URL ICS de Google).
 DavMail expose un compte Microsoft 365 en CalDAV (port 1080) et IMAP (port
 1143) sur la machine locale. Installation complète : [DAVMAIL.md](DAVMAIL.md).
 
-Pour l'ajouter comme source `caldav`, Helvyx exige une adresse `https://` :
+Si DavMail tourne sur la même machine que Helvyx :
 
-1. Place le port CalDAV de DavMail derrière un accès HTTPS que le serveur
-   Helvyx peut joindre (reverse proxy ou réseau privé).
-2. Si cette adresse est locale ou privée, mets
-   `[sources] allow_private_ics = true` dans `config.toml`.
-3. Ajoute la source avec l'adresse du calendrier, ton identifiant et le mot de
-   passe DavMail.
+1. Mets `[sources] allow_private_ics = true` dans `config.toml`, puis redémarre
+   Helvyx.
+2. Ajoute une source `caldav` avec l'adresse
+   `http://127.0.0.1:1080/users/<ton adresse>/calendar/`, ton identifiant et le
+   mot de passe DavMail.
 
-Une adresse `http://127.0.0.1:1080/…` est refusée par le formulaire.
+`http://` n'est accepté que pour CalDAV et une adresse IP de bouclage
+(`127.x.x.x` ou `[::1]`). `localhost` ou une autre machine demandent `https://`.
 
 ---
 

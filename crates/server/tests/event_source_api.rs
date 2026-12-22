@@ -145,7 +145,11 @@ async fn events_say_which_source_they_come_from() {
         .await
         .unwrap();
     let (_, task) = call(&app, &cookie, "GET", "/api/tasks/1", None).await;
-    let task = if task["task"].is_object() { &task["task"] } else { &task };
+    let task = if task["task"].is_object() {
+        &task["task"]
+    } else {
+        &task
+    };
     assert_eq!(task["item_kind"], "mail", "{task}");
     assert_eq!(task["source_name"], "Moodle", "{task}");
     assert_eq!(task["source_kind"], "ics", "{task}");
@@ -277,7 +281,9 @@ async fn dashboard_compares_dates_as_instants_not_text() {
         .to_string();
     // One hour ago, written at +14:00: as text it sorts after "now" (+00:00), as an instant it is past.
     let east = FixedOffset::east_opt(14 * 3600).unwrap();
-    let past = (Utc::now() - Duration::hours(1)).with_timezone(&east).to_rfc3339();
+    let past = (Utc::now() - Duration::hours(1))
+        .with_timezone(&east)
+        .to_rfc3339();
     sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Cours', '{}')")
         .execute(&state.pool)
         .await

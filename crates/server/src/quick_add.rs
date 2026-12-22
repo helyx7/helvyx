@@ -204,6 +204,10 @@ fn event_rrule(rule: &Recurrence, start: NaiveDate) -> Result<String, String> {
         freq: rule.freq,
         interval: rule.interval,
         byday: rule.weekdays.iter().map(|d| weekday_from_iso(*d)).collect(),
+        yearly: false,
+        nth: None,
+        month_day: None,
+        month: None,
         count: None,
         until: None,
     };

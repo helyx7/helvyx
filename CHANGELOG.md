@@ -5,6 +5,14 @@ sont en haut.
 
 ## [Non publié]
 
+## [0.3.1.4] - 2026-12-22
+
+- **Mise à jour plus sûre (#34)** : un ancien tag signé republié sous un nom plus récent est refusé ; sur un serveur, la mise à jour manuelle passe aussi par un tag signé.
+- **Mots de passe CalDAV et WebDAV (#34)** : gardés dans un fichier privé par source, plus dans la base ; les anciens sont déplacés au démarrage (ADR-017).
+- **Sauvegarde locale (#34)** : inclut DavMail et les mots de passe des sources, fichiers privés ; étapes de restauration complétées.
+- **Agendas (#34)** : séries mensuelles et annuelles d’Outlook affichées en entier (« 2e mardi », « dernier jour ouvré », chaque année) ; un événement supprimé ou annulé dans un agenda CalDAV disparaît aussi de Helvyx ; DavMail sur la même machine peut être ajouté depuis les Réglages.
+- **README et docs** : page publique plus courte, 4 images ; guide pour tester une restauration sans risque ; formulaire de bug sans donnée privée.
+
 ## [0.3.1.3] - 2026-12-20
 
 - **Navigation téléphone & responsive (#94)** : bouton « Retour » visible et gestion du geste Retour Android (`history.back()`) sur chaque dialogue, tiroir, note, document et section de réglages ; aucun balayage horizontal ; grille de priorité 2×2 sur téléphones étroits ; vérification Chromium headless `scripts/test-ux.mjs` sur 7 largeurs (320 px à 1920 px).

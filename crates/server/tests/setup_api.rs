@@ -77,11 +77,18 @@ async fn fresh_install_needs_setup_and_root_redirects_to_it() {
 
     let r = send(&app, "GET", "/setup", None).await;
     assert_eq!(r.status(), StatusCode::OK);
-    let csp = r.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap().to_owned();
+    let csp = r.headers()[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap()
+        .to_owned();
     assert!(csp.contains("default-src 'none'"), "{csp}");
-    let html = String::from_utf8(to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+    let html =
+        String::from_utf8(to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
     assert!(html.contains("Créer un compte"));
-    assert!(!html.contains("http://") && !html.contains("https://"), "external resource");
+    assert!(
+        !html.contains("http://") && !html.contains("https://"),
+        "external resource"
+    );
 }
 
 #[tokio::test]
@@ -92,7 +99,10 @@ async fn create_logs_in_then_setup_is_closed() {
     let r = send(&app, "POST", "/api/setup", Some(create_body("admin"))).await;
     assert_eq!(r.status(), StatusCode::CREATED);
     let cookie = r.headers()[header::SET_COOKIE].to_str().unwrap();
-    assert!(cookie.starts_with("helvyx_session=") && cookie.contains("HttpOnly"), "{cookie}");
+    assert!(
+        cookie.starts_with("helvyx_session=") && cookie.contains("HttpOnly"),
+        "{cookie}"
+    );
     let session = cookie.split(';').next().unwrap().to_owned();
 
     // The session works like one from /api/login.
@@ -115,7 +125,11 @@ async fn create_logs_in_then_setup_is_closed() {
     assert_eq!(location(&r), "/");
 
     let r = send(&app, "GET", "/", None).await;
-    assert_eq!(r.status(), StatusCode::OK, "dashboard served once an account exists");
+    assert_eq!(
+        r.status(),
+        StatusCode::OK,
+        "dashboard served once an account exists"
+    );
 
     // The normal login keeps working.
     let r = send(
@@ -132,7 +146,9 @@ async fn create_logs_in_then_setup_is_closed() {
 async fn existing_cli_user_closes_setup() {
     let temp = TestDir::new();
     let (app, pool) = app(&temp).await;
-    auth::create_user(&pool, "cli", "cli-password").await.unwrap();
+    auth::create_user(&pool, "cli", "cli-password")
+        .await
+        .unwrap();
 
     let r = send(&app, "GET", "/api/setup/status", None).await;
     assert_eq!(json_of(r).await, json!({ "needed": false }));
@@ -153,7 +169,12 @@ async fn short_password_and_bad_username_are_refused() {
     )
     .await;
     assert_eq!(r.status(), StatusCode::BAD_REQUEST);
-    assert!(json_of(r).await["error"].as_str().unwrap().contains("10 caractères"));
+    assert!(
+        json_of(r).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("10 caractères")
+    );
 
     let r = send(
         &app,
@@ -175,9 +196,14 @@ async fn concurrent_creates_make_only_one_account() {
     let tries = (0..8).map(|i| {
         let app = app.clone();
         tokio::spawn(async move {
-            send(&app, "POST", "/api/setup", Some(create_body(&format!("user{i}"))))
-                .await
-                .status()
+            send(
+                &app,
+                "POST",
+                "/api/setup",
+                Some(create_body(&format!("user{i}"))),
+            )
+            .await
+            .status()
         })
     });
     let statuses: Vec<StatusCode> = futures::future::join_all(tries)
@@ -186,8 +212,14 @@ async fn concurrent_creates_make_only_one_account() {
         .map(Result::unwrap)
         .collect();
 
-    let created = statuses.iter().filter(|s| **s == StatusCode::CREATED).count();
-    let refused = statuses.iter().filter(|s| **s == StatusCode::CONFLICT).count();
+    let created = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::CREATED)
+        .count();
+    let refused = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::CONFLICT)
+        .count();
     assert_eq!((created, refused), (1, 7), "{statuses:?}");
     assert_eq!(auth::user_count(&pool).await.unwrap(), 1);
 }

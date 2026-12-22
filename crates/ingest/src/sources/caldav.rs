@@ -25,6 +25,17 @@ pub struct DavCfg {
     pub category: Option<String>,
 }
 
+/// `http://` on a literal loopback IP (127.0.0.0/8, ::1). A name such as
+/// `localhost` does not count: it can resolve to something else.
+pub(crate) fn is_loopback_http(url: &Url) -> bool {
+    url.scheme() == "http"
+        && match url.host() {
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            _ => false,
+        }
+}
+
 /// An authenticated connection to one DAV host.
 pub(super) struct Dav<'a> {
     cfg: &'a DavCfg,
@@ -44,12 +55,7 @@ impl<'a> Dav<'a> {
             Url::parse(&cfg.url).map_err(|_| anyhow::anyhow!("adresse du {label} invalide"))?;
         // Basic Auth over plain HTTP would show the password to the network. Loopback
         // never leaves the machine (local DavMail), and still needs `allow_private`.
-        let loopback = match base.host() {
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-            _ => false,
-        };
-        if base.scheme() != "https" && !(base.scheme() == "http" && loopback) {
+        if base.scheme() != "https" && !is_loopback_http(&base) {
             bail!("adresse invalide : https:// est obligatoire pour envoyer un mot de passe");
         }
         let client = client(
@@ -116,24 +122,43 @@ pub(super) fn reference(r: &BytesRef<'_>) -> String {
         .to_string()
 }
 
-/// Every `calendar-data` of a multistatus answer, one after the other.
-fn calendar_data(xml: &str) -> Result<String> {
+/// Every `calendar-data` of a multistatus answer, one after the other, and the
+/// number of entries the server could not give (their events are not gone).
+fn calendar_data(xml: &str) -> Result<(String, usize)> {
     let mut reader = Reader::from_str(xml);
     let mut out = String::new();
     let mut inside = false;
     let mut multistatus = false;
+    // Of the current `response`.
+    let (mut in_status, mut has_data, mut refused) = (false, false, false);
+    let mut failed = 0;
     loop {
         match reader.read_event() {
             Ok(Event::Eof) => break,
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
                 "multistatus" => multistatus = true,
-                "calendar-data" => inside = true,
+                "response" => (has_data, refused) = (false, false),
+                "status" => in_status = true,
+                "calendar-data" => (inside, has_data) = (true, true),
                 _ => {}
             },
             Ok(Event::Empty(e)) if e.local_name().as_ref() == "multistatus" => multistatus = true,
-            Ok(Event::End(e)) if e.local_name().as_ref() == "calendar-data" => {
-                inside = false;
-                out.push('\n');
+            Ok(Event::End(e)) => match e.local_name().as_ref() {
+                "calendar-data" => {
+                    inside = false;
+                    out.push('\n');
+                }
+                "status" => in_status = false,
+                "response" if refused && !has_data => failed += 1,
+                _ => {}
+            },
+            // `HTTP/1.1 404 Not Found`
+            Ok(Event::Text(t)) if in_status => {
+                refused |= t
+                    .xml10_content()
+                    .split_whitespace()
+                    .nth(1)
+                    .is_some_and(|code| !code.starts_with('2'));
             }
             Ok(Event::Text(t)) if inside => out.push_str(&t.xml10_content()),
             Ok(Event::CData(t)) if inside => out.push_str(&t.xml10_content()),
@@ -145,7 +170,7 @@ fn calendar_data(xml: &str) -> Result<String> {
     if !multistatus {
         bail!("réponse du serveur CalDAV illisible");
     }
-    Ok(out)
+    Ok((out, failed))
 }
 
 const QUERY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -190,12 +215,11 @@ impl SourceFetcher for CalDav {
                 MAX_ICS_BYTES,
             )
             .await?;
-        let calendar = calendar_data(&String::from_utf8_lossy(&bytes))?;
-        Ok(event_items(
-            &calendar,
-            self.tz,
-            self.cfg.category.as_deref(),
-        ))
+        let (calendar, failed) = calendar_data(&String::from_utf8_lossy(&bytes))?;
+        let mut fetched = event_items(&calendar, self.tz, self.cfg.category.as_deref());
+        fetched.complete &= failed == 0;
+        fetched.unreadable += failed;
+        Ok(fetched)
     }
 }
 
@@ -287,5 +311,93 @@ END:VCALENDAR]]></cal:calendar-data></d:prop></d:propstat></d:response>
                 .await
                 .contains("privée refusée")
         );
+    }
+
+    fn answer(entries: &[&str]) -> String {
+        let entries: String = entries
+            .iter()
+            .map(|e| format!("<d:response><d:href>/cal/x.ics</d:href>{e}</d:response>"))
+            .collect();
+        let xml = format!(
+            r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">{entries}</d:multistatus>"#
+        );
+        fake::http("207 Multi-Status", &xml)
+    }
+
+    fn event(uid: &str, extra: &str) -> String {
+        format!(
+            "<d:propstat><d:prop><c:calendar-data>BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:{uid}\nSUMMARY:{uid}\n\
+             DTSTART:20990501T080000Z\n{extra}END:VEVENT\nEND:VCALENDAR</c:calendar-data></d:prop>\
+             <d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+        )
+    }
+
+    #[tokio::test]
+    async fn deleted_and_cancelled_events_leave_but_a_failed_entry_removes_nothing() {
+        let (a, b, c) = (event("a", ""), event("b", ""), event("c", ""));
+        let (base, _) = fake::server(vec![
+            answer(&[&a, &b, &c]),
+            // The server could not read one entry: b and c are not proven gone.
+            answer(&[
+                &a,
+                "<d:status>HTTP/1.1 500 Internal Server Error</d:status>",
+            ]),
+            answer(&[&a, &event("b", "STATUS:CANCELLED\n")]),
+        ]);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../core/migrations")
+            .run(&pool)
+            .await
+            .unwrap();
+        let config = serde_json::json!({
+            "url": format!("{base}/cal/"), "username": "alice", "password": "SECRET",
+        });
+        sqlx::query(
+            "INSERT INTO sources (id, kind, name, config) VALUES (1, 'caldav', 'Agenda', ?)",
+        )
+        .bind(config.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut cfg = helvyx_core::config::Config::default();
+        cfg.paths.data_dir =
+            std::env::temp_dir().join(format!("helvyx-caldav-sync-{}", std::process::id()));
+        cfg.notifications.desktop = false;
+        cfg.sources.allow_private_ics = true;
+        let data_dir = cfg.paths.data_dir.clone();
+        let notifier = helvyx_notify::Notifier::new(cfg.notifications.clone());
+        let (tx, _) = tokio::sync::broadcast::channel(4);
+        let engine = crate::Engine::new(std::sync::Arc::new(cfg), pool.clone(), notifier, tx);
+        for (expected, note) in [
+            (vec!["a", "b", "c"], None),
+            (
+                vec!["a", "b", "c"],
+                Some("1 événement(s) illisible(s) dans le flux"),
+            ),
+            (vec!["a"], None),
+        ] {
+            let source = sqlx::query_as("SELECT * FROM sources WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            let outcome = engine.sync_source(&source).await;
+            assert_eq!(outcome.error, None);
+            let uids: Vec<String> = sqlx::query_scalar("SELECT uid FROM events ORDER BY uid")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            assert_eq!(uids, expected);
+            let stored: Option<String> =
+                sqlx::query_scalar("SELECT unreadable_note FROM sources WHERE id = 1")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(stored.as_deref(), note);
+        }
+        let _ = std::fs::remove_dir_all(data_dir);
     }
 }

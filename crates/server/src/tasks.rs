@@ -144,7 +144,10 @@ pub(crate) async fn views(
     Ok(tasks
         .into_iter()
         .map(|t| {
-            let origin = t.item_id.and_then(|id| origins.iter().find(|o| o.0 == id)).cloned();
+            let origin = t
+                .item_id
+                .and_then(|id| origins.iter().find(|o| o.0 == id))
+                .cloned();
             let items = rows
                 .iter()
                 .filter(|r| r.0 == t.id)

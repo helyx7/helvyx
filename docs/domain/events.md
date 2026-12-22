@@ -18,8 +18,9 @@ suivant), comme iCalendar. Exemple : du 24 au 26 décembre est stocké jusqu'au 
 
 ## Répétition
 
-`events.rrule` accepte `FREQ=DAILY|WEEKLY|MONTHLY`, `INTERVAL`, `BYDAY` (hebdomadaire seulement),
-et `COUNT` **ou** `UNTIL`.
+`events.rrule` accepte `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`, `INTERVAL`, `BYDAY` (hebdomadaire, ou
+un rang mensuel ou annuel comme `2TU` = 2e mardi), `BYSETPOS`, `BYMONTHDAY`, et `COUNT` **ou**
+`UNTIL`.
 
 - La base garde une ligne par série ; `GET /api/events` calcule les occurrences
   (`occurrence_start`, `occurrence_end`).

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
+pub mod dav_secret;
 pub mod manage;
 pub mod reminders;
 pub mod scheduler;
@@ -63,6 +64,15 @@ fn open_lock_file(data_dir: &Path) -> std::io::Result<std::fs::File> {
         .write(true)
         .open(data_dir.join("sync.lock"))
 }
+
+/// id, status, trashed_at, due_at, source_due_at.
+type SourceTaskRow = (
+    i64,
+    TaskStatus,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 impl Engine {
     pub fn new(
@@ -230,9 +240,9 @@ impl Engine {
         let unreadable = fetched.unreadable;
         let refreshed = fetched.items.is_some();
         if let Some(items) = fetched.items {
-            // An ICS feed is a full snapshot: remember what it still contains,
+            // An ICS feed or a CalDAV answer is a full snapshot: remember what it still contains,
             // and what it could not read (those events are not vanished).
-            let seen: Vec<String> = if source.kind == "ics" {
+            let seen: Vec<String> = if matches!(source.kind.as_str(), "ics" | "caldav") {
                 items
                     .iter()
                     .map(|i| i.external_id.clone())
@@ -652,13 +662,7 @@ impl Engine {
         new_due: Option<&str>,
         all_day: bool,
     ) -> Result<()> {
-        let task: Option<(
-            i64,
-            TaskStatus,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-        )> = sqlx::query_as(
+        let task: Option<SourceTaskRow> = sqlx::query_as(
             "SELECT id, status, trashed_at, due_at, source_due_at FROM tasks
                  WHERE item_id = ? AND origin = 'source' AND purged = 0 LIMIT 1",
         )
