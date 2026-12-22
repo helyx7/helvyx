@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Off-site copy (#38), run as root by helvyx-offsite.service after a good local backup.
+# The database is in $DATA/backups, as the pg_dump files of backup.sh: never PostgreSQL's own folder.
 # restic reads RESTIC_REPOSITORY and RESTIC_PASSWORD (or RESTIC_PASSWORD_FILE) from
 # /etc/helvyx/restic.env, loaded here after restic-env.sh checks its owner and mode.
 # The helvyx user never gets these credentials, so a compromised hub cannot delete
@@ -12,7 +13,7 @@ RESTIC_ENV="${HELVYX_RESTIC_ENV:-/etc/helvyx/restic.env}"
 DATA="${HELVYX_DATA_DIR:-/srv/helvyx/data}"
 CONF="${HELVYX_CONFIG:-/srv/helvyx/config.toml}"
 EXTRA="${HELVYX_OFFSITE_EXTRA:-/srv/helvyx/davmail}"
-# Tokens (ntfy.env, calendar.env). Only root's off-site copy takes them: they are
+# Tokens and database address (ntfy.env, calendar.env, database.env). Only root's off-site copy takes them: they are
 # encrypted by restic, and the local backup (backup.sh) never includes them.
 SECRETS="${HELVYX_SECRETS_DIR:-/srv/helvyx/secrets}"
 # The knowledge vault (course notes copied from the PC) and uploaded documents

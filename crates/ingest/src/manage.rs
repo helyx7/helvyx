@@ -661,8 +661,7 @@ mod tests {
     use super::*;
 
     async fn pool() -> PgPool {
-        let pool = helvyx_core::testdb::pool().await;
-        pool
+        helvyx_core::testdb::pool().await
     }
 
     /// For the kinds without a password: nothing is written there.

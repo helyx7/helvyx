@@ -12,6 +12,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 MODE="${1:-user}"
 
+# No database address: stop before anything is replaced, the running version keeps working.
+if [ "$MODE" = system ]; then secrets=/srv/helvyx/secrets; else secrets="$HOME/.config/helvyx/secrets"; fi
+if ! { [ "$MODE" = system ] && sudo test -s "$secrets/database.env"; } && ! [ -s "$secrets/database.env" ]; then
+  echo "!! $secrets/database.env manque : Helvyx a besoin d'une base PostgreSQL." >&2
+  echo "   Étapes : docs/exploitation/SERVER.md, « Base de données »." >&2
+  exit 1
+fi
+
 # Binaire déjà compilé (self-update.sh, sans droits) ou compilation ici.
 if [ -n "${HELVYX_PREBUILT_BIN:-}" ]; then
   built="$HELVYX_PREBUILT_BIN"
@@ -48,13 +56,13 @@ if [ "$MODE" = "system" ]; then
   sudo install -d -o root -g helvyx -m 750 "$DATA/secrets"
   sudo chown helvyx:helvyx "$CONF" && sudo chmod 640 "$CONF"
   sudo chmod 750 "$DATA/data"
-  for f in ntfy.env calendar.env; do
+  for f in ntfy.env calendar.env database.env; do
     [ -e "$DATA/secrets/$f" ] && sudo chown root:helvyx "$DATA/secrets/$f" && sudo chmod 640 "$DATA/secrets/$f"
   done
   # Fail loudly if the hub user cannot read what it needs: a silent failure here
   # would only show up as a broken calendar feed or missing notifications later.
   sudo runuser -u helvyx -- test -r "$CONF" || { echo "!! helvyx ne peut pas lire $CONF (droits à corriger)" >&2; exit 1; }
-  for f in ntfy.env calendar.env; do
+  for f in ntfy.env calendar.env database.env; do
     [ -e "$DATA/secrets/$f" ] || continue
     sudo runuser -u helvyx -- test -r "$DATA/secrets/$f" || { echo "!! helvyx ne peut pas lire $DATA/secrets/$f (droits à corriger)" >&2; exit 1; }
   done
@@ -62,6 +70,8 @@ if [ "$MODE" = "system" ]; then
   sudo install -m644 deploy/helvyx.service /etc/systemd/system/helvyx.service
   sudo install -Dm755 scripts/calendar-token.sh /usr/local/lib/helvyx/calendar-token.sh
   sudo install -Dm755 scripts/backup.sh /usr/local/lib/helvyx/backup.sh
+  sudo install -Dm755 scripts/restore-db.sh /usr/local/lib/helvyx/restore-db.sh
+  sudo install -Dm644 scripts/pg-env.sh /usr/local/lib/helvyx/pg-env.sh
   sudo install -Dm755 scripts/self-update.sh /usr/local/lib/helvyx/self-update.sh
   sudo install -Dm755 scripts/backup-status.sh /usr/local/lib/helvyx/backup-status.sh
   sudo install -Dm755 scripts/offsite.sh /usr/local/lib/helvyx/offsite.sh

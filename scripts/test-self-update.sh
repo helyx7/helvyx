@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# Runs self-update.sh in a sandbox: stubbed systemctl/cargo/curl/sqlite3, real git and ssh-keygen.
+# Runs self-update.sh in a sandbox: stubbed systemctl/cargo/curl/pg_dump/pg_restore/psql, real git and ssh-keygen.
 set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)/self-update.sh
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/stub" "$t/data" "$t/sys"
 printf '#!/bin/sh\nexit 0\n' > "$t/stub/systemctl"
 # runuser: checks the exact account switch the script builds, records it, then runs the command.
-printf '#!/bin/sh\necho "$*" >> "%s/argv"\n[ "$1" = -u ] && [ "$2" = helvyx-build ] && [ "$3" = -- ] || exit 9\nshift 3\nexec "$@"\n' "$t" > "$t/stub/runuser"
+printf '#!/bin/sh\necho "$*" >> "%s/argv"\n[ "$1" = -u ] && [ "$3" = -- ] || exit 9\ncase "$2:$4" in helvyx-build:*|helvyx:pg_dump|helvyx:bash) ;; *) exit 9 ;; esac\nshift 3\nexec "$@"\n' "$t" > "$t/stub/runuser"
 # cargo: writes the "binary" into the target dir it was given and records where it ran.
 printf '#!/bin/sh\npwd > "$HOME/cwd"; mkdir -p "$CARGO_TARGET_DIR/release"\n[ -e "$HOME/evil" ] && { ln -sfn "$HOME/victim" "$CARGO_TARGET_DIR/release/helvyx"; exit 0; }\necho built > "$CARGO_TARGET_DIR/release/helvyx" && chmod +x "$CARGO_TARGET_DIR/release/helvyx"\n' > "$t/stub/cargo"
 printf '#!/bin/sh\n[ ! -e "%s/unhealthy" ]\n' "$t" > "$t/stub/curl"
 printf '#!/bin/sh\nexit 0\n' > "$t/stub/sleep"
-printf '#!/bin/sh\ncp "$1" "$(echo "$2" | cut -d"\x27" -f2)"\n' > "$t/stub/sqlite3"
+# The "database" is a file: pg_dump prints it, pg_restore passes it on, psql stores its last line.
+printf '#!/bin/sh\ncat "%s/data/db"\n' "$t" > "$t/stub/pg_dump"
+printf '#!/bin/sh\ncat\n' > "$t/stub/pg_restore"
+printf '#!/bin/sh\ntail -n 1 > "%s/data/db"\n' "$t" > "$t/stub/psql"
+mkdir -p "$t/secrets"; echo 'HELVYX_DATABASE_URL=postgres:///helvyx?host=/run/postgresql' > "$t/secrets/database.env"
 chmod +x "$t/stub/"*
 ssh-keygen -q -t ed25519 -N '' -C t -f "$t/key"
 ssh-keygen -q -t ed25519 -N '' -C t -f "$t/evil"
@@ -19,11 +23,11 @@ g() { git -C "$1" -c user.name=t -c user.email=t@t "${@:2}"; }
 tag() { g "$t/origin" -c gpg.format=ssh -c user.signingkey="$t/$1" tag -s "$2" -m "$2"; }
 untag() { git -C "$t/origin" tag -d "$1" >/dev/null; git -C "$t/repo" tag -d "$1" >/dev/null; }
 git init -q -b main "$t/origin"; mkdir "$t/origin/scripts"
-printf '#!/bin/sh\n[ -f "$HELVYX_PREBUILT_BIN" ] || exit 3\ncat "$HELVYX_PREBUILT_BIN" > %s/bin\necho newunit > %s/sys/helvyx.service\necho migrated > %s/data/helvyx.db\n' "$t" "$t" "$t" > "$t/origin/scripts/install.sh"
+printf '#!/bin/sh\n[ -f "$HELVYX_PREBUILT_BIN" ] || exit 3\ncat "$HELVYX_PREBUILT_BIN" > %s/bin\necho newunit > %s/sys/helvyx.service\necho migrated > %s/data/db\n' "$t" "$t" "$t" > "$t/origin/scripts/install.sh"
 chmod +x "$t/origin/scripts/install.sh"; g "$t/origin" add -A; g "$t/origin" commit -qm a
 git clone -q "$t/origin" "$t/repo"
-echo old > "$t/bin"; echo oldunit > "$t/sys/helvyx.service"; echo olddb > "$t/data/helvyx.db"
-sed -e "s|^repo=.*|repo=$t/repo|; s|^bin=.*|bin=$t/bin|; s|^db=.*|db=$t/data/helvyx.db|; s|^state=.*|state=$t/state|; s|^unit=.*|unit=$t/sys/helvyx.service|; s|^signers=.*|signers=$t/allowed_signers|" \
+echo old > "$t/bin"; echo oldunit > "$t/sys/helvyx.service"; echo olddb > "$t/data/db"
+sed -e "s|^repo=.*|repo=$t/repo|; s|^bin=.*|bin=$t/bin|; s|^secrets=.*|secrets=$t/secrets|; s|^lib=.*|lib=$(dirname "$src")|; s|^state=.*|state=$t/state|; s|^unit=.*|unit=$t/sys/helvyx.service|; s|^signers=.*|signers=$t/allowed_signers|" \
     -e "s|^build_home=.*|build_home=$t/builder|; s|^build_path=.*|build_path=$t/stub:/usr/bin:/bin|" \
     -e 's|install -o helvyx -g helvyx |install |' "$src" > "$t/run.sh"
 run() { PATH="$t/stub:$PATH" bash "$t/run.sh" >"$t/log" 2>&1; }
@@ -73,10 +77,10 @@ if run; then echo "FAIL symlink in archive: should exit non-zero"; cat "$t/log";
 check "symlink in archive: refused" "$t/bin" marker
 rm -f "$t/origin/evil-link"; g "$t/origin" add -A; g "$t/origin" commit -qm unlink; untag v0.0.0.5
 g "$t/origin" commit -qm b --allow-empty; tag key v0.0.0.3; touch "$t/unhealthy"
-echo old > "$t/bin"; echo oldunit > "$t/sys/helvyx.service"; echo olddb > "$t/data/helvyx.db"
+echo old > "$t/bin"; echo oldunit > "$t/sys/helvyx.service"; echo olddb > "$t/data/db"
 if run; then echo "FAIL: should exit non-zero"; exit 1; fi
 check "rollback binary" "$t/bin" old; check "rollback unit" "$t/sys/helvyx.service" oldunit
-check "rollback db" "$t/data/helvyx.db" olddb; check "failed db kept" "$t/state/helvyx.failed.db" migrated
+check "rollback db" "$t/data/db" olddb; check "failed db kept" "$t/state/helvyx.failed.dump" migrated
 echo marker > "$t/bin"; run; check "bad tag not retried" "$t/bin" marker
 # Status file for the hub: the last run's outcome, JSON on one line, in the root state dir.
 grep -q '"result":"failed"' "$t/state/status.json" && grep -q '"version":"v0.0.0.3"' "$t/state/status.json"

@@ -17,7 +17,7 @@ Contraintes qui expliquent la plupart des choix :
 
 ```
  Outlook / Teams / SharePoint ─┐
- Moodle (ICS) ─────────────────┼──> crates/ingest ──> SQLite ──> crates/server ──> navigateur
+ Moodle (ICS) ─────────────────┼──> crates/ingest ──> PostgreSQL ──> crates/server ──> navigateur
  Dossier local / Obsidian ─────┘        │                          │
                                         │                          └──> flux ICS (téléphone)
                                         └──> crates/notify (ntfy, bureau)
@@ -31,7 +31,7 @@ Déclenchement manuel par source depuis l'UI ou la CLI.
 
 | Crate | Responsabilité | Ne fait pas |
 |---|---|---|
-| `helvyx-core` | config, chemins, pool SQLite, migrations, modèles, auth, ICS | aucune I/O réseau |
+| `helvyx-core` | config, chemins, pool PostgreSQL, migrations, modèles, auth, ICS | aucune I/O réseau |
 | `helvyx-ingest` | fetchers, normalisation, dédup, blobs, catégories, runs | aucune route HTTP |
 | `helvyx-notify` | envoi ntfy et bureau, heures calmes | ne décide pas *quand* notifier |
 | `helvyx-server` | routes axum, sessions, SSE, export ICS, shell PWA | aucune synchro directe |
@@ -69,7 +69,7 @@ Propriétés importantes :
 - **Traçable** : chaque run garde le nombre de nouveaux, mis à jour, échoués et
   l'erreur éventuelle.
 
-## Schéma SQLite
+## Schéma PostgreSQL
 
 | Table | Rôle |
 |---|---|
@@ -88,10 +88,15 @@ Propriétés importantes :
 | `categories` | nom, couleur, règles (liste de mots-clés) |
 | `settings` | préférences clé/valeur JSON |
 | `secrets` | tokens (Microsoft, Moodle) — prévu, pas encore utilisé |
-| `items_fts` | index FTS5 maintenu par triggers |
+| `user_time_zone` | fuseau de `config.toml`, copié au démarrage pour les dates civiles (ADR-018) |
 
-Migrations : `crates/core/migrations/*.sql`, appliquées
-par sqlx au démarrage. Ne jamais modifier une migration déjà livrée.
+Instants en `timestamptz` (UTC) ; une journée entière a aussi sa date civile (`tasks.due_date`,
+`events.start_date`, `events.end_date`), remplie par un déclencheur. Recherche : index GIN sur
+`search_vector(…)`, sans accents, mot exact ou racine française.
+
+Migrations : `crates/core/migrations-pg/*.sql`, appliquées par sqlx au démarrage. Ne jamais modifier une
+migration déjà livrée. `crates/core/migrations/` est l'ancien schéma SQLite : il ne change plus et sert à
+`helvyx db import-sqlite`.
 
 ## Règles métier
 
@@ -121,7 +126,7 @@ Authentifiées (cookie) :
 | `GET /api/readiness` | checklist prêt / à vérifier / manquant + actions |
 | `GET /api/dashboard` | agrégats du jour ; `past_events` et `trash` (badges) |
 | `GET /api/stats` | Statistiques : tâches terminées par semaine (8), en retard, délai moyen, par catégorie ; heures de cours par module (9 semaines, `unparsed_series` = règles de répétition illisibles) ; imports par jour et source, erreurs de synchro (14 jours) ; documents et notes. Lecture seule, calculé à la demande (`crates/core/src/stats.rs`). |
-| `GET /api/items?q=&category=&kind=&status=` | recherche FTS + filtres |
+| `GET /api/items?q=&category=&kind=&status=` | recherche plein texte + filtres |
 | `GET|PATCH /api/items/{id}` | détail, statut/priorité/catégorie |
 | `GET /api/events?from=&to=` | calendrier (hors corbeille et archivés) |
 | `GET /api/events/past?days=` | À décider : événements passés (14 j par défaut, 60 max) sans décision ni tâche liée |
@@ -243,8 +248,8 @@ systemd et préparation du téléphone.
 ## Décisions
 
 Les choix et leurs raisons sont dans [`DECISIONS.md`](../decisions/DECISIONS.md). En résumé :
-Rust + axum pour la robustesse et le coût mémoire, SQLite WAL pour la simplicité
-et les sauvegardes, blobs adressés par hash pour la déduplication, ntfy pour des
+Rust + axum pour la robustesse et le coût mémoire, PostgreSQL pour les dates
+et la recherche (ADR-018), blobs adressés par hash pour la déduplication, ntfy pour des
 notifications multi-appareils sans compte, WireGuard + Tailscale pour l'accès,
 et un plan B ICS pour les sources que Microsoft refuse de laisser interroger.
 

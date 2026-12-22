@@ -2,20 +2,21 @@
 Updated: 2026-12-20 (v0.3.1.3: #81 source dates, first-run `/setup`, #94 responsive + phone Back + shared editor + origin chips, PWA cache v26, migrations up to 0023)
 
 ## What it is
-Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Moodle/Obsidian/ICS/local folders into a web dashboard + installable PWA with calendar, documents, notes, tasks and ntfy notifications. UI text in French. Full guide: `AGENTS.md`.
+Self-hosted personal hub (Rust, axum, PostgreSQL). Pulls Outlook/Teams/SharePoint/Moodle/Obsidian/ICS/local folders into a web dashboard + installable PWA with calendar, documents, notes, tasks and ntfy notifications. UI text in French. Full guide: `AGENTS.md`.
 
 ## Run / build / test
 - check: `cargo check --workspace --all-targets` (must stay silent)
-- test: `cargo test --workspace`
+- test: `scripts/test-db.sh start` (throwaway PostgreSQL in docker, port 55432), then `cargo test --workspace`
 - run (dev): `cargo run -p helvyx-cli -- serve` (http://127.0.0.1:8787) or `npm run helvyx` (http://helvyx.localhost:8790)
 - build: `npm run build` = `cargo build --release -p helvyx-cli`
 - install as service: `./scripts/install.sh` (user service) or `./scripts/install.sh system` (system service, used on the server)
-- other scripts: `scripts/update.sh`, `scripts/backup.sh` (local), `scripts/offsite.sh` (restic, root unit `helvyx-offsite`), `scripts/first-run.sh`
+- other scripts: `scripts/update.sh`, `scripts/backup.sh` (local, `pg_dump`), `scripts/restore-db.sh` (dump back into the database), `scripts/pg-env.sh` (database address to PG* variables), `scripts/offsite.sh` (restic, root unit `helvyx-offsite`), `scripts/first-run.sh`
 - readiness: `helvyx doctor`; CI: `.github/workflows/ci.yml`
 
 ## Layout
-- `crates/core/` — config (TOML + env), SQLite pool, models, argon2 auth, ICS parser, readiness, `stats.rs` (Statistiques: agrégats de `GET /api/stats`, vue `viewStats` dans `dashboard.js`)
-- `crates/core/migrations/` — append-only schema (never edit an applied file); latest: `0023_task_source_due.sql` (`tasks.source_due_at`, #81)
+- `crates/core/` — config (TOML + env), PostgreSQL pool (`db.rs`), `stamp.rs` (`timestamptz` read as `…Z` text), `testdb.rs` (one database per test), `sqlite_import.rs` (`helvyx db import-sqlite`), models, argon2 auth, ICS parser, readiness, `stats.rs` (Statistiques: agrégats de `GET /api/stats`, vue `viewStats` dans `dashboard.js`)
+- `crates/core/migrations-pg/` — append-only PostgreSQL schema (never edit an applied file); baseline `0001_init.sql` = SQLite 0023 (ADR-018)
+- `crates/core/migrations/` — old SQLite schema, frozen at 0023, used only by the import
 - `crates/ingest/` — sync engine (dedup, blobs, categories); `src/sources/` = one file per source kind + registry (`ics.rs`, `rss.rs`, `caldav.rs`, `webdav.rs`, `local.rs`; `vault_tasks.rs` turns Obsidian « Échéances » tables and `- [ ] … 📅 date` lines into tasks); `src/dav_secret.rs` = CalDAV/WebDAV passwords in private files (ADR-017); `src/scheduler.rs` = automatic sync loop; `src/reminders.rs` = reminders, digest, dispatcher
 - `crates/notify/` — ntfy (JSON, action buttons, token) + desktop + quiet hours
 - `crates/server/` — axum API, sessions, SSE, ICS export; `src/setup.rs` + `assets/setup.html` (first-run « Créer un compte » `/setup`, `/api/setup/status`, `POST /api/setup`); `src/tasks.rs`, `src/events.rs` (RRULE occurrences), `src/trash.rs` (Corbeille, past-events inbox; also trashed inbox items); `src/inbox.rs` (Boîte de réception triage, `/api/inbox`); `src/quick_add.rs` (ajout rapide : phrase française → tâche ou événement, `POST /api/quick-add`, parseur pur + tests); `src/notes.rs` (Notes: tags, pin, FTS search, `/api/notes/render` preview, section settings; migration 0020; UI = `viewNotes` in `assets/dashboard.js`); `src/dashboard.html` = PWA shell
@@ -37,7 +38,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - new source kind → `crates/ingest/src/sources/<kind>.rs` + `sources/mod.rs` (recipe: `docs/guides/ADDING-A-SOURCE.md`)
 - source settings + test → `crates/ingest/src/manage.rs` (`checked_config`, `test_source`); routes `POST /api/sources`, `POST /api/sources/test`; UI = `openInstallerWizard` in `assets/dashboard.js`
 - event ↔ document ↔ note links → `crates/server/src/events.rs` (`POST /api/events/{id}/documents`, `DELETE /api/events/{id}/documents/{doc_id}`), `crates/server/src/notes.rs`
-- DB schema → new `crates/core/migrations/000N_*.sql`
+- DB schema → new `crates/core/migrations-pg/000N_*.sql`
 - Inbox triage (#24) → `crates/server/src/inbox.rs` + `crates/core/src/inbox.rs` (statuses, auto-archive, migration 0019); UI = `viewInbox` in `assets/dashboard.js`; delay = cleanup key `read_item_days`
 - Secrets (#33) → `crates/core/src/config.rs` (env > `secrets/*.env` > config.toml, redacted Debug), `scripts/calendar-token.sh` (migrate/rotate ICS token), `scripts/ntfy-token.sh`; steps in `docs/exploitation/SERVER.md`
 - Réglages (#27) → `viewSettings` + `SETTINGS_SECTIONS`, `cleanupBlock` (all `/api/defaults` delays + morning hour), `appearancePane` (per-device prefs in localStorage), `aboutPane` (`/api/config` version + update status), `versionPill` (live version: rail footer, « Plus », Réglages) in `assets/dashboard.js`

@@ -1,14 +1,14 @@
 [Unit]
 Description=Helvyx personal hub
 Documentation=https://github.com/helyx7/helvyx
-After=network-online.target
+After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 Type=simple
 User=helvyx
 Group=helvyx
-# Le binaire lit sa config ici ; les données (SQLite, blobs) sont sur le disque USB.
+# Le binaire lit sa config ici ; les blobs sont sur le disque USB, la base est dans PostgreSQL.
 Environment=HELVYX_CONFIG=/srv/helvyx/config.toml
 Environment=HELVYX_DATA_DIR=/srv/helvyx/data
 Environment=RUST_LOG=helvyx=info,tower_http=warn
@@ -16,6 +16,8 @@ Environment=RUST_LOG=helvyx=info,tower_http=warn
 EnvironmentFile=-/srv/helvyx/secrets/ntfy.env
 # Jeton de l'URL ICS (HELVYX_CALENDAR_TOKEN), géré par scripts/calendar-token.sh.
 EnvironmentFile=-/srv/helvyx/secrets/calendar.env
+# Adresse de la base (HELVYX_DATABASE_URL).
+EnvironmentFile=-/srv/helvyx/secrets/database.env
 ExecStart=/usr/local/bin/helvyx serve
 Restart=on-failure
 RestartSec=5

@@ -162,8 +162,7 @@ mod tests {
     use super::*;
 
     async fn pool() -> PgPool {
-        let pool = crate::testdb::pool().await;
-        pool
+        crate::testdb::pool().await
     }
 
     #[test]

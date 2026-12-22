@@ -5,6 +5,10 @@ sont en haut.
 
 ## [Non publié]
 
+- **PostgreSQL (#91)** : la base passe de SQLite à PostgreSQL 16 ou plus récent (ADR-018). **À faire avant la mise à jour** : créer la base, donner son adresse (`secrets/database.env`), puis copier l'ancienne avec `helvyx db import-sqlite` (essai à blanc par défaut). Étapes dans `docs/exploitation/SERVER.md`, « Base de données ».
+- **Dates (#91)** : instants en UTC ; une journée entière garde sa date même si le fuseau change.
+- **Sauvegarde (#91)** : `backup.sh` utilise `pg_dump` ; `restore-db.sh` remet une copie ; `helvyx doctor` signale l'absence de `pg_dump` et ne compte plus que les copies de la base.
+
 - **Mise à jour plus sûre (#34)** : un ancien tag signé republié sous un nom plus récent est refusé ; sur un serveur, la mise à jour manuelle passe aussi par un tag signé.
 - **Mots de passe CalDAV et WebDAV (#34)** : gardés dans un fichier privé par source, plus dans la base ; les anciens sont déplacés au démarrage (ADR-017).
 - **Sauvegarde locale (#34)** : inclut DavMail et les mots de passe des sources, fichiers privés ; étapes de restauration complétées.

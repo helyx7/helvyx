@@ -234,8 +234,7 @@ mod tests {
     }
 
     async fn memory_pool() -> PgPool {
-        let pool = crate::testdb::pool().await;
-        pool
+        crate::testdb::pool().await
     }
 
     #[tokio::test]

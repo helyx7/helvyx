@@ -11,7 +11,8 @@ umask 077
 
 repo=/root/helvyx
 bin=/usr/local/bin/helvyx
-db=/srv/helvyx/data/helvyx.db
+secrets=/srv/helvyx/secrets
+lib=/usr/local/lib/helvyx
 state=/var/lib/helvyx-update
 unit=/etc/systemd/system/helvyx.service
 signers=/etc/helvyx/allowed_signers
@@ -115,8 +116,10 @@ chmod 711 "$state"
 cp -p "$bin" "$state/helvyx.previous"
 cp -p "$unit" "$state/helvyx.service.previous"
 systemctl stop helvyx
-rm -f "$state/helvyx.db"
-sqlite3 "$db" ".backup '$state/helvyx.db'" || { systemctl start helvyx; exit 1; }
+rm -f "$state/helvyx.dump"
+# As the helvyx account, like the hub: PostgreSQL may identify it by its system user.
+dump() { (. "$lib/pg-env.sh" && pg_env_load "$secrets" && runuser -u helvyx -- pg_dump --format=custom --no-password); }
+dump > "$state/helvyx.dump" || { systemctl start helvyx; exit 1; }
 
 healthy() {
   for _ in $(seq 30); do
@@ -141,10 +144,11 @@ install -m755 "$state/helvyx.previous" "$bin"
 install -m644 "$state/helvyx.service.previous" "$unit"
 systemctl daemon-reload
 # Garder la base en échec : elle peut contenir des saisies faites entre-temps.
-cp -p "$db" "$state/helvyx.failed.db"
-[ -f "$db-wal" ] && cp -p "$db-wal" "$state/helvyx.failed.db-wal"
+dump > "$state/helvyx.failed.dump" || echo "!! copie de la base en échec impossible" >&2
 # La base revient aussi : l'ancien binaire refuse une migration qu'il ne connaît pas.
-rm -f "$db-wal" "$db-shm"
-install -o helvyx -g helvyx -m 600 "$state/helvyx.db" "$db"
+if ! HELVYX_SECRETS_DIR="$secrets" runuser -u helvyx -- bash "$lib/restore-db.sh" - < "$state/helvyx.dump"; then
+  message="$message ; base NON restaurée, copie : $state/helvyx.dump"
+  echo "!! base non restaurée : $state/helvyx.dump" >&2
+fi
 systemctl start helvyx
 exit 1

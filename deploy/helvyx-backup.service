@@ -2,7 +2,7 @@
 OnFailure=helvyx-alert@%N.service
 # Only after a good local copy: the off-site copy runs as root (helvyx-offsite.service).
 OnSuccess=helvyx-offsite.service
-Description=Helvyx : sauvegarde locale (SQLite + blobs)
+Description=Helvyx : sauvegarde locale (PostgreSQL + blobs)
 Documentation=https://github.com/helyx7/helvyx
 
 [Service]

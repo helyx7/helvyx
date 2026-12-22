@@ -692,8 +692,7 @@ mod tests {
     }
 
     async fn pool() -> PgPool {
-        let pool = crate::testdb::pool().await;
-        pool
+        crate::testdb::pool().await
     }
 
     async fn stats_of(pool: &PgPool) -> Stats {

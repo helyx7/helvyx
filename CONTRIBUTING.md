@@ -13,10 +13,12 @@ requests sont les bienvenues, même petites.
 
 ```bash
 cargo build --release
+./scripts/test-db.sh start            # PostgreSQL jetable pour les tests (docker), stop à la fin
 cargo test --workspace
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 bash scripts/test-self-update.sh     # si tu touches à la mise à jour
+bash scripts/test-backup.sh && bash scripts/test-restore.sh   # si tu touches aux sauvegardes
 node --check crates/server/assets/dashboard.js   # si tu touches à l'interface
 ```
 

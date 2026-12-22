@@ -441,6 +441,22 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
         },
     ));
 
+    let pg_dump = on_path("pg_dump");
+    checks.push(Check::new(
+        "pg_dump",
+        "Outil de sauvegarde",
+        if pg_dump { Status::Ok } else { Status::Warn },
+        if pg_dump {
+            "pg_dump installé"
+        } else {
+            "pg_dump absent : scripts/backup.sh ne peut pas copier la base"
+        }
+        .to_string(),
+        (!pg_dump).then_some(
+            "installer le client PostgreSQL (postgresql-client, même version que le serveur)",
+        ),
+    ));
+
     checks.push(offsite_backup_check(
         &backup_state_dir(),
         &restic_env_path(),
@@ -934,11 +950,17 @@ fn offsite_check_from(status: Option<&serde_json::Value>, env_file_present: bool
     }
 }
 
+/// Age of the newest database dump (`helvyx-<date>.dump`, scripts/backup.sh). The other files of the
+/// folder do not count: blobs without the database are not a backup.
 pub(crate) fn newest_backup_age_days(dir: &Path) -> Option<f64> {
     let entries = std::fs::read_dir(dir).ok()?;
     let mut newest: Option<std::time::SystemTime> = None;
     for entry in entries.flatten() {
-        if let Ok(meta) = entry.metadata()
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("helvyx-")
+            && name.ends_with(".dump")
+            && let Ok(meta) = entry.metadata()
             && meta.is_file()
         {
             let modified = meta.modified().ok()?;

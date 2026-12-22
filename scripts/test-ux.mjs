@@ -2,11 +2,11 @@
 // Headless check of the web UI (issue #94): no horizontal scroll on every page at phone, tablet and
 // desktop widths, phone « Retour » + history.back() closes what is open, no sideways swipe, origin chip.
 //
-//   cargo build -p helvyx-cli && node scripts/test-ux.mjs [screenshot-dir]
+//   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-ux.mjs [screenshot-dir]
 //
 // Starts a throwaway server (temp data, port 8797) with sample data, drives Chromium over the
 // DevTools protocol (no npm package), writes one PNG per page and width plus results.json.
-// Needs `chromium` (or CHROMIUM=/path) and `sqlite3`. Exit code 1 when a check fails.
+// Needs `chromium` (or CHROMIUM=/path) and the test database container (its own database in it). Exit code 1 when a check fails.
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +24,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- throwaway server with sample data ----------
 const tmp = mkdtempSync(join(tmpdir(), "helvyx-ux-"));
-const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data") };
+const DB = `helvyx_ux_${process.pid}`;
+const psql = (db, query) => execFileSync("docker", ["exec", "-i", "helvyx-pg-test", "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", db], { input: query });
+psql("postgres", `CREATE DATABASE ${DB}`);
+const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data"),
+  HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
 mkdirSync(join(tmp, "notes"), { recursive: true });
 mkdirSync(OUT, { recursive: true });
 writeFileSync(env.HELVYX_CONFIG, `[server]\nbind = "127.0.0.1"\nport = ${PORT}\n`);
@@ -33,15 +37,15 @@ const cli = (args, input) => execFileSync(BIN, args, { env, input, stdio: ["pipe
 cli(["user", "add", "ux", "--password-stdin"], "ux-check-password\n");
 cli(["source", "add-local", "Obsidian", join(tmp, "notes")]);
 cli(["sync"]);
-const sql = (query) => execFileSync("sqlite3", [join(tmp, "data", "helvyx.db"), query]);
+const sql = (query) => psql(DB, query);
 sql(`INSERT INTO sources (id, kind, name, config) VALUES (50, 'ics', 'Mail école', '{}');
   INSERT INTO items (id, source_id, external_id, kind, title, author, url, summary) VALUES (500, 50, 'm1', 'mail', 'Rendu du rapport de stage', 'prof.martin@ecole.example', 'https://example.org/mail/1', 'Bonjour, merci de rendre le rapport vendredi avant midi.');
-  INSERT INTO tasks (id, item_id, title, due_at, origin) VALUES (900, 500, 'Rendre le rapport de stage', strftime('%Y-%m-%dT%H:%M:%SZ','now','+1 day'), 'source');
-  INSERT INTO tasks (title, due_at, origin, category) VALUES ('Appeler la banque', strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day'), 'manual', 'Admin');
-  INSERT INTO tasks (title, due_at, origin, category, priority) VALUES ('Réviser le chapitre 4 de mathématiques avec un titre volontairement très long pour tester la coupure', strftime('%Y-%m-%dT%H:%M:%SZ','now','+3 hours'), 'manual', 'Études', 2);
+  INSERT INTO tasks (id, item_id, title, due_at, origin) VALUES (900, 500, 'Rendre le rapport de stage', now() + interval '1 day', 'source');
+  INSERT INTO tasks (title, due_at, origin, category) VALUES ('Appeler la banque', now() - interval '1 day', 'manual', 'Admin');
+  INSERT INTO tasks (title, due_at, origin, category, priority) VALUES ('Réviser le chapitre 4 de mathématiques avec un titre volontairement très long pour tester la coupure', now() + interval '3 hours', 'manual', 'Études', 2);
   INSERT INTO items (id, source_id, external_id, kind, title) VALUES (501, 50, 'e1', 'event', 'Cours réseau');
-  INSERT INTO events (item_id, uid, title, start_at, end_at, location, category) VALUES (501, 'e1', 'Cours réseau', strftime('%Y-%m-%dT%H:00:00Z','now','+2 hours'), strftime('%Y-%m-%dT%H:00:00Z','now','+4 hours'), 'Salle B204', 'Études');
-  INSERT INTO events (uid, title, start_at, manual) VALUES ('m2', 'Dentiste', strftime('%Y-%m-%dT%H:00:00Z','now','+1 day'), 1);`);
+  INSERT INTO events (item_id, uid, title, start_at, end_at, location, category) VALUES (501, 'e1', 'Cours réseau', date_trunc('hour', now()) + interval '2 hours', date_trunc('hour', now()) + interval '4 hours', 'Salle B204', 'Études');
+  INSERT INTO events (uid, title, start_at, manual) VALUES ('m2', 'Dentiste', date_trunc('hour', now()) + interval '1 day', 1);`);
 const MAIL_TASK = 900;
 const server = spawn(BIN, ["serve", "--port", String(PORT)], { env, stdio: "ignore", detached: true });
 const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--remote-debugging-port=${CDP_PORT}`, "--no-first-run",
@@ -49,7 +53,8 @@ const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--r
   "--disable-backgrounding-occluded-windows", "--disable-gpu", `--user-data-dir=${join(tmp, "chrome")}`, "about:blank"], { stdio: "ignore", detached: true });
 // `chromium` is often a wrapper script: kill the whole process group, or the browser outlives the check.
 const killGroup = (child) => { try { process.kill(-child.pid, "SIGTERM"); } catch { /* already gone */ } };
-const stop = () => { killGroup(chrome); killGroup(server); rmSync(tmp, { recursive: true, force: true }); };
+const stop = () => { killGroup(chrome); killGroup(server); rmSync(tmp, { recursive: true, force: true });
+  try { psql("postgres", `DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`); } catch { /* container already stopped */ } };
 process.on("SIGINT", () => { stop(); process.exit(130); });
 process.on("SIGTERM", () => { stop(); process.exit(143); });
 
