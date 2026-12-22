@@ -5,6 +5,8 @@ sont en haut.
 
 ## [Non publié]
 
+- **Dossiers** : un fichier de plus de 50 Mo n’est toujours pas importé, mais il est maintenant nommé dans le résultat de la synchronisation, dans Réglages, dans `helvyx doctor` et dans le journal.
+
 ## [0.3.1.6] - 2026-12-22
 
 - **Interface téléphone** : sur petit écran, les rubriques d’Aujourd’hui « Rappels », « Synchronisation », « Sept derniers jours » et « Récemment reçu » deviennent une ligne qui s’ouvre d’un tap ; l’état ouvert ou fermé est gardé sur l’appareil.
