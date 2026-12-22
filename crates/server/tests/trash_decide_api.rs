@@ -1011,3 +1011,30 @@ async fn trashing_a_series_hides_its_moved_occurrences() {
     app.ok("POST", "/api/trash/event/1/restore", None).await;
     assert!(!trashed(2).await);
 }
+
+#[tokio::test]
+async fn archiving_the_whole_inbox_never_blocks_the_automatic_archive() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    // The inbox lists the newest first: the second event, then the first.
+    sqlx::raw_sql(
+        "INSERT INTO events (uid, title, start_at) VALUES
+         ('a', 'A', now() - interval '3 hours'), ('b', 'B', now() - interval '2 hours')",
+    )
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    // The automatic archive takes them in the order of their id.
+    let answer = helvyx_core::testdb::save_twice_during(
+        &app.state.pool,
+        "SELECT 1 FROM events WHERE uid = 'a' FOR UPDATE",
+        "SELECT 1 FROM events WHERE uid = 'b' FOR UPDATE",
+        app.ok(
+            "POST",
+            "/api/events/past/decide-all",
+            Some(json!({"action": "archive"})),
+        ),
+    )
+    .await;
+    assert_eq!(answer["count"], 2);
+}

@@ -1216,6 +1216,32 @@ mod trash_sync_tests {
     }
 
     #[tokio::test]
+    async fn a_new_source_date_never_blocks_the_removal_of_the_source() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, due_in(5)).await.unwrap();
+        // A decided item and a date the user owns: the sync writes both rows.
+        run(&engine.pool, "UPDATE items SET status = 'sorted'").await;
+        run(
+            &engine.pool,
+            "UPDATE tasks SET due_at = '2099-01-01T08:00:00Z'",
+        )
+        .await;
+        let (item_id,): (i64,) = sqlx::query_as("SELECT id FROM items")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        // The removal of a source takes the item, then its task.
+        helvyx_core::testdb::save_twice_during(
+            &engine.pool,
+            "SELECT 1 FROM items FOR UPDATE",
+            "SELECT 1 FROM tasks FOR UPDATE",
+            engine.follow_source_due(item_id, due_in(2).due_at, false),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
     async fn a_removed_source_date_clears_an_untouched_task_only() {
         let (engine, source) = engine().await;
         engine.upsert(&source, due_in(5)).await.unwrap();
@@ -1321,20 +1347,30 @@ mod trash_sync_tests {
     #[tokio::test]
     async fn vanished_future_event_with_task_or_note_stays() {
         let (engine, source) = engine().await;
-        for (uid, days) in [("tasked", 3), ("noted", 4), ("kept", 5)] {
+        for (uid, days) in [("tasked", 3), ("noted", 4), ("kept", 5), ("page", 6)] {
             engine.upsert(&source, at(uid, days)).await.unwrap();
         }
         sqlx::query("INSERT INTO tasks (item_id, title) SELECT item_id, 'Préparer' FROM events WHERE uid = 'tasked'")
             .execute(&engine.pool).await.unwrap();
         sqlx::query("INSERT INTO notes (item_id, title) SELECT item_id, 'Cours' FROM events WHERE uid = 'noted'")
             .execute(&engine.pool).await.unwrap();
+        // The page links an event's note by event only.
+        sqlx::query(
+            "INSERT INTO notes (event_id, title) SELECT id, 'Cours' FROM events WHERE uid = 'page'",
+        )
+        .execute(&engine.pool)
+        .await
+        .unwrap();
 
         let n = engine
             .remove_vanished_events(&source, &["kept".into()])
             .await
             .unwrap();
         assert_eq!(n, 0);
-        assert_eq!(uids(&engine.pool).await, ["kept", "noted", "tasked"]);
+        assert_eq!(
+            uids(&engine.pool).await,
+            ["kept", "noted", "page", "tasked"]
+        );
     }
 
     /// What the user saves while the cleanup waits for the row must survive it (#91).

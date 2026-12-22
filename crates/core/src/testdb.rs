@@ -67,6 +67,17 @@ pub async fn pool() -> PgPool {
 /// Run `job` while another connection has done `user_saves` and not committed yet. The
 /// commit comes once `job` is really waiting for it: what `job` read before is then old.
 pub async fn save_during<T>(pool: &PgPool, user_saves: &str, job: impl Future<Output = T>) -> T {
+    save_twice_during(pool, user_saves, "SELECT 1", job).await
+}
+
+/// Same, with a second statement of the user once `job` waits: a deadlock if `job` already
+/// holds the rows of `then`.
+pub async fn save_twice_during<T>(
+    pool: &PgPool,
+    user_saves: &str,
+    then: &str,
+    job: impl Future<Output = T>,
+) -> T {
     let mut user = pool.begin().await.unwrap();
     sqlx::raw_sql(user_saves).execute(&mut *user).await.unwrap();
     let commit = async {
@@ -80,6 +91,7 @@ pub async fn save_during<T>(pool: &PgPool, user_saves: &str, job: impl Future<Ou
         {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        sqlx::raw_sql(then).execute(&mut *user).await.unwrap();
         user.commit().await.unwrap();
     };
     tokio::time::timeout(Duration::from_secs(20), async {
