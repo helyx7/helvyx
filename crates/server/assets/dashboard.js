@@ -4654,34 +4654,18 @@
     return Number(value || 0).toLocaleString("fr-FR", { minimumFractionDigits: 0, maximumFractionDigits: digits });
   }
 
-  // bars: [{ label, title, value, current }]. Returns "" when every value is zero.
+  // bars: [{ label, title, value, current }]. Same ink bars as the seven days: the current one solid, the others
+  // engraved, no figure on an empty one. Returns "" when every value is zero.
   function statBarChart(bars, { name, unit = "", digits = 0 }) {
     const max = Math.max(0, ...bars.map((bar) => Number(bar.value) || 0));
     if (max <= 0) return "";
-    const width = 320;
-    const height = 168;
-    const top = 26;
-    const bottom = 26;
-    const plot = height - top - bottom;
-    const baseline = top + plot;
-    const slot = width / bars.length;
-    const barWidth = Math.min(26, slot * 0.62);
-    const hatch = `ink-${fold(name).replace(/[^a-z]+/g, "-")}`; // engraved bars, the current one solid
-    const body = bars.map((bar, index) => {
+    const shown = (bar) => `${statNumber(bar.value, digits)}${unit}`;
+    const summary = bars.map((bar) => `${bar.title} ${shown(bar)}`).join(", ");
+    return `<div class="ink-days is-chart" role="img" aria-label="${esc(`${name} : ${summary}`)}">${bars.map((bar) => {
       const value = Number(bar.value) || 0;
-      const x = index * slot + (slot - barWidth) / 2;
-      const center = index * slot + slot / 2;
-      const h = value > 0 ? Math.max(2, (value / max) * plot) : 0;
-      const shown = `${statNumber(value, digits)}${unit}`;
-      const rect = h
-        ? `<rect class="chart-bar${bar.current ? " is-current" : ""}" x="${x.toFixed(1)}" y="${(baseline - h).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${h.toFixed(1)}"${bar.current ? "" : ` fill="url(#${hatch})"`}><title>${esc(bar.title)} : ${esc(shown)}</title></rect>`
-        : "";
-      return `${rect}<text class="chart-value" x="${center.toFixed(1)}" y="${(baseline - h - 6).toFixed(1)}" text-anchor="middle">${esc(value ? shown : "0")}</text><text class="chart-label" x="${center.toFixed(1)}" y="${height - 6}" text-anchor="middle">${esc(bar.label)}</text>`;
-    }).join("");
-    const defs = `<defs><pattern id="${hatch}" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 1h4" stroke="var(--ink)" stroke-width="1.600"/></pattern></defs>`;
-    const summary = bars.map((bar) => `${bar.title} ${statNumber(bar.value, digits)}${unit}`).join(", ");
-    // Scrolls sideways on narrow screens: the svg never shrinks below 320px, so its text stays 12px.
-    return `<div class="chart-scroll"><svg class="chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(`${name} : ${summary}`)}">${defs}<line class="chart-base" x1="0" x2="${width}" y1="${baseline}" y2="${baseline}"/>${body}</svg></div>`;
+      const ink = value ? `<b>${esc(shown(bar))}</b><i class="${bar.current ? "done" : "plan"}" style="height:${Math.max(2, (value / max) * 96).toFixed(1)}px"></i>` : "";
+      return `<div class="ink-day ${bar.current ? "is-today" : ""}" title="${esc(`${bar.title} : ${shown(bar)}`)}"><span class="ink-bar">${ink}</span><span class="ink-name">${esc(bar.label)}</span></div>`;
+    }).join("")}</div>`;
   }
 
   // A thin horizontal meter; `share` is 0 to 1 of the longest row.
@@ -4929,6 +4913,12 @@
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
     paintEngraving();
   }
+  // The user picked a theme: the new ink rolls over the page. Without view transitions the change is instant.
+  function rollTheme() {
+    const still = document.documentElement.classList.contains("reduce-motion") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (still || !document.startViewTransition) applyTheme();
+    else document.startViewTransition(applyTheme);
+  }
   LIGHT.addEventListener("change", applyTheme);
 
   // One engraved picture per page: decoration, drawn again when the ink changes.
@@ -5013,7 +5003,7 @@
     const block = document.getElementById("appearanceBlock");
     if (!block) return;
     block.addEventListener("change", (event) => {
-      if (event.target.name === "theme") { writePref("theme", event.target.value); applyTheme(); }
+      if (event.target.name === "theme") { writePref("theme", event.target.value); rollTheme(); }
       else if (event.target.id === "startView") writePref("start", event.target.value);
       else if (event.target.id === "reduceMotion") { writePref("reduce-motion", event.target.checked ? "1" : "0"); applyDisplayPrefs(); }
       else return;
