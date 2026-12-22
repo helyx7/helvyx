@@ -22,6 +22,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - `crates/server/assets/` — `dashboard.css`, `dashboard.js`, `engrave.js`, `fonts/` (Playfair, Libre Franklin, with their OFL texts), `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
 - `crates/cli/src/main.rs` — `helvyx` binary (serve, user, source, sync, doctor, notify, connect), agent (lecture seule, #6)
 - `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV, #34), `test-ux.mjs` (headless Chromium UI check across 7 widths, #94)
+- `scripts/widget/helvyx_widget.py` — tâches et agenda du jour dans Waybar ou SwiftBar (#93), lecture seule ; `--self-check` ; guide `docs/guides/WIDGET.md`
 - `.greptile/config.json` — revue automatique Greptile : ignore `target/`, `web/node_modules/`, `data/` ; règles = garde-fous de `AGENTS.md` (#31)
 - `deploy/` — `helvyx.service` (system), `helvyx-user.service`, `Caddyfile`, `wg0.conf.example`, `davmail.service` + `davmail.properties.example` (DavMail, #34)
 - `docs/` — `GLOSSARY.md` (meaning of every domain word)
