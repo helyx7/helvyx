@@ -350,6 +350,7 @@ impl Engine {
                         AND coalesce(note, '') = '')
              AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = items.id)
              AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.item_id = items.id)
+             AND NOT EXISTS (SELECT 1 FROM notes n JOIN events e ON e.id = n.event_id WHERE e.item_id = items.id)
              AND NOT EXISTS (SELECT 1 FROM tasks t JOIN events e ON e.id = t.event_id WHERE e.item_id = items.id)",
         )
         .bind(source.id)
@@ -1274,20 +1275,30 @@ mod trash_sync_tests {
     #[tokio::test]
     async fn vanished_future_event_with_task_or_note_stays() {
         let (engine, source) = engine().await;
-        for (uid, days) in [("tasked", 3), ("noted", 4), ("kept", 5)] {
+        for (uid, days) in [("tasked", 3), ("noted", 4), ("kept", 5), ("page", 6)] {
             engine.upsert(&source, at(uid, days)).await.unwrap();
         }
         sqlx::query("INSERT INTO tasks (item_id, title) SELECT item_id, 'Préparer' FROM events WHERE uid = 'tasked'")
             .execute(&engine.pool).await.unwrap();
         sqlx::query("INSERT INTO notes (item_id, title) SELECT item_id, 'Cours' FROM events WHERE uid = 'noted'")
             .execute(&engine.pool).await.unwrap();
+        // The page links an event's note by event only.
+        sqlx::query(
+            "INSERT INTO notes (event_id, title) SELECT id, 'Cours' FROM events WHERE uid = 'page'",
+        )
+        .execute(&engine.pool)
+        .await
+        .unwrap();
 
         let n = engine
             .remove_vanished_events(&source, &["kept".into()])
             .await
             .unwrap();
         assert_eq!(n, 0);
-        assert_eq!(uids(&engine.pool).await, ["kept", "noted", "tasked"]);
+        assert_eq!(
+            uids(&engine.pool).await,
+            ["kept", "noted", "page", "tasked"]
+        );
     }
 
     #[tokio::test]

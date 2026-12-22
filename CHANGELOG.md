@@ -5,6 +5,8 @@ sont en haut.
 
 ## [Non publié]
 
+- **Synchronisation** : un événement retiré de son agenda reste dans Helvyx si une note y est liée depuis sa fiche.
+
 ## [0.3.1.6] - 2026-12-22
 
 - **Interface téléphone** : sur petit écran, les rubriques d’Aujourd’hui « Rappels », « Synchronisation », « Sept derniers jours » et « Récemment reçu » deviennent une ligne qui s’ouvre d’un tap ; l’état ouvert ou fermé est gardé sur l’appareil.
