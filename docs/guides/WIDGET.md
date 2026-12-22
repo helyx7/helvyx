@@ -5,7 +5,8 @@ et ne modifie rien. Il lui faut Python 3.9 ou plus, sans rien d'autre à install
 
 | Ce que tu vois | Classe CSS | Quand |
 |---|---|---|
-| `2 tâches · 14:00` | `normal` | des tâches dues aujourd'hui, puis l'heure du prochain événement (ou de celui en cours) |
+| `2 tâches · 14:00` | `normal` | des tâches dues aujourd'hui, puis l'heure du prochain événement (ou de celui en cours) ; avec sa date s'il a commencé un autre jour : `21.12 23:00` |
+| `Agenda` | `normal` | aujourd'hui, seulement des événements sur la journée entière ou déjà terminés |
 | `Rien de prévu` | `empty` | aucune tâche ni événement aujourd'hui |
 | `1 en retard · 2 tâches` | `late` | au moins une tâche en retard, « gardée en retard » comprise |
 | `Helvyx inaccessible` ou `Helvyx : erreur` | `offline` | le serveur ne répond pas, ou répond mal |
@@ -23,7 +24,7 @@ Ce jeton peut lire presque toutes tes données, pas seulement la journée.
 1. Crée le fichier, lisible par toi seul :
    ```bash
    mkdir -p ~/.config/helvyx
-   install -m 600 /dev/null ~/.config/helvyx/widget.conf
+   [ -e ~/.config/helvyx/widget.conf ] || install -m 600 /dev/null ~/.config/helvyx/widget.conf
    ```
 2. Ouvre-le dans ton éditeur et écris ces deux lignes :
    ```ini
@@ -36,6 +37,7 @@ Ce jeton peut lire presque toutes tes données, pas seulement la journée.
    ```
 
 Prends l'adresse en HTTPS. En `http://`, le jeton passe en clair sur le réseau : garde-le pour la même machine.
+Le widget joint Helvyx directement et ignore les variables de proxy (`http_proxy`…) : un proxy pourrait lire le jeton.
 Les variables `HELVYX_WIDGET_URL` et `HELVYX_WIDGET_TOKEN` passent avant le fichier ; `HELVYX_WIDGET_CONFIG` donne un
 autre chemin de fichier.
 
@@ -90,6 +92,7 @@ Pas encore essayé sur un Mac : seule la sortie du script a été vérifiée.
 ## Limites
 
 - Le jour et les heures suivent le fuseau de ton ordinateur, comme dans la page Aujourd'hui.
+- Un événement commencé un autre jour reste affiché jusqu'à sa fin.
 - Un agenda que tu as masqué dans Helvyx apparaît quand même : ce choix est gardé dans ton navigateur, pas sur le serveur.
 - Une tâche avec un rappel « Me rappeler » à venir n'apparaît pas avant l'heure du rappel.
 - Terminer une tâche depuis la barre n'est pas possible : le jeton est en lecture seule.
