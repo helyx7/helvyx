@@ -1,5 +1,5 @@
 # MAP — Helvyx
-Updated: 2026-12-20 (v0.3.1.3: #81 source dates, first-run `/setup`, #94 responsive + phone Back + shared editor + origin chips, PWA cache v26, migrations up to 0023)
+Updated: 2026-12-22 (v0.3.1.6: phone pass, PWA cache v28; v0.3.1.5: Almanach look with themes Noir and Blanc, new H mark; v0.3.1.4: #34 signed updates, source passwords in files, CalDAV removals; v0.3.1.3: #81 source dates, first-run `/setup`, #94 responsive + phone Back + shared editor + origin chips, PWA cache v26, migrations up to 0023)
 
 ## What it is
 Self-hosted personal hub (Rust, axum, PostgreSQL). Pulls Outlook/Teams/SharePoint/Moodle/Obsidian/ICS/local folders into a web dashboard + installable PWA with calendar, documents, notes, tasks and ntfy notifications. UI text in French. Full guide: `AGENTS.md`.
@@ -20,7 +20,7 @@ Self-hosted personal hub (Rust, axum, PostgreSQL). Pulls Outlook/Teams/SharePoin
 - `crates/ingest/` — sync engine (dedup, blobs, categories); `src/sources/` = one file per source kind + registry (`ics.rs`, `rss.rs`, `caldav.rs`, `webdav.rs`, `local.rs`; `vault_tasks.rs` turns Obsidian « Échéances » tables and `- [ ] … 📅 date` lines into tasks); `src/dav_secret.rs` = CalDAV/WebDAV passwords in private files (ADR-017); `src/scheduler.rs` = automatic sync loop; `src/reminders.rs` = reminders, digest, dispatcher
 - `crates/notify/` — ntfy (JSON, action buttons, token) + desktop + quiet hours
 - `crates/server/` — axum API, sessions, SSE, ICS export; `src/setup.rs` + `assets/setup.html` (first-run « Créer un compte » `/setup`, `/api/setup/status`, `POST /api/setup`); `src/tasks.rs`, `src/events.rs` (RRULE occurrences), `src/trash.rs` (Corbeille, past-events inbox; also trashed inbox items); `src/inbox.rs` (Boîte de réception triage, `/api/inbox`); `src/quick_add.rs` (ajout rapide : phrase française → tâche ou événement, `POST /api/quick-add`, parseur pur + tests); `src/notes.rs` (Notes: tags, pin, FTS search, `/api/notes/render` preview, section settings; migration 0020; UI = `viewNotes` in `assets/dashboard.js`); `src/dashboard.html` = PWA shell
-- `crates/server/assets/` — `dashboard.css`, `dashboard.js`, `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
+- `crates/server/assets/` — `dashboard.css`, `dashboard.js`, `engrave.js`, `fonts/` (Playfair, Libre Franklin, with their OFL texts), `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
 - `crates/cli/src/main.rs` — `helvyx` binary (serve, user, source, sync, doctor, notify, connect), agent (lecture seule, #6)
 - `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV, #34), `test-ux.mjs` (headless Chromium UI check across 7 widths, #94)
 - `.greptile/config.json` — revue automatique Greptile : ignore `target/`, `web/node_modules/`, `data/` ; règles = garde-fous de `AGENTS.md` (#31)
@@ -29,7 +29,7 @@ Self-hosted personal hub (Rust, axum, PostgreSQL). Pulls Outlook/Teams/SharePoin
   - `comprendre/` — ARCHITECTURE (crates, sync flow, schema, API, security)
   - `domain/` — business rules, one file per subject: tasks, events, trash, sync
   - `guides/` — ADDING-A-SOURCE, SOURCES-GUIDE (user guide per provider), ANDROID, OUTLOOK, DAVMAIL (Microsoft 365 gateway, test #34), VERSIONS
-  - `exploitation/` — SERVER, NTFY, REMOTE-ACCESS (current Tailscale setup), HARDWARE (Proxmox deployment + Pi plan), MIGRATION-HELVYX, MEMORY
+  - `exploitation/` — SERVER, NTFY, REMOTE-ACCESS (current Tailscale setup), HARDWARE (Proxmox deployment + Pi plan), TEST-RESTAURATION (practice restore), MIGRATION-HELVYX, MEMORY
   - `decisions/` — DECISIONS (ADR), DATABASE-CHOICE, SPEC-trash-decide (historical), AUDIT-2026-12-11 (design), NEXT
   - `brand/`, `screenshots/` — images
 - `.claude/skills/impeccable/` — design skill (local only, in `.git/info/exclude`)
@@ -46,7 +46,7 @@ Self-hosted personal hub (Rust, axum, PostgreSQL). Pulls Outlook/Teams/SharePoin
 - Syntax coloring (#25) → `crates/server/src/highlight.rs` (hand-written tokenizer, `span.tok-*`), used by `documents_view.rs` (text documents, Markdown fences; shared with the notes preview); colors = `.tok-*` in `assets/dashboard.css`
 - API route → `crates/server/src/lib.rs` (trash: `crates/server/src/trash.rs` + `crates/core/src/trash.rs`)
 - UI look/behaviour → `crates/server/assets/dashboard.css` / `dashboard.js` / `src/dashboard.html`
-- PWA cache name → `CACHE` in `assets/sw.js` + `PWA_CACHE_VERSION` in `assets/dashboard.js` (same value, now `helvyx-shell-v26`, checked by a test)
+- PWA cache name → `CACHE` in `assets/sw.js` + `PWA_CACHE_VERSION` in `assets/dashboard.js` (same value, now `helvyx-shell-v28`, checked by a test)
 - notifications → `crates/notify/src/lib.rs`, `crates/ingest/src/reminders.rs`
 - CLI command → `crates/cli/src/main.rs`
 - task statuses and allowed transitions → `crates/core/src/task.rs` (`transition`, snooze presets, `postponed_due`; pure); diagram in `docs/domain/tasks.md`

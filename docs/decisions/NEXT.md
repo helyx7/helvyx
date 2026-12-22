@@ -10,7 +10,7 @@ Open items are GitHub issues: `gh issue list -R helyx7/helvyx --state open`
 - #42 Recurring all-day reminders on the first import
 - #25 Syntax coloring in the document viewer: done, waiting to be merged
 - #30 Design audit: done, the P2 fixes are in progress
-- #60 Database: keep SQLite, see `docs/decisions/DATABASE-CHOICE.md`
+- #60 Database: keep SQLite, see `docs/decisions/DATABASE-CHOICE.md` (replaced by ADR-018, PostgreSQL, #91)
 
 ## Still open: dev work
 - #21 Flaky test `sources_api::local_folder_must_be_inside_allowed_roots_and_syncs`

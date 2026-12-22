@@ -197,7 +197,7 @@ Quand une tâche ouverte dépasse son échéance, le serveur envoie une seule
 notification ntfy urgente. Elle arrive même si Helvyx est fermé ou que
 l'écran du téléphone est verrouillé. En touchant la notification, Helvyx s'ouvre
 sur l'adresse Tailscale : Tailscale doit donc être connecté pour accéder aux
-détails et choisir « Terminer », « Garder en retard » ou « Reporter ».
+détails et choisir « Terminer », « Garder en retard » ou « Me rappeler ».
 
 Le serveur doit être allumé et connecté à Internet pour envoyer ce rappel.
 S'il était arrêté, il rattrape les échéances récentes à son redémarrage.
@@ -351,6 +351,20 @@ Avec `openssh`, Termux peut aussi se connecter au Pi :
 pkg install openssh
 ssh admin@10.0.0.x        # via WireGuard, ou l'IP Tailscale
 ```
+
+### Mettre à jour l'APK
+
+Un nouvel APK ne sert que si change l'icône, le nom, les couleurs de l'écran de
+départ ou l'adresse. Les pages viennent du serveur : une nouvelle version de
+Helvyx s'affiche sans nouveau APK (voir le début de la section).
+
+1. Dans `twa-manifest.json`, augmenter `appVersionCode` (entier, toujours plus
+   haut que le précédent) et `appVersion`. Même `packageId`, même keystore : avec
+   une autre clé, Android refuse la mise à jour (voir « Clé de signature »).
+2. `bubblewrap build`, puis comparer l'empreinte de l'APK avec celle déclarée
+   dans `assetlinks.json` (voir « Construire et installer »).
+3. Copier `app-release-signed.apk` sur le téléphone (USB, Syncthing ou autre voie
+   privée), l'ouvrir et choisir « Mettre à jour ». Pas besoin de désinstaller.
 
 ---
 

@@ -9,11 +9,32 @@ sont en haut.
 - **Dates (#91)** : instants en UTC ; une journée entière garde sa date même si le fuseau change.
 - **Sauvegarde (#91)** : `backup.sh` utilise `pg_dump` ; `restore-db.sh` remet une copie ; `helvyx doctor` signale l'absence de `pg_dump` et ne compte plus que les copies de la base.
 
+## [0.3.1.6] - 2026-12-22
+
+- **Interface téléphone** : sur petit écran, les rubriques d’Aujourd’hui « Rappels », « Synchronisation », « Sept derniers jours » et « Récemment reçu » deviennent une ligne qui s’ouvre d’un tap ; l’état ouvert ou fermé est gardé sur l’appareil.
+- **Nouvelle tâche** : le formulaire monte du bas de l’écran, ses boutons restent toujours atteignables, au-dessus du clavier ; quand le clavier prend la moitié de l’écran, seuls le champ et l’action principale restent.
+- **Semaine** : elle commence aujourd’hui sur téléphone ; les jours passés se montrent d’un tap, et les événements passés se replient derrière « Voir les autres ».
+- **Boutons plus grands** : dans la fiche d’événement, les boutons mesurent 44 px de haut ou plus, faciles au pouce.
+- **Guide « Mettre à jour l’APK »** : comment remplacer l’application Android sans désinstaller l’ancienne.
+- **Serveur** : les notes Obsidian du PC arrivent sur le serveur par Syncthing, sans manipulation manuelle (#13).
+
+## [0.3.1.5] - 2026-12-22
+
+- **Nouvelle apparence « Almanach »** : la page prend l’air d’un almanach imprimé, avec une grande date, une gravure qui suit la saison et l’heure, les titres en Playfair et le texte en Libre Franklin.
+- **Deux thèmes** : noir et rouge, blanc et rouge, plus un mode automatique qui suit l’appareil ; le choix est conservé par appareil dans les Réglages.
+- **Menu dans la page** : une seule ligne sous l’en-tête sur ordinateur, barre plate en bas sur téléphone ; la page s’élargit sur les grands écrans.
+- **Sept derniers jours** : des barres à la place des cercles (faites, prévues, en retard).
+- **Précédent et Suivant** : les boutons de la souris, les gestes du navigateur et d’Android permettent de passer d’une page à l’autre ; une fenêtre ouverte se ferme d’abord.
+- **« Me rappeler » (#78)** : choisir un rappel affiche « Rappel : date » au lieu de « Reportée », car l’échéance ne bouge pas.
+- **Nouveau logo** : un H d’imprimerie avec un soleil rouge, dans l’application, les icônes et la bannière.
+
+## [0.3.1.4] - 2026-12-22
+
 - **Mise à jour plus sûre (#34)** : un ancien tag signé republié sous un nom plus récent est refusé ; sur un serveur, la mise à jour manuelle passe aussi par un tag signé.
 - **Mots de passe CalDAV et WebDAV (#34)** : gardés dans un fichier privé par source, plus dans la base ; les anciens sont déplacés au démarrage (ADR-017).
 - **Sauvegarde locale (#34)** : inclut DavMail et les mots de passe des sources, fichiers privés ; étapes de restauration complétées.
 - **Agendas (#34)** : séries mensuelles et annuelles d’Outlook affichées en entier (« 2e mardi », « dernier jour ouvré », chaque année) ; un événement supprimé ou annulé dans un agenda CalDAV disparaît aussi de Helvyx ; DavMail sur la même machine peut être ajouté depuis les Réglages.
-- **README** : page publique plus courte, 4 images.
+- **README et docs** : page publique plus courte, 4 images ; guide pour tester une restauration sans risque ; formulaire de bug sans donnée privée.
 
 ## [0.3.1.3] - 2026-12-20
 

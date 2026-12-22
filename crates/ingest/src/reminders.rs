@@ -154,7 +154,7 @@ pub async fn enqueue_due_reminders_at(
     let leads = notifier.settings().lead_days;
     let horizon = leads.iter().copied().max().unwrap_or(0).max(0);
 
-    // User-chosen snoozes ("reporter") fire at their exact time, whatever the
+    // User-chosen snoozes ("me rappeler") fire at their exact time, whatever the
     // configured lead days. The row is cleared once the push is queued so a
     // later cycle cannot repeat it.
     let mut created = 0usize;
@@ -671,7 +671,7 @@ pub async fn enqueue_daily_digest(
 }
 
 /// Turn a stored row into a push: tags, click link, "Ouvrir" and, for tasks,
-/// single-use "Terminer" / "Reporter d'un jour" buttons.
+/// single-use "Terminer" / "+1 h" / "Demain 8h" buttons.
 async fn notice_for_row(
     pool: &PgPool,
     notifier: &Notifier,

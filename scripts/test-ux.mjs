@@ -1,22 +1,27 @@
 #!/usr/bin/env node
 // Headless check of the web UI (issue #94): no horizontal scroll on every page at phone, tablet and
-// desktop widths, phone « Retour » + history.back() closes what is open, no sideways swipe, origin chip.
+// desktop widths, phone « Retour » + history.back() closes what is open, no sideways swipe, origin chip,
+// page history with the mouse Back / Forward buttons.
 //
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-ux.mjs [screenshot-dir]
 //
-// Starts a throwaway server (temp data, port 8797) with sample data, drives Chromium over the
+// Starts a throwaway server (temp data, free ports unless PORT / CDP_PORT are set; UX_ONLY=base|history|phone|theme|look|actions;
+// UX_WIDTHS=320,390 and, for look, UX_PAGES=today,login and UX_THEMES=noir run a part alone) with sample data, drives Chromium over the
 // DevTools protocol (no npm package), writes one PNG per page and width plus results.json.
 // Needs `chromium` (or CHROMIUM=/path) and the test database container (its own database in it). Exit code 1 when a check fails.
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const BIN = join(ROOT, "target/debug/helvyx");
 const OUT = resolve(process.argv[2] || join(tmpdir(), "helvyx-ux-shots"));
-const PORT = 8797;
-const CDP_PORT = 9337;
+// A free port unless given, so two checkouts can run side by side.
+const freePort = () => new Promise((done) => { const probe = createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => done(port)); }); });
+const PORT = Number(process.env.PORT) || await freePort();
+const CDP_PORT = Number(process.env.CDP_PORT) || await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const WIDTHS = [[320, 640], [360, 780], [390, 844], [768, 1024], [1024, 768], [1280, 800], [1920, 1080]];
 const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
@@ -53,10 +58,26 @@ const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--r
   "--disable-backgrounding-occluded-windows", "--disable-gpu", `--user-data-dir=${join(tmp, "chrome")}`, "about:blank"], { stdio: "ignore", detached: true });
 // `chromium` is often a wrapper script: kill the whole process group, or the browser outlives the check.
 const killGroup = (child) => { try { process.kill(-child.pid, "SIGTERM"); } catch { /* already gone */ } };
-const stop = () => { killGroup(chrome); killGroup(server); rmSync(tmp, { recursive: true, force: true });
-  try { psql("postgres", `DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`); } catch { /* container already stopped */ } };
+const stop = () => { killGroup(chrome); killGroup(server); if (firstRun) killGroup(firstRun.child); rmSync(tmp, { recursive: true, force: true });
+  for (const name of [DB, `${DB}_first`]) try { psql("postgres", `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`); } catch { /* container already stopped */ } };
 process.on("SIGINT", () => { stop(); process.exit(130); });
 process.on("SIGTERM", () => { stop(); process.exit(143); });
+
+// The first-run page only exists while there is no account.
+let firstRun;
+const emptyServer = async () => {
+  if (firstRun) return firstRun.url;
+  const port = await freePort();
+  const dir = join(tmp, "first-run");
+  mkdirSync(dir);
+  psql("postgres", `CREATE DATABASE ${DB}_first`);
+  writeFileSync(join(dir, "config.toml"), `[server]\nbind = "127.0.0.1"\nport = ${port}\n`);
+  const child = spawn(BIN, ["serve", "--port", String(port)], { env: { ...env, HELVYX_CONFIG: join(dir, "config.toml"), HELVYX_DATA_DIR: join(dir, "data"),
+    HELVYX_DATABASE_URL: `${env.HELVYX_DATABASE_URL}_first` }, stdio: "ignore", detached: true });
+  firstRun = { child, url: `http://127.0.0.1:${port}` };
+  for (let i = 0; i < 50; i++) { await sleep(200); if (await fetch(`${firstRun.url}/healthz`).then(() => true, () => false)) break; }
+  return firstRun.url;
+};
 
 // ---------- DevTools protocol ----------
 let target;
@@ -72,11 +93,24 @@ const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener("open", r));
 await sleep(1000); // a tab answers late right after start
 let seq = 0;
+const posts = [];
+const external = new Set();
+const errors = new Set();
 const waiting = new Map();
 ws.addEventListener("message", (m) => {
   const d = JSON.parse(m.data);
   if (process.env.UX_DEBUG) console.log("cdp", String(m.data).slice(0, 160));
   if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); }
+  const p = d.params;
+  if (d.method === "Network.requestWillBeSent") {
+    const { url, method } = p.request;
+    if (method === "POST") posts.push(new URL(url).pathname);
+    if (!/^(data|blob|about|chrome):/.test(url) && new URL(url).hostname !== "127.0.0.1") external.add(url);
+  }
+  if (d.method === "Runtime.exceptionThrown") errors.add(p.exceptionDetails.exception?.description?.split("\n")[0] || p.exceptionDetails.text);
+  if (d.method === "Runtime.consoleAPICalled" && p.type === "error") errors.add(p.args.map((a) => a.value ?? a.description).join(" "));
+  // The login screen asks who is there: that 401 is the answer, not a fault.
+  if (d.method === "Log.entryAdded" && p.entry.level === "error" && !(p.entry.source === "network" && p.entry.text.includes("401"))) errors.add(`${p.entry.text} ${p.entry.url || ""}`);
 });
 const send = (method, params = {}) => new Promise((resolve, reject) => {
   const id = ++seq;
@@ -93,7 +127,7 @@ const evaluate = async (expression) => {
 const until = async (expression) => {
   for (let i = 0; i < 50; i++) { if (await evaluate(`Boolean(${expression})`).catch(() => false)) return; await sleep(200); }
 };
-const loaded = '!document.querySelector("#pageView .skeleton, #pageView [aria-busy=\\"true\\"]") && document.querySelector("#pageView .page-head")';
+const loaded = '!document.querySelector("#pageView .skeleton, #pageView [aria-busy=\\"true\\"]") && document.querySelector("#pageView h1")';
 const go = async (url) => { await send("Page.navigate", { url }); await sleep(400); await until(loaded); await sleep(300); };
 const shot = async (name) => {
   const { data } = await send("Page.captureScreenshot", { format: "png" });
@@ -130,10 +164,13 @@ const page = async (label) => { record(label, await overflow()); await shot(labe
 
 try {
   await send("Page.bringToFront");
+  for (const domain of ["Network", "Runtime", "Log"]) await send(`${domain}.enable`);
   await size(1280, 800);
   await go(`${BASE}/`);
   await evaluate(`fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
-  for (const [w, h] of WIDTHS) {
+  const only = process.env.UX_ONLY; // one part; nothing set runs everything
+  const picked = (name, all) => (process.env[name] ? process.env[name].split(",") : all);
+  for (const [w, h] of only && only !== "base" ? [] : WIDTHS.filter(([w]) => picked("UX_WIDTHS", [String(w)]).includes(String(w)))) {
     await step(`${w}-resize`, () => size(w, h));
     for (const view of VIEWS) await step(`${w}-${view}`, async () => { await go(`${BASE}/?view=${view}`); await page(`${w}-${view}`); });
     await step(`${w}-document`, async () => {
@@ -159,6 +196,7 @@ try {
     });
   }
 
+  if (!only || only === "phone") {
   // Phone (390 px): Retour visible, history.back() (= Android back) closes, origin panel, no sideways swipe.
   await step("390-resize", () => size(390, 844));
   await step("390-back-document", async () => {
@@ -207,12 +245,13 @@ try {
     await until('document.querySelector("dialog.origin-dialog[open]")');
     await sleep(300);
     const text = await evaluate(`document.querySelector("dialog.origin-dialog[open]")?.innerText.replace(/\\s+/g, " ") || ""`);
+    const href = await evaluate(`document.querySelector("dialog.origin-dialog[open] a[href]")?.getAttribute("href")`);
     await shot("390-origin");
     await evaluate(`history.back()`);
     await sleep(800);
     const closed = await evaluate(`!document.querySelector("dialog[open]")`);
-    const ok = chip === "Mail" && text.includes("Rendu du rapport de stage") && text.includes("prof.martin@ecole.example") && text.includes("example.org") && closed;
-    record("390-origin", { ok, chip, panel: text.slice(0, 240), closedByHistoryBack: closed });
+    const ok = chip === "Mail" && text.includes("Rendu du rapport de stage") && text.includes("prof.martin@ecole.example") && href === "https://example.org/mail/1" && closed;
+    record("390-origin", { ok, chip, href, panel: text.slice(0, 240), closedByHistoryBack: closed });
   });
   await step("390-no-side-swipe", async () => {
     await go(`${BASE}/?view=calendar`);
@@ -225,6 +264,291 @@ try {
     await sleep(1000);
     record("390-no-side-swipe", { ok: before === (await evaluate(state)) });
   });
+  }
+  if (!only || ["history", "phone", "theme"].includes(only)) {
+  // Theme set by the page itself before first paint: noir unless blanc, or auto on a light system.
+  await step("theme", async () => {
+    const seen = [];
+    for (const [saved, system] of [[null, "light"], ["light", "dark"], ["blanc", "dark"], ["dark", "light"], ["auto", "light"], ["auto", "dark"], ["rouge", "light"]]) {
+      await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: system }] });
+      await evaluate(saved === null ? `localStorage.removeItem("helvyx-theme")` : `localStorage.setItem("helvyx-theme", "${saved}")`);
+      await go(`${BASE}/`);
+      seen.push(await evaluate(`document.documentElement.dataset.theme + document.querySelector('meta[name="theme-color"]').content.replace(/^#fff$/, "#ffffff")`));
+    }
+    await evaluate(`localStorage.removeItem("helvyx-theme")`);
+    await send("Emulation.setEmulatedMedia", { features: [] });
+    const expected = ["noir#0e0c0c", "blanc#ffffff", "blanc#ffffff", "noir#0e0c0c", "blanc#ffffff", "noir#0e0c0c", "noir#0e0c0c"];
+    record("theme", { ok: seen.join() === expected.join(), seen, expected });
+  });
+
+  // Page history: the real mouse Back / Forward buttons, one visible step per press.
+  const mouse = async (button) => {
+    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: 200, y: 300, button, clickCount: 1 });
+    await sleep(900);
+  };
+  const where = () => evaluate(`(document.querySelector('nav.index [data-view][aria-current="page"], .app-shell [data-view][aria-current="page"]')?.dataset.view || "out") + (document.querySelector("dialog[open]") ? "+dialog" : "") + (document.querySelector(".settings-layout.is-open") ? "+section" : "")`);
+  const nav = async (view) => { await evaluate(`HelvyxUI.navigate("${view}")`); await sleep(600); };
+  const length = () => evaluate("history.length");
+  // `trail` collects where each action landed, so a failure shows the whole path.
+  const path = async (label, expected, run) => step(label, async () => {
+    const trail = [];
+    await run(async () => trail.push(await where()));
+    record(label, { ok: trail.join(" ") === expected, trail: trail.join(" "), expected });
+  });
+  await step("history-resize", () => size(1280, 800));
+  await path("history-back-forward", "calendar tasks today tasks calendar", async (mark) => {
+    await go(`${BASE}/?view=today`);
+    await nav("tasks"); await nav("calendar"); await mark();
+    for (const button of ["back", "back", "forward", "forward"]) { await mouse(button); await mark(); }
+  });
+  await step("history-same-page", async () => {
+    await go(`${BASE}/?view=today`);
+    const before = await length();
+    await nav("tasks"); await nav("tasks");
+    await evaluate("HelvyxUI.refresh({ quiet: true })");
+    const added = (await length()) - before;
+    record("history-same-page", { ok: added === 1, added });
+  });
+  await path("history-dialog", "tasks+dialog tasks today tasks tasks today", async (mark) => {
+    await go(`${BASE}/?view=today`);
+    await nav("tasks");
+    await evaluate(`HelvyxUI.openTaskDetail(${MAIL_TASK})`);
+    await until('document.querySelector("dialog[open]")');
+    await mark();
+    // The second Forward lands on the closed dialog's entry: nothing moves, and one Back still leaves the page.
+    for (const button of ["back", "back", "forward", "forward", "back"]) { await mouse(button); await mark(); }
+  });
+  await step("history-phone-resize", () => size(390, 844));
+  await path("history-section", "settings+section settings today", async (mark) => {
+    await go(`${BASE}/?view=today`);
+    await nav("settings");
+    await evaluate(`HelvyxUI.showSettingsSection("about")`);
+    await sleep(600);
+    await mark();
+    await mouse("back"); await mark();
+    await mouse("back"); await mark();
+  });
+  await path("history-section-to-page", "notes settings today settings notes", async (mark) => {
+    await go(`${BASE}/?view=today`);
+    await nav("settings");
+    await evaluate(`HelvyxUI.showSettingsSection("about")`);
+    await sleep(600);
+    await evaluate(`document.querySelector("[data-more]").click()`);
+    await sleep(600);
+    await evaluate(`document.querySelector('#moreDialog [data-view="notes"]').click()`);
+    await sleep(900);
+    await mark();
+    for (const button of ["back", "back", "forward", "forward"]) { await mouse(button); await mark(); }
+  });
+  await path("history-logout", "today out out out", async (mark) => {
+    await go(`${BASE}/?view=tasks`);
+    await nav("today"); await mark();
+    await evaluate("HelvyxUI.logout()");
+    await sleep(900); await mark();
+    await mouse("back"); await mark();
+    await mouse("forward"); await mark();
+  });
+  }
+  const login = () => evaluate(`fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
+  const height = (w) => (w <= 800 ? (w === 320 ? 640 : 844) : w === 768 ? 1024 : 900);
+
+  // ---------- look: contrast, touch targets, overflow, cut text, in both themes ----------
+  // Ported from the design checks (almanach-v2/_build/check.mjs). Only the open dialog is read when there is one.
+  const LAYOUT = `((touch) => {
+    const out = [];
+    const root = document.querySelector("dialog[open]") || document.body;
+    const seen = (el) => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && el.checkVisibility({ visibilityProperty: true }) && !el.closest(".visually-hidden, .skip-link, [hidden]"); };
+    const name = (el) => el.tagName.toLowerCase() + "." + (el.getAttribute("class") || "") + " " + (el.getAttribute("aria-label") || el.textContent || el.name || "").trim().slice(0, 28);
+    const scroller = (el) => { for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) if (/auto|scroll|hidden|clip/.test(getComputedStyle(p).overflowX)) return true; return false; };
+    for (const el of root.querySelectorAll("*")) {
+      if (el.closest("svg") || !seen(el)) continue;
+      const s = getComputedStyle(el), r = el.getBoundingClientRect();
+      const texts = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim());
+      if (texts.length) {
+        if (parseFloat(s.fontSize) < 13) out.push("small text " + s.fontSize + " " + name(el));
+        if ((r.right > innerWidth + 1 || r.left < -1) && !scroller(el)) out.push("outside " + name(el));
+        // An ellipsis or a line clamp is a chosen cut; anything else that hides text is a fault.
+        const chosen = s.textOverflow === "ellipsis" || s.webkitLineClamp !== "none";
+        if (!chosen && /hidden|clip/.test(s.overflowY) && el.clientHeight && el.scrollHeight > el.clientHeight + 3) out.push("cut low " + name(el));
+        if (!chosen && /hidden|clip/.test(s.overflowX) && el.clientWidth && el.scrollWidth > el.clientWidth + 1) out.push("cut " + name(el));
+        const range = document.createRange();
+        for (const node of texts) for (const word of node.textContent.matchAll(/\\p{L}{4,}/gu)) {
+          range.setStart(node, word.index); range.setEnd(node, word.index + word[0].length);
+          const q = [...range.getClientRects()];
+          if (q.length > 1 && Math.abs(q[0].top - q.at(-1).top) > 8) out.push("word cut " + word[0]);
+        }
+      }
+      if (touch && el.matches("button, a[href], input:not([type=hidden]), select, textarea, summary, [role=option], [role=tab]") && !el.closest(".doc-rendered, .prose, p")) {
+        const own = (el.closest("label") || el).getBoundingClientRect(), after = getComputedStyle(el, "::after");
+        const past = (side) => after.content !== "none" && after.position === "absolute" ? Math.max(0, -parseFloat(after[side]) || 0) : 0;
+        const box = { width: own.width + past("left") + past("right"), height: own.height + past("top") + past("bottom") };
+        // As in the design check: a title in a row of 44 px or more counts the row.
+        const row = el.matches(".task-title, .task-card-title") && el.closest("li, article, .task-row")?.getBoundingClientRect();
+        // Seven day buttons cannot each be 44 px wide on the narrowest phones: 36 px is accepted there.
+        const narrowest = el.matches(".agenda-chip") && innerWidth < 360 ? 35.5 : 43.5;
+        if ((box.height < 43.5 || box.width < narrowest) && !(row && row.height >= 43.5)) out.push("target " + Math.round(box.width) + "x" + Math.round(box.height) + " " + name(el));
+      }
+    }
+    return [...new Set(out)];
+  })`;
+  // Every text against the colour really behind it. A canvas turns any CSS colour (oklab, color-mix) into bytes.
+  const CONTRAST = `(() => {
+    const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+    const rgba = (css) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1); const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data; return [r, g, b, a / 255]; };
+    const mix = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3])).concat(1);
+    const lum = (c) => { const f = c.slice(0, 3).map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const behind = (el) => {
+      const layers = [];
+      for (let n = el; n; n = n.parentElement) { const c = rgba(getComputedStyle(n).backgroundColor); if (c[3]) layers.push(c); if (c[3] === 1 || n.matches("dialog")) break; }
+      let base = rgba(getComputedStyle(document.documentElement).backgroundColor);
+      if (!base[3]) base = rgba(getComputedStyle(document.body).backgroundColor);
+      return layers.reverse().reduce((under, c) => mix(c, under), base);
+    };
+    const out = [];
+    for (const el of (document.querySelector("dialog[open]") || document.body).querySelectorAll("*")) {
+      const s = getComputedStyle(el), r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2 || !el.checkVisibility({ visibilityProperty: true }) || el.closest("svg, .visually-hidden, .skip-link, :disabled, [aria-hidden=true]")) continue;
+      if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && !el.matches("input:not([type=checkbox]):not([type=radio]), select, textarea")) continue;
+      const back = behind(el), value = ratio(mix(rgba(s.color), back), back);
+      if (value < (parseFloat(s.fontSize) >= 24 ? 3 : 4.5)) out.push("contrast " + value.toFixed(2) + " " + el.tagName.toLowerCase() + "." + (el.getAttribute("class") || "") + " " + (el.textContent || el.name || "").trim().slice(0, 24));
+    }
+    return [...new Set(out)];
+  })()`;
+  if (!only || only === "look") {
+    const sections = ["general", "notifications", "sync", "agenda", "appearance", "account", "status", "about"];
+    const open = async (view, script) => { await evaluate(`localStorage.removeItem("helvyx-task-mode"); localStorage.removeItem("helvyx-agenda-mode")`); await go(`${BASE}/?view=${view}`); if (script) { await evaluate(script); await sleep(700); } };
+    const pages = [
+      ...VIEWS.map((view) => [view, () => open(view)]),
+      ...sections.map((id) => [`settings-${id}`, () => open("settings", `HelvyxUI.showSettingsSection("${id}")`)]),
+      ["task-editor", () => open("today", `HelvyxUI.openTaskDetail(${MAIL_TASK})`)],
+      ["composer", () => open("today", "HelvyxUI.openTaskComposer()")],
+      ["event-editor", () => open("calendar", "HelvyxUI.openEventDialog(null)")],
+      ["palette", () => open("today", "HelvyxUI.openPalette()")],
+      ["search", () => open("today", `HelvyxUI.openPalette(); const i = document.querySelector("#palette input"); i.value = "rapport"; i.dispatchEvent(new Event("input", { bubbles: true }))`)],
+      ["tasks-board", () => open("tasks", `HelvyxUI.setTaskMode("board")`)],
+      ["calendar-list", () => open("calendar", `HelvyxUI.setAgendaMode("list")`)],
+      ["more", () => open("today", `document.querySelector("[data-more]")?.click()`)],
+      ["login", async () => { await go(`${BASE}/`); await evaluate(`fetch("/api/logout", { method: "POST" }).then(() => 0)`); await send("Page.navigate", { url: `${BASE}/` }); await until('document.querySelector("#loginForm")'); await sleep(500); }],
+      ["setup", async () => { await send("Page.navigate", { url: `${await emptyServer()}/setup` }); await until('document.querySelector("#setup")'); await sleep(500); }],
+    ];
+    const wanted = picked("UX_PAGES", pages.map(([label]) => label));
+    for (const width of picked("UX_WIDTHS", ["320", "390", "768", "1440", "1920"]).map(Number)) {
+      await step(`look-${width}`, async () => {
+        await size(width, height(width));
+        await send("Emulation.setTouchEmulationEnabled", width <= 800 ? { enabled: true, maxTouchPoints: 1 } : { enabled: false });
+        for (const theme of picked("UX_THEMES", ["noir", "blanc"])) {
+          await go(`${BASE}/`); await login(); await evaluate(`localStorage.setItem("helvyx-theme", "${theme}")`);
+          const found = [];
+          for (const [label, show] of pages.filter(([label]) => wanted.includes(label))) {
+            await step(`look-${width}-${theme}-${label}`, async () => {
+              await show();
+              const faults = [...await evaluate(`${LAYOUT}(${width <= 390})`), ...await evaluate(CONTRAST)];
+              const wide = await overflow();
+              if (!wide.ok) faults.unshift(`overflow ${wide.scrollWidth} ${[...wide.offenders, ...wide.dialogs].join(", ")}`);
+              found.push(...faults.map((fault) => `${label}: ${fault}`));
+              await shot(`look-${width}-${theme}-${label}`);
+              if (label === "login") { await login(); }
+              if (label === "setup") { await evaluate(`localStorage.setItem("helvyx-theme", "${theme}")`); }
+            });
+          }
+          record(`look-${width}-${theme}`, { ok: !found.length, count: found.length, faults: found });
+        }
+      });
+    }
+  }
+
+  // ---------- actions: the things the app is for, on PC and phone ----------
+  if (!only || only === "actions") {
+    const click = (selector) => evaluate(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.getClientRects().length); el?.click(); return Boolean(el); })()`);
+    const fill = (selector, value) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.focus(); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); el.blur(); return true; })()`);
+    const tasks = () => evaluate(`fetch("/api/tasks?view=all&recent_done=true").then((r) => r.json())`);
+    const eventually = async (check) => { for (let i = 0; i < 40; i++) { const value = await check(); if (value) return value; await sleep(300); } return null; };
+    const sheet = async (id) => { await evaluate(`HelvyxUI.openTaskDetail(${id})`); await until('document.querySelector("dialog[open]")'); await sleep(500); };
+    const shut = async () => { await evaluate(`document.querySelectorAll("dialog[open]").forEach((d) => d.close())`); await sleep(600); };
+    for (const width of picked("UX_WIDTHS", ["1280", "390"]).map(Number)) {
+      const at = `actions-${width}`;
+      const title = `Action ${width}`;
+      let id;
+      const act = (name, run) => step(`${at}-${name}`, async () => { await shut(); record(`${at}-${name}`, { ok: Boolean(await run()) }); });
+      await size(width, height(width));
+      await go(`${BASE}/`); await login(); await evaluate("localStorage.clear()");
+      await act("add", async () => {
+        await go(`${BASE}/?view=tasks`);
+        await evaluate("HelvyxUI.openTaskComposer()");
+        await until('document.querySelector("dialog[open] [name=quick]")');
+        await fill("dialog[open] [name=quick]", title);
+        await click('dialog[open] button[type="submit"]');
+        id = (await eventually(async () => (await tasks()).find((t) => t.title === title)))?.id;
+        return id;
+      });
+      await act("finish", async () => {
+        await go(`${BASE}/?view=tasks`);
+        if (!await click(`[data-task-id="${id}"] [onclick*="'complete'"]`)) return false;
+        return eventually(async () => (await tasks()).find((t) => t.id === id)?.status === "done");
+      });
+      await act("reopen", async () => {
+        await sheet(id);
+        await click('dialog[open] [data-sheet-action="reopen"]');
+        return eventually(async () => (await tasks()).find((t) => t.id === id)?.status !== "done");
+      });
+      await act("postpone", async () => {
+        await sheet(id);
+        if (!await click('dialog[open] [data-snooze="tomorrow"]')) return false;
+        return eventually(async () => (await tasks()).find((t) => t.id === id)?.remind_at);
+      });
+      await act("edit", async () => {
+        await sheet(id);
+        await fill('dialog[open] [name="title"]', `${title} modifiée`);
+        return eventually(async () => (await tasks()).find((t) => t.id === id)?.title === `${title} modifiée`);
+      });
+      await act("delete", async () => {
+        await sheet(id);
+        await evaluate(`document.querySelector('dialog[open] [data-sheet-action="delete"]')?.click()`);
+        return eventually(async () => !(await tasks()).some((t) => t.id === id));
+      });
+      await act("restore", async () => {
+        await go(`${BASE}/?view=trash`);
+        if (!await click(`[data-trash-kind="task"][data-trash-id="${id}"] [data-trash-action="restore"]`)) return false;
+        return eventually(async () => (await tasks()).some((t) => t.id === id));
+      });
+      await act("search", async () => {
+        await go(`${BASE}/?view=today`);
+        await evaluate("HelvyxUI.openPalette()");
+        await fill("#palette input", title);
+        return eventually(() => evaluate(`document.querySelector("#paletteList")?.textContent.includes(${JSON.stringify(title)})`));
+      });
+      await act("sync", async () => {
+        await go(`${BASE}/?view=today`);
+        const before = posts.length;
+        if (!await click("button[data-sync]")) return false;
+        return eventually(() => posts.slice(before).includes("/api/sync"));
+      });
+      await act("event-create", async () => {
+        await go(`${BASE}/?view=calendar`);
+        await evaluate("HelvyxUI.openEventDialog(null)");
+        await until('document.querySelector("dialog[open] [name=title]")');
+        const day = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+        await fill('dialog[open] [name="title"]', `${title} événement`);
+        await fill('dialog[open] [name="date"]', day);
+        await click('dialog[open] button[type="submit"]');
+        return eventually(() => evaluate(`fetch("/api/events").then((r) => r.text()).then((t) => t.includes(${JSON.stringify(`${title} événement`)}))`));
+      });
+      await act("theme-kept", async () => {
+        await go(`${BASE}/?view=settings`);
+        await evaluate(`HelvyxUI.showSettingsSection("appearance")`);
+        await sleep(600);
+        const chosen = await click('.theme-choice label:has(input[value="blanc"])');
+        await sleep(600);
+        await go(`${BASE}/?view=today`);
+        const kept = await evaluate("document.documentElement.dataset.theme") === "blanc";
+        await evaluate(`localStorage.removeItem("helvyx-theme")`);
+        return chosen && kept;
+      });
+    }
+  }
+  record("console", { ok: !errors.size, errors: [...errors].slice(0, 15) });
+  record("no-external-request", { ok: !external.size, urls: [...external].slice(0, 10) });
 } finally {
   ws.close();
   stop();
