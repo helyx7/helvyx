@@ -1383,6 +1383,7 @@ fn outcome_json(o: &helvyx_ingest::SyncOutcome) -> Value {
         "updated": o.updated,
         "skipped": o.skipped,
         "failed": o.failed,
+        "warning": o.warning,
         "error": o.error.as_deref().map(helvyx_ingest::manage::mask_urls),
         "error_info": o
             .error

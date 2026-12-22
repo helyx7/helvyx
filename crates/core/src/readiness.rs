@@ -176,7 +176,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         ));
     }
 
-    // A feed with unreadable events still syncs (status ok): a warning, not an error.
+    // A feed with unreadable events, or a folder with a file too large, still syncs (status ok): a warning, not an error.
     let unreadable: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, unreadable_note FROM sources WHERE enabled = 1 AND unreadable_note IS NOT NULL ORDER BY id",
     )
@@ -186,14 +186,14 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
     if !unreadable.is_empty() {
         checks.push(Check::new(
             "sources_unreadable",
-            "Événements illisibles",
+            "Éléments non importés",
             Status::Warn,
             unreadable
                 .iter()
                 .map(|(name, error)| format!("{name} : {error}"))
                 .collect::<Vec<_>>()
                 .join(" ; "),
-            Some("Réglages → Sources : vérifie le calendrier concerné"),
+            Some("Réglages → Sources : vérifie la source concernée"),
         ));
     }
 
