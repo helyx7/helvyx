@@ -168,3 +168,4 @@ cargo test --workspace
 Code sous **GNU AGPL-3.0-or-later** (`LICENSE`) : si tu modifies Helvyx et le fais tourner
 pour d'autres, même seulement sur un serveur, tu dois publier tes changements.
 Le nom et le logo ne sont pas couverts par la licence : voir `TRADEMARKS.md`.
+Polices et méthode de design : voir [docs/CREDITS.md](docs/CREDITS.md).
