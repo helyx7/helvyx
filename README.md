@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="Licence AGPL-3.0-or-later" src="https://img.shields.io/badge/licence-AGPL--3.0--or--later-ff5268"></a>
-  <img alt="Version 0.3.1.4" src="https://img.shields.io/badge/version-0.3.1.4-ff5268">
+  <img alt="Version 0.3.1.5" src="https://img.shields.io/badge/version-0.3.1.5-ff5268">
   <a href="https://github.com/helyx7/helvyx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/helyx7/helvyx/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
@@ -17,11 +17,11 @@ Les échéances d’un étudiant sont éparpillées : devoirs sur Moodle, évén
 réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’affiche sur un seul écran,
 « Aujourd’hui ». Les rappels arrivent sur le téléphone, les notes sont reliées aux cours et aux documents. Les données restent sur ton serveur, sur ton réseau privé, et le code est publié sous licence AGPL : inspectable, modifiable, à faire tourner chez toi.
 
-<p align="center"><img src="docs/screenshots/today-desktop.png" alt="L’écran Aujourd’hui sur ordinateur : tâches à faire et agenda du jour" width="100%"></p>
+<p align="center"><img src="docs/screenshots/today-desktop.png" alt="L’écran Aujourd’hui en thème Noir : tâches à décider, grande date avec une gravure de montagnes et de soleil, tâches à faire" width="100%"></p>
 
-<table><tr><td width="33%"><img src="docs/screenshots/agenda-desktop.png" alt="L’agenda de la semaine sur ordinateur" width="100%"></td>
-<td width="33%"><img src="docs/screenshots/note-desktop.png" alt="Une note Markdown avec encadrés et liens" width="100%"></td>
-<td width="33%"><img src="docs/screenshots/today-phone.png" alt="L’écran Aujourd’hui sur téléphone" width="100%"></td></tr></table>
+<table><tr><td width="40%"><img src="docs/screenshots/today-desktop-blanc.png" alt="Le même écran Aujourd’hui en thème Blanc" width="100%"></td>
+<td width="40%"><img src="docs/screenshots/agenda-desktop.png" alt="L’agenda de la semaine en thème Noir, avec les échéances sous chaque jour" width="100%"></td>
+<td width="20%"><img src="docs/screenshots/today-phone.png" alt="L’écran Aujourd’hui sur téléphone, avec la barre de menu en bas" width="100%"></td></tr></table>
 
 ## Fonctionnalités
 
@@ -29,7 +29,7 @@ réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’aff
 - **Aujourd’hui** : ce qui est à décider, à terminer et l’agenda du jour ; « Clore la journée » reporte le reste à demain
 - **Tâches** : liste ou tableau, filtres, checklist, durée estimée, « Me rappeler » sans toucher à l’échéance, « Changer l’échéance », répétitions (chaque jour, chaque semaine, jours de semaine, le 1er du mois, toutes les N semaines)
 - **Saisie rapide** : une ligne en français, par exemple `demain 16h30 #cours !2`, avec aperçu avant d’enregistrer
-- **Agenda** : vues semaine et jour, événements importés (ICS, CalDAV) ou créés à la main, récurrence et rappel
+- **Agenda** : vues semaine et liste, événements importés (ICS, CalDAV) ou créés à la main, récurrence et rappel
 
 **Lire et écrire**
 - **Documents** : consulter et annoter PDF, images, texte et fichiers Office dans le navigateur
@@ -43,7 +43,7 @@ réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’aff
 
 **Partout**
 - **PWA et APK Android** : installable sur Chrome, Android, Safari et iOS avec vue hors ligne ; APK TWA signée, mêmes données que la PWA
-- **Téléphone** : dock flottant, menu « Plus », bouton de recherche dédié
+- **Téléphone** : barre de menu en bas, menu « Plus », bouton de recherche dédié
 - **Palette `Ctrl K` et raccourcis** : chercher dans tâches, événements, notes et documents, ou créer une tâche ; `?` ouvre la liste, `g` puis une lettre change de page
 
 **Garder le contrôle**
@@ -58,7 +58,7 @@ réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’aff
 - Cœur et sources : config, base de données, auth, ICS, CalDAV, WebDAV, RSS, dossiers locaux, synchro manuelle ou automatique
 - Serveur : login, tableau de bord, tâches, notes, documents, calendrier ; créer, filtrer, se rappeler, changer l’échéance, terminer, garder en retard
 - Notifications ntfy et bureau : boutons, résumé quotidien, heures calmes
-- Interface et Android : PWA responsive, thèmes Noir et rouge (défaut) ou Blanc et rouge, plus Automatique, vue hors ligne, APK TWA signé dès la v0.3.1.0
+- Interface et Android : PWA responsive, thèmes Noir (défaut) et Blanc, ou Automatique selon l’appareil, vue hors ligne, APK TWA signé dès la v0.3.1.0
 
 **Pas encore**
 - Microsoft Graph (Outlook, Teams, SharePoint) — le plan B ICS est déjà là
