@@ -33,3 +33,5 @@ propre serveur mal configuré.
 - Ne partage jamais les fichiers de `secrets/` ni une sauvegarde non chiffrée.
 - Expose Helvyx seulement via HTTPS (Tailscale ou reverse proxy), jamais en clair sur
   Internet.
+- Helvyx garde les mots de passe CalDAV et WebDAV dans `data/source-secrets/`, un fichier
+  privé par source ; ne partage jamais ce dossier.

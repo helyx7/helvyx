@@ -44,9 +44,21 @@ body:
       placeholder: "0.0.0.1"
     validations:
       required: true
+  - type: input
+    id: device
+    attributes:
+      label: Appareil et navigateur
+      placeholder: "Ex. : PC Linux, Firefox 133 / iPhone, Safari"
   - type: textarea
     id: logs
     attributes:
       label: Journal (facultatif)
       description: Extrait de `journalctl -u helvyx` ou de la console du navigateur. Retire les secrets.
       render: text
+  - type: checkboxes
+    id: scrub
+    attributes:
+      label: Avant de publier
+      options:
+        - label: J'ai retiré les mots de passe, jetons, adresses privées et noms de mes captures et journaux.
+          required: true

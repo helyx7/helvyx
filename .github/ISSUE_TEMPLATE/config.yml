@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Faille de sécurité
+    url: https://github.com/helyx7/helvyx/security/policy
+    about: "Pour une faille de sécurité, n'ouvre pas d'issue publique : lis SECURITY.md d'abord."
