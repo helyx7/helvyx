@@ -1693,7 +1693,7 @@
         <div class="mt-[3px] text-[14px] wrap-anywhere text-ink2"><time class="rub p" datetime="${esc(ended)}">Passé · ${esc(pastEventWhen(event))}</time>${event.location ? ` · ${esc(event.location)}` : ""}</div>
       </div>
       <div class="mt-2.5 flex flex-wrap gap-2 max-tablet:flex-nowrap max-tablet:gap-1.5 max-narrow:flex-wrap">
-        <button class="btn btn-small max-tablet:px-[9px] max-tablet:text-[15px]" type="button" onclick="HelvyxUI.createTaskFromPastEvent(${id})">Créer une tâche</button>
+        <button class="btn btn-small max-tablet:px-[9px] max-tablet:text-[15px] max-tablet:whitespace-normal" type="button" onclick="HelvyxUI.createTaskFromPastEvent(${id})">Créer une tâche</button>
         <button class="btn btn-small max-tablet:text-[15px]" type="button" onclick="HelvyxUI.decideEvent(${id},'archive',this)">Archiver</button>
         <button class="btn btn-small btn-quiet max-tablet:px-[5px] max-tablet:text-[15px]" type="button" onclick="HelvyxUI.decideEvent(${id},'trash',this)">Supprimer</button>
       </div>
