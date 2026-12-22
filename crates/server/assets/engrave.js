@@ -18,8 +18,9 @@ function scenePoint(d, hour, W, hz) {
   const t = sunTimes(d), day = hour >= t.rise - 0.4 && hour <= t.set + 0.4;
   const len = day ? t.set - t.rise : 24 - (t.set - t.rise);
   const p = day ? (hour - t.rise) / len : ((hour - t.set + 24) % 24) / len;
-  const lift = day ? t.high : 0.7;
-  return { day, x: W * (0.1 + 0.8 * p), y: hz + 14 - Math.sin(Math.PI * Math.min(1, Math.max(0, p))) * (hz - 26) * (0.45 + 0.55 * lift) };
+  // The moon stays high, clear of the mountains.
+  if (!day) return { day, x: W * (0.12 + 0.76 * p), y: hz * 0.15 + 9 + 10 * (1 - Math.sin(Math.PI * p)) };
+  return { day, x: W * (0.1 + 0.8 * p), y: hz + 14 - Math.sin(Math.PI * Math.min(1, Math.max(0, p))) * (hz - 26) * (0.45 + 0.55 * t.high) };
 }
 
 function engrave({ date, hour, mode = "white", season = seasonOf(date), W = 480, H = 270, sky = "sun", cls = "" }) {
@@ -59,7 +60,7 @@ function engrave({ date, hour, mode = "white", season = seasonOf(date), W = 480,
   const g = [];
   for (let y = 4; y < hz; y += step) line((x) => [y, Math.min(1, skyL(x, y))]);
   g.push(flush());
-  if (night) g.push([...Array(16)].map((_, i) => `<circle cx="${(i * 137) % W}" cy="${8 + ((i * 53) % (hz - 70))}" r="1.500" fill="var(--en-light)"/>`).join(""));
+  if (night) g.push([...Array(16)].map((_, i) => [(i * 137) % W, 8 + ((i * 53) % (hz - 70))]).filter(([x, y]) => far(x, y) > R).map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.500" fill="var(--en-light)"/>`).join(""));
   if (sun || sky === "eclipse") {
     const ex = sky === "eclipse" ? { x: W / 2, y: hz * 0.46 } : s, r2 = sky === "eclipse" ? R + 16 : R;
     for (let y = -r2 + 2; y < r2; y += step) line((x) => { const u = x - W / 2, d = Math.hypot(u, y); return d < r2 && (sky !== "eclipse" || d > R) ? [y, sky === "eclipse" ? 4 * (1 - (d - R) / 22) : 3.7] : null; }, "r");
@@ -68,8 +69,8 @@ function engrave({ date, hour, mode = "white", season = seasonOf(date), W = 480,
     ink.r = [];
   }
   if (night) {
-    const ph = moonPhase(date), r = R * 0.62, k = Math.cos(2 * Math.PI * ph), wax = ph < 0.5;
-    g.push(`<g class="sun" data-x="${cx.toFixed(1)}" data-y="${cy.toFixed(1)}" style="transform:translate(${cx.toFixed(1)}px,${cy.toFixed(1)}px)"><circle r="${r}" fill="var(--leaf)" stroke="var(--ink)" stroke-width="1"/><path fill="${mode === "black" ? "var(--sun)" : "var(--en-light)"}" d="M0 ${-r}A${r} ${r} 0 0 ${wax ? 1 : 0} 0 ${r}A${Math.abs(k * r).toFixed(1)} ${r} 0 0 ${(k > 0) === wax ? 0 : 1} 0 ${-r}z"/></g>`);
+    const ph = moonPhase(date), r = R * 0.55, k = Math.cos(2 * Math.PI * ph), wax = ph < 0.5;
+    g.push(`<g class="sun" data-x="${cx.toFixed(1)}" data-y="${cy.toFixed(1)}" style="transform:translate(${cx.toFixed(1)}px,${cy.toFixed(1)}px)"><circle r="${r + 3}" fill="var(--${mode === "black" ? "ink" : "leaf"})"/><path fill="var(--${mode === "black" ? "leaf" : "ink"})" d="M0 ${-r}A${r} ${r} 0 0 ${wax ? 1 : 0} 0 ${r}A${Math.abs(k * r).toFixed(1)} ${r} 0 0 ${(k > 0) === wax ? 0 : 1} 0 ${-r}z"/></g>`);
   }
   const top = []; for (let x = 0; x <= W; x += dx) top.push(`${x} ${(hz - ridge(x)).toFixed(1)}`);
   g.push(`<path fill="var(--leaf)" d="M0 ${H}L0 ${hz}L${top.join("L")}L${W} ${H}z"/>`);
