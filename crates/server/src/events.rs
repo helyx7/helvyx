@@ -236,7 +236,7 @@ pub async fn list(
            AND trashed_at IS NULL AND ($2 OR archived = 0)
            AND start_at < $3
            AND (rrule IS NOT NULL OR coalesce(end_at, start_at) >= $4)
-         ORDER BY start_at"
+         ORDER BY start_at, id"
     ))
     .bind(q.include_hidden)
     .bind(q.include_hidden)

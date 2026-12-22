@@ -824,7 +824,7 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
 
     let upcoming: Vec<Item> = sqlx::query_as(
         "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at >= $1 AND status != 'done' AND status NOT IN ('trashed', 'purged')
-         ORDER BY due_at LIMIT 8",
+         ORDER BY due_at, id LIMIT 8",
     )
     .bind(now)
     .fetch_all(&state.pool)
@@ -832,13 +832,13 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
 
     let overdue: Vec<Item> = sqlx::query_as(
         "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at < $1 AND status != 'done' AND status NOT IN ('trashed', 'purged')
-         ORDER BY due_at LIMIT 8",
+         ORDER BY due_at, id LIMIT 8",
     )
     .bind(now)
     .fetch_all(&state.pool)
     .await?;
 
-    let recent: Vec<Item> = sqlx::query_as("SELECT * FROM items WHERE status NOT IN ('trashed', 'purged') ORDER BY fetched_at DESC LIMIT 10")
+    let recent: Vec<Item> = sqlx::query_as("SELECT * FROM items WHERE status NOT IN ('trashed', 'purged') ORDER BY fetched_at DESC, id DESC LIMIT 10")
         .fetch_all(&state.pool)
         .await?;
 
@@ -915,7 +915,7 @@ async fn list_items(
            AND ($5 IS NULL OR i.status = $6)
            AND ($7 IS NULL OR search_vector(i.title || ' ' || coalesce(i.summary, '') || ' ' || coalesce(i.body_md, ''))
                 @@ search_query($8))
-         ORDER BY i.fetched_at DESC LIMIT $9 OFFSET $10",
+         ORDER BY i.fetched_at DESC, i.id DESC LIMIT $9 OFFSET $10",
     )
     .bind(&q.category)
     .bind(&q.category)
@@ -952,7 +952,7 @@ async fn get_item(
             .fetch_all(&state.pool)
             .await?;
     let events: Vec<Event> =
-        sqlx::query_as("SELECT * FROM events WHERE item_id = $1 ORDER BY start_at")
+        sqlx::query_as("SELECT * FROM events WHERE item_id = $1 ORDER BY start_at, id")
             .bind(id)
             .fetch_all(&state.pool)
             .await?;
@@ -1992,7 +1992,7 @@ async fn calendar_feed(
         return Err(AppError::not_found());
     }
     // Manual and synced events, except the ones hidden locally.
-    let rows: Vec<Event> = sqlx::query_as("SELECT * FROM events WHERE hidden = 0 AND trashed_at IS NULL AND purged = 0 ORDER BY start_at")
+    let rows: Vec<Event> = sqlx::query_as("SELECT * FROM events WHERE hidden = 0 AND trashed_at IS NULL AND purged = 0 ORDER BY start_at, id")
         .fetch_all(&state.pool)
         .await?;
     // A moved occurrence (`<master>#<stamp>`) is exported only while its master is live.

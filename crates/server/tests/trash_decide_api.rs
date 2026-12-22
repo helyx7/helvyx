@@ -734,6 +734,29 @@ async fn trashed_tasks_and_events_get_no_notifications() {
     assert_eq!(soon, 1);
 }
 
+/// A sync writes many items at the same instant: pages must not repeat or skip one.
+#[tokio::test]
+async fn item_pages_are_complete_when_dates_are_equal() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    sqlx::query(
+        "INSERT INTO items (external_id, title, fetched_at)
+         SELECT 'e' || n, 'item', '2026-01-01T00:00:00Z' FROM generate_series(1, 60) AS n",
+    )
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    let mut seen = Vec::new();
+    for offset in (0..60).step_by(7) {
+        let page = app
+            .ok("GET", &format!("/api/items?limit=7&offset={offset}"), None)
+            .await;
+        seen.extend(page.as_array().unwrap().iter().map(|i| i["id"].as_i64()));
+    }
+    let newest_first: Vec<_> = (1..=60).rev().map(Some).collect();
+    assert_eq!(seen, newest_first);
+}
+
 #[tokio::test]
 async fn documents_support_limit_offset_search_and_source_filter() {
     let temp = TestDir::new();
