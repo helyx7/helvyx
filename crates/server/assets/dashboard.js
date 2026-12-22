@@ -2860,8 +2860,8 @@
 
   // "rapport lundi 14h !2 #stage" -> { title: "rapport", due, priority: 2, tags: ["stage"] }
   function parseQuickTask(input, now = new Date()) {
-    let text = ` ${String(input || "")} `;
-    const result = { title: "", due: null, hasTime: false, priority: null, tags: [] };
+    let text = ` ${String(input || "").normalize("NFC")} `; // NFC: fold() keeps the length, so its positions fit the text
+    const result = { title: "", due: null, hasTime: false, priority: null, tags: [], impossible: null };
     const take = (regex, handler) => {
       text = text.replace(regex, (...match) => { handler(match); return " "; });
     };
@@ -2877,6 +2877,22 @@
       handler(match);
       text = text.slice(0, match.index) + " ".repeat(match[0].length) + text.slice(match.index + match[0].length);
     };
+    // "1er mars", "18/12/2027". Without a year: this year or the next, whichever has that day and is not over.
+    const numericDate = /\s(?:le\s+)?(0?[1-9]|[12]\d|3[01])[/.](0?[1-9]|1[0-2])(?:[/.](\d{4}|\d{2}))?(?=\s)/;
+    const writtenDate = new RegExp(`\\s(?:le\\s+)?(\\d{1,2})(?:er|eme|e)?\\s+(${MONTHS.join("|")})(?:\\s+(\\d{4}|\\d{2}))?(?=\\s)`);
+    const dateOf = ([, dayOfMonth, month, year]) => {
+      const index = MONTHS.includes(month) ? MONTHS.indexOf(month) : Number(month) - 1;
+      const years = year ? [year.length === 2 ? 2000 + Number(year) : Number(year)] : [now.getFullYear(), now.getFullYear() + 1];
+      return years.map((value) => new Date(value, index, Number(dayOfMonth)))
+        .find((date) => date.getMonth() === index && date.getDate() === Number(dayOfMonth) && (year || date >= startOfLocalDay(now))) || null;
+    };
+    // A day that does not exist (31 février) never becomes another one: no date at all, and the form says so.
+    const impossible = [numericDate, writtenDate].map((regex) => folded().match(regex)).find((match) => match && !dateOf(match));
+    if (impossible) {
+      result.impossible = text.slice(impossible.index, impossible.index + impossible[0].length).trim().replace(/^le\s+/i, "");
+      result.title = text.replace(/\s+/g, " ").trim();
+      return result;
+    }
     // Répétitions : "tous les lundis", "chaque jour", "toutes les 2 semaines", "le 1er du mois".
     const WEEKDAY_ISO = { lundi: 1, mardi: 2, mercredi: 3, jeudi: 4, vendredi: 5, samedi: 6, dimanche: 7 };
     const every = "(?:tous\\s+les|toutes\\s+les|chaque)";
@@ -2916,15 +2932,8 @@
     takeFolded(/\sapres[-\s]demain(?=\s)/, () => { day = startOfDay(2); });
     takeFolded(/\sdemain(?=\s)/, () => { day = startOfDay(1); });
     takeFolded(/\sdans\s+(\d{1,2})\s+(jours?|semaines?)(?=\s)/, (m) => { day = startOfDay(Number(m[1]) * (m[2].startsWith("semaine") ? 7 : 1)); });
-    takeFolded(/\s(?:le\s+)?(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?(?=\s)/, (m) => {
-      const year = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : now.getFullYear();
-      day = new Date(year, Number(m[2]) - 1, Number(m[1]));
-      if (!m[3] && day < startOfLocalDay(now)) day.setFullYear(year + 1);
-    });
-    takeFolded(new RegExp(`\\s(?:le\\s+)?(\\d{1,2})\\s+(${MONTHS.join("|")})(?=\\s)`), (m) => {
-      day = new Date(now.getFullYear(), MONTHS.indexOf(m[2]), Number(m[1]));
-      if (day < startOfLocalDay(now)) day.setFullYear(now.getFullYear() + 1);
-    });
+    takeFolded(numericDate, (m) => { day = dateOf(m); });
+    takeFolded(writtenDate, (m) => { day = dateOf(m); });
     takeFolded(new RegExp(`\\s(${WEEKDAYS.join("|")})(\\s+prochain)?(?=\\s)`), (m) => {
       const target = WEEKDAYS.indexOf(m[1]);
       const delta = ((target - now.getDay() + 7) % 7) || 7;
@@ -3057,6 +3066,7 @@
       if (!touched.has("due")) {
         form.elements.due_date.value = parsed.due ? dateInputValue(parsed.due) : "";
         form.elements.due_time.value = parsed.due && parsed.hasTime ? timeInputValue(parsed.due) : "";
+        errorBox.textContent = parsed.impossible ? `« ${parsed.impossible} » n’existe pas. La tâche sera ajoutée sans date.` : "";
       }
       if (!touched.has("priority")) form.querySelector(`[name="priority"][value="${parsed.priority ?? 0}"]`).checked = true;
       if (!touched.has("category")) form.elements.category.value = categoryFromTag || "";
@@ -3064,11 +3074,12 @@
       return parsed;
     };
     quick.addEventListener("input", () => { errorBox.textContent = ""; update(); });
-    form.querySelectorAll('[name="due_date"], [name="due_time"]').forEach((field) => field.addEventListener("input", () => touched.add("due")));
+    form.querySelectorAll('[name="due_date"], [name="due_time"]').forEach((field) => field.addEventListener("input", () => { touched.add("due"); errorBox.textContent = ""; }));
     form.querySelectorAll('[name="priority"]').forEach((field) => field.addEventListener("change", () => touched.add("priority")));
     form.elements.category.addEventListener("input", () => touched.add("category"));
     form.querySelectorAll(".due-shortcuts button").forEach((button) => button.addEventListener("click", () => {
       touched.add("due");
+      errorBox.textContent = "";
       form.elements.due_date.value = button.dataset.date;
       if (!button.dataset.date) form.elements.due_time.value = "";
     }));

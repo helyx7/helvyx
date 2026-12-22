@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+// Dates in the page's quick add (parseQuickTask). No server, no browser: node scripts/test-quick-add.mjs [dashboard.js]
+// The server's parser (crates/server/src/quick_add.rs) must give the same answers.
+process.env.TZ = "Europe/Zurich";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const source = readFileSync(process.argv[2] || new URL("../crates/server/assets/dashboard.js", import.meta.url), "utf8");
+const part = (pattern) => source.match(pattern)?.[0] ?? assert.fail(`not found in dashboard.js: ${pattern}`);
+const parse = new Function(`
+  ${part(/^  function startOfLocalDay\([\s\S]*?^  \}$/m)}
+  ${part(/^  const MONTHS = [\s\S]*?(?=^  \/\/ French label for a quick-add repeat)/m)}
+  return parseQuickTask;`)();
+
+const two = (n) => String(n).padStart(2, "0");
+const show = ({ title, due, hasTime, impossible }) => `${title} | ${due ? `${due.getFullYear()}-${two(due.getMonth() + 1)}-${two(due.getDate())}${hasTime ? ` ${two(due.getHours())}:${two(due.getMinutes())}` : ""}` : "-"}${impossible ? ` | impossible: ${impossible}` : ""}`;
+
+const MONDAY = "2026-12-14T10:00"; // as in the server's tests
+const cases = [
+  // Both apostrophes.
+  ["Rendre dossier aujourd'hui 18h", "Rendre dossier | 2026-12-14 18:00"],
+  ["Rendre dossier aujourd’hui 18h", "Rendre dossier | 2026-12-14 18:00"],
+  ["Mail au prof aujourd’hui", "Mail au prof | 2026-12-14"],
+  ["L’exposé d’été 3 mars", "L’exposé d’été | 2027-03-03"],
+  // "1er", and a year after the month.
+  ["Loyer 1er mars", "Loyer | 2027-03-01"],
+  ["Loyer le 1er mars", "Loyer | 2027-03-01"],
+  ["Loyer 1er mars 14h", "Loyer | 2027-03-01 14:00"],
+  ["Loyer 1 mars", "Loyer | 2027-03-01"],
+  ["Loyer 1er mars 2028", "Loyer | 2028-03-01"],
+  ["Remise 18 décembre", "Remise | 2026-12-18"],
+  ["Remise 18 décembre 2027", "Remise | 2027-12-18"],
+  // A day that does not exist: no date, no hour, the words stay in the title, and the user is told.
+  ["Dossier le 31 février", "Dossier le 31 février | - | impossible: 31 février"],
+  ["Dossier 31 février 14h", "Dossier 31 février 14h | - | impossible: 31 février"],
+  ["Dossier 30 février 2028", "Dossier 30 février 2028 | - | impossible: 30 février 2028"],
+  ["Dossier 31 avril #cours", "Dossier 31 avril | - | impossible: 31 avril"],
+  ["Dossier 32 mars", "Dossier 32 mars | - | impossible: 32 mars"],
+  ["Sortie 31.02", "Sortie 31.02 | - | impossible: 31.02"],
+  ["Sortie 31/02/2027", "Sortie 31/02/2027 | - | impossible: 31/02/2027"],
+  ["Dossier 29 février 2027", "Dossier 29 février 2027 | - | impossible: 29 février 2027"],
+  ["Dossier 29 février 2028", "Dossier | 2028-02-29"],
+  // 29 February without a year: this year or the next, whichever has it and is not over.
+  ["Dossier 29 février", "Dossier 29 février | - | impossible: 29 février"],
+  ["Dossier 29 février", "Dossier | 2028-02-29", "2027-12-14T10:00"],
+  // Not written as a date: plain text, nothing to tell.
+  ["Acheter 10.50 de pain", "Acheter 10.50 de pain | -"],
+  ["Écran 16/99", "Écran 16/99 | -"],
+  // Unchanged.
+  ["Facture 18/12/2027", "Facture | 2027-12-18"],
+  ["Déclaration 18.12", "Déclaration | 2026-12-18"],
+  ["Payer le 1er du mois", "Payer | 2027-01-01"],
+];
+const wrong = cases.flatMap(([input, expected, now = MONDAY]) => { const got = show(parse(input, new Date(now))); return got === expected ? [] : [`${input}\n    expected ${expected}\n    got      ${got}`]; });
+if (!wrong.length) assert.equal(show(parse("Dossier 1er février".normalize("NFD"), new Date(MONDAY))), "Dossier | 2027-02-01", "accents typed as separate characters");
+console.log(wrong.length ? `${wrong.length} of ${cases.length} wrong\n  ${wrong.join("\n  ")}` : `test-quick-add: ok (${cases.length} cases)`);
+process.exit(wrong.length ? 1 : 0);
