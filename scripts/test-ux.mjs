@@ -5,8 +5,8 @@
 //
 //   cargo build -p helvyx-cli && node scripts/test-ux.mjs [screenshot-dir]
 //
-// Starts a throwaway server (temp data, free ports unless PORT / CDP_PORT are set; UX_ONLY=base|history|phone|theme|look|actions;
-// UX_WIDTHS=320,390 and, for look, UX_PAGES=today,login and UX_THEMES=noir run a part alone) with sample data, drives Chromium over the
+// Starts a throwaway server (temp data, free ports unless PORT / CDP_PORT are set; UX_ONLY=base|history|phone|theme|look|agenda|actions;
+// UX_WIDTHS=320,390 and, for look, UX_PAGES=today,login and UX_THEMES=noir (agenda takes the widths and themes too) run a part alone) with sample data, drives Chromium over the
 // DevTools protocol (no npm package), writes one PNG per page and width plus results.json.
 // Needs `chromium` (or CHROMIUM=/path) and `sqlite3`. Exit code 1 when a check fails.
 import { spawn, execFileSync } from "node:child_process";
@@ -378,7 +378,7 @@ try {
         // As in the design check: a title in a row of 44 px or more counts the row.
         const row = el.matches(".task-title, .task-card-title") && el.closest("li, article, .task-row")?.getBoundingClientRect();
         // Seven day buttons cannot each be 44 px wide on the narrowest phones: 36 px is accepted there.
-        const narrowest = el.matches(".agenda-chip") && innerWidth < 360 ? 35.5 : 43.5;
+        const narrowest = el.matches(".agenda-chip, .month-day") && innerWidth < 360 ? 35.5 : 43.5;
         if ((box.height < 43.5 || box.width < narrowest) && !(row && row.height >= 43.5)) out.push("target " + Math.round(box.width) + "x" + Math.round(box.height) + " " + name(el));
       }
     }
@@ -449,6 +449,65 @@ try {
         }
       });
     }
+  }
+
+  // ---------- agenda: the Mois view, on fixed dates far from today ----------
+  if (!only || only === "agenda") {
+    const at = (day, hour = 0, minute = 0) => `'${new Date(2030, 5, day, hour, minute).toISOString()}'`;
+    sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual, rrule) VALUES
+      ('a1', 'Camp', ${at(6)}, ${at(12)}, 1, 1, NULL), ('a2', 'Voyage', ${at(7, 9)}, ${at(9, 17)}, 0, 1, NULL),
+      ('a3', 'Fête', ${at(20, 22)}, ${at(21, 2)}, 0, 1, NULL), ('a4', 'Congé', ${at(18)}, ${at(19)}, 1, 1, NULL),
+      ('a5', 'Chorale', ${at(4, 18)}, ${at(4, 19)}, 0, 1, 'FREQ=WEEKLY'),
+      ('a6', '<b>R&D</b>', ${at(26, 9)}, ${at(26, 10)}, 0, 1, NULL), ('a7', 'B', ${at(26, 10)}, ${at(26, 11)}, 0, 1, NULL),
+      ('a8', 'C', ${at(26, 11)}, ${at(26, 12)}, 0, 1, NULL), ('a9', 'D', ${at(26, 12)}, ${at(26, 13)}, 0, 1, NULL);
+      INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Rendre le dossier', ${at(28, 23, 59)}, 1, 'manual');`);
+    const month = async (day) => { await evaluate(`localStorage.setItem("helvyx-agenda-mode", "month")`); await go(`${BASE}/?view=calendar`); await evaluate(`HelvyxUI.pickAgendaDay("${day}")`); await until(`document.querySelector('[data-day="${day}"][aria-pressed="true"]')`); await sleep(200); };
+    const key = async (name) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: { Enter: 13, PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[name], ...(name === "Enter" ? { text: "\r" } : {}) }); await sleep(150); };
+    const days = (title) => evaluate(`[...document.querySelectorAll("#pageView td")].filter((td) => [...td.querySelectorAll("li button")].some((b) => b.title === ${JSON.stringify(title)})).map((td) => td.querySelector("[data-day]").dataset.day.slice(5)).join(" ")`);
+    await step("agenda-month-events", async () => {
+      await size(1440, 900); await send("Emulation.setTouchEmulationEnabled", { enabled: false }); await login();
+      await month("2030-06-26");
+      const seen = {};
+      for (const title of ["Camp", "Voyage", "Fête", "Congé", "Chorale", "<b>R&D</b>", "Rendre le dossier"]) seen[title] = await days(title);
+      const expected = { Camp: "06-06 06-07 06-08 06-09 06-10 06-11", Voyage: "06-07 06-08 06-09", Fête: "06-20", Congé: "06-18", Chorale: "06-04 06-11 06-18 06-25", "<b>R&D</b>": "06-26", "Rendre le dossier": "06-28" };
+      const label = await evaluate(`document.querySelector('[data-day="2030-06-26"]').getAttribute("aria-label")`);
+      record("agenda-month-events", { ok: JSON.stringify(seen) === JSON.stringify(expected) && label === "Mercredi 26 juin : 4 événements", seen, expected, label });
+    });
+    await step("agenda-month-more", async () => {
+      await month("2030-06-10");
+      await evaluate(`HelvyxUI.pickAgendaDay("2030-06-26", true)`); await sleep(300);
+      const seen = await evaluate(`({ focus: document.activeElement.id, titles: [...document.querySelectorAll("#agendaPanel .event-card-title")].map((e) => e.textContent).join("|") })`);
+      record("agenda-month-more", { ok: seen.focus === "agendaPanel" && seen.titles === "<b>R&D</b>|B|C|D", ...seen });
+    });
+    await step("agenda-month-keyboard", async () => {
+      await month("2030-05-31");
+      await evaluate(`document.querySelector('#pageView [data-day][tabindex="0"]').focus()`);
+      const trail = [];
+      for (const name of ["ArrowLeft", "ArrowUp", "Home", "End", "Enter", "PageDown", "PageUp"]) { await key(name); await sleep(name.startsWith("Page") ? 900 : 0); trail.push(await evaluate(`document.activeElement.dataset.day?.slice(5) + (document.activeElement.getAttribute("aria-pressed") === "true" ? "*" : "") + (document.querySelectorAll('#pageView [data-day][tabindex="0"]').length === 1 ? "" : "!")`)); }
+      const expected = "05-30 05-23 05-20 05-26 05-26* 06-26* 05-26*";
+      record("agenda-month-keyboard", { ok: trail.join(" ") === expected, trail: trail.join(" "), expected });
+    });
+    await step("agenda-month-clock-change", async () => {
+      const faults = [];
+      for (const [day, count] of [["2026-03-29", 42], ["2026-10-25", 35], ["2027-02-01", 28]]) {
+        await month(day);
+        const seen = await evaluate(`[...document.querySelectorAll("#pageView [data-day]")].map((b) => b.dataset.day)`);
+        if (seen.length !== count || new Set(seen).size !== count || seen.some((value, index) => (new Date(value + "T12:00:00").getDay() + 6) % 7 !== index % 7)) faults.push(`${day}: ${seen.length} days`);
+      }
+      record("agenda-month-clock-change", { ok: !faults.length, faults });
+    });
+    for (const width of picked("UX_WIDTHS", ["320", "390", "768", "1440", "1920"]).map(Number)) for (const theme of picked("UX_THEMES", ["noir", "blanc"])) {
+      await step(`agenda-month-${width}-${theme}`, async () => {
+        await size(width, height(width)); await send("Emulation.setTouchEmulationEnabled", width <= 800 ? { enabled: true, maxTouchPoints: 1 } : { enabled: false });
+        await evaluate(`localStorage.setItem("helvyx-theme", "${theme}")`);
+        await month("2030-06-26");
+        const wide = await overflow();
+        const faults = [...await evaluate(`${LAYOUT}(${width <= 390})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`])];
+        record(`agenda-month-${width}-${theme}`, { ok: !faults.length, faults });
+        await shot(`agenda-month-${width}-${theme}`);
+      });
+    }
+    await evaluate(`localStorage.removeItem("helvyx-agenda-mode")`);
   }
 
   // ---------- actions: the things the app is for, on PC and phone ----------
