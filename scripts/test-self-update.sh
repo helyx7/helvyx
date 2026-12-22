@@ -104,3 +104,17 @@ HOME="$t/builder" PATH="$t/stub:$PATH" bash "$t/manual/scripts/update.sh" > "$t/
 [ ! -e "$t/builder/cwd" ] || { echo "FAIL update.sh built unsigned code"; exit 1; }
 grep -qx 'systemctl start helvyx-update.service' "$t/sudo" || { echo "FAIL update.sh must start the signed update"; cat "$t/sudo"; exit 1; }
 echo "ok  update.sh on the server only starts the signed update"
+
+# Desktop update (scripts/update.sh): without a database address nothing is pulled or replaced.
+d="$t/desktop"; mkdir -p "$d/repo/scripts" "$d/home/.local/bin" "$d/stubs"
+sed "s|/etc/systemd/system/helvyx.service|$d/no-server|g" "$upd" > "$d/repo/scripts/update.sh"
+for c in git cargo systemctl sudo; do printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\n' "$c" "$d" > "$d/stubs/$c"; chmod +x "$d/stubs/$c"; done
+echo old > "$d/home/.local/bin/helvyx"
+mkdir -p "$d/repo/target/release" "$d/repo/deploy"; echo new > "$d/repo/target/release/helvyx"; echo unit > "$d/repo/deploy/helvyx-user.service"
+desktop() { HOME="$d/home" PATH="$d/stubs:$PATH" bash "$d/repo/scripts/update.sh" > "$t/log" 2>&1; }
+if desktop; then echo "FAIL desktop update without database.env: should exit non-zero"; exit 1; fi
+check "desktop update without database.env: old binary kept" "$d/home/.local/bin/helvyx" old
+[ ! -e "$d/calls" ] && echo "ok  desktop update without database.env: nothing pulled or restarted" || { echo "FAIL calls:"; cat "$d/calls"; exit 1; }
+mkdir -p "$d/home/.config/helvyx/secrets"; echo HELVYX_DATABASE_URL=x > "$d/home/.config/helvyx/secrets/database.env"
+desktop || true
+check "desktop update with database.env: new binary" "$d/home/.local/bin/helvyx" new
