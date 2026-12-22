@@ -145,6 +145,7 @@
           : `La demande a échoué (${response.status}). Réessaie.`,
       );
       failure.status = response.status;
+      failure.payload = payload;
       throw failure;
     }
     return payload;
@@ -735,15 +736,20 @@
       document.addEventListener("focusout", flushPendingRefresh);
       document.addEventListener("close", flushPendingRefresh, true); // <dialog> close does not bubble
       // Never lose a decision that is still inside its "Annuler" window.
-      window.addEventListener("pagehide", () => { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); });
+      window.addEventListener("pagehide", () => { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); releaseNoteDrafts(); });
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "hidden") { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); }
-        else if (state.user) sendStoredDecisions();
+        else if (state.user) {
+          sendStoredDecisions();
+          freshenNotes();
+        }
       });
       window.addEventListener("offline", () => setServerOnline(false));
       window.addEventListener("online", () => retryConnection());
+      setInterval(keepNoteDrafts, 20000);
       state.networkListeners = true;
     }
+    if (adoptNoteDrafts()) flushNoteSave();
 
     delete root.dataset.currentView; // opening the app is not a view switch: no transition
     navigate(state.view || "today");
@@ -767,6 +773,7 @@
     state.stream.addEventListener("error", () => setServerOnline(false));
     state.stream.addEventListener("refresh", () => {
       refresh({ quiet: true });
+      freshenNotes();
     });
   }
 
@@ -4286,7 +4293,7 @@
 
   // ---------- Notes: Markdown editor, preview, tags, pin, search (#26) ----------
   // The list is on the left; the open note on the right (phone: one or the other). Edits save by themselves.
-  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, pending: null, retries: 0, tagError: "", tab: "preview", filter: "all", category: "", doc: null, docs: [], events: [] };
+  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, drafts: new Map(), server: new Map(), base: null, retries: 0, tagError: "", tab: "preview", filter: "all", category: "", doc: null, docs: [], events: [] };
 
   const noteTags = (note) => { try { return JSON.parse(note.tags || "[]"); } catch { return []; } };
 
@@ -4294,9 +4301,64 @@
   const NOTE_FIELD_GROUPS = [["title", "body_md"], ["tags", "pinned"], ["category", "event_id"]];
   const NOTE_RETRY_MS = [2000, 5000, 10000];
 
+  // What is typed and not confirmed by the server, one draft per note: { id, patch, base, sent }.
+  // base: the note this page started from (version, title, text). sent: texts the server may have taken without an answer.
+  // Each draft is also kept on the device, under a key of this page only, so two tabs never write over each other.
+  const DRAFT_KEY = "helvyx-note-draft:";
+  const PAGE_ID = Math.random().toString(36).slice(2);
+  const DRAFT_ABANDONED_MS = 90000; // a background tab may run its timers only once a minute
+  const noteBase = ({ version, title, body_md }) => ({ version, title, body_md });
+  const sameText = (a, b) => a.title === b.title && a.body_md === b.body_md;
+  const draftHasText = (draft) => "title" in draft.patch || "body_md" in draft.patch;
+  // As the server will store it: a title is trimmed, and never empty.
+  const draftText = ({ base, patch }) => ({ title: "title" in patch ? patch.title.trim() || "Sans titre" : base.title, body_md: patch.body_md ?? base.body_md });
+
+  function storeDraft(draft, at = Date.now()) {
+    try {
+      const { id, patch, base, sent } = draft;
+      localStorage.setItem(`${DRAFT_KEY}${PAGE_ID}:${id}`, JSON.stringify({ id, patch, base, sent, at }));
+    } catch { /* storage full or unavailable: the draft lives in this page only */ }
+  }
+
+  function dropDraft(id) {
+    notesUI.drafts.delete(id);
+    try { localStorage.removeItem(`${DRAFT_KEY}${PAGE_ID}:${id}`); } catch { /* nothing was stored */ }
+  }
+
+  // The page is going away: any page may take its drafts at once.
+  const releaseNoteDrafts = () => notesUI.drafts.forEach((draft) => storeDraft(draft, 0));
+
+  // Takes the drafts of pages that are gone. One draft per note at a time; the others wait their turn.
+  function adoptNoteDrafts() {
+    let taken = 0;
+    try {
+      for (const key of Object.keys(localStorage).filter((name) => name.startsWith(DRAFT_KEY) && !name.startsWith(`${DRAFT_KEY}${PAGE_ID}:`))) {
+        const { at, ...draft } = JSON.parse(localStorage.getItem(key));
+        if (notesUI.drafts.has(draft.id) || Math.abs(Date.now() - at) < DRAFT_ABANDONED_MS) continue;
+        notesUI.drafts.set(draft.id, { ...draft, adopted: true });
+        storeDraft(draft);
+        localStorage.removeItem(key);
+        taken += 1;
+      }
+    } catch { /* storage unavailable: nothing to take */ }
+    return taken;
+  }
+
+  // Shows the other tabs that this page still holds its drafts, and looks for abandoned ones.
+  function keepNoteDrafts() {
+    if (!state.user) return;
+    notesUI.drafts.forEach((draft) => storeDraft(draft));
+    if (adoptNoteDrafts()) flushNoteSave();
+  }
+
+  const withDraft = (note) => {
+    const patch = notesUI.drafts.get(note.id)?.patch;
+    return patch ? { ...note, ...patch, ...(patch.tags ? { tags: JSON.stringify(patch.tags) } : {}) } : note;
+  };
+
   // Fields the user edited while a request was running keep their newer value.
   function applySavedNote(id, saved, patch) {
-    const newer = notesUI.pending?.id === id ? notesUI.pending.patch : {};
+    const newer = notesUI.drafts.get(id)?.patch ?? {};
     const fresh = Object.fromEntries(Object.entries(saved).filter(([key]) => !(key in newer)));
     const at = notesUI.notes.findIndex((n) => n.id === id);
     if (at >= 0) notesUI.notes[at] = { ...notesUI.notes[at], ...fresh };
@@ -4317,13 +4379,8 @@
     return stripMarkdown((body || "").slice(0, 1000)).slice(0, 110);
   }
 
-  function requeueNoteFields(id, patch) {
-    const newer = notesUI.pending?.id === id ? notesUI.pending.patch : {};
-    notesUI.pending = { id, patch: { ...patch, ...newer } };
-  }
-
   // A request that is not worth repeating: the server understood and refused (400, 404...).
-  const noteRefused = (failure) => failure.status >= 400 && failure.status < 500 && ![408, 429].includes(failure.status);
+  const noteRefused = (failure) => failure.status >= 400 && failure.status < 500 && ![401, 408, 429].includes(failure.status);
 
   // keepalive lets a small request finish while the page is being hidden or closed. Large bodies
   // (the browser caps keepalive at 64 KiB) and any keepalive failure go through the normal path, which
@@ -4347,58 +4404,203 @@
     return notesUI.inflight;
   }
 
-  async function runNoteSave({ keepalive = false } = {}) {
-    clearTimeout(notesUI.saveTimer);
-    const job = notesUI.pending;
-    if (!job) return;
-    notesUI.pending = null;
-    document.getElementById("noteStatus")?.replaceChildren(document.createTextNode("Enregistrement…"));
-    let failure = null;
-    let refused = null;
-    for (const keys of NOTE_FIELD_GROUPS) {
-      const patch = Object.fromEntries(keys.filter((key) => key in job.patch).map((key) => [key, job.patch[key]]));
-      if (!Object.keys(patch).length) continue;
+  // The server's note is not the one the draft started from. Our own text: "saved". Only tags, pin or links changed, or
+  // nothing typed here: "again", on the new version. Two different texts: "conflict", the user chooses.
+  function judgeDraft(draft, note) {
+    if (!draftHasText(draft)) return "again";
+    if (sameText(draftText(draft), note)) return "saved";
+    return [draft.base, ...draft.sent].some((text) => sameText(text, note)) ? "again" : "conflict";
+  }
+
+  async function sendDraftPart(draft, patch, keepalive) {
+    // An older server gives no version and refuses nothing: a draft from another page is compared here instead.
+    if (draft.adopted && draft.base.version === undefined) {
+      const note = (await api("/api/notes")).notes.find((entry) => entry.id === draft.id);
+      if (!note) throw Object.assign(new Error("Cette note n’existe plus."), { status: 404 });
+      const verdict = judgeDraft(draft, note);
+      if (verdict === "saved") return note;
+      if (verdict === "conflict") throw Object.assign(new Error("La note a changé ailleurs."), { status: 409, conflict: note });
+      draft.base = noteBase(note);
+      draft.adopted = false;
+    }
+    for (let attempt = 1; ; attempt += 1) {
+      if ("title" in patch || "body_md" in patch) {
+        draft.sent = [...draft.sent, draftText({ base: draft.base, patch })].slice(-3);
+        storeDraft(draft, keepalive ? 0 : Date.now());
+      }
       try {
-        const saved = await sendNotePatch(job.id, patch, keepalive);
-        applySavedNote(job.id, saved, patch);
-      } catch (cause) {
-        if (noteRefused(cause)) {
-          // Say it once and keep the text on screen; repeating the same request cannot succeed.
-          refused = refused || cause;
-        } else {
-          failure = failure || cause;
-          requeueNoteFields(job.id, patch);
-        }
+        return await sendNotePatch(draft.id, draft.base.version === undefined ? patch : { ...patch, base_version: draft.base.version }, keepalive);
+      } catch (failure) {
+        const note = failure.status === 409 && failure.payload?.note;
+        if (!note || attempt === 4) throw failure;
+        const verdict = judgeDraft(draft, note);
+        if (verdict === "saved") return note;
+        if (verdict === "conflict") throw Object.assign(failure, { conflict: note });
+        draft.stale = draft.stale || ![draft.base, ...draft.sent].some((text) => sameText(text, note));
+        draft.base = noteBase(note);
       }
     }
-    if (refused) {
-      const status = document.getElementById("noteStatus");
-      if (status) status.textContent = "Non enregistré";
-      toast(refused.message);
+  }
+
+  // Sends one draft. Returns the failure to retry later, if any.
+  async function saveDraft(draft, keepalive) {
+    const { id } = draft;
+    let retry = null;
+    for (const keys of NOTE_FIELD_GROUPS) {
+      const patch = Object.fromEntries(keys.filter((key) => key in draft.patch).map((key) => [key, draft.patch[key]]));
+      if (!Object.keys(patch).length) continue;
+      try {
+        const saved = await sendDraftPart(draft, patch, keepalive);
+        if (notesUI.drafts.get(id) !== draft) return null; // the note was deleted meanwhile
+        draft.base = noteBase(saved);
+        draft.sent = [];
+        // A field typed again while the request ran keeps its newer value.
+        for (const key of keys) if (key in patch && draft.patch[key] === patch[key]) delete draft.patch[key];
+        notesUI.server.set(id, draft.base);
+        if (notesUI.active === id && !draft.stale) notesUI.base = draft.base;
+        applySavedNote(id, saved, patch);
+        if (Object.keys(draft.patch).length) storeDraft(draft);
+        else dropDraft(id);
+      } catch (failure) {
+        if (notesUI.drafts.get(id) !== draft) return null;
+        if (failure.conflict) {
+          draft.conflict = failure.conflict;
+          paintNoteConflict(draft);
+          return null;
+        }
+        if (failure.status === 404 && draftHasText(draft)) {
+          try {
+            await draftToNewNote(draft, draftText(draft).title);
+            toast("Cette note avait été supprimée ailleurs : ton texte est dans une nouvelle note.");
+            return null;
+          } catch (cause) { return cause; }
+        }
+        if (!noteRefused(failure) || failure.status === 409) { retry = retry || failure; continue; }
+        // Say it once and keep the text on screen and on the device; repeating the same request cannot succeed.
+        if ("title" in patch || "body_md" in patch) draft.refused = true;
+        else for (const key of keys) delete draft.patch[key];
+        if (Object.keys(draft.patch).length) storeDraft(draft);
+        else dropDraft(id);
+        setNoteStatus(id, "Non enregistré");
+        notesUI.lastRefused = id;
+        toast(failure.message);
+      }
     }
-    if (failure) {
-      notesUI.retries = Math.min(notesUI.retries + 1, NOTE_RETRY_MS.length);
-      const status = document.getElementById("noteStatus");
-      if (status) status.textContent = "Non enregistré, nouvel essai bientôt";
-      if (notesUI.retries === 1) toast(failure.message);
-      notesUI.saveTimer = setTimeout(flushNoteSave, NOTE_RETRY_MS[notesUI.retries - 1]);
+    if (draft.stale && !notesUI.drafts.has(id)) showNewestNote();
+    return retry;
+  }
+
+  function setNoteStatus(id, text) {
+    const status = document.getElementById("noteStatus");
+    if (status && notesUI.active === id) status.textContent = text;
+  }
+
+  async function runNoteSave({ keepalive = false } = {}) {
+    clearTimeout(notesUI.saveTimer);
+    if (!state.user) return; // the drafts wait for the next login
+    let retry = null;
+    for (const draft of [...notesUI.drafts.values()]) {
+      if (draft.conflict || draft.refused) continue;
+      setNoteStatus(draft.id, "Enregistrement…");
+      notesUI.lastRefused = null;
+      const failure = await saveDraft(draft, keepalive);
+      if (failure) {
+        retry = retry || failure;
+        setNoteStatus(draft.id, "Non enregistré, nouvel essai bientôt");
+        if (failure.offline || failure.unauthorized) break; // the others would fail the same way
+      } else if (!notesUI.drafts.has(draft.id) && notesUI.lastRefused !== draft.id) {
+        setNoteStatus(draft.id, notesUI.tagError ? `Étiquettes non enregistrées : ${notesUI.tagError}` : "Enregistré");
+      }
+    }
+    if (!retry) {
+      notesUI.retries = 0;
       return;
     }
-    notesUI.retries = 0;
-    if (!refused && notesUI.active === job.id && !notesUI.pending) {
-      const el = document.getElementById("noteStatus");
-      if (el) el.textContent = notesUI.tagError ? `Étiquettes non enregistrées : ${notesUI.tagError}` : "Enregistré";
-    }
+    notesUI.retries = Math.min(notesUI.retries + 1, NOTE_RETRY_MS.length);
+    if (notesUI.retries === 1) toast(retry.message);
+    clearTimeout(notesUI.saveTimer);
+    notesUI.saveTimer = setTimeout(flushNoteSave, NOTE_RETRY_MS[notesUI.retries - 1]);
   }
 
   function queueNoteSave(id, patch) {
     const at = notesUI.notes.findIndex((n) => n.id === id);
-    if (at >= 0) notesUI.notes[at] = { ...notesUI.notes[at], ...patch };
-    notesUI.pending = { id, patch: { ...(notesUI.pending?.id === id ? notesUI.pending.patch : {}), ...patch } };
-    const status = document.getElementById("noteStatus");
-    if (status) status.textContent = "Modifications…";
+    const draft = notesUI.drafts.get(id) || { id, patch: {}, base: notesUI.base, sent: [] };
+    Object.assign(draft.patch, patch);
+    delete draft.refused;
+    notesUI.drafts.set(id, draft);
+    storeDraft(draft);
+    if (at >= 0) notesUI.notes[at] = withDraft(notesUI.notes[at]);
+    if (draft.conflict) return; // kept on the device until the user has chosen
+    setNoteStatus(id, "Modifications…");
     clearTimeout(notesUI.saveTimer);
     notesUI.saveTimer = setTimeout(flushNoteSave, 800);
+  }
+
+  // ---------- The same note changed here and elsewhere ----------
+  function paintNoteConflict(draft) {
+    const box = document.getElementById("noteConflict");
+    if (!box || notesUI.active !== draft.id) {
+      toast(`« ${draft.conflict.title} » a été modifiée ailleurs. Ton texte est gardé : ouvre la note pour choisir.`);
+      return;
+    }
+    setNoteStatus(draft.id, "Non enregistré");
+    box.innerHTML = `<div class="grid gap-3 border border-solid border-rub p-4" role="alert">
+      <p class="m-0"><strong class="rub">Cette note a été modifiée ailleurs.</strong> Ton texte n’est pas enregistré : il reste ici et sur cet appareil. Choisis quoi faire.</p>
+      <details><summary class="min-h-11 content-center underline">Lire l’autre version</summary><h3 class="m-0">${esc(draft.conflict.title)}</h3><p class="m-0 max-h-60 overflow-auto whitespace-pre-wrap" tabindex="0">${esc(draft.conflict.body_md || "Note vide")}</p></details>
+      <div class="flex flex-wrap gap-2"><button class="btn btn-primary" type="button" data-keep-both>Garder les deux</button><button class="btn" type="button" data-take-other>Prendre l’autre version</button></div>
+      <p class="field-hint">« Garder les deux » met ton texte dans une nouvelle note.</p>
+    </div>`;
+    box.querySelector("[data-keep-both]").addEventListener("click", async (event) => {
+      event.currentTarget.disabled = true;
+      try {
+        await draftToNewNote(draft, `${draftText(draft).title.slice(0, 145)} (ma version)`);
+        toast("Les deux textes sont gardés. Le tien est dans cette nouvelle note.");
+      } catch (failure) {
+        box.querySelector("[data-keep-both]").disabled = false;
+        toast(failure.message);
+      }
+    });
+    box.querySelector("[data-take-other]").addEventListener("click", async () => {
+      if (!await confirmDialog({ title: "Prendre l’autre version ?", message: "Le texte que tu as écrit ici sera effacé de cet appareil.", confirmLabel: "Effacer mon texte" })) return;
+      dropDraft(draft.id);
+      await notesUI.show?.(draft.id);
+    });
+  }
+
+  // The draft becomes a note of its own; the stored copy goes only once the server has it.
+  async function draftToNewNote(draft, title) {
+    const entry = notesUI.notes.find((note) => note.id === draft.id);
+    const note = await api("/api/notes", { method: "POST", body: JSON.stringify({ title, body_md: draftText(draft).body_md, tags: draft.patch.tags || (entry ? noteTags(entry) : []), category: draft.patch.category ?? entry?.category ?? "" }) });
+    dropDraft(draft.id);
+    if (document.getElementById("knowledgeView") && notesUI.active === draft.id) notesUI.show?.(note.id); // not awaited: opening a note waits for the save that may be calling this
+  }
+
+  // Loads the notes again after a change elsewhere. Our own saves announce themselves too, hence the short wait.
+  function freshenNotes() {
+    if (document.hidden || !document.getElementById("knowledgeView")) return;
+    clearTimeout(notesUI.freshTimer);
+    notesUI.freshTimer = setTimeout(() => {
+      if (document.getElementById("knowledgeView")) notesUI.reload?.().then(showNewestNote).catch(() => {}); // the banner says when the server is away
+    }, 400);
+  }
+
+  // Nothing typed here and the open note is newer on the server: show it, cursor and scroll kept.
+  async function showNewestNote() {
+    const id = notesUI.active;
+    const fresh = notesUI.server.get(id);
+    if (!fresh || !notesUI.base || notesUI.drafts.has(id) || notesUI.tagError || document.querySelector("dialog[open]")) return;
+    if (fresh.version === notesUI.base.version && sameText(fresh, notesUI.base)) return;
+    const field = document.activeElement?.closest?.(".note-editor") ? document.activeElement : null;
+    const { id: name, selectionStart, selectionEnd } = field || {};
+    const top = document.getElementById("noteBody")?.scrollTop;
+    await notesUI.open?.(id);
+    const again = name && document.getElementById(name);
+    if (again) {
+      again.focus({ preventScroll: true });
+      if (selectionStart != null) again.setSelectionRange(selectionStart, selectionEnd);
+    }
+    const body = document.getElementById("noteBody");
+    if (body && top) body.scrollTop = top;
   }
 
   // Up to 20 tags, each 1 to 40 characters once trimmed; the server enforces the same limits.
@@ -4435,7 +4637,8 @@
     if (notesUI.tag) params.set("tag", notesUI.tag);
     params.set("sort", notesUI.sort);
     const data = await api(`/api/notes?${params}`);
-    notesUI.notes = data.notes;
+    notesUI.server = new Map(data.notes.map((note) => [note.id, noteBase(note)]));
+    notesUI.notes = data.notes.map(withDraft);
     notesUI.tags = data.tags;
     return data;
   }
@@ -4506,8 +4709,9 @@
         <button class="btn btn-small btn-quiet note-pin-toggle" type="button" id="notePin" aria-pressed="${note.pinned ? "true" : "false"}">${icons.pin}<span>${note.pinned ? "Épinglée" : "Épingler"}</span></button>
         <button class="btn btn-small btn-quiet source-remove" type="button" id="noteDelete">Supprimer</button>
       </div>
+      <div id="noteConflict"></div>
       <label class="visually-hidden" for="noteTitle">Titre</label>
-      <input id="noteTitle" class="note-title-input" maxlength="160" value="${esc(note.title)}" placeholder="Titre de la note">
+      <input id="noteTitle" class="note-title-input" maxlength="160" value="${note.title === "Sans titre" ? "" : esc(note.title)}" placeholder="Sans titre">
       <label class="visually-hidden" for="noteTags">Étiquettes</label>
       <input id="noteTags" class="note-tags-input" maxlength="840" value="${esc(noteTags(note).join(", "))}" placeholder="Étiquettes, séparées par des virgules">
       <div class="form-grid note-meta-fields">
@@ -4622,11 +4826,18 @@
       notesUI.active = id;
       notesUI.doc = null;
       notesUI.tagError = "";
+      const draft = notesUI.drafts.get(id);
+      notesUI.base = draft?.base ?? notesUI.server.get(id);
       main.innerHTML = noteEditorHtml(note);
       layout.classList.add("has-active");
       markCurrent();
       wireEditor(note);
+      if (draft?.conflict) paintNoteConflict(draft);
+      else if (draft) setNoteStatus(id, "Non enregistré");
     };
+    notesUI.reload = reload;
+    notesUI.open = open;
+    notesUI.show = async (id) => { await reload(); await open(id); };
     const openDoc = async (id) => {
       await flushNoteSave();
       const doc = notesUI.docs.find((entry) => entry.id === id);
@@ -4673,9 +4884,9 @@
         const ok = await confirmDialog({ title: `Supprimer « ${title.value || "Sans titre"} » ?`, message: "La note sera supprimée définitivement.", confirmLabel: "Supprimer" });
         if (!ok) return;
         try {
-          notesUI.pending = null;
           clearTimeout(notesUI.saveTimer);
           await api(`/api/notes/${note.id}`, { method: "DELETE" });
+          dropDraft(note.id);
           toast("Note supprimée.");
           close();
           await reload();
@@ -5748,6 +5959,7 @@
   }
 
   async function logout() {
+    await flushNoteSave();
     try {
       await api("/api/logout", { method: "POST" });
     } finally {
