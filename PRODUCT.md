@@ -60,7 +60,7 @@ Success means the owner never misses a deadline because it was hidden in another
 
 ## Evidence on Hand
 
-- Real app UI: `crates/server/src/dashboard.html`, `crates/server/assets/dashboard.css`, `crates/server/assets/dashboard.js`.
+- Real app UI: `crates/server/src/dashboard.html`, `crates/server/assets/css/` (sources; `dashboard.css` is compiled from them by `scripts/css.sh` and committed), `crates/server/assets/dashboard.js`.
 - Icons: `crates/server/assets/icon.svg`, `icon-maskable.svg` and PNG renders.
 - No testimonials, users beyond the owner, metrics or marketing material exist. Do not fabricate any.
 

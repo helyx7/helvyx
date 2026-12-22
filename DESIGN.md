@@ -13,12 +13,13 @@ typography: { display: Playfair, body: Libre Franklin }
 The code is the reference: `crates/server/assets/css/almanach.css` (tokens at the top, then one section per page),
 `engrave.js` (pictures) and the markup in `dashboard.js`. If this file and the CSS disagree, the CSS is right.
 
-**Styles are moving to Tailwind CSS, one screen at a time** (ADR-019). Done: Aujourd'hui.
+**Tailwind CSS is for new blocks only** (ADR-019). Aujourd'hui was the pilot and stays; the other old screens
+keep their hand-written styles and are not converted. The pilot brought no size gain beyond minifying.
 
 - `css/tailwind.css` is the entry. It gives the tokens below their utility names: `text-ink2`, `border-line`, `bg-rub`.
 - After a change in `css/` or in a class of `dashboard.js`, run `bash scripts/css.sh`. It writes `dashboard.css`, which is
   committed and never edited by hand. `bash scripts/css.sh --check` fails when that file is stale.
-- A moved screen uses utilities in its markup. A component used by several screens (`.btn`, `.panel-header`) stays a class.
+- A new block uses utilities in its markup. A component used by several screens (`.btn`, `.panel-header`) stays a class.
 - Widths: `max-narrow:` is under 360 px, `max-tablet:` is 800 px and less, `tablet:max-wide:` is 801 to 1240 px.
 - Type: `type-h3`, `type-title` (16/24, 500), `type-body`, `type-small` and `type-meta` are the roles of section 3.
 

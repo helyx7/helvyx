@@ -15,6 +15,16 @@ jobs:
       - run: cargo test --workspace
       - run: bash scripts/test-self-update.sh
 
+  # The web page without a browser: compiled CSS up to date, searches, quick add dates. Uses the Node of the runner.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --check crates/server/assets/dashboard.js
+      - run: bash scripts/css.sh --check
+      - run: node scripts/test-filters.mjs
+      - run: node scripts/test-quick-add.mjs
+
   # Informational until rustfmt/clippy are installed on the dev box too:
   # this job reports style/clippy findings without blocking merges.
   lint:
