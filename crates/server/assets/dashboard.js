@@ -2887,12 +2887,14 @@
     let day = null;
     let hours = null;
     let minutes = 0;
-    const folded = () => fold(text);
+    // The punctuation that ends a word counts as a space: "3 mars, 14h".
+    const folded = () => fold(text).replace(/[,;:?.]+(?=\s)/g, (marks) => " ".repeat(marks.length));
     const takeFolded = (regex, handler) => {
       const match = folded().match(regex);
       if (!match) return;
       handler(match);
-      text = text.slice(0, match.index) + " ".repeat(match[0].length) + text.slice(match.index + match[0].length);
+      const after = text.slice(match.index + match[0].length).replace(/^[,;:?.]+/, "");
+      text = text.slice(0, match.index) + " ".repeat(match[0].length) + after;
     };
     // "1er mars", "18/12/2027". Without a year: this year or the next, whichever has that day and is not over.
     const numericDate = /\s(?:le\s+)?(0?[1-9]|[12]\d|3[01])[/.](0?[1-9]|1[0-2])(?:[/.](\d{4}|\d{2}))?(?=\s)/;
@@ -2943,8 +2945,11 @@
     takeFolded(new RegExp(`\\s${every}\\s+mois(?=\\s)`), () => { result.recurrence = { freq: "monthly", interval: 1 }; });
     // Only an hour that exists: "24h du Mans" stays in the title.
     // In "8h 12 mars" the 12 is the day, not the minutes.
-    takeFolded(new RegExp(`\\s(?:a\\s+)?([01]?\\d|2[0-3])\\s*h(?:([0-5]\\d)|\\s+([0-5]\\d)(?!\\s+(?:${MONTHS.join("|")})\\s))?(?=\\s)`), (m) => { hours = Number(m[1]); minutes = Number(m[2] || m[3] || 0); });
-    if (hours === null) takeFolded(/\s(?:a\s+)?([01]?\d|2[0-3]):([0-5]\d)(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2]); });
+    const hour = `([01]?\\d|2[0-3])(?:\\s*h(?:([0-5]\\d)|\\s+([0-5]\\d)(?!\\s+(?:${MONTHS.join("|")})\\s))?|:([0-5]\\d))`;
+    const takeHour = (m) => { hours = Number(m[1]); minutes = Number(m[2] || m[3] || m[4] || 0); };
+    // "14h - 16h", "de 14h à 16h": a task has one hour, the first.
+    takeFolded(new RegExp(`\\s(?:(?:de|a)\\s+)?${hour}(?:\\s*[-–]\\s*|\\s+a\\s+)${hour}(?=\\s)`), takeHour);
+    if (hours === null) takeFolded(new RegExp(`\\s(?:a\\s+)?${hour}(?=\\s)`), takeHour);
     if (hours === null) takeFolded(/\s(?:a\s+)?midi(?=\s)/, () => { hours = 12; });
     takeFolded(/\sce\s+soir(?=\s)/, () => { day = startOfLocalDay(now); if (hours === null) hours = 19; });
     takeFolded(/\s(?:aujourd'?hui|auj)(?=\s)/, () => { day = startOfLocalDay(now); });
