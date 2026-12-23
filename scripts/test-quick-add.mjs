@@ -111,5 +111,13 @@ const cases = [
 ];
 const wrong = cases.flatMap(([input, expected, now = MONDAY]) => { const got = show(parse(input, new Date(now))); return got === expected ? [] : [`${input}\n    expected ${expected}\n    got      ${got}`]; });
 if (!wrong.length) assert.equal(show(parse("Dossier 1er février".normalize("NFD"), new Date(MONDAY))), "Dossier | 2027-02-01", "accents typed as separate characters");
+// The parser runs at each key press: a long hostile line must not freeze the page (regex backtracking).
+for (const [part, gap, end] of [["1h", "   ", "x"], ["1 h", "   ", "x"], ["1h 30", "  ", "x"], ["14h - 16h #a !2 de à", "   ", "x"], ["!!! urgent!! -", "    ", "x"], ["3 mars 28", "  ", "x"], ["", "        ", "x"]]) {
+  const line = `x 3 mars 28${(gap + part).repeat(18)}${gap}${end}`;
+  const start = performance.now();
+  parse(line, new Date(MONDAY));
+  const took = performance.now() - start;
+  if (took >= 100) wrong.push(`slow (${took.toFixed(0)} ms): ${JSON.stringify(part)} x18, ${gap.length} spaces`);
+}
 console.log(wrong.length ? `${wrong.length} of ${cases.length} wrong\n  ${wrong.join("\n  ")}` : `test-quick-add: ok (${cases.length} cases)`);
 process.exit(wrong.length ? 1 : 0);
