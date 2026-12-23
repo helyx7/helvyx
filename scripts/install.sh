@@ -161,7 +161,8 @@ if [ "$MODE" = "system" ]; then
   sudo systemctl enable helvyx
   sudo systemctl restart helvyx
   echo "==> installed as a system service (helvyx.service)"
-  HELVYX_CONFIG="$CONF" HELVYX_DATA_DIR="$DATA/data" "$BIN" doctor || true
+  # As helvyx, the database role: PostgreSQL refuses root (« role "root" does not exist »).
+  sudo -u helvyx env HELVYX_CONFIG="$CONF" HELVYX_DATA_DIR="$DATA/data" "$BIN" doctor || true
   exit 0
 fi
 
