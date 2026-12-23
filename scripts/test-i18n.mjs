@@ -54,6 +54,22 @@ for (const [saved, expected] of [["fr", "2 sources : 3 nouveaux, 1 mis à jour. 
 // Decimals: a comma in French, a point in English.
 const number = (saved) => new Function("readPref", `${text["i18n.js"]}\n${text["stats.js"].match(/  function statNumber\([\s\S]*?\n  \}/)[0]}\n return statNumber(1.5, 1);`)(() => saved);
 if (number("fr") !== "1,5" || number("en") !== "1.5") faults.push(`statNumber: ${number("fr")} in French, ${number("en")} in English`);
+// A document: its size in the units of the language, labels that follow it, and a file name made readable.
+const documents = (saved) => new Function("readPref", `${text["i18n.js"]}\n${text["documents.js"].slice(0, text["documents.js"].indexOf("  function docSheet("))}
+  return { size: [0, 1023, 2048, 2621440].map(formatBytes).join(), label: DOCUMENT_KINDS.other.label, docTitle };`)(() => saved);
+for (const [saved, expected] of [["fr", "0 o,1023 o,2 Ko,2,5 Mo Fichier"], ["en", "0 B,1023 B,2 KB,2.5 MB File"]]) {
+  const { size, label } = documents(saved);
+  if (`${size} ${label}` !== expected) faults.push(`documents, ${saved}: ${size} ${label} instead of ${expected}`);
+}
+for (const [name, expected] of [
+  ["20 - Courses/Module 123/Summary_final_v2.md", "Summary final v2"], ["lettre_de_motivation__FINAL-v3.docx", "Lettre de motivation FINAL-v3"],
+  ["Budget%202026_V1.xlsx", "Budget 2026 V1"], ["100% coton.pdf", "100% coton"], ["fiche.révision.chap.4.md", "Fiche révision chap 4"],
+  ["Notes v2.1.pdf", "Notes v2.1"], ["app_v0.4.0.0.zip", "App v0.4.0.0"], ["plan.final", "Plan.final"], ["2026-10-14.md", "2026-10-14"],
+  ["RÃ©sumÃ©.pdf", "Résumé"], ["SÃO PAULO.pdf", "SÃO PAULO"], ["Re\u0301sume\u0301 (1).pdf", "Résumé (1)"], ["iPhone.png", "iPhone"], ["README", "README"], [".md", ".md"], ["", ""],
+]) {
+  const seen = documents("fr").docTitle(name);
+  if (seen !== expected) faults.push(`docTitle(${JSON.stringify(name)}): ${JSON.stringify(seen)} instead of ${JSON.stringify(expected)}`);
+}
 if (wanted.size < 900 || plurals.length < 30) faults.push(`only ${wanted.size} texts and ${plurals.length} plurals found: the search is broken`);
 if (faults.length) { console.error(faults.join("\n")); process.exit(1); }
 console.log(`test-i18n: ${wanted.size} texts, all in English`);
