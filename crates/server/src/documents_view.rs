@@ -163,7 +163,9 @@ pub fn sanitize_html(html: &str) -> String {
 /// gets the `is-missing` class. `None` marks nothing.
 pub fn render_markdown(source: &str, known: Option<&HashSet<String>>) -> String {
     let (yaml, source) = split_frontmatter(source);
-    let mut html = yaml.map(properties_html).unwrap_or_default();
+    let mut html = yaml
+        .map(|yaml| properties_html(yaml, known))
+        .unwrap_or_default();
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_TASKLISTS);
@@ -438,7 +440,7 @@ fn split_frontmatter(source: &str) -> (Option<&str>, &str) {
 
 /// Properties block from frontmatter: `key: value`, `key: [a, b]`, or `key:` followed by `- item` lines.
 /// Tags (and any list) show as chips. Nested mappings are skipped. Empty when there is nothing to show.
-fn properties_html(yaml: &str) -> String {
+fn properties_html(yaml: &str, known: Option<&HashSet<String>>) -> String {
     let mut rows: Vec<(&str, Vec<&str>)> = Vec::new();
     for line in yaml.lines() {
         if let Some(item) = line.trim_start().strip_prefix("- ") {
@@ -472,6 +474,10 @@ fn properties_html(yaml: &str) -> String {
     if rows.is_empty() {
         return String::new();
     }
+    let value_html = |value: &str| match value.starts_with("[[") {
+        true => inline_html(value, ' ', known),
+        false => escape_html(value),
+    };
     let mut html = String::from("<dl class=\"properties\">");
     for (key, items) in rows {
         html.push_str(&format!(
@@ -480,13 +486,10 @@ fn properties_html(yaml: &str) -> String {
         ));
         if key == "tags" || items.len() > 1 {
             for item in items.iter().filter(|v| !v.is_empty()) {
-                html.push_str(&format!(
-                    "<span class=\"tag\">{}</span> ",
-                    escape_html(item)
-                ));
+                html.push_str(&format!("<span class=\"tag\">{}</span> ", value_html(item)));
             }
         } else {
-            html.push_str(&escape_html(items.first().copied().unwrap_or("")));
+            html.push_str(&value_html(items.first().copied().unwrap_or("")));
         }
         html.push_str("</dd></div>");
     }
@@ -735,7 +738,16 @@ pub fn text_preview(bytes: &[u8]) -> (String, bool) {
 
 /// Read a CSV file as rows of strings (first sheet only).
 pub fn csv_table(bytes: &[u8]) -> Result<SheetView, String> {
+    // Excel writes `;` where the comma is the decimal sign, and .tsv files use tabs: the first line tells.
+    let first = bytes.split(|b| *b == b'\n').next().unwrap_or_default();
+    let count = |sep: u8| first.iter().filter(|b| **b == sep).count();
+    let delimiter = b"\t;,"
+        .iter()
+        .copied()
+        .max_by_key(|sep| count(*sep))
+        .unwrap_or(b',');
     let mut reader = csv::ReaderBuilder::new()
+        .delimiter(delimiter)
         .has_headers(false)
         .flexible(true)
         .from_reader(Cursor::new(bytes));
@@ -1427,6 +1439,35 @@ mod tests {
         assert!(table.truncated);
         assert_eq!(table.rows[0], vec!["nom".to_string(), "note".to_string()]);
         assert_eq!(table.rows[2][1], "=1+1", "formulas stay plain text");
+    }
+
+    #[test]
+    fn csv_separator_is_read_from_the_first_line() {
+        let row = |data: &str| csv_table(data.as_bytes()).unwrap().rows[1].clone();
+        assert_eq!(row("nom;prix\nCafé;2,50\n"), ["Café", "2,50"]);
+        assert_eq!(row("nom\tprix\nCafé\t2,50\n"), ["Café", "2,50"]);
+        assert_eq!(row("nom,prix\nCafé,2;50\n"), ["Café", "2;50"]);
+        assert_eq!(row("nom\nCafé\n"), ["Café"]);
+    }
+
+    #[test]
+    fn properties_show_links_as_links() {
+        let known = known_link_names(["Accueil.md"]);
+        let html = render_markdown(
+            "---\nup: \"[[Accueil]]\"\nvoir: [\"[[Absent|ici]]\", \"<b>\"]\n---\nx",
+            Some(&known),
+        );
+        assert!(
+            html.contains(
+                "<dd><span class=\"doc-wikilink\" data-wikilink=\"Accueil\">Accueil</span></dd>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("is-missing\" data-wikilink=\"Absent\">ici<"),
+            "{html}"
+        );
+        assert!(!html.contains("<b>"), "{html}");
     }
 
     #[test]
