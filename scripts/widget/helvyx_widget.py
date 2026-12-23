@@ -2,6 +2,7 @@
 """Today's tasks and events for a desktop bar (issue #93). Guide: docs/guides/WIDGET.md.
 
 Prints JSON for Waybar, or SwiftBar lines when SwiftBar runs it (SWIFTBAR=1). Read-only.
+`--panel` prints the JSON of the Noctalia plugin (bar, hover preview and panel; plain text).
 Python standard library only. `--self-check` tests the formatting without a server.
 The address and the token are never printed, so no error text from the network is shown.
 """
@@ -141,6 +142,78 @@ def summary(tasks, events, now):
     return state, " · ".join(text) or ("Agenda" if agenda else "Rien de prévu"), sections or [("Aujourd’hui", ["Rien de prévu"])]
 
 
+WEEKDAYS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
+MAX_PANEL_ROWS = 30
+PREVIEW_ROWS = 3
+
+
+def french_date(day):
+    return f"{WEEKDAYS[day.weekday()].capitalize()} {'1er' if day.day == 1 else day.day} {MONTHS[day.month - 1]} {day.year}"
+
+
+def panel(tasks, events, past, now):
+    """The Noctalia plugin's data: the page's words and day rules. Titles stay plain text."""
+    state, bar, _ = summary(tasks, events, now)
+    if not isinstance(past, list):
+        raise TypeError
+    now = now.astimezone()
+    start, end = midnight(now), midnight(now + timedelta(days=1))
+
+    def row(source, kind, time, note=""):
+        return {"kind": kind, "id": int(source["id"]), "time": time, "title": clean(source["title"]), "note": note}
+
+    decide, late, todo, agenda, following = [], [], [], [], None
+    for task in tasks:
+        due = local(task["due_at"]) if task.get("due_at") else None
+        day = f"{due:%d.%m}" if due else ""
+        if task["status"] == "late":
+            late.append((due or end, row(task, "task", day)))
+        elif task["status"] != "open" or due is None:
+            continue
+        elif due < now:
+            decide.append((due, row(task, "task", day)))
+        elif due < end:
+            todo.append((due, row(task, "task", "journée" if task.get("due_all_day") else f"{due:%H:%M}")))
+    for event in past:
+        begin = local(event["occurrence_start"])
+        decide.append((begin, row(event, "event", f"{begin:%d.%m}")))
+    for event in events:
+        if event.get("hidden"):
+            continue
+        begin = local(event["occurrence_start"])
+        finish = local(event["occurrence_end"]) if event.get("occurrence_end") else None
+        if event["all_day"]:
+            if begin < end and (finish or begin + timedelta(days=1)) > start:
+                agenda.append(((0, start), row(event, "event", "journée")))
+        elif begin < end and (begin >= start or (finish or begin) >= now):
+            time = f"{begin:%H:%M}" if begin >= start else f"{begin:%d.%m %H:%M}"
+            entry = row(event, "event", time, "terminé" if (finish or begin) < now else "")
+            agenda.append(((1, begin), entry))
+            if (finish or begin) >= now and (following is None or (begin < start, begin) < following[0]):
+                following = (begin < start, begin), entry
+
+    ordered = lambda pairs: [entry for _, entry in sorted(pairs, key=lambda pair: pair[0])]
+    groups = [("À décider", ordered(decide)), ("Gardées en retard", ordered(late)), ("À faire", ordered(todo)), ("Agenda", ordered(agenda))]
+    tooltip = [["Prochain", f"{following[1]['time']} {following[1]['title']}"]] if following else []
+    for title, rows in groups[:3]:
+        more = len(rows) - PREVIEW_ROWS
+        lines = [f"{entry['time']} {entry['title']}".strip() for entry in rows[:PREVIEW_ROWS]]
+        lines += [f"et {plural(more, 'autre')}"] if more > 0 else []
+        tooltip += [[title if index == 0 else "", line] for index, line in enumerate(lines)]
+    if not tooltip:
+        tooltip = [["Aujourd’hui", plural(len(agenda), "événement") if agenda else "Rien de prévu"]]
+    sections = [
+        {"title": title, "count": len(rows), "rows": rows[:MAX_PANEL_ROWS], "more": max(0, len(rows) - MAX_PANEL_ROWS)}
+        for title, rows in groups if rows
+    ]
+    return {"state": state, "bar": bar, "date": french_date(now), "message": "", "tooltip": tooltip, "sections": sections}
+
+
+def panel_problem(state, text, hint, now):
+    return {"state": state, "bar": text, "date": french_date(now.astimezone()), "message": hint, "tooltip": [["Helvyx", hint]], "sections": []}
+
+
 def waybar(state, text, sections):
     escape = lambda value: html.escape(value, quote=False)  # Pango markup
     tooltip = "\n\n".join("\n".join([f"<b>{escape(title)}</b>", *map(escape, rows)]) for title, rows in sections)
@@ -158,19 +231,21 @@ def swiftbar(state, text, sections):
 
 def main():
     show = swiftbar if os.environ.get("SWIFTBAR") else waybar
+    for_panel = "--panel" in sys.argv[1:]
+    now = datetime.now(timezone.utc)
     try:
         url, token = load_config()
-        now = datetime.now(timezone.utc)
         bounds = urllib.parse.urlencode({"from": midnight(now.astimezone()).isoformat(), "to": midnight(now.astimezone() + timedelta(days=1)).isoformat()})
         tasks, events = fetch(url, token, "/api/tasks?view=active"), fetch(url, token, f"/api/events?{bounds}")
+        past = fetch(url, token, "/api/events/past") if for_panel else None
         try:
-            result = summary(tasks, events, now)
-        except (KeyError, TypeError, ValueError, AttributeError):
+            result = panel(tasks, events, past, now) if for_panel else summary(tasks, events, now)
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             raise Problem("offline", "Helvyx : erreur", "Réponse illisible : le serveur et le widget n’ont pas la même version.") from None
     except Problem as problem:
         state, text, hint = problem.args
-        result = state, text, [("Helvyx", [hint])]
-    print(show(*result))
+        result = panel_problem(state, text, hint, now) if for_panel else (state, text, [("Helvyx", [hint])])
+    print(json.dumps(result, ensure_ascii=False) if for_panel else show(*result))
 
 
 def check_network_and_file():
@@ -214,6 +289,37 @@ def check_network_and_file():
         with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w", encoding="utf-8-sig") as file:
             file.write("url = https://helvyx.example.org/\ntoken = abc\n")
         assert load_config() == ("https://helvyx.example.org", "abc")
+
+
+def check_panel(now):
+    """--panel: sections, preview, odd titles, and the states that are not a day."""
+    task = lambda n, title, due, status="open", all_day=False: {"id": n, "title": title, "due_at": due, "status": status, "due_all_day": all_day}
+    event = lambda n, title, begin, finish=None, **more: {"id": n, "title": title, "occurrence_start": begin, "occurrence_end": finish, "all_day": False, **more}
+    empty = panel([], [], [], now)
+    assert (empty["state"], empty["sections"], empty["tooltip"]) == ("empty", [], [["Aujourd’hui", "Rien de prévu"]])
+    assert empty["date"] == "Mardi 22 décembre 2026"
+    nasty = "<b>x</b>\n$(reboot) `id` \u202e"
+    tasks = [task(1, "vieux", "2026-12-20T09:00:00Z"), task(2, "gardé", "2026-12-19T09:00:00Z", "late"), task(3, nasty, "2026-12-22T16:00:00Z"), task(4, "fait", "2026-12-20T09:00:00Z", "done"), task(5, "sans date", None)]
+    events = [event(10, "cours", "2026-12-22T14:00:00Z", "2026-12-22T15:00:00Z"), event(11, "fini", "2026-12-22T07:00:00Z", "2026-12-22T08:00:00Z"), event(12, "masqué", "2026-12-22T17:00:00Z", hidden=True), {**event(13, "férié", "2026-12-21T23:00:00Z"), "all_day": True}]
+    data = panel(tasks, events, [event(20, "passé", "2026-12-21T09:00:00Z")], now)
+    titles = {section["title"]: [row["title"] for row in section["rows"]] for section in data["sections"]}
+    assert list(titles) == ["À décider", "Gardées en retard", "À faire", "Agenda"], titles
+    assert titles["À décider"] == ["vieux", "passé"] and titles["Gardées en retard"] == ["gardé"], titles
+    assert titles["À faire"] == ["<b>x</b> $(reboot) `id`"], titles  # text as it is, one line, no direction mark
+    assert titles["Agenda"] == ["férié", "fini", "cours"], titles
+    assert data["sections"][3]["rows"][1]["note"] == "terminé"
+    assert data["state"] == "late" and data["tooltip"][0] == ["Prochain", "15:00 cours"], data["tooltip"]
+    many = panel([task(n, str(n), "2026-12-22T16:00:00Z") for n in range(40)], [], [], now)
+    assert many["tooltip"][-1] == ["", "et 37 autres"] and len(many["tooltip"]) == 4, many["tooltip"]
+    assert (many["sections"][0]["count"], len(many["sections"][0]["rows"]), many["sections"][0]["more"]) == (40, 30, 10)
+    try:
+        panel([], [], {"error": "x"}, now)
+        raise AssertionError("past")
+    except TypeError:
+        pass
+    for state in ("offline", "auth", "config"):
+        problem = panel_problem(state, "texte", "aide", now)
+        assert (problem["state"], problem["message"], problem["sections"]) == (state, "aide", [])
 
 
 def self_check():
@@ -274,6 +380,7 @@ def self_check():
     assert len(clean("é" * 200)) == MAX_TITLE
     assert summary([task(str(n), "2026-12-22T15:00:00Z") for n in range(12)], [], now)[2][0][1][-1] == "et 2 autres"
     assert clean("👨\u200d👩\u200d👧 famille") == "👨\u200d👩\u200d👧 famille"
+    check_panel(now)
     check_network_and_file()
     print("self-check: ok")
 

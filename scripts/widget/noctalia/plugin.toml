@@ -6,13 +6,24 @@ author = "local"
 icon = "calendar"
 description = "Tâches et agenda du jour, lus dans Helvyx."
 
+# Plugin-level: the bar and the panel both read it.
+[[setting]]
+key = "url"
+type = "string"
+label_key = "settings.url.label"
+description_key = "settings.url.description"
+default = ""
+
 [[widget]]
 id = "today"
 entry = "widget.luau"
 
-  [[widget.setting]]
-  key = "url"
-  type = "string"
-  label_key = "settings.url.label"
-  description_key = "settings.url.description"
-  default = ""
+[[panel]]
+id = "panel"
+entry = "panel.luau"
+width = 420
+height = 560
+placement = "attached"
+position = "auto"
+open_near_click = true
+keyboard_focus = "on_demand"

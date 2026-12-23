@@ -23,7 +23,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - `crates/cli/src/main.rs` — `helvyx` binary (serve, user, source, sync, doctor, notify, connect), agent (lecture seule, #6)
 - `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV, #34), `css.sh` (compiles the styles), `test-ux.mjs` (headless Chromium UI check across 7 widths, #94), `test-leave.mjs` / `test-notes.mjs` (nothing typed or ticked is lost), `test-filters.mjs`, `test-quick-add.mjs`
 - `scripts/widget/helvyx_widget.py` — tâches et agenda du jour dans Waybar ou SwiftBar (#93), lecture seule ; `--self-check` ; guide `docs/guides/WIDGET.md`
-- `scripts/widget/noctalia/` — plugin de barre Noctalia qui affiche la sortie de `helvyx-widget` ; adresse ouverte au clic = réglage `url` du widget
+- `scripts/widget/noctalia/` — plugin Noctalia (barre, aperçu au survol, panneau au clic) sur `helvyx-widget --panel` ; adresse des liens = réglage `url` du plugin ; test sans Noctalia : `lua scripts/widget/test_noctalia.lua`
 - `.greptile/config.json` — revue automatique Greptile : ignore `target/`, `web/node_modules/`, `data/` ; règles = garde-fous de `AGENTS.md` (#31)
 - `deploy/` — `helvyx.service` (system), `helvyx-user.service`, `Caddyfile`, `wg0.conf.example`, `davmail.service` + `davmail.properties.example` (DavMail, #34)
 - `docs/` — `GLOSSARY.md` (meaning of every domain word)

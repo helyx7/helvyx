@@ -1,35 +1,28 @@
--- Shows the output of ~/.local/bin/helvyx-widget (Waybar JSON) in the bar. Click: refresh and open the address set in the widget settings.
+-- The bar: today in one line, a preview on hover. Click: open or close the panel.
+local common = require("./common.luau")
 local COLORS = { late = "error", offline = "outline", auth = "outline", config = "outline", empty = "outline" }
 
-local function plain(markup)
-  local text = markup:gsub("<[^>]*>", "")
-  text = text:gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"'):gsub("&#x27;", "'"):gsub("&amp;", "&")
-  return text
-end
-
-local function show(result)
-  local ok, data = pcall(noctalia.json.decode, result.stdout or "")
-  if not ok or type(data) ~= "table" then
-    barWidget.setText("Helvyx : erreur")
-    barWidget.setTooltip("")
-    barWidget.setColor("on_surface")
+local function show(data)
+  if type(data) ~= "table" then
     return
   end
-  barWidget.setText(plain(data.text or ""))
-  barWidget.setTooltip(plain(data.tooltip or ""))
-  barWidget.setColor(COLORS[data.class] or "on_surface")
+  barWidget.setText(data.bar or "")
+  barWidget.setColor(COLORS[data.state] or "on_surface")
+  local rows = {}
+  for _, row in ipairs(data.tooltip or {}) do
+    table.insert(rows, { key = row[1], value = row[2] })
+  end
+  barWidget.setTooltip(rows)
 end
+
+noctalia.state.watch(common.KEY, show)
 
 function update()
   noctalia.setUpdateInterval(300000)
   barWidget.setGlyph("calendar")
-  noctalia.runAsync('"$HOME/.local/bin/helvyx-widget"', show, 20000)
+  common.fetch(show)
 end
 
 function onClick()
-  local url = noctalia.getConfig("url")
-  if type(url) == "string" and url:match("^https?://") then
-    noctalia.runAsync({ "xdg-open", url })
-  end
-  update()
+  noctalia.togglePanel("local/helvyx:panel")
 end
