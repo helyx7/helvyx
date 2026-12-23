@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc};
 use chrono_tz::Tz;
 
 #[derive(Debug, Clone)]
@@ -145,8 +145,16 @@ fn local_start_on(start: DateTime<Utc>, day: NaiveDate, tz: Tz) -> Option<DateTi
     crate::recurrence::to_utc(tz, day.and_time(time))
 }
 
+/// End of the all-day span `start..end`: the local midnight nearest to `end`, so a 23 h or 25 h day stays one day.
+/// Also puts right the ends stored as "start + n x 24 h".
+pub fn whole_days_end(start: DateTime<Utc>, end: DateTime<Utc>, tz: Tz) -> DateTime<Utc> {
+    let first = start.with_timezone(&tz).date_naive();
+    let last = (end + Duration::hours(12)).with_timezone(&tz).date_naive();
+    all_day_end(start, (last - first).num_days(), tz).unwrap_or(end)
+}
+
 /// End of an all-day event lasting `days` local days: local midnight of the day after, in UTC.
-fn all_day_end(start: DateTime<Utc>, days: i64, tz: Tz) -> Option<DateTime<Utc>> {
+pub fn all_day_end(start: DateTime<Utc>, days: i64, tz: Tz) -> Option<DateTime<Utc>> {
     let first = start.with_timezone(&tz).date_naive();
     let last = first.checked_add_signed(Duration::try_days(days)?)?;
     match tz
@@ -573,13 +581,94 @@ fn fold(line: &str) -> String {
     out
 }
 
-/// Write a calendar. All-day dates are written in `tz` (they are stored as
+/// A timed property: `NAME;TZID=<zone>:<local time>` with a zone, `NAME:<UTC>` without.
+fn timed(name: &str, at: DateTime<Utc>, zone: Option<Tz>) -> String {
+    fold(&match zone {
+        Some(tz) => format!(
+            "{name};TZID={}:{}",
+            tz.name(),
+            at.with_timezone(&tz).format("%Y%m%dT%H%M%S")
+        ),
+        None => format!("{name}:{}", at.format("%Y%m%dT%H%M%SZ")),
+    })
+}
+
+/// The `VTIMEZONE` block: the clock changes of `year`, repeated every year from 1970.
+// shortcut: one yearly rule per change, as the zone does this year; a zone with irregular changes (Morocco) would need
+// each date listed. Calendar apps mostly read the IANA name in TZID and not this block.
+fn vtimezone(tz: Tz, year: i32) -> String {
+    let offset = |at: NaiveDateTime| tz.offset_from_utc_datetime(&at).fix().local_minus_utc();
+    let hhmm = |secs: i32| {
+        let sign = if secs < 0 { '-' } else { '+' };
+        format!(
+            "{sign}{:02}{:02}",
+            secs.abs() / 3600,
+            secs.abs() % 3600 / 60
+        )
+    };
+    let mut s = format!("BEGIN:VTIMEZONE\r\nTZID:{}\r\n", tz.name());
+    let mut at = NaiveDate::from_ymd_opt(year, 1, 1)
+        .unwrap_or_default()
+        .and_time(chrono::NaiveTime::MIN);
+    let first = offset(at);
+    let mut changes = 0;
+    while at.year() == year {
+        let next = at + Duration::minutes(15);
+        let (from, to) = (offset(at), offset(next));
+        at = next;
+        if from == to {
+            continue;
+        }
+        changes += 1;
+        // The onset is written on the clock in force before the change.
+        let local = next + Duration::seconds(from.into());
+        let (month, day, weekday) = (local.month(), local.day(), local.weekday());
+        let last = NaiveDate::from_ymd_opt(year, month, day + 7).is_none();
+        let nth = if last { -1 } else { (day as i32 - 1) / 7 + 1 };
+        // The same rule in 1970, before any event of the file.
+        let in_1970 = if last {
+            (1..=5)
+                .rev()
+                .find_map(|n| NaiveDate::from_weekday_of_month_opt(1970, month, weekday, n))
+        } else {
+            NaiveDate::from_weekday_of_month_opt(1970, month, weekday, nth as u8)
+        };
+        let kind = if to > from { "DAYLIGHT" } else { "STANDARD" };
+        s.push_str(&format!(
+            "BEGIN:{kind}\r\nDTSTART:{}\r\nTZOFFSETFROM:{}\r\nTZOFFSETTO:{}\r\nRRULE:FREQ=YEARLY;BYMONTH={month};BYDAY={nth}{}\r\nEND:{kind}\r\n",
+            in_1970.unwrap_or_default().and_time(local.time()).format("%Y%m%dT%H%M%S"),
+            hhmm(from),
+            hhmm(to),
+            &weekday.to_string().to_uppercase()[..2],
+        ));
+    }
+    if changes == 0 {
+        let fixed = hhmm(first);
+        s.push_str(&format!(
+            "BEGIN:STANDARD\r\nDTSTART:19700101T000000\r\nTZOFFSETFROM:{fixed}\r\nTZOFFSETTO:{fixed}\r\nEND:STANDARD\r\n"
+        ));
+    }
+    s.push_str("END:VTIMEZONE\r\n");
+    s
+}
+
+/// Write a calendar. Repeated timed events are written in `tz`, so they keep their time across clock changes. All-day dates are written in `tz` (they are stored as
 /// local midnight in UTC, which is the previous day east of Greenwich).
 pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
     let mut s = String::new();
     s.push_str("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//helvyx//hub//FR\r\nCALSCALE:GREGORIAN\r\nMETHOD:PUBLISH\r\n");
     s.push_str(&fold(&format!("X-WR-CALNAME:{}", escape(name))));
+    // A series, and an occurrence moved out of one, is written in the zone its repeats are computed in.
+    let zone_of = |e: &IcsEvent| {
+        let repeats =
+            e.rrule.is_some() || e.recurrence_id.is_some() || split_moved_uid(&e.uid).1.is_some();
+        (repeats && !e.all_day && tz != chrono_tz::UTC).then_some(tz)
+    };
+    if events.iter().any(|e| zone_of(e).is_some()) {
+        s.push_str(&vtimezone(tz, Utc::now().year()));
+    }
     for e in events {
+        let zone = zone_of(e);
         s.push_str("BEGIN:VEVENT\r\n");
         let (master, moved_from) = split_moved_uid(&e.uid);
         let uid = sanitize_token(master, |c| {
@@ -605,16 +694,13 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
             )));
             let end = e
                 .end
-                .map(|d| d.with_timezone(&tz))
+                .map(|d| whole_days_end(e.start, d, tz).with_timezone(&tz))
                 .unwrap_or(start + chrono::Duration::days(1));
             s.push_str(&fold(&format!("DTEND;VALUE=DATE:{}", end.format("%Y%m%d"))));
         } else {
-            s.push_str(&fold(&format!(
-                "DTSTART:{}",
-                e.start.format("%Y%m%dT%H%M%SZ")
-            )));
+            s.push_str(&timed("DTSTART", e.start, zone));
             if let Some(end) = e.end {
-                s.push_str(&fold(&format!("DTEND:{}", end.format("%Y%m%dT%H%M%SZ"))));
+                s.push_str(&timed("DTEND", end, zone));
             }
         }
         // A moved occurrence is linked to its series: same UID, plus the slot it moved from.
@@ -626,18 +712,16 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
                 .find(|m| m.uid == master && !m.all_day && m.exdate_days.contains(&day))
                 .and_then(|m| local_start_on(m.start, day, tz));
             match timed_slot {
-                Some(at) => s.push_str(&fold(&format!(
-                    "RECURRENCE-ID:{}",
-                    at.format("%Y%m%dT%H%M%SZ")
-                ))),
+                // The moved row may be all-day while its series is timed: the slot follows the series.
+                Some(at) => {
+                    let series_zone = (tz != chrono_tz::UTC).then_some(tz);
+                    s.push_str(&timed("RECURRENCE-ID", at, series_zone))
+                }
                 None if e.all_day => s.push_str(&fold(&format!(
                     "RECURRENCE-ID;VALUE=DATE:{}",
                     original.with_timezone(&tz).format("%Y%m%d")
                 ))),
-                None => s.push_str(&fold(&format!(
-                    "RECURRENCE-ID:{}",
-                    original.format("%Y%m%dT%H%M%SZ")
-                ))),
+                None => s.push_str(&timed("RECURRENCE-ID", original, zone)),
             }
         }
         s.push_str(&fold(&format!("SUMMARY:{}", escape(&e.title))));
@@ -662,7 +746,7 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
                     x.with_timezone(&tz).format("%Y%m%d")
                 )));
             } else {
-                s.push_str(&fold(&format!("EXDATE:{}", x.format("%Y%m%dT%H%M%SZ"))));
+                s.push_str(&timed("EXDATE", *x, zone));
             }
         }
         for d in &e.exdate_days {
@@ -670,7 +754,7 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
                 s.push_str(&fold(&format!("EXDATE;VALUE=DATE:{}", d.format("%Y%m%d"))));
             } else if let Some(at) = local_start_on(e.start, *d, tz) {
                 // RFC 5545: the EXDATE value type matches DTSTART, so a timed series excludes the day at its start time.
-                s.push_str(&fold(&format!("EXDATE:{}", at.format("%Y%m%dT%H%M%SZ"))));
+                s.push_str(&timed("EXDATE", at, zone));
             }
         }
         s.push_str("END:VEVENT\r\n");
@@ -717,6 +801,87 @@ mod tests {
         assert!(out.contains("DTEND;VALUE=DATE:20261225"));
         assert!(out.contains("UID:xATTENDEEevil@xy"), "{out}");
         assert!(out.contains("RRULE:FREQ=DAILYATTENDEEx"));
+    }
+
+    #[test]
+    fn all_day_export_keeps_its_days_when_the_stored_end_is_off_by_an_hour() {
+        let tz = chrono_tz::Europe::Zurich;
+        for (start, end, days) in [
+            (
+                "2027-03-27T23:00:00Z",
+                "2027-03-28T23:00:00Z",
+                ["20270328", "20270329"],
+            ),
+            (
+                "2027-10-30T22:00:00Z",
+                "2027-10-31T22:00:00Z",
+                ["20271031", "20271101"],
+            ),
+        ] {
+            let input = format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART:{}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+                "20270101T000000Z"
+            );
+            let mut ev = parse(&input, tz).events.remove(0);
+            ev.all_day = true;
+            ev.start = DateTime::parse_from_rfc3339(start).unwrap().to_utc();
+            ev.end = Some(DateTime::parse_from_rfc3339(end).unwrap().to_utc());
+            let out = calendar("Test", &[ev], tz);
+            assert!(
+                out.contains(&format!("DTSTART;VALUE=DATE:{}", days[0])),
+                "{out}"
+            );
+            assert!(
+                out.contains(&format!("DTEND;VALUE=DATE:{}", days[1])),
+                "{out}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_repeated_timed_event_is_exported_in_its_time_zone() {
+        let tz = chrono_tz::Europe::Zurich;
+        // Thursdays 23:30, one deleted and one moved; Mondays just after midnight.
+        let input = "BEGIN:VCALENDAR\r\n\
+BEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20270204T223000Z\r\nDTEND:20270204T231500Z\r\nEXDATE:20270401T213000Z\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20271104T223000Z\r\nDTSTART:20271105T080000Z\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:m\r\nRRULE:FREQ=WEEKLY;BYDAY=MO\r\nDTSTART:20270131T233000Z\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:once\r\nDTSTART:20270204T223000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let events = parse(input, tz).events;
+        let out = calendar("Test", &events, tz);
+        for line in [
+            "DTSTART;TZID=Europe/Zurich:20270204T233000",
+            "DTEND;TZID=Europe/Zurich:20270205T001500",
+            "EXDATE;TZID=Europe/Zurich:20270401T233000",
+            "RECURRENCE-ID;TZID=Europe/Zurich:20271104T233000",
+            "DTSTART;TZID=Europe/Zurich:20271105T090000",
+            // Monday in the zone, where BYDAY is read; it is still Sunday in UTC.
+            "DTSTART;TZID=Europe/Zurich:20270201T003000",
+            // A single event stays in UTC.
+            "DTSTART:20270204T223000Z",
+            "BEGIN:VTIMEZONE\r\nTZID:Europe/Zurich",
+            "BEGIN:DAYLIGHT\r\nDTSTART:19700329T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU",
+            "BEGIN:STANDARD\r\nDTSTART:19701025T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU",
+        ] {
+            assert!(out.contains(&format!("{line}\r\n")), "{line}\n{out}");
+        }
+        assert_eq!(out.matches("BEGIN:VTIMEZONE").count(), 1);
+        // Same UIDs and same instants read back: a subscriber sees no new event.
+        let back = parse(&out, chrono_tz::UTC).events;
+        // The reader adds a moved slot to the excluded ones again: compare them as a set.
+        let key = |e: &IcsEvent| {
+            let mut excluded = e.exdates.clone();
+            excluded.sort();
+            excluded.dedup();
+            (e.uid.clone(), e.start, excluded)
+        };
+        assert_eq!(
+            back.iter().map(key).collect::<Vec<_>>(),
+            events.iter().map(key).collect::<Vec<_>>()
+        );
+        // No time zone block when nothing uses it.
+        assert!(!calendar("Test", &events[2..3], tz).contains("VTIMEZONE"));
+        assert!(!calendar("Test", &events, chrono_tz::UTC).contains("TZID"));
     }
 
     #[test]
@@ -938,9 +1103,18 @@ mod tests {
             ],
         };
         let out = calendar("Test", std::slice::from_ref(&ev), tz);
-        assert!(out.contains("EXDATE:20261207T080000Z\r\n"), "{out}");
-        assert!(out.contains("EXDATE:20261221T080000Z\r\n"), "{out}");
-        assert!(out.contains("EXDATE:20261214T080000Z\r\n"), "{out}");
+        assert!(
+            out.contains("EXDATE;TZID=Europe/Zurich:20261207T090000\r\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("EXDATE;TZID=Europe/Zurich:20261221T090000\r\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("EXDATE;TZID=Europe/Zurich:20261214T090000\r\n"),
+            "{out}"
+        );
         assert!(!out.contains("EXDATE;VALUE=DATE:20261214"), "{out}");
         let back = &parse(&out, tz).events[0];
         // The day comes back as its occurrence at the series' start time.
@@ -1158,7 +1332,10 @@ mod tests {
         };
         let out = calendar("Test", &[master, moved], tz);
         assert_eq!(out.matches("UID:series\r\n").count(), 2, "{out}");
-        assert!(out.contains("RECURRENCE-ID:20261207T080000Z\r\n"), "{out}");
+        assert!(
+            out.contains("RECURRENCE-ID;TZID=Europe/Zurich:20261207T090000\r\n"),
+            "{out}"
+        );
 
         let back = parse(&out, tz).events;
         let master = back.iter().find(|e| e.uid == "series").expect("master");
@@ -1198,7 +1375,10 @@ mod tests {
         };
         let out = calendar("Test", &[ev], tz);
         // 02:30 CET moved to 03:30 CEST, which is 01:30 UTC.
-        assert!(out.contains("EXDATE:20260329T013000Z\r\n"), "{out}");
+        assert!(
+            out.contains("EXDATE;TZID=Europe/Zurich:20260329T033000\r\n"),
+            "{out}"
+        );
     }
 
     #[test]
@@ -1228,7 +1408,10 @@ mod tests {
         };
         let out = calendar("Test", &[master, moved], tz);
         assert_eq!(out.matches("UID:abc#x@dom\r\n").count(), 2, "{out}");
-        assert!(out.contains("RECURRENCE-ID:20261207T080000Z\r\n"), "{out}");
+        assert!(
+            out.contains("RECURRENCE-ID;TZID=Europe/Zurich:20261207T090000\r\n"),
+            "{out}"
+        );
         assert_eq!(split_moved_uid("abc#x@dom"), ("abc#x@dom", None));
         assert_eq!(split_moved_uid("abc#x@dom#20261207T080000Z").0, "abc#x@dom");
     }
@@ -1240,7 +1423,10 @@ mod tests {
         let events = parse(input, tz).events;
         let out = calendar("Test", &events, tz);
         // 08:00 CET on 7 Dec is 07:00 UTC: the moved row's slot must match an instance of the series.
-        assert!(out.contains("RECURRENCE-ID:20261207T070000Z\r\n"), "{out}");
+        assert!(
+            out.contains("RECURRENCE-ID;TZID=Europe/Zurich:20261207T080000\r\n"),
+            "{out}"
+        );
         assert!(!out.contains("RECURRENCE-ID;VALUE=DATE"), "{out}");
     }
 
