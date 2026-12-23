@@ -736,16 +736,38 @@ pub fn text_preview(bytes: &[u8]) -> (String, bool) {
     (String::from_utf8_lossy(slice).into_owned(), truncated)
 }
 
+/// Separator of the first record. Excel writes `;` where the comma is the decimal sign, and .tsv
+/// files use tabs. Quoted text does not count; on a tie the comma wins.
+fn csv_delimiter(bytes: &[u8]) -> u8 {
+    const SEPARATORS: [u8; 3] = *b"\t;,";
+    let mut counts = [0usize; 3];
+    let mut quoted = false;
+    let mut previous = b'\n'; // start of a field
+    for &byte in bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes) {
+        match byte {
+            // An escaped quote closes, then opens again.
+            b'"' if quoted => quoted = false,
+            // Elsewhere in a bare field a quote is an ordinary character.
+            b'"' if previous == b'\n' || previous == b'"' || SEPARATORS.contains(&previous) => {
+                quoted = true
+            }
+            b'\n' if !quoted => break,
+            _ if !quoted => {
+                if let Some(index) = SEPARATORS.iter().position(|sep| *sep == byte) {
+                    counts[index] += 1;
+                }
+            }
+            _ => {}
+        }
+        previous = byte;
+    }
+    let best = (0..3).max_by_key(|index| counts[*index]).unwrap_or(2);
+    SEPARATORS[best]
+}
+
 /// Read a CSV file as rows of strings (first sheet only).
 pub fn csv_table(bytes: &[u8]) -> Result<SheetView, String> {
-    // Excel writes `;` where the comma is the decimal sign, and .tsv files use tabs: the first line tells.
-    let first = bytes.split(|b| *b == b'\n').next().unwrap_or_default();
-    let count = |sep: u8| first.iter().filter(|b| **b == sep).count();
-    let delimiter = b"\t;,"
-        .iter()
-        .copied()
-        .max_by_key(|sep| count(*sep))
-        .unwrap_or(b',');
+    let delimiter = csv_delimiter(bytes);
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(delimiter)
         .has_headers(false)
@@ -1448,6 +1470,37 @@ mod tests {
         assert_eq!(row("nom\tprix\nCafé\t2,50\n"), ["Café", "2,50"]);
         assert_eq!(row("nom,prix\nCafé,2;50\n"), ["Café", "2;50"]);
         assert_eq!(row("nom\nCafé\n"), ["Café"]);
+    }
+
+    #[test]
+    fn csv_separator_ignores_quoted_text() {
+        let first = |data: &str| csv_table(data.as_bytes()).unwrap().rows[0].clone();
+        assert_eq!(
+            first("\"Nom; Prénom; Classe\",Note\n"),
+            ["Nom; Prénom; Classe", "Note"]
+        );
+        // Excel starts a UTF-8 file with a byte order mark.
+        assert_eq!(
+            first("\u{feff}\"Nom; Prénom; Classe\",Note\n"),
+            ["Nom; Prénom; Classe", "Note"]
+        );
+        assert_eq!(
+            first("\"dit \"\"a;b;c\"\" ; fin\",Note\n"),
+            ["dit \"a;b;c\" ; fin", "Note"]
+        );
+        assert_eq!(first("\"a;b\nc;d\",Note\n"), ["a;b\nc;d", "Note"]);
+    }
+
+    #[test]
+    fn csv_semicolon_wins_over_quoted_commas() {
+        let first = |data: &str| csv_table(data.as_bytes()).unwrap().rows[0].clone();
+        assert_eq!(
+            first("\"nom, prénom\";\"prix, ttc\"\n"),
+            ["nom, prénom", "prix, ttc"]
+        );
+        // A quote inside a bare field is an ordinary character.
+        assert_eq!(first("Tube 5\";a,b;c\n"), ["Tube 5\"", "a,b", "c"]);
+        assert_eq!(first("a,b;c\n"), ["a", "b;c"]); // tie: the comma
     }
 
     #[test]
