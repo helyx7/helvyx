@@ -114,6 +114,7 @@ commence par `https://` ou `http://`). Sans adresse, le panneau s'affiche mais s
 - Il ne modifie rien : on ne peut pas cocher une tâche.
 
 Pour mettre à jour, recopie le script **et** le dossier avec les commandes ci-dessus.
+Si tu avais déjà le plugin, remets l'adresse, cette fois dans les réglages du **plugin**.
 Vérifier le plugin sans Noctalia : `lua scripts/widget/test_noctalia.lua`.
 
 ## Limites
