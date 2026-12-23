@@ -3488,9 +3488,9 @@
       const weekday = new Intl.DateTimeFormat("fr-CH", { weekday: "long" }).format(day);
       if (mode === "list" && !dayEvents.length && !dayTasks.length && !isToday) return "";
       const number = `<span class="agenda-day-num font-display text-[24px]/7 font-medium ${isToday ? "rounded-small bg-fill px-1.5 text-fill-ink" : ""}">${day.getDate()}</span>`;
-      const name = `<span class="agenda-day-name type-meta text-ink2">${esc(mode === "week" ? weekday.slice(0, 3) : weekday)}${isToday ? ", aujourd’hui" : ""}</span>`;
-      return `<section class="agenda-day grid min-w-0 content-start gap-1.5 rounded-card p-2 ${mode === "week" ? "tablet:min-h-80" : ""} ${isToday ? "is-today bg-up" : "bg-card"}" id="agenda-day-${day.getDay() || 7}" aria-label="${esc(formatDay(day))}">
-        <h2 class="agenda-day-head m-0 flex items-baseline gap-1.5 px-0.5 pb-1">${number}${name}</h2>
+      const name = `<span class="agenda-day-name type-meta text-ink2">${esc(mode === "week" ? weekday.slice(0, 3) : weekday)}${isToday ? "," : ""}</span>${isToday ? '<span class="type-meta text-ink2">aujourd’hui</span>' : ""}`;
+      return `<section class="agenda-day grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-1.5 rounded-card p-2 ${mode === "week" ? "tablet:min-h-80" : ""} ${isToday ? "is-today bg-up" : "bg-card"}" id="agenda-day-${day.getDay() || 7}" aria-label="${esc(formatDay(day))}">
+        <h2 class="agenda-day-head m-0 flex min-w-0 flex-wrap items-baseline gap-x-1.5 px-0.5 pb-1">${number}${name}</h2>
         ${dayEvents.map((event) => eventCard(event, linkedItems, day)).join("")}${dayTasks.map(agendaTaskChip).join("")}
         ${!dayEvents.length && !dayTasks.length ? '<p class="m-0 px-1 type-meta text-ink2">Rien de prévu.</p>' : ""}
       </section>`;
@@ -3507,10 +3507,10 @@
     const past = PHONE.matches ? days.filter((day) => day.getTime() < today && days.at(-1).getTime() >= today) : [];
     const pastDays = past.map(dayHtml).join("");
     const body = `${pastDays ? `<details class="past-days"><summary>Jours passés</summary><div class="grid gap-2 pt-2">${pastDays}</div></details>` : ""}${days.slice(past.length).map(dayHtml).join("")}`;
-    const chips = `<nav class="agenda-chips mb-3 grid grid-cols-7 gap-1 tablet:hidden" aria-label="Jours de la semaine">${days.map((day, index) => {
+    const chips = `<nav class="agenda-chips mb-3 grid grid-cols-[repeat(7,minmax(44px,1fr))] gap-1 overflow-x-auto tablet:hidden" aria-label="Jours de la semaine">${days.map((day, index) => {
       const isToday = day.getTime() === today;
       const name = new Intl.DateTimeFormat("fr-CH", { weekday: "short" }).format(day).replace(".", "");
-      return `<button type="button" class="agenda-chip grid min-h-11 min-w-0 justify-items-center gap-0.5 rounded-ctl border-0 bg-card px-0.5 py-1.5 text-ink2" aria-label="${esc(capitalize(name))} ${day.getDate()}" onclick="const day = document.getElementById('agenda-day-${day.getDay() || 7}'); day?.closest('details')?.setAttribute('open', ''); day?.scrollIntoView({ block: 'start', behavior: 'smooth' })"><span class="type-meta">${esc(name)}</span><strong class="font-display text-[18px]/6 font-medium ${isToday ? "rounded-small bg-fill px-1.5 text-fill-ink" : "text-ink"}">${day.getDate()}</strong></button>`;
+      return `<button type="button" class="agenda-chip grid min-h-11 min-w-0 focus-visible:-outline-offset-3 justify-items-center gap-0.5 rounded-ctl border-0 bg-card px-0.5 py-1.5 text-ink2" aria-label="${esc(capitalize(name))} ${day.getDate()}" onclick="const day = document.getElementById('agenda-day-${day.getDay() || 7}'); day?.closest('details')?.setAttribute('open', ''); day?.scrollIntoView({ block: 'start', behavior: 'smooth' })"><span class="type-meta">${esc(name)}</span><strong class="font-display text-[18px]/6 font-medium ${isToday ? "rounded-small bg-fill px-1.5 text-fill-ink" : "text-ink"}">${day.getDate()}</strong></button>`;
     }).join("")}</nav>`;
     const weekInRange = events.filter((event) => inWeek(occStart(event)));
     const allCalendarsHidden = hiddenCalendars().size > 0 && weekInRange.length > 0 && !visibleEvents(weekInRange).length && !weekTasks.length;
@@ -3530,7 +3530,7 @@
       </div>
       ${calendarFilterBar(calendars)}
       ${inMonth || inDay ? "" : chips}
-      <div class="agenda agenda-${mode} ${mode === "week" ? "grid gap-2 tablet:grid-cols-[repeat(7,minmax(0,1fr))]" : mode === "list" ? "grid gap-4" : ""}">${allCalendarsHidden ? `<section class="panel">${emptyHtml("Tous les agendas sont masqués.", "Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.", "Tout afficher", () => showAllCalendars())}</section>` : shown || `<section class="panel">${emptyHtml("Rien de prévu cette semaine.", "Les calendriers Moodle et Outlook apparaissent après leur synchronisation.", "Ajouter une tâche", () => openTaskComposer())}</section>`}</div>`;
+      <div class="agenda agenda-${mode} ${mode === "week" ? "grid gap-2 tablet:grid-cols-[repeat(4,minmax(0,1fr))] wide:grid-cols-[repeat(7,minmax(0,1fr))]" : mode === "list" ? "grid gap-4" : ""}">${allCalendarsHidden ? `<section class="panel">${emptyHtml("Tous les agendas sont masqués.", "Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.", "Tout afficher", () => showAllCalendars())}</section>` : shown || `<section class="panel">${emptyHtml("Rien de prévu cette semaine.", "Les calendriers Moodle et Outlook apparaissent après leur synchronisation.", "Ajouter une tâche", () => openTaskComposer())}</section>`}</div>`;
     hydrateMarkdown(page);
     rememberOpen(page, ".past-days", "pastDaysOpen");
     if (state.focusEvent) {

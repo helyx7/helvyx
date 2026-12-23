@@ -389,19 +389,20 @@ try {
         // As in the design check: a title in a row of 44 px or more counts the row.
         const row = el.matches(".task-title, .task-card-title") && el.closest("li, article, .task-row")?.getBoundingClientRect();
         // Seven day buttons cannot each be 44 px wide on the narrowest phones: 36 px is accepted there.
-        const narrowest = el.matches(".agenda-chip, .month-day") && innerWidth < 360 ? 35.5 : 43.5;
+        const narrowest = el.matches(".month-day") && innerWidth < 360 ? 35.5 : 43.5;
         if ((box.height < 43.5 || box.width < narrowest) && !(row && row.height >= 43.5)) out.push("target " + Math.round(box.width) + "x" + Math.round(box.height) + " " + name(el));
       }
     }
     return [...new Set(out)];
   })`;
   // Every text against the colour really behind it. A canvas turns any CSS colour (oklab, color-mix) into bytes.
-  const CONTRAST = `(() => {
-    const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+  const COLOURS = `const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
     const rgba = (css) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1); const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data; return [r, g, b, a / 255]; };
     const mix = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3])).concat(1);
     const lum = (c) => { const f = c.slice(0, 3).map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
-    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };`;
+  const CONTRAST = `(() => {
+    ${COLOURS}
     const behind = (el) => {
       const layers = [];
       for (let n = el; n; n = n.parentElement) { const c = rgba(getComputedStyle(n).backgroundColor); if (c[3]) layers.push(c); if (c[3] === 1 || n.matches("dialog")) break; }
@@ -536,6 +537,16 @@ try {
       await evaluate(`localStorage.setItem("helvyx-theme", "${theme}")`);
       await view("week", "2030-09-09");
       const faults = await evaluate(`(() => { const cards = [...document.querySelectorAll(".event-card")], out = []; for (const soft of [false, true]) for (let hue = 0; hue < 360; hue += 10) { cards.forEach((c, i) => { c.style.setProperty("--hue", (hue + i) % 360); c.classList.toggle("tint", !soft); c.classList.toggle("tint-past", soft); c.style.transition = "none"; if (i === 0) c.querySelector(".event-card-title").style.color = "var(--rub)"; }); for (const fault of ${CONTRAST}) out.push(hue + (soft ? " past " : " ") + fault); } return out; })()`);
+      // A dot is a sign, not a text: 3:1 on both tints, and in the filter.
+      faults.push(...await evaluate(`(() => { ${COLOURS}
+        const card = document.querySelector(".event-card"), filter = document.querySelector(".calendar-filter"), out = [];
+        for (let hue = 0; hue < 360; hue += 5) for (const kind of ["tint", "tint-past", "filter"]) {
+          const box = kind === "filter" ? filter : card, mark = box.querySelector(".dot");
+          box.style.setProperty("--hue", hue); if (box === card) { card.classList.toggle("tint", kind === "tint"); card.classList.toggle("tint-past", kind === "tint-past"); }
+          const value = ratio(rgba(getComputedStyle(mark).backgroundColor), rgba(getComputedStyle(box).backgroundColor));
+          if (value < 3) out.push("dot " + hue + " " + kind + " " + value.toFixed(2));
+        }
+        return out; })()`));
       record(`agenda-cards-contrast-${theme}`, { ok: !faults.length, count: faults.length, faults: faults.slice(0, 12) });
       await evaluate(`localStorage.removeItem("helvyx-theme")`);
     });
@@ -692,7 +703,7 @@ try {
     });
     }
     if (!only || only === "agenda-look") {
-    for (const width of picked("UX_WIDTHS", ["320", "390", "768", "1280", "1920", "2560"]).map(Number)) for (const theme of picked("UX_THEMES", ["noir", "blanc"])) {
+    for (const width of picked("UX_WIDTHS", ["320", "390", "768", "801", "900", "950", "1280", "1920", "2560"]).map(Number)) for (const theme of picked("UX_THEMES", ["noir", "blanc"])) {
       await step(`agenda-month-${width}-${theme}`, async () => {
         await size(width, height(width)); await send("Emulation.setTouchEmulationEnabled", width <= 800 ? { enabled: true, maxTouchPoints: 1 } : { enabled: false });
         await evaluate(`localStorage.setItem("helvyx-theme", "${theme}")`);
@@ -712,6 +723,7 @@ try {
           const across = await evaluate(`document.querySelector(".agenda").getBoundingClientRect().width / innerWidth`);
           if (width >= 1280 && across < 0.9) faults.push(`only ${Math.round(across * 100)} % of the width`);
           faults.push(...await evaluate(`${LAYOUT}(${width <= 390})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`]));
+          faults.push(...await evaluate(`[...document.querySelectorAll(".agenda-day *")].filter((e) => !e.closest(".visually-hidden") && e.getBoundingClientRect().right > e.closest(".agenda-day").getBoundingClientRect().right - 7).map((e) => "wider than its day by " + Math.round(e.getBoundingClientRect().right - e.closest(".agenda-day").getBoundingClientRect().right + 8) + " " + (e.getAttribute("class") || e.tagName).split(" ")[0])`));
           await shot(`agenda-${mode}${value ? "" : "-today"}-${width}-${theme}`);
         }
         record(`agenda-${mode}-${width}-${theme}`, { ok: !faults.length, faults });

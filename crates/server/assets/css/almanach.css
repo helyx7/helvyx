@@ -15,7 +15,7 @@
   color-scheme: light; --en: black;
   --bg: #ffffff; --leaf: #fff; --raised: #f7f3f1; --ink: #171212; --ink2: #5d5250; --line: #17121230; --ctl: #80736f;
   --rub: #b90f26; --fill: #b90f26; --fill-ink: #fff; --fill-up: #960a1c; --hover: #1712120f; --focus: #171212;
-  --page: #f5f2f0; --card: #ffffff; --up: #f0ebe8; --soft: #17121214; --tint: 13%; --dot: 42%;
+  --page: #f5f2f0; --card: #ffffff; --up: #f0ebe8; --soft: #17121214; --tint: 13%; --dot: 34%;
   --sun: #cf1730; --en-light: transparent; --en-dark: #171212; --veil: #17121273;
 }
 /* The Agenda pages lie on a tinted page, their dialogs do not. Noir has one ground for both. */
