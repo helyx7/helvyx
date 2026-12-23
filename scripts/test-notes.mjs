@@ -256,6 +256,30 @@ try {
       await page.js(`document.querySelector("#noteConflict [data-keep-both]").click()`);
       check("abandoned draft: kept in a new note", await until(async () => (await all()).some((entry) => entry.body_md === "TEXTE ABANDONNE")) && (await note(taken.id)).body_md === "ailleurs puis ici", (await note(taken.id)).body_md);
     }
+
+    // Typing goes on while the new note is being created, then while the list is read again.
+    if (!only || only === "create") for (const how of ["keep both", "deleted elsewhere"]) {
+      const old = await add(`typing on, ${how}`);
+      await show(page, old.id);
+      await hold({ create: 2000, list: 2000 });
+      await type(page, " ici");
+      if (how === "keep both") {
+        await elsewhere(old.id, { body_md: "ailleurs" });
+        await until(() => asks(page));
+        await page.js(`document.querySelector("#noteConflict [data-keep-both]").click()`);
+      } else {
+        await api(`/api/notes/${old.id}`, "DELETE");
+        await until(async () => (await all()).some((entry) => entry.title === old.title));
+      }
+      let expected = "début ici";
+      for (let word = 1; word <= 8; word += 1) { await sleep(600); await type(page, ` w${word}`); expected += ` w${word}`; }
+      const mine = async () => (await all()).filter((entry) => entry.body_md.startsWith("début ici"));
+      check(`${how}: words typed while it waits are kept, in one note`, await until(async () => (await mine()).some((entry) => entry.body_md === expected && entry.title.startsWith(old.title))) && (await mine()).filter((entry) => entry.title.startsWith(old.title)).length === 1, await mine());
+      await hold({});
+      check(`${how}: they are on screen, nothing left on the device`, await until(async () => await typed(page) === expected && await left(page) === 0 && !await asks(page)), [await typed(page), await left(page)]);
+      if (how === "keep both") check("keep both: the other version is untouched", (await note(old.id)).body_md === "ailleurs", (await note(old.id)).body_md);
+      for (const entry of await mine()) await api(`/api/notes/${entry.id}`, "DELETE");
+    }
   }
 } catch (failure) {
   console.log(failure);

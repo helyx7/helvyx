@@ -4559,13 +4559,14 @@
       <div class="flex flex-wrap gap-2"><button class="btn btn-primary" type="button" data-keep-both>Garder les deux</button><button class="btn" type="button" data-take-other>Prendre l’autre version</button></div>
       <p class="field-hint">« Garder les deux » met ton texte dans une nouvelle note.</p>
     </div>`;
-    box.querySelector("[data-keep-both]").addEventListener("click", async (event) => {
-      event.currentTarget.disabled = true;
+    box.querySelector("[data-keep-both]").addEventListener("click", async () => {
+      const buttons = box.querySelectorAll("button");
+      buttons.forEach((button) => { button.disabled = true; });
       try {
         await draftToNewNote(draft, `${draftText(draft).title.slice(0, 145)} (ma version)`);
         toast("Les deux textes sont gardés. Le tien est dans cette nouvelle note.");
       } catch (failure) {
-        box.querySelector("[data-keep-both]").disabled = false;
+        buttons.forEach((button) => { button.disabled = false; });
         toast(failure.message);
       }
     });
@@ -4576,12 +4577,27 @@
     });
   }
 
-  // The draft becomes a note of its own; the stored copy goes only once the server has it.
+  // The draft becomes a note of its own; the stored copy goes only once the server has it. What is typed while the server
+  // answers goes on in the new note, which takes the place of the old one in the editor at once.
   async function draftToNewNote(draft, title) {
     const entry = notesUI.notes.find((note) => note.id === draft.id);
+    const sent = { ...draft.patch };
     const note = await api("/api/notes", { method: "POST", body: JSON.stringify({ title, body_md: draftText(draft).body_md, tags: draft.patch.tags || (entry ? noteTags(entry) : []), category: draft.patch.category ?? entry?.category ?? "" }) });
+    if (notesUI.drafts.get(draft.id) !== draft) return; // deleted or given up meanwhile
+    const patch = Object.fromEntries(Object.entries(draft.patch).filter(([key, value]) => value !== sent[key]));
+    if (Object.keys(patch).length) {
+      const rest = { id: note.id, patch, base: noteBase(note), sent: [] };
+      notesUI.drafts.set(note.id, rest);
+      storeDraft(rest);
+      clearTimeout(notesUI.saveTimer);
+      notesUI.saveTimer = setTimeout(flushNoteSave, 800);
+    }
     dropDraft(draft.id);
-    if (document.getElementById("knowledgeView") && notesUI.active === draft.id) notesUI.show?.(note.id); // not awaited: opening a note waits for the save that may be calling this
+    notesUI.server.set(note.id, noteBase(note));
+    notesUI.notes = [withDraft(note), ...notesUI.notes.filter((other) => other.id !== note.id)];
+    if (!document.getElementById("knowledgeView") || notesUI.active !== draft.id) return;
+    keepCursor(() => notesUI.paint(note.id));
+    notesUI.reload().catch(() => {}); // the banner says when the server is away
   }
 
   // Loads the notes again after a change elsewhere. Our own saves announce themselves too, hence the short wait.
@@ -4599,10 +4615,16 @@
     const fresh = notesUI.server.get(id);
     if (!fresh || !notesUI.base || notesUI.drafts.has(id) || notesUI.tagError || document.querySelector("dialog[open]")) return;
     if (fresh.version === notesUI.base.version && sameText(fresh, notesUI.base)) return;
+    await flushNoteSave();
+    if (notesUI.active === id) keepCursor(() => notesUI.paint(id));
+  }
+
+  // Paints the editor again without moving the cursor or the scroll.
+  function keepCursor(paint) {
     const field = document.activeElement?.closest?.(".note-editor") ? document.activeElement : null;
     const { id: name, selectionStart, selectionEnd } = field || {};
     const top = document.getElementById("noteBody")?.scrollTop;
-    await notesUI.open?.(id);
+    paint();
     const again = name && document.getElementById(name);
     if (again) {
       again.focus({ preventScroll: true });
@@ -4837,8 +4859,8 @@
       layout.classList.remove("has-active");
       markCurrent();
     };
-    const open = async (id) => {
-      await flushNoteSave();
+    const open = async (id) => { await flushNoteSave(); paint(id); };
+    const paint = (id) => {
       const note = notesUI.notes.find((n) => n.id === id);
       if (!note) return close();
       notesUI.active = id;
@@ -4854,7 +4876,7 @@
       else if (draft) setNoteStatus(id, "Non enregistré");
     };
     notesUI.reload = reload;
-    notesUI.open = open;
+    notesUI.paint = paint;
     notesUI.show = async (id) => { await reload(); await open(id); };
     const openDoc = async (id) => {
       await flushNoteSave();
