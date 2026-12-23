@@ -200,6 +200,12 @@ try {
       const asked = await until(async () => await asks(page) || await asks(second), 5000);
       const texts = [(await note(shared.id)).body_md, await typed(page), await typed(second)];
       check("two tabs typing at once: both texts exist, one is asked", asked && texts.includes("début A B un") && texts.includes("début A B deux"), texts);
+      // Answer, then close both: a question left open, or a tab still at work, disturbs the parts that follow.
+      const asking = await asks(page) ? page : second;
+      await asking.js(`document.querySelector("#noteConflict [data-keep-both]")?.click()`);
+      check("two tabs: once answered, nothing is left on the device", await until(async () => await left(asking) === 0 && !await asks(asking)), await left(asking));
+      await second.close();
+      await page.close();
     }
   }
 
