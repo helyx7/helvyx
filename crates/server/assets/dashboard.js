@@ -3324,7 +3324,7 @@
     const dayStart = startOfLocalDay(day).getTime();
     const dayEnd = addDays(startOfLocalDay(day), 1).getTime();
     const start = new Date(occStart(event)).getTime();
-    const end = occEnd(event) ? new Date(occEnd(event)).getTime() : start + (event.all_day ? 86400000 : 0);
+    const end = occEnd(event) ? new Date(occEnd(event)).getTime() : event.all_day ? addDays(new Date(start), 1).getTime() : start;
     // An end at midnight belongs to the day before. An event without a length is on the day it starts.
     return start < dayEnd && (end > dayStart || start >= dayStart);
   }
@@ -3361,8 +3361,12 @@
       const lastDay = end && addDays(end, -1);
       return lastDay && !sameDay(lastDay, start) ? `Jusqu’au ${shortDay(lastDay)}` : "Journée";
     }
-    if (!sameDay(start, day)) return end - addDays(startOfLocalDay(day), 1) >= 0 ? `Jusqu’au ${shortDay(end)} ${timeLabel(end)}` : `jusqu’à ${timeLabel(end)}`;
-    if (end - start >= 86400000) return `${timeLabel(start)}, jusqu’au ${shortDay(end)} ${timeLabel(end)}`;
+    // An end at 00:00 is midnight of the day before.
+    const midnight = end && end.getTime() === startOfLocalDay(end).getTime();
+    const lastDay = end && (midnight ? addDays(end, -1) : end);
+    const until = midnight ? "minuit" : timeLabel(end);
+    if (!sameDay(start, day)) return sameDay(lastDay, day) ? `jusqu’à ${until}` : `Jusqu’au ${shortDay(lastDay)} ${until}`;
+    if (end - start >= 86400000) return `${timeLabel(start)}, jusqu’au ${shortDay(lastDay)} ${until}`;
     return `${timeLabel(start)}${end ? `–${timeLabel(end)}` : ""}`;
   }
 

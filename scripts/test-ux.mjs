@@ -458,8 +458,9 @@ try {
       ('a1', 'Camp', ${at(6)}, ${at(12)}, 1, 1, NULL), ('a2', 'Voyage', ${at(7, 9)}, ${at(9, 17)}, 0, 1, NULL),
       ('a3', 'Fête', ${at(20, 22)}, ${at(21, 2)}, 0, 1, NULL), ('a4', 'Congé', ${at(18)}, ${at(19)}, 1, 1, NULL),
       ('a5', 'Chorale', ${at(4, 18)}, ${at(4, 19)}, 0, 1, 'FREQ=WEEKLY'),
-      ('b1', 'Minuit', ${at(13, 22)}, ${at(14, 0)}, 0, 1, NULL), ('a6', '<b>R&D</b>', ${at(26, 9)}, ${at(26, 10)}, 0, 1, NULL), ('a7', 'B', ${at(26, 10)}, ${at(26, 11)}, 0, 1, NULL),
+      ('b2', 'Stage', ${at(14, 9)}, ${at(17, 0)}, 0, 1, NULL), ('b1', 'Minuit', ${at(13, 22)}, ${at(14, 0)}, 0, 1, NULL), ('a6', '<b>R&D</b>', ${at(26, 9)}, ${at(26, 10)}, 0, 1, NULL), ('a7', 'B', ${at(26, 10)}, ${at(26, 11)}, 0, 1, NULL),
       ('a8', 'C', ${at(26, 11)}, ${at(26, 12)}, 0, 1, NULL), ('a9', 'D', ${at(26, 12)}, ${at(26, 13)}, 0, 1, NULL);
+      INSERT INTO events (uid, title, start_at, all_day, manual) VALUES ('c1', 'Rameaux', '${new Date(2027, 2, 28).toISOString()}', 1, 1);
       INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Rendre le dossier', ${at(28, 23, 59)}, 1, 'manual'), ('Relire', ${at(26, 14)}, 0, 'manual');`);
     const month = async (day) => { await evaluate(`localStorage.setItem("helvyx-agenda-mode", "month")`); await go(`${BASE}/?view=calendar`); await evaluate(`HelvyxUI.openAgendaDay("${day}").then(() => HelvyxUI.backToMonth())`); await until(`document.activeElement?.dataset.day === "${day}"`); await sleep(200); };
     const pressed = () => evaluate(`document.querySelector('.agenda-views [aria-pressed="true"]')?.textContent.trim()`);
@@ -494,7 +495,10 @@ try {
       const cell = await evaluate(`document.querySelector('[data-day="2030-06-21"]').closest("td").querySelector("li button")?.textContent.trim()`);
       await evaluate(`HelvyxUI.setAgendaMode("week")`); await until(`document.querySelector(".agenda-week")`); await sleep(300);
       const week = await evaluate(`[...document.querySelectorAll(".agenda-week .agenda-day")].filter((day) => day.innerText.includes("Fête")).map((day) => day.querySelector(".agenda-day-num").textContent + " " + day.querySelector(".event-card-time").textContent.trim()).join(" | ")`);
-      record("agenda-month-after-midnight", { ok: cell === "jusqu’à 02:00" && week === "20 22:00–02:00 | 21 jusqu’à 02:00", cell, week });
+      // Three days that end at midnight: the last one is Sunday, not Monday.
+      await evaluate("HelvyxUI.shiftAgenda(-1)"); await sleep(900);
+      const stage = await evaluate(`[...document.querySelectorAll(".agenda-week .event-card")].filter((card) => card.innerText.includes("Stage")).map((card) => card.querySelector(".event-card-time").textContent.trim()).join(" | ")`);
+      record("agenda-month-after-midnight", { stage, ok: stage === "09:00, jusqu’au dim. 16 juin minuit | Jusqu’au dim. 16 juin minuit | jusqu’à minuit" && cell === "jusqu’à 02:00" && week === "20 22:00–02:00 | 21 jusqu’à 02:00", cell, week });
     });
     await step("agenda-month-more", async () => {
       await month("2030-06-10");
@@ -557,6 +561,10 @@ try {
         const seen = await evaluate(`[...document.querySelectorAll("#pageView [data-day]")].map((b) => b.dataset.day)`);
         if (seen.length !== count || new Set(seen).size !== count || seen.some((value, index) => (new Date(value + "T12:00:00").getDay() + 6) % 7 !== index % 7)) faults.push(`${day}: ${seen.length} days`);
       }
+      // 28 March 2027 lasts 23 hours: an event of that day, stored without an end, is not on the 29th too.
+      await month("2027-03-28");
+      const short = await days("Rameaux");
+      if (short !== "03-28") faults.push(`Rameaux: ${short}`);
       record("agenda-month-clock-change", { ok: !faults.length, faults });
     });
     }
