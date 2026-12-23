@@ -48,6 +48,8 @@ if [ "$MODE" = "system" ]; then
   sudo install -d -o root -g helvyx -m 750 "$DATA/secrets"
   sudo chown helvyx:helvyx "$CONF" && sudo chmod 640 "$CONF"
   sudo chmod 750 "$DATA/data"
+  # Installation neuve (#106) : le jeton ICS naît dans secrets/, avant que le premier lancement n'en écrive un dans config.toml.
+  sudo bash scripts/calendar-token.sh init
   for f in ntfy.env calendar.env; do
     [ -e "$DATA/secrets/$f" ] && sudo chown root:helvyx "$DATA/secrets/$f" && sudo chmod 640 "$DATA/secrets/$f"
   done
