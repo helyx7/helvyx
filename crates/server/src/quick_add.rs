@@ -333,13 +333,35 @@ fn date_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Option<Na
     }
     let day_no = ordinal(n).filter(|d| *d < 100)?;
     let month = month_of(&toks.get(i + 1)?.n)?;
-    // The 14 of "3 mars 14 h" is an hour, not 2014.
+    // #105: two digits are a year only when nothing but times, tags, priority or the end follows:
+    // "3 mars 14 personnes" and "3 mars 14 h" keep their 14.
     let year = toks
         .get(i + 2)
-        .filter(|_| time_at(toks, i + 2).is_none())
+        .filter(|y| y.n.len() == 4 || (time_at(toks, i + 2).is_none() && only_extras(toks, i + 3)))
         .and_then(|y| year_of(&y.n));
     let used = if year.is_some() { 3 } else { 2 };
     Some((used, full_date(day_no, month, year, today)))
+}
+
+/// Whether from token `i` on there are only times (with their filler words), tags and priority.
+fn only_extras(toks: &[Tok], mut i: usize) -> bool {
+    while let Some(t) = toks.get(i) {
+        let n = t.n.as_str();
+        if let Some((used, _)) = time_at(toks, i) {
+            i += used;
+            continue;
+        }
+        let extra = split_range(n).is_some()
+            || matches!(n, "a" | "de" | "vers" | "-" | "–" | "!1" | "!2" | "!3")
+            || tag_of(t.orig).is_some()
+            || n.trim_end_matches('!') == "urgent"
+            || (!n.is_empty() && n.chars().all(|c| c == '!'));
+        if !extra {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// A filler word ("le", "de", "vers", "à") just before a date or time is dropped with it.
@@ -352,7 +374,8 @@ fn filler_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
     if let Some((used, piece)) = piece_at(toks, i + 1, today) {
         return Some((used + 1, piece));
     }
-    if word == "le" {
+    // "le 12 du mois dernier" keeps all its words.
+    if word == "le" && of_month(toks, i + 2).is_none() {
         let day_no = toks
             .get(i + 1)
             .and_then(|x| num(&x.n))
@@ -362,18 +385,45 @@ fn filler_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
     None
 }
 
+/// "du mois" or "de chaque mois" at token `i`: how many tokens.
+fn of_month(toks: &[Tok], i: usize) -> Option<usize> {
+    let w = |k: usize| toks.get(i + k).map(|t| t.n.as_str());
+    match (w(0), w(1), w(2)) {
+        (Some("du"), Some("mois"), _) => Some(2),
+        (Some("de"), Some("chaque"), Some("mois")) => Some(3),
+        _ => None,
+    }
+}
+
+/// Whether the words at token `i`, after "du mois", say which month: then nothing repeats.
+fn other_month(toks: &[Tok], i: usize) -> bool {
+    let w = |k: usize| toks.get(i + k).map(|t| t.n.as_str());
+    match w(0) {
+        Some("dernier" | "prochain") => true,
+        Some("de") => w(1).and_then(month_of).is_some(),
+        Some(word) => word.strip_prefix("d'").and_then(month_of).is_some(),
+        None => false,
+    }
+}
+
 /// Repeats: "tous les lundis", "chaque jour", "toutes les 2 semaines", "chaque mois",
 /// "le 1er du mois", "du lundi au vendredi". Same rules as the browser quick add.
 fn repeat_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> {
     let w = |k: usize| toks.get(i + k).map(|t| t.n.as_str());
-    // "le 1er du mois", "le 31 de chaque mois".
-    if w(0) == Some("le") {
-        let day_no = ordinal(w(1)?)?;
-        let used = match (w(2), w(3), w(4)) {
-            (Some("du"), Some("mois"), _) => 4,
-            (Some("de"), Some("chaque"), Some("mois")) => 5,
-            _ => return None,
-        };
+    // "le 12 du mois", "1er du mois", "14 h 12 du mois". Not "Top 10 du mois", and never
+    // "du mois dernier", "du mois prochain", "du mois de mars".
+    let after_hour = i > 0
+        && ((0..i).any(|j| time_at(toks, j).is_some_and(|(used, _)| j + used == i))
+            || split_range(&toks[i - 1].n).is_some());
+    let le = usize::from(w(0) == Some("le"));
+    if let Some((day_no, words)) = w(le)
+        .and_then(ordinal)
+        .zip(of_month(toks, i + le + 1))
+        .filter(|(_, words)| {
+            (le == 1 || w(0) == Some("1er") || after_hour) && !other_month(toks, i + le + 1 + words)
+        })
+    {
+        let used = le + 1 + words;
         if !(1..=31).contains(&day_no) {
             return None;
         }
@@ -406,6 +456,11 @@ fn repeat_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
         (Some("chaque"), _) => 1,
         _ => return None,
     };
+    // "12 de chaque mois" without « le » is not « chaque mois » either.
+    let numbered = i >= 2 && toks[i - 1].n == "de" && ordinal(&toks[i - 2].n).is_some();
+    if numbered && w(lead) == Some("mois") {
+        return None;
+    }
     let x = w(lead)?;
     // "tous les 2 mois", "toutes les 2 semaines".
     if let Some(n) = num(x).filter(|n| (1..=365).contains(n)) {
@@ -526,8 +581,9 @@ fn time_at(toks: &[Tok], i: usize) -> Option<(usize, NaiveTime)> {
     if text.ends_with('h')
         && parse_time(&text).is_some()
         && let Some(m) = next(used).filter(|m| m.len() == 2 && num(m).is_some_and(|m| m < 60))
-        // In "8h 12 mars" the 12 is a day, never minutes.
+        // In "8h 12 mars" and "14 h 12 du mois" the 12 is a day, never minutes.
         && next(used + 1).and_then(month_of).is_none()
+        && of_month(toks, i + used + 1).is_none()
     {
         text.push_str(m);
         used += 1;
@@ -1048,6 +1104,118 @@ mod tests {
             ("Appel 8h - 9h 12 mars", "Appel", "2027-03-12 08:00", None),
             ("Appel 8 h à 9 h 12 mars", "Appel", "2027-03-12 08:00", None),
             ("Appel 8h 30 12 mars", "Appel", "2027-03-12 08:30", None),
+            (
+                "Réunion 3 mars 14 personnes",
+                "Réunion 14 personnes",
+                "2027-03-03",
+                None,
+            ),
+            ("Garde 3 mars 24 h", "Garde 24 h", "2027-03-03", None),
+            (
+                "Réunion 3 mars 28 salle B",
+                "Réunion 28 salle B",
+                "2027-03-03",
+                None,
+            ),
+            (
+                "Dîner 3 mars 14 personnes 20h",
+                "Dîner 14 personnes",
+                "2027-03-03 20:00",
+                None,
+            ),
+            ("Réunion 3 mars 28", "Réunion", "2028-03-03", None),
+            ("Réunion 3 mars 28.", "Réunion", "2028-03-03", None),
+            ("Réunion 3 mars 28 14h", "Réunion", "2028-03-03 14:00", None),
+            (
+                "Réunion 3 mars 28 à 14 h",
+                "Réunion",
+                "2028-03-03 14:00",
+                None,
+            ),
+            (
+                "Réunion 3 mars 28 de 14h à 16h",
+                "Réunion",
+                "2028-03-03 14:00",
+                None,
+            ),
+            (
+                "Réunion 3 mars 28 14h-16h",
+                "Réunion",
+                "2028-03-03 14:00",
+                None,
+            ),
+            (
+                "Réunion 3 mars 28 #cours urgent",
+                "Réunion",
+                "2028-03-03",
+                None,
+            ),
+            ("Réunion 3 mars 28 !2", "Réunion !2", "2028-03-03", None),
+            ("Appel 14 h 12 du mois", "Appel", "2027-01-12 14:00", None),
+            (
+                "Appel 14h 12 de chaque mois",
+                "Appel",
+                "2027-01-12 14:00",
+                None,
+            ),
+            (
+                "Lire chapitre 12 du mois",
+                "Lire chapitre 12 du mois",
+                "-",
+                None,
+            ),
+            ("Top 10 du mois", "Top 10 du mois", "-", None),
+            ("Facture n° 7 du mois", "Facture n° 7 du mois", "-", None),
+            (
+                "Bilan 12 de chaque mois",
+                "Bilan 12 de chaque mois",
+                "-",
+                None,
+            ),
+            (
+                "Loyer le 1er du mois prochain",
+                "Loyer le 1er du mois prochain",
+                "-",
+                None,
+            ),
+            (
+                "Bilan le 12 du mois dernier",
+                "Bilan le 12 du mois dernier",
+                "-",
+                None,
+            ),
+            (
+                "Bilan le 3 du mois de mars",
+                "Bilan le 3 du mois de mars",
+                "-",
+                None,
+            ),
+            (
+                "Rapport 1er du mois d’août",
+                "Rapport 1er du mois d’août",
+                "-",
+                None,
+            ),
+            (
+                "Top 10 du mois dernier",
+                "Top 10 du mois dernier",
+                "-",
+                None,
+            ),
+            ("Payer le 12 du mois", "Payer", "2027-01-12", None),
+            ("Payer 1er du mois", "Payer", "2027-01-01", None),
+            (
+                "Loyer 14h30 12 de chaque mois",
+                "Loyer",
+                "2027-01-12 14:30",
+                None,
+            ),
+            (
+                "Appel 14h 12 du mois prochain",
+                "Appel 12 du mois prochain",
+                "2026-12-14 14:00",
+                None,
+            ),
             // Accents typed as separate characters.
             ("Dossier 1er fe\u{301}vrier", "Dossier", "2027-02-01", None),
         ];
