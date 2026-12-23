@@ -20,6 +20,21 @@
 .agenda-task-facts strong { font-weight: 600; }
 .agenda-task :is(.agenda-tick, .agenda-task-open):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
+/* A badge: a short fact in a small square frame. Overlap is the one in red, with a red edge on its event. */
+.badge { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 6px; border: 1px solid var(--ctl); border-radius: var(--r-small); font: 500 13px/18px var(--font); white-space: nowrap; }
+.conflict-mark { color: var(--rub); border-color: var(--rub); font-weight: 600; }
+.conflict-mark svg { flex: none; width: 12px; height: 12px; }
+.conflict-mark.is-icon { display: inline-block; vertical-align: -1px; }
+.is-conflict { box-shadow: inset 3px 0 0 var(--rub); }
+.page-subtitle:empty { display: none; }
+.btn kbd { display: inline-block; text-decoration: none; } /* the underline of a quiet button stops at its key */
+.panel-count.is-danger { color: var(--rub); font-weight: 600; }
+/* One control system: every button and choice strip is a finger high, and answers the same way. */
+.btn.btn-small, .segmented button, .segmented label { min-height: var(--tap); }
+.segmented button, .segmented label, .agenda-toggle, .pick-chip { transition: background-color var(--t-touch), color var(--t-touch), border-color var(--t-touch); }
+/* Mois below the wide screen: no hours, as for the events, so that a title keeps its room. */
+@media (max-width: 1199px) { .agenda-month .agenda-task.is-line time { display: none; } }
+
 /* With a mouse and seven narrow days, the words need the room. */
 @media (min-width: 768px) { .agenda-week .agenda-task { grid-template-columns: 32px minmax(0, 1fr); } .agenda-week .agenda-task-open { padding-inline-end: 4px; } }
 @media (min-width: 1200px) and (max-width: 1279px) { .agenda-week .agenda-task { grid-template-columns: 28px minmax(0, 1fr); } .agenda-week .agenda-task-open { padding-inline-end: 2px; } } /* seven days: a long word stays whole */
@@ -52,14 +67,14 @@
 .pick-field { min-width: 0; margin: 0; padding: 0; border: 0; }
 .pick-field legend { margin-bottom: 6px; padding: 0; }
 .pick-chips { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.pick-chip { position: relative; display: inline-flex; align-items: center; gap: 6px; justify-content: center; max-width: 100%; min-width: var(--tap); min-height: var(--tap); padding: 8px 14px; border: 1px solid var(--ctl); border-radius: var(--r-ctl); background: none; color: var(--ink); font: 500 14px/20px var(--font); text-align: start; cursor: pointer; }
+.pick-chip { position: relative; display: inline-flex; align-items: center; gap: 6px; justify-content: center; max-width: 100%; min-width: var(--tap); min-height: var(--tap); padding: 8px 14px; border: 1px solid var(--ctl); border-radius: var(--r-small); background: none; color: var(--ink); font: 500 14px/20px var(--font); text-align: start; cursor: pointer; }
 .pick-chip svg { flex: none; width: 16px; height: 16px; }
 .pick-chip:hover { border-color: var(--ink); background: var(--hover); }
 .pick-chip:is([aria-pressed="true"], :has(:checked)) { border-color: var(--ink); background: var(--ink); color: var(--bg); }
 .pick-chip:is(:focus-visible, :has(:focus-visible)) { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* Show or hide something: a checkbox drawn as a chip. On: solid dot and a check. Off: hollow dot (utility "dot"), softer words. */
-.agenda-toggle { position: relative; display: inline-flex; flex: none; align-items: center; gap: 8px; min-height: var(--tap); padding: 0 14px; border: 1px solid var(--ctl); border-radius: var(--r-ctl); color: var(--ink2); font: 500 14px/20px var(--font); cursor: pointer; }
+.agenda-toggle { position: relative; display: inline-flex; flex: none; align-items: center; gap: 8px; min-height: var(--tap); padding: 0 14px; border: 1px solid var(--ctl); border-radius: var(--r-small); color: var(--ink2); font: 500 14px/20px var(--font); cursor: pointer; }
 .agenda-toggle input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
 .agenda-toggle svg { width: 16px; height: 16px; visibility: hidden; }
 .agenda-toggle:hover { border-color: var(--ink); color: var(--ink); }
@@ -71,7 +86,6 @@
 @media (min-width: 768px) {
   .agenda-bars { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; }
   .page-head:has(.agenda-views) { flex-wrap: nowrap; margin-bottom: 12px; }
-  .page-head:has(.agenda-views) .page-subtitle { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
 .reminder-field { display: grid; gap: 8px; min-width: 0; }

@@ -20,7 +20,6 @@
 }
 /* The Agenda pages lie on a tinted page, their dialogs do not. Noir has one ground for both. */
 [data-theme="blanc"]:has([data-view="calendar"][aria-current="page"]) { --bg: var(--page); --leaf: var(--page); }
-[data-theme="blanc"]:has([data-view="calendar"][aria-current="page"]) dialog { --leaf: #fff; }
 /* Names used by the shared components. Declared again where --leaf changes, so they follow it. */
 :root, [data-theme], dialog {
   --surface: var(--leaf); --surface-raised: var(--raised); --surface-soft: var(--leaf); --surface-sunken: var(--leaf); --surface-hover: var(--hover); --surface-active: var(--hover);

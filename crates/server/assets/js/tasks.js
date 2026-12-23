@@ -177,9 +177,9 @@
       <label class="search-bar">${icons.search}<span class="visually-hidden">${t("Rechercher dans les tâches")}</span><input id="taskSearch" type="search" placeholder="${t("Rechercher…")}" value="${esc(state.taskQuery)}"></label>
       <details class="filters-disclosure disclosure" ${wide || count ? "open" : ""}><summary>${t("Filtres{0}", [count ? ` (${count})` : ""])}</summary>
       <div class="task-toolbar-filters">
-        <label class="form-field compact-field"><span class="field-name">${t("Priorité")}</span><select data-task-filter="priority">${option("", t("Priorité"), filters.priority)}${[3, 2, 0, 1].map((p) => option(String(p), PRIORITY_LABEL[p], filters.priority)).join("")}</select></label>
-        <label class="form-field compact-field"><span class="field-name">${t("Catégorie")}</span><select data-task-filter="category">${option("", t("Catégorie"), filters.category)}${categories.map((name) => option(name, name, filters.category)).join("")}</select></label>
-        ${caps.tags ? `<label class="form-field compact-field"><span class="field-name">${t("Étiquette")}</span><select data-task-filter="tag">${option("", t("Étiquette"), filters.tag)}${tags.map((name) => option(name, `#${name}`, filters.tag)).join("")}</select></label>` : ""}
+        <label class="form-field compact-field"><span class="field-name">${t("Priorité")}</span><select data-task-filter="priority">${option("", wide ? t("Priorité") : t("Toutes"), filters.priority)}${[3, 2, 0, 1].map((p) => option(String(p), PRIORITY_LABEL[p], filters.priority)).join("")}</select></label>
+        <label class="form-field compact-field"><span class="field-name">${t("Catégorie")}</span><select data-task-filter="category">${option("", wide ? t("Catégorie") : t("Toutes"), filters.category)}${categories.map((name) => option(name, name, filters.category)).join("")}</select></label>
+        ${caps.tags ? `<label class="form-field compact-field"><span class="field-name">${t("Étiquette")}</span><select data-task-filter="tag">${option("", wide ? t("Étiquette") : t("Toutes"), filters.tag)}${tags.map((name) => option(name, `#${name}`, filters.tag)).join("")}</select></label>` : ""}
         ${active ? `<button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.clearTaskFilters()">${t("Effacer les filtres")}</button>` : ""}
       </div>
       </details>
@@ -214,7 +214,7 @@
       <button class="btn new-task-action" type="button" onclick="HelvyxUI.openTaskComposer()">${icons.add}<span>${t("Nouvelle tâche")}</span></button>`;
     setTaskBadge(tasks);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
-    page.innerHTML = `${pageHeader(t("Tâches"), t("Organise, priorise et déplace tes tâches. Une décision explicite quand une échéance est dépassée."), actions)}
+    page.innerHTML = `${pageHeader(t("Tâches"), "", actions)}
       <div class="${mode === "list" ? "tasks-layout" : ""}">
       <section class="panel task-filters-panel">
         ${taskToolbar(tasks, caps)}
@@ -226,7 +226,7 @@
             ["late", t("Gardées en retard")],
             ["done", t("Terminées")],
             ["dismissed", t("Retirées")],
-          ].map(([key, label]) => `<button class="filter-tab" type="button" aria-pressed="${state.taskFilter === key}" onclick="HelvyxUI.setTaskFilter('${key}')">${label}<span> ${tasks.filter((task) => taskMatchesFilter(task, key) && taskPassesFilters(task)).length}</span></button>`).join("")}
+          ].map(([key, label]) => `<button class="filter-tab" type="button" data-state="${key}" aria-pressed="${state.taskFilter === key}" onclick="HelvyxUI.setTaskFilter('${key}')">${label}<span> ${tasks.filter((task) => taskMatchesFilter(task, key) && taskPassesFilters(task)).length}</span></button>`).join("")}
         </div>` : ""}
       </section>
       ${mode === "board" ? '<div class="task-board" id="taskBoard"></div>' : `<section class="panel tasks-list"><div id="taskList" class="list"></div></section>
@@ -263,7 +263,18 @@
   function renderTaskCollection() {
     if (document.getElementById("taskBoard")) renderTaskBoard();
     else renderTaskList();
+    // A search changes what each filter holds.
+    document.querySelectorAll(".task-filters [data-state] span").forEach((span) => {
+      span.textContent = ` ${(state.allTasks || []).filter((task) => taskMatchesFilter(task, span.parentElement.dataset.state) && taskPassesFilters(task)).length}`;
+    });
   }
+
+  // The filters and their labels are drawn for one width: draw them again on the other side of it.
+  PHONE.addEventListener("change", () => {
+    if (state.view !== "tasks") return;
+    if (!PHONE.matches) document.querySelector(".filters-disclosure")?.setAttribute("open", "");
+    refresh({ quiet: true });
+  });
 
   function renderTaskBoard() {
     const board = document.getElementById("taskBoard");
