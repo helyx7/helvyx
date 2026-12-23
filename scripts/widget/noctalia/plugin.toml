@@ -1,7 +1,7 @@
 id = "local/helvyx"
 name = "Helvyx"
 version = "1.0.0"
-plugin_api = 24
+plugin_api = 43
 author = "local"
 icon = "calendar"
 description = "Tâches et agenda du jour, lus dans Helvyx."
@@ -14,6 +14,18 @@ label_key = "settings.url.label"
 description_key = "settings.url.description"
 default = ""
 
+[[setting]]
+key = "theme"
+type = "select"
+label_key = "settings.theme.label"
+description_key = "settings.theme.description"
+default = "auto"
+options = [
+  { value = "auto", label_key = "settings.theme.auto" },
+  { value = "noir", label_key = "settings.theme.noir" },
+  { value = "blanc", label_key = "settings.theme.blanc" },
+]
+
 [[widget]]
 id = "today"
 entry = "widget.luau"
@@ -22,7 +34,8 @@ entry = "widget.luau"
 id = "panel"
 entry = "panel.luau"
 width = 420
-height = 560
+height = "content"
+max_height = 640
 placement = "attached"
 position = "auto"
 open_near_click = true
