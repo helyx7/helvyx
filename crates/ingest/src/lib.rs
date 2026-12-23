@@ -351,7 +351,7 @@ impl Engine {
     /// upstream). Future events only: feeds such as Moodle drop past events on
     /// their own, and those must stay in the agenda, recurring ones included. Events the user
     /// trashed, archived, hid or wrote a note on are left alone, and so are
-    /// events a task or a note points to. Never called with an empty feed.
+    /// events a task or a note points to, or with an attached document. Never called with an empty feed.
     async fn remove_vanished_events(&self, source: &Source, seen: &[String]) -> Result<u64> {
         let r = sqlx::query(
             "DELETE FROM items WHERE source_id = ? AND kind = 'event'
@@ -363,6 +363,7 @@ impl Engine {
              AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = items.id)
              AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.item_id = items.id)
              AND NOT EXISTS (SELECT 1 FROM notes n JOIN events e ON e.id = n.event_id WHERE e.item_id = items.id)
+             AND NOT EXISTS (SELECT 1 FROM event_documents l JOIN events e ON e.id = l.event_id WHERE e.item_id = items.id)
              AND NOT EXISTS (SELECT 1 FROM tasks t JOIN events e ON e.id = t.event_id WHERE e.item_id = items.id)",
         )
         .bind(source.id)
@@ -1287,7 +1288,13 @@ mod trash_sync_tests {
     #[tokio::test]
     async fn vanished_future_event_with_task_or_note_stays() {
         let (engine, source) = engine().await;
-        for (uid, days) in [("tasked", 3), ("noted", 4), ("kept", 5), ("page", 6)] {
+        for (uid, days) in [
+            ("tasked", 3),
+            ("noted", 4),
+            ("kept", 5),
+            ("page", 6),
+            ("filed", 7),
+        ] {
             engine.upsert(&source, at(uid, days)).await.unwrap();
         }
         sqlx::query("INSERT INTO tasks (item_id, title) SELECT item_id, 'Préparer' FROM events WHERE uid = 'tasked'")
@@ -1301,6 +1308,19 @@ mod trash_sync_tests {
         .execute(&engine.pool)
         .await
         .unwrap();
+        sqlx::query(
+            "INSERT INTO documents (title, path, sha256) VALUES ('Fiche', 'fiche.md', 'x')",
+        )
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO event_documents (event_id, document_id)
+             SELECT e.id, d.id FROM events e, documents d WHERE e.uid = 'filed'",
+        )
+        .execute(&engine.pool)
+        .await
+        .unwrap();
 
         let n = engine
             .remove_vanished_events(&source, &["kept".into()])
@@ -1309,7 +1329,7 @@ mod trash_sync_tests {
         assert_eq!(n, 0);
         assert_eq!(
             uids(&engine.pool).await,
-            ["kept", "noted", "page", "tasked"]
+            ["filed", "kept", "noted", "page", "tasked"]
         );
     }
 
