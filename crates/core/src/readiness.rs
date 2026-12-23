@@ -6,7 +6,7 @@
 use crate::config::Config;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -56,7 +56,7 @@ pub struct Readiness {
     pub android_ready: bool,
 }
 
-pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
+pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
     let mut checks = Vec::new();
 
     checks.push(Check::new(
@@ -67,7 +67,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         None,
     ));
 
-    // Tokens belong in the secrets directory, not config.toml (#33). Only judged
+    // Tokens belong in the secrets directory, not config.toml. Only judged
     // where that directory exists (the server); a desktop dev install keeps them in config.toml.
     if Config::secrets_dir().is_dir() {
         let legacy = cfg.secret_warnings();
@@ -95,6 +95,11 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
     if Config::secrets_dir().is_dir() {
         checks.push(secret_files_check(&crate::config::broken_secret_files()));
     }
+
+    checks.extend(secure_cookies_check(
+        &cfg.server.base_url,
+        cfg.server.secure_cookies,
+    ));
 
     let free = free_gb(&cfg.paths.data_dir);
     let (disk_status, disk_detail) = match free {
@@ -127,8 +132,10 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         "Base de données",
         Status::Ok,
         format!(
-            "{} ({items} éléments, {docs} documents)",
-            cfg.db_path().display()
+            "PostgreSQL {} ({items} éléments, {docs} documents)",
+            crate::db::server_version(pool)
+                .await
+                .unwrap_or_else(|| "injoignable".into())
         ),
         None,
     ));
@@ -197,7 +204,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         ));
     }
 
-    let last: Option<(String, String)> = sqlx::query_as(
+    let last: Option<(crate::stamp::Stamp, String)> = sqlx::query_as(
         "SELECT finished_at, status FROM sync_runs
          WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1",
     )
@@ -228,7 +235,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
                 if ok { Status::Ok } else { Status::Warn },
                 format!(
                     "{} ({})",
-                    age.map(human_age).unwrap_or_else(|| finished.clone()),
+                    age.map(human_age).unwrap_or_else(|| finished.to_string()),
                     status
                 ),
                 if ok { None } else { Some("helvyx sync") },
@@ -238,7 +245,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
 
     // HTTPS, Tailscale, WireGuard and remote access all derive from the same
     // facts, so they cannot contradict each other. `base_url` is the source of
-    // truth: Tailscale often runs on the Proxmox host (`tailscale serve` -> CT),
+    // truth: Tailscale may run on the host of a container (`tailscale serve` -> container),
     // so the local binaries are only hints.
     let wg = on_path("wg");
     let ts_installed = on_path("tailscale");
@@ -304,7 +311,7 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
     let failed = count(
         pool,
         "SELECT count(*) FROM notifications WHERE status = 'failed'
-         AND julianday(created_at) > julianday('now', '-7 days')",
+         AND created_at > now() - interval '7 days'",
     )
     .await;
     let settings = crate::notifications::load_settings(pool, &cfg.notifications)
@@ -439,6 +446,22 @@ pub async fn check(cfg: &Config, pool: &SqlitePool) -> Readiness {
         },
     ));
 
+    let pg_dump = on_path("pg_dump");
+    checks.push(Check::new(
+        "pg_dump",
+        "Outil de sauvegarde",
+        if pg_dump { Status::Ok } else { Status::Warn },
+        if pg_dump {
+            "pg_dump installé"
+        } else {
+            "pg_dump absent : scripts/backup.sh ne peut pas copier la base"
+        }
+        .to_string(),
+        (!pg_dump).then_some(
+            "installer le client PostgreSQL (postgresql-client, même version que le serveur)",
+        ),
+    ));
+
     checks.push(offsite_backup_check(
         &backup_state_dir(),
         &restic_env_path(),
@@ -568,7 +591,7 @@ fn summarize(kinds: &[&str]) -> String {
         .join(", ")
 }
 
-async fn count(pool: &SqlitePool, sql: &str) -> i64 {
+async fn count(pool: &PgPool, sql: &str) -> i64 {
     sqlx::query_as::<_, (i64,)>(sql)
         .fetch_one(pool)
         .await
@@ -647,6 +670,20 @@ fn is_local_host(host: &str) -> bool {
             .any(|suffix| host.ends_with(suffix))
 }
 
+/// Over HTTPS the session cookie should be marked `Secure`. `None` when there is nothing to say.
+fn secure_cookies_check(base_url: &str, secure_cookies: bool) -> Option<Check> {
+    let https = base_url.trim().to_ascii_lowercase().starts_with("https://");
+    (https && !secure_cookies).then(|| {
+        Check::new(
+            "secure_cookies",
+            "Cookie de connexion",
+            Status::Warn,
+            "l'adresse est en HTTPS, mais le cookie peut aussi partir en HTTP simple",
+            Some("mettre secure_cookies = true sous [server] dans config.toml, puis redémarrer"),
+        )
+    })
+}
+
 fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> RemoteChecks {
     let url = base_url.trim();
     let host = url_host(url);
@@ -697,7 +734,7 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             if ts_up {
                 "connecté : HTTPS mobile via tailscale serve".to_string()
             } else {
-                // Normal when tailscale runs on the Proxmox host, not in the CT.
+                // Normal when tailscale runs on the host, not in the container.
                 format!(
                     "HTTPS mobile via tailscale serve ({host}) ; tailscale absent ici, normal s'il tourne sur l'hôte"
                 )
@@ -733,7 +770,7 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
                 "non installé ici et server.base_url n'est pas en https : pas de solution HTTPS immédiate"
             },
             Some(
-                "tailscale up && tailscale serve --bg <port Helvyx> (ici ou sur l'hôte Proxmox), \
+                "tailscale up && tailscale serve --bg <port Helvyx> (ici ou sur la machine hôte), \
                  puis server.base_url = \"https://<machine>.ts.net\"",
             ),
         )
@@ -932,11 +969,17 @@ fn offsite_check_from(status: Option<&serde_json::Value>, env_file_present: bool
     }
 }
 
+/// Age of the newest database dump (`helvyx-<date>.dump`, scripts/backup.sh). The other files of the
+/// folder do not count: blobs without the database are not a backup.
 pub(crate) fn newest_backup_age_days(dir: &Path) -> Option<f64> {
     let entries = std::fs::read_dir(dir).ok()?;
     let mut newest: Option<std::time::SystemTime> = None;
     for entry in entries.flatten() {
-        if let Ok(meta) = entry.metadata()
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("helvyx-")
+            && name.ends_with(".dump")
+            && let Ok(meta) = entry.metadata()
             && meta.is_file()
         {
             let modified = meta.modified().ok()?;
@@ -974,6 +1017,24 @@ mod tests {
             "exit_status": "0",
             "offsite_configured": configured,
         })
+    }
+
+    #[test]
+    fn https_without_secure_cookies_is_a_warning_only() {
+        for (url, secure, warns) in [
+            ("https://hub.example.ch", false, true),
+            (" HTTPS://hub.example.ch", false, true),
+            ("https://hub.example.ch", true, false),
+            ("http://127.0.0.1:8787", false, false),
+            ("", false, false),
+        ] {
+            let check = secure_cookies_check(url, secure);
+            assert_eq!(check.is_some(), warns, "{url} {secure}");
+            if let Some(check) = check {
+                assert_eq!(check.status, Status::Warn);
+                assert!(check.action.unwrap().contains("secure_cookies = true"));
+            }
+        }
     }
 
     #[test]
@@ -1073,7 +1134,7 @@ mod tests {
 
     #[test]
     fn ts_net_base_url_is_ready_even_without_local_tailscale() {
-        // Real deployment: tailscale serve runs on the Proxmox host, not in the CT.
+        // Helvyx in a container: tailscale serve runs on its host.
         let r = remote_checks("https://helvyx.tail1234.ts.net", false, false, false);
         assert!(r.https_ok);
         assert_eq!(statuses(&r), [Status::Ok; 4]);

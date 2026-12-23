@@ -58,9 +58,10 @@ async fn setup(temp: &TestDir) -> (axum::Router, String) {
     (app, cookie)
 }
 
-async fn setup_with_pool(temp: &TestDir) -> (axum::Router, String, sqlx::SqlitePool) {
+async fn setup_with_pool(temp: &TestDir) -> (axum::Router, String, sqlx::PgPool) {
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
@@ -298,7 +299,7 @@ async fn events_documents_and_notes_are_linked() {
     assert!(cleared["document_id"].is_null() && cleared["document_title"].is_null());
     assert_eq!(cleared["category"], "");
     call("POST", links, Some(json!({"document_id": 7}))).await;
-    sqlx::query("DELETE FROM events WHERE id = ?")
+    sqlx::query("DELETE FROM events WHERE id = $1")
         .bind(event)
         .execute(&pool)
         .await
@@ -446,7 +447,7 @@ async fn two_writes_at_once_give_one_winner() {
     }
 
     // The request really waits for the other write, then sees it.
-    let mut other = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let mut other = pool.begin().await.unwrap();
     sqlx::query("UPDATE notes SET body_md = 'autre appareil'")
         .execute(&mut *other)
         .await

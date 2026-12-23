@@ -1,0 +1,51 @@
+# Helvyx and its PostgreSQL. Guide: docs/exploitation/DOCKER.md
+#   cp deploy/.env.docker.example deploy/.env      (then fill it in)
+#   docker compose -f deploy/compose.yaml up -d --build
+name: helvyx
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: helvyx
+      POSTGRES_DB: helvyx
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?à remplir dans deploy/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # No "ports": only the helvyx container reaches the database.
+    healthcheck:
+      # Over TCP: during the first start PostgreSQL answers on its socket, then restarts.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "helvyx", "-d", "helvyx"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  helvyx:
+    build:
+      context: ..
+    image: helvyx:local
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HELVYX_DATABASE_URL: postgres://helvyx:${POSTGRES_PASSWORD:?à remplir dans deploy/.env}@postgres:5432/helvyx
+      HELVYX_BASE_URL: ${HELVYX_BASE_URL:-http://127.0.0.1:8787}
+      HELVYX_SECURE_COOKIES: ${HELVYX_SECURE_COOKIES:-0}
+    volumes:
+      - helvyx-data:/data
+      # A folder to import, read only (then local_roots in config.toml, see the guide):
+      # - /chemin/du/dossier:/vault:ro
+    ports:
+      # This machine only. Docker opens published ports past the firewall: never use 0.0.0.0 here.
+      - "127.0.0.1:8787:8787"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # The health check is in the Dockerfile.
+
+volumes:
+  pgdata:
+  helvyx-data:

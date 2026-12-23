@@ -1,4 +1,4 @@
-//! RSS 2.0, RSS 1.0 and Atom feeds. Everything in a feed is untrusted: size and
+//! RSS 2.0, RSS 1.0, Atom and JSON Feed. Everything in a feed is untrusted: size and
 //! number of entries are bounded, HTML becomes plain text, and only http(s)
 //! links are kept.
 
@@ -6,7 +6,9 @@ use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
-use serde::Deserialize;
+use serde::de::{IgnoredAny, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
+use serde_json::value::RawValue;
 use std::time::Duration;
 
 use super::caldav::reference;
@@ -66,7 +68,12 @@ impl SourceFetcher for RssFeed {
         let Some(reply) = feed.download().await? else {
             return Ok(Fetched::default());
         };
-        let mut items = parse(&String::from_utf8_lossy(&reply.bytes))?;
+        let body = String::from_utf8_lossy(&reply.bytes);
+        // By content, not by content type: many sites serve a JSON Feed as `application/json`.
+        let mut items = match body.trim_start_matches('\u{feff}').trim_start() {
+            json if json.starts_with('{') => parse_json(json)?,
+            _ => parse(&body)?,
+        };
         for item in &mut items {
             item.category = self.cfg.category.clone();
         }
@@ -218,6 +225,130 @@ fn parse(xml: &str) -> Result<Vec<IncomingItem>> {
     }
     if !is_feed {
         bail!("flux RSS invalide : ce lien ne renvoie ni du RSS ni de l'Atom");
+    }
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+struct JsonAuthor {
+    name: Option<String>,
+}
+
+/// An item of a JSON Feed 1.0 or 1.1 (<https://www.jsonfeed.org/version/1.1/>).
+#[derive(Deserialize)]
+struct JsonItem<'a> {
+    /// A string, but the specification asks to accept a number.
+    #[serde(borrow)]
+    id: &'a RawValue,
+    url: Option<String>,
+    external_url: Option<String>,
+    title: Option<String>,
+    summary: Option<String>,
+    content_text: Option<String>,
+    content_html: Option<String>,
+    date_published: Option<String>,
+    date_modified: Option<String>,
+    /// 1.1
+    #[serde(borrow)]
+    authors: Option<First<'a, 1>>,
+    /// 1.0
+    author: Option<JsonAuthor>,
+}
+
+/// The first `N` values of a list, unread. The others are passed over, so a hostile list costs
+/// no memory.
+struct First<'a, const N: usize>(Vec<&'a RawValue>);
+
+impl<'de: 'a, 'a, const N: usize> Deserialize<'de> for First<'a, N> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct List<const N: usize>;
+        impl<'de, const N: usize> Visitor<'de> for List<N> {
+            type Value = Vec<&'de RawValue>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a list")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut first = Vec::new();
+                while first.len() < N {
+                    match seq.next_element()? {
+                        Some(value) => first.push(value),
+                        None => return Ok(first),
+                    }
+                }
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(first)
+            }
+        }
+        deserializer.deserialize_seq(List::<N>).map(First)
+    }
+}
+
+#[derive(Deserialize)]
+struct JsonFeed<'a> {
+    #[serde(borrow)]
+    version: Option<&'a RawValue>,
+    #[serde(borrow)]
+    items: Option<&'a RawValue>,
+}
+
+/// `next_url` is not followed and attachments are not downloaded.
+fn parse_json(json: &str) -> Result<Vec<IncomingItem>> {
+    let feed: JsonFeed = serde_json::from_str(json.trim_start_matches('\u{feff}'))
+        .map_err(|_| anyhow::anyhow!("flux RSS invalide : le contenu est mal formé"))?;
+    let is_feed = feed
+        .version
+        .and_then(|v| serde_json::from_str::<String>(v.get()).ok())
+        .is_some_and(|v| {
+            v.split_once("://").is_some_and(|(_, v)| {
+                v.trim_start_matches("www.")
+                    .starts_with("jsonfeed.org/version/1")
+            })
+        });
+    let Some(First(items)) = feed
+        .items
+        .and_then(|items| serde_json::from_str::<First<MAX_ENTRIES>>(items.get()).ok())
+    else {
+        bail!("flux RSS invalide : ce lien renvoie du JSON sans liste d'articles");
+    };
+    if !is_feed {
+        bail!("flux RSS invalide : ce lien renvoie du JSON, mais pas un JSON Feed");
+    }
+    // These fields are plain text: escaped, so that `plain_text` gives them back as they are.
+    let text = |v: Option<String>| quick_xml::escape::escape(v.unwrap_or_default()).into_owned();
+    let mut out = Vec::new();
+    let mut unreadable = 0;
+    for item in items {
+        let Ok(item) = serde_json::from_str::<JsonItem>(item.get()) else {
+            unreadable += 1;
+            continue;
+        };
+        let author = item
+            .authors
+            .and_then(|list| serde_json::from_str(list.0.first()?.get()).ok())
+            .or(item.author);
+        let entry = Entry {
+            id: serde_json::from_str::<String>(item.id.get())
+                .or_else(|_| {
+                    serde_json::from_str::<serde_json::Number>(item.id.get()).map(|n| n.to_string())
+                })
+                .unwrap_or_default(),
+            title: text(item.title),
+            link: item.url.or(item.external_url).unwrap_or_default(),
+            summary: text(item.summary),
+            content: item
+                .content_html
+                .filter(|html| !html.trim().is_empty())
+                .unwrap_or_else(|| text(item.content_text)),
+            author: text(author.and_then(|a| a.name)),
+            published: item.date_published.unwrap_or_default(),
+            updated: item.date_modified.unwrap_or_default(),
+        };
+        out.extend(entry.into_item());
+    }
+    if unreadable > 0 {
+        tracing::warn!("JSON Feed : {unreadable} article(s) illisible(s) ignoré(s)");
     }
     Ok(out)
 }
@@ -389,5 +520,107 @@ mod tests {
         let (base, _) = fake::server(vec![fake::http("200 OK", &" ".repeat(MAX_BYTES + 1))]);
         let error = fetch(base, true).await.unwrap_err().to_string();
         assert!(error.contains("trop volumineux"), "{error}");
+    }
+
+    #[test]
+    fn json_feed_1_0_and_1_1_become_items() {
+        let items = parse_json(
+            r#"{"version": "https://jsonfeed.org/version/1.1", "title": "Blog", "next_url": "https://a.ch/2",
+            "items": [
+              {"id": "a", "url": "https://a.ch/a", "title": "1 < 2 & <b>", "content_html": "<p>Un</p><script>x()</script><p>Deux</p>",
+               "content_text": "ignoré", "date_published": "2026-12-01T10:00:00+01:00", "authors": [{"name": "Ana"}], "extra": {"x": 1}},
+              {"id": 42, "external_url": "javascript:alert(1)", "title": null, "content_text": "if a <b> c\nfin", "date_modified": "2026-12-02T10:00:00Z"},
+              {"id": "bad", "title": ["pas un texte"]},
+              {"id": "d", "summary": "Court", "author": {"name": "Bob"}, "date_published": "hier"}
+            ]}"#,
+        )
+        .unwrap();
+        let ids: Vec<&str> = items.iter().map(|i| i.external_id.as_str()).collect();
+        assert_eq!(ids, ["a", "42", "d"]);
+        assert_eq!(items[0].title, "1 < 2 & <b>");
+        assert_eq!(items[0].body_md.as_deref(), Some("Un\n\nDeux"));
+        assert_eq!(items[0].url.as_deref(), Some("https://a.ch/a"));
+        assert_eq!(items[0].author.as_deref(), Some("Ana"));
+        assert_eq!(
+            items[0].start_at.unwrap().to_rfc3339(),
+            "2026-12-01T09:00:00+00:00"
+        );
+        assert_eq!(items[1].title, "Sans titre");
+        assert_eq!(items[1].url, None);
+        assert_eq!(items[1].body_md.as_deref(), Some("if a <b> c\n\nfin"));
+        assert!(items[1].start_at.is_some());
+        assert_eq!(items[2].body_md.as_deref(), Some("Court"));
+        assert_eq!(items[2].author.as_deref(), Some("Bob"));
+        assert_eq!(items[2].start_at, None);
+    }
+
+    #[test]
+    fn other_json_is_refused_and_a_long_feed_is_cut() {
+        for bad in [
+            "{",
+            "{}",
+            r#"{"error": "login"}"#,
+            r#"{"version": "https://jsonfeed.org/version/1"}"#,
+            r#"{"version": "https://example.ch/version/1", "items": []}"#,
+            r#"{"version": 1, "items": []}"#,
+        ] {
+            let error = parse_json(bad).unwrap_err().to_string();
+            assert_eq!(
+                helvyx_core::syncerr::explain("rss", &error).code,
+                "bad_answer",
+                "{bad}"
+            );
+        }
+        let many: Vec<_> = (0..MAX_ENTRIES + 5)
+            .map(|n| serde_json::json!({ "id": n.to_string() }))
+            .collect();
+        let feed =
+            serde_json::json!({ "version": "https://jsonfeed.org/version/1", "items": many });
+        assert_eq!(parse_json(&feed.to_string()).unwrap().len(), MAX_ENTRIES);
+    }
+
+    #[tokio::test]
+    async fn a_json_feed_is_recognised_by_its_content() {
+        let body = "\u{feff}\n{\"version\": \"https://jsonfeed.org/version/1.1\", \"items\": [{\"id\": \"a\"}]}";
+        let (base, _) = fake::server(vec![fake::http("200 OK", body)]);
+        let cfg = serde_json::json!({ "url": format!("{base}/feed.json"), "category": "Blog" });
+        let feed = RssFeed::from_config(&cfg.to_string(), true, None, None).unwrap();
+        let items = feed.fetch().await.unwrap().items.unwrap();
+        assert_eq!(items[0].external_id, "a");
+        assert_eq!(items[0].category.as_deref(), Some("Blog"));
+    }
+
+    #[test]
+    fn a_hostile_json_feed_stays_cheap() {
+        // The key order must not matter, and what follows the last read item is still checked.
+        let feed = |items: &str| {
+            format!(r#"{{"items":[{items}],"version":"https://jsonfeed.org/version/1.1"}}"#)
+        };
+        let good = r#"{"id":"ok","title":"Lu","url":"https://example.ch/a"}"#;
+        let started = std::time::Instant::now();
+        for filler in ["0,", r#"{"":0},"#] {
+            let many = filler.repeat(4 * 1024 * 1024 / filler.len());
+            // Within the first entries, unreadable ones included; then past them.
+            let early = format!("{}{good},{many}0", filler.repeat(MAX_ENTRIES - 1));
+            assert_eq!(parse_json(&feed(&early)).unwrap().len(), 1);
+            assert!(
+                parse_json(&feed(&format!("{many}{good}")))
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(parse_json(&feed(&format!("{many}{{"))).is_err());
+            // One item that is huge by itself.
+            let authors = format!(r#"{{"id":"a","title":"T","authors":[{many}0]}}"#);
+            assert!(parse_json(&feed(&authors)).unwrap().len() <= 1);
+        }
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+        for refused in [
+            r#"{"items":[],"version":"https://example.ch/1"}"#,
+            r#"{"version":"https://jsonfeed.org/version/1.1"}"#,
+            r#"{"version":"https://jsonfeed.org/version/1.1","items":{}}"#,
+            r#"{"version":1,"items":[]}"#,
+        ] {
+            assert!(parse_json(refused).is_err(), "{refused}");
+        }
     }
 }

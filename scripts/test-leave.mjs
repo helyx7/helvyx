@@ -2,7 +2,7 @@
 // A decision still inside its "Annuler" delay must survive leaving the page: reload, hard reload, close, crash, server down.
 // It is sent once, never over a newer change, and "Annuler" still cancels.
 //
-//   cargo build -p helvyx-cli && node scripts/test-leave.mjs
+//   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-leave.mjs
 //
 // Throwaway server and browser profile, data created through the API. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks
 // another binary. UX_ONLY=leave|offline|windows runs one part, so they can run side by side.
@@ -20,7 +20,11 @@ const until = async (test, ms = 8000) => { for (const end = Date.now() + ms; Dat
 const tmp = mkdtempSync(join(tmpdir(), "helvyx-leave-"));
 const [port, cdp] = [await freePort(), await freePort()];
 const BASE = `http://127.0.0.1:${port}`;
-const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data") };
+const DB = `helvyx_leave_${process.pid}`;
+const psql = (query) => execFileSync("docker", ["exec", "-i", "helvyx-pg-test", "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres"], { input: query });
+psql(`CREATE DATABASE ${DB}`);
+const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data"),
+  HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
 writeFileSync(env.HELVYX_CONFIG, `[server]\nbind = "127.0.0.1"\nport = ${port}\n`);
 execFileSync(BIN, ["user", "add", "ux", "--password-stdin"], { env, input: "ux-check-password\n", stdio: ["pipe", "ignore", "inherit"] });
 
@@ -28,7 +32,7 @@ let server;
 const startServer = async () => { server = spawn(BIN, ["serve", "--port", String(port)], { env, stdio: "ignore" }); if (!await until(() => fetch(`${BASE}/healthz`).then((r) => r.ok, () => false), 20000)) throw new Error("server did not start"); };
 const stopServer = () => new Promise((done) => { server.once("exit", done); server.kill("SIGKILL"); });
 const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--remote-debugging-port=${cdp}`, "--no-first-run", "--disable-gpu", `--user-data-dir=${join(tmp, "chrome")}`, "about:blank"], { stdio: "ignore", detached: true });
-const stop = (code) => { try { process.kill(-chrome.pid, "SIGKILL"); } catch { /* gone */ } server?.kill("SIGKILL"); setTimeout(() => { rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); process.exit(code); }, 500); };
+const stop = (code) => { try { process.kill(-chrome.pid, "SIGKILL"); } catch { /* gone */ } server?.kill("SIGKILL"); setTimeout(() => { try { psql(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`); } catch { /* container already stopped */ } rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); process.exit(code); }, 500); };
 process.on("SIGTERM", () => stop(2));
 setTimeout(() => { console.log("FAIL timeout"); stop(2); }, 170000).unref();
 

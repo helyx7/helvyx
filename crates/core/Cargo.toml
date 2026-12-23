@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+# Throwaway databases for the tests of every crate (dev-dependencies only).
+testdb = []
+
 [dependencies]
 anyhow.workspace = true
 url.workspace = true
@@ -23,3 +27,4 @@ rand.workspace = true
 sha2.workspace = true
 hex.workspace = true
 dirs.workspace = true
+futures.workspace = true

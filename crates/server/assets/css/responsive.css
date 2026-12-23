@@ -1,0 +1,143 @@
+/* The four screens and the hybrid shape (DESIGN.md, sections 4 and 5). Loaded after almanach.css, in the same layer.
+   Phone up to 767, tablet 768–1199, desktop 1200–1799, cockpit from 1800. A wider screen shows more panes, never longer lines. */
+
+/* ---------- Shape ----------
+   Square: the header lines, the rules, rows, tables, charts, the index, the side sheet. They carry the structure.
+   Soft: what you press (--r-small) and what is laid on the page (--r-ctl, --r-card). */
+.btn, input:not([type="checkbox"], [type="radio"]), select, textarea, .due-shortcuts button, .snooze-row button, .doc-sheet-tab, .palette-list li[role="option"], .preview-chip { border-radius: var(--r-small); }
+.segmented, .note-tabs, .note-body-input, .reschedule-form, .toast, .offline-banner, .move-menu-list, .task-card, .theme-choice label, .provider-card, .doc-code, .doc-code-colored pre, .doc-note { border-radius: var(--r-ctl); }
+dialog:not(.sheet), .palette-panel, .pane { border-radius: var(--r-card); }
+.td form input, .sheet-title, .note-title-input { border-radius: 0; }
+:is(.segmented, .note-tabs) > * { border-radius: 0; }
+:is(.segmented, .note-tabs) > :first-child { border-start-start-radius: 11px; border-end-start-radius: 11px; } :is(.segmented, .note-tabs) > :last-child { border-start-end-radius: 11px; border-end-end-radius: 11px; }
+.theme-sample { border-radius: 11px 11px 0 0; } .move-menu-list { overflow: clip; }
+
+/* A pane: the one soft block of a page, beside the ruled list it belongs to. */
+.pane { min-width: 0; padding: 20px 24px 24px; background: var(--raised); }
+.pane > :first-child { margin-top: 0; }
+.pane h2 { margin: 0; font: var(--h2); overflow-wrap: anywhere; text-wrap: balance; }
+.pane .doc-rendered, .pane .prose { max-width: 65ch; overflow-wrap: anywhere; }
+.pane.is-new > * { transition: opacity var(--t-in) var(--e-in), translate var(--t-in) var(--e-in); @starting-style { opacity: 0; translate: 0 6px; } }
+.pane-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 20px; margin: 16px 0; border-top: 1px solid var(--ink); }
+.pane-facts > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.pane-facts dt { color: var(--ink2); font: 14px/20px var(--font); } .pane-facts dd { margin: 0; overflow-wrap: anywhere; } .pane-facts .origin-chip { font: inherit; }
+.pane-checks { margin: 16px 0; padding: 0; list-style: none; } .pane-checks li { display: grid; grid-template-columns: 24px minmax(0, 1fr); padding: 6px 0; border-bottom: 1px solid var(--line); } .pane-checks li::before { content: ""; width: 12px; height: 12px; margin-top: 6px; border: 1.5px solid var(--ctl); } .pane-checks .is-done { color: var(--ink2); } .pane-checks .is-done::before { border-color: var(--ink); background: var(--ink); }
+.pane-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.pane-empty { margin: 0; color: var(--ink2); }
+.day-pane { min-width: 0; } .day-pane .panel + .panel { margin-top: 32px; }
+
+/* The board: a card is a thing to pick up and move, so it is a soft block between the ruled columns. */
+.board-column-cards { gap: 8px; } .task-card, .task-card.is-late, .task-card:hover { padding: 10px 12px; border: 0; background: var(--raised); } .task-card:hover { background: var(--hover); }
+.task-board .task-card > .task-card-head { grid-template-columns: 30px minmax(0, 1fr); padding-inline-end: 24px; }
+
+/* ---------- Phone ---------- */
+@media (max-width: 767px) {
+  .pane, .day-pane { display: none; }
+  .desc > summary { min-height: 44px; }
+  .move-menu-list button, .doc-toc a { display: flex; align-items: center; min-height: 44px; }
+}
+
+/* ---------- Tablet and up: two panes ---------- */
+@media (min-width: 768px) {
+  .tasks-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 320px); align-items: start; gap: 0 24px; }
+  .tasks-layout > .task-filters-panel { grid-column: 1 / -1; }
+  .page-head { flex-wrap: nowrap; } .page-head > .page-actions { flex: none; }
+  .tasks-list { container: tasks / inline-size; }
+  .pane { position: sticky; top: calc(var(--stick) + 16px); max-height: calc(100dvh - var(--stick) - 48px); overflow-y: auto; overscroll-behavior: contain; }
+  .tasks-side { position: sticky; top: calc(var(--stick) + 16px); min-width: 0; max-height: calc(100dvh - var(--stick) - 32px); overflow-y: auto; overscroll-behavior: contain; border-radius: var(--r-card); }
+  .tasks-side > .pane { position: static; max-height: none; overflow: visible; }
+  .task-toolbar { grid-template-columns: minmax(0, 1fr) auto; } .task-toolbar-filters { flex-wrap: nowrap; }
+  .task-group .task-row { padding-inline: 10px; }
+  .task-group .task-row[aria-current="true"] { background: var(--hover); box-shadow: inset 3px 0 0 var(--ink); } /* as in Boîte and Notes */
+  .task-group .task-row > .task-mark { margin-top: 9px; }
+
+  .inbox-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
+  .inbox-side { padding: 20px 0 0; border: 0; } .inbox-side > .pane { top: calc(var(--stick) + 88px); max-height: calc(100dvh - var(--stick) - 124px); } .inbox-preview-body { max-height: none; overflow: visible; }
+
+  .knowledge-shell.notes-layout { grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); gap: 24px; }
+  .knowledge-shell > .notes-side { padding: 0 16px 24px 3px; }
+
+  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 28px; }
+  .stats-charts > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+
+/* A row gets its actions beside the text, then its facts in columns, by the width of the list and not of the screen. */
+@container tasks (min-width: 560px) {
+  .task-group .task-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 0 16px; }
+  .task-group .task-copy > * { grid-column: 1 / -1; }
+  .task-group .task-copy > .task-title { grid-column: 1; }
+  .task-group .task-copy > .task-meta { grid-column: 1; }
+  .task-group .task-copy > .task-actions { grid-column: 2; grid-row: 1; align-self: start; }
+}
+@container tasks (min-width: 1000px) {
+  .task-group .task-copy { grid-template-columns: minmax(0, 1fr) 528px auto; }
+  .task-group .task-copy > .task-meta { display: grid; grid-column: 2; grid-row: 1; grid-template-columns: 128px 124px 148px 80px; padding-top: 10px; }
+  .task-group .task-copy > .task-actions { grid-column: 3; }
+  .task-group .m-cat { grid-column: 1; grid-row: 1; } .task-group .m-prio { grid-column: 2; grid-row: 1; } .task-group .m-due { grid-column: 3; grid-row: 1; } .task-group .task-meta > .origin-chip { grid-column: 4; grid-row: 1; justify-self: start; } .task-group .checklist-count { grid-column: 1; }
+}
+
+@media (min-width: 768px) and (max-width: 1199px) {
+  .task-board { grid-auto-columns: minmax(232px, 1fr); }
+  .topbar .find { min-width: 180px; }
+  .inbox-bar { flex-wrap: nowrap; } .inbox-bar .inbox-actions { flex-wrap: nowrap; } .inbox-bar .btn { padding-inline: 12px; } .inbox-bar kbd { display: none; }
+  .knowledge-shell .note-meta-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---------- Desktop: a wider inspector, the facts of a note beside its text ---------- */
+@media (min-width: 1200px) {
+  .board-column { padding-inline: clamp(8px, 3.33vw - 32px, 16px); } .task-board .task-card { padding-inline: clamp(8px, 1.67vw - 12px, 12px); }
+  .tasks-layout { grid-template-columns: minmax(0, 1fr) 420px; gap: 0 32px; }
+  .inbox-layout { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 32px; }
+  .knowledge-shell.notes-layout { grid-template-columns: 340px minmax(0, 1fr); gap: 32px; }
+  .stats-charts { grid-template-columns: repeat(3, minmax(0, 1fr)); } .stats-charts > :last-child:nth-child(odd) { grid-column: auto; }
+
+  .note-editor[data-id] { grid-template-columns: minmax(0, 1fr) 280px; grid-template-rows: repeat(8, auto) 1fr; column-gap: 40px; }
+  .note-editor[data-id] > * { grid-column: 1; }
+  .note-editor[data-id] > .note-editor-bar { grid-column: 1 / -1; }
+  .note-editor[data-id] > .note-title-input { grid-row: 4; }
+  .note-editor[data-id] > .note-tabs { grid-row: 5; }
+  .note-editor[data-id] > .note-panes { grid-row: 6 / 10; }
+  .note-editor[data-id] > :is(.note-tags-input, .note-meta-fields, .link-chips, .note-backlinks) { grid-column: 2; }
+  .note-editor[data-id] > .note-tags-input { grid-row: 4; align-self: center; } .note-editor[data-id] > .note-meta-fields { grid-row: 5 / 7; grid-template-columns: minmax(0, 1fr); } .note-editor[data-id] > .link-chips { grid-row: 7; } .note-editor[data-id] > .note-backlinks { grid-row: 8 / 10; align-self: start; margin-top: 8px; }
+
+  /* The contents of a document stay in view beside its text. */
+  .doc-viewer-body:has(> .doc-toc) { display: grid; grid-template-columns: minmax(0, 1fr) 240px; align-items: start; gap: 0 40px; overflow: visible; }
+  .doc-viewer-body:has(> .doc-toc) > * { grid-column: 1; }
+  .doc-viewer-body > .doc-toc { position: sticky; top: calc(var(--stick) + 16px); grid-column: 2; grid-row: 1; display: grid; gap: 0; margin: 0; border-top: 1px solid var(--ink); font: 14px/20px var(--font); }
+  .doc-viewer-body > .doc-toc a { padding: 8px 0; border-bottom: 1px solid var(--line); } .doc-viewer-body > .doc-toc a:is(.doc-toc-h2, .doc-toc-h3) { padding-inline-start: 12px; }
+}
+
+/* ---------- Cockpit: the filters, the list, the chosen thing and the day, side by side ---------- */
+@media (min-width: 1800px) {
+  .tasks-layout { grid-template-columns: 220px minmax(0, 1fr) clamp(400px, 24%, 480px); gap: 0 32px; }
+  .tasks-side > .day-pane { margin-top: 32px; }
+  .tasks-layout > .task-filters-panel { grid-column: 1; position: sticky; top: calc(var(--stick) + 16px); }
+  .tasks-layout .task-toolbar, .tasks-layout .task-toolbar-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; } .tasks-layout .task-toolbar .compact-field { max-width: none; }
+  .tasks-layout .task-filters { display: grid; gap: 0; margin-top: 16px; border-top: 1px solid var(--ink); } .tasks-layout .filter-tab { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); text-align: start; } .tasks-layout .filter-tab[aria-pressed="true"] { padding-inline: 10px; background: var(--hover); box-shadow: inset 3px 0 0 var(--ink); }
+  .inbox-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(320px, 20%); gap: 40px; } .inbox-layout > .day-pane { padding-top: 12px; }
+
+  .knowledge-shell.notes-layout { grid-template-columns: 600px minmax(0, 1fr); gap: 40px; }
+  .knowledge-shell > .notes-side { grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: repeat(4, auto) 1fr; gap: 12px 28px; }
+  .knowledge-shell > .notes-side > * { grid-column: 1; } .knowledge-shell > .notes-side > .note-list { grid-column: 2; grid-row: 1 / 7; align-content: start; }
+  .notes-side .knowledge-tabs { display: grid; } .notes-side .knowledge-tabs .filter-tab { justify-content: start; text-align: start; border-bottom: 1px solid var(--line); }
+  .note-editor[data-id] { grid-template-columns: minmax(0, 65ch) minmax(300px, 1fr); column-gap: 64px; }
+  .doc-viewer-body:has(> .doc-toc) { grid-template-columns: minmax(0, 65ch) minmax(300px, 1fr); gap: 0 64px; }
+  .stats-grid:not(.stats-charts) { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px; }
+}
+
+/* From 2400 px the inspector and the day stand side by side. */
+@media (min-width: 2400px) {
+  .tasks-layout { grid-template-columns: 260px minmax(0, 1fr) minmax(0, 36%); }
+  .tasks-side { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); align-items: start; gap: 0 32px; }
+  .tasks-side > .day-pane { margin-top: 0; }
+}
+
+/* Text to read never gets wider than this, whatever the pane. */
+:is(.doc-rendered, .prose) > :is(p, ul, ol, blockquote, h1, h2, h3, h4), .page-subtitle, .panel-description, .settings-help { max-width: 65ch; }
+
+/* ---------- Motion ---------- */
+.btn:active:not(:disabled) { transform: scale(.97); } .btn { transition: background-color var(--t-touch), color var(--t-touch), border-color var(--t-touch), transform var(--t-touch) var(--e-in); }
+dialog.sheet[open], #taskComposer[open] { transition-duration: var(--t-sheet); transition-timing-function: var(--e-sheet); }
+.move-menu-list { transition: opacity var(--t-out) var(--e-in), translate var(--t-out) var(--e-in); @starting-style { opacity: 0; translate: 0 -4px; } }
+.task-row, .inbox-row, .note-row { transition: background-color var(--t-touch); }
+@media (prefers-reduced-motion: reduce) { .btn:active:not(:disabled) { transform: none; } }

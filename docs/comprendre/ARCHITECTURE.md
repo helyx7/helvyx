@@ -5,8 +5,8 @@
 Un seul utilisateur, plusieurs sources, un seul endroit pour tout retrouver.
 Contraintes qui expliquent la plupart des choix :
 
-- **Auto-hébergé** : aujourd'hui dans un conteneur LXC sur Proxmox VE (plan
-  initial : Raspberry Pi 4 8 Go), connexion domestique classique.
+- **Auto-hébergé** : sur ton ordinateur, un petit serveur, un Raspberry Pi ou dans un conteneur, par exemple ;
+  connexion domestique classique.
 - **Rust au maximum**, interface web légère, installable en PWA sur Android et
   iOS.
 - **Hors ligne d'abord** : la base et les fichiers vivent à la maison.
@@ -17,7 +17,7 @@ Contraintes qui expliquent la plupart des choix :
 
 ```
  Outlook / Teams / SharePoint ─┐
- Moodle (ICS) ─────────────────┼──> crates/ingest ──> SQLite ──> crates/server ──> navigateur
+ Moodle (ICS) ─────────────────┼──> crates/ingest ──> PostgreSQL ──> crates/server ──> navigateur
  Dossier local / Obsidian ─────┘        │                          │
                                         │                          └──> flux ICS (téléphone)
                                         └──> crates/notify (ntfy, bureau)
@@ -31,7 +31,7 @@ Déclenchement manuel par source depuis l'UI ou la CLI.
 
 | Crate | Responsabilité | Ne fait pas |
 |---|---|---|
-| `helvyx-core` | config, chemins, pool SQLite, migrations, modèles, auth, ICS | aucune I/O réseau |
+| `helvyx-core` | config, chemins, pool PostgreSQL, migrations, modèles, auth, ICS | aucune I/O réseau |
 | `helvyx-ingest` | fetchers, normalisation, dédup, blobs, catégories, runs | aucune route HTTP |
 | `helvyx-notify` | envoi ntfy et bureau, heures calmes | ne décide pas *quand* notifier |
 | `helvyx-server` | routes axum, sessions, SSE, export ICS, shell PWA | aucune synchro directe |
@@ -69,7 +69,7 @@ Propriétés importantes :
 - **Traçable** : chaque run garde le nombre de nouveaux, mis à jour, échoués et
   l'erreur éventuelle.
 
-## Schéma SQLite
+## Schéma PostgreSQL
 
 | Table | Rôle |
 |---|---|
@@ -88,10 +88,15 @@ Propriétés importantes :
 | `categories` | nom, couleur, règles (liste de mots-clés) |
 | `settings` | préférences clé/valeur JSON |
 | `secrets` | tokens (Microsoft, Moodle) — prévu, pas encore utilisé |
-| `items_fts` | index FTS5 maintenu par triggers |
+| `user_time_zone` | fuseau de `config.toml`, copié au démarrage pour les dates civiles (ADR-018) |
 
-Migrations : `crates/core/migrations/*.sql`, appliquées
-par sqlx au démarrage. Ne jamais modifier une migration déjà livrée.
+Instants en `timestamptz` (UTC) ; une journée entière a aussi sa date civile (`tasks.due_date`,
+`events.start_date`, `events.end_date`), remplie par un déclencheur. Recherche : index GIN sur
+`search_vector(…)`, sans accents, mot exact ou racine française.
+
+Migrations : `crates/core/migrations-pg/*.sql`, appliquées par sqlx au démarrage. Ne jamais modifier une
+migration déjà livrée. `crates/core/migrations/` est l'ancien schéma SQLite : il ne change plus et sert à
+`helvyx db import-sqlite`.
 
 ## Règles métier
 
@@ -107,7 +112,7 @@ Publiques :
 |---|---|
 | `GET /` | UI (HTML embarqué) |
 | `GET /app.css`, `GET /app.js` | styles et interface PWA embarqués |
-| `GET /healthz` | sonde de vie |
+| `GET /healthz` | sonde : 200 si la base répond en 800 ms, sinon 503 |
 | `POST /api/login` | session cookie `helvyx_session` |
 | `POST /api/notifications/action` | boutons ntfy (jeton à usage unique, 30 req/min) |
 | `GET /cal/{token}/helvyx.ics` | abonnement calendrier en lecture seule |
@@ -121,7 +126,7 @@ Authentifiées (cookie) :
 | `GET /api/readiness` | checklist prêt / à vérifier / manquant + actions |
 | `GET /api/dashboard` | agrégats du jour ; `past_events` et `trash` (badges) |
 | `GET /api/stats` | Statistiques : tâches terminées par semaine (8), en retard, délai moyen, par catégorie ; heures de cours par module (9 semaines, `unparsed_series` = règles de répétition illisibles) ; imports par jour et source, erreurs de synchro (14 jours) ; documents et notes. Lecture seule, calculé à la demande (`crates/core/src/stats.rs`). |
-| `GET /api/items?q=&category=&kind=&status=` | recherche FTS + filtres |
+| `GET /api/items?q=&category=&kind=&status=` | recherche plein texte + filtres |
 | `GET|PATCH /api/items/{id}` | détail, statut/priorité/catégorie |
 | `GET /api/events?from=&to=` | calendrier (hors corbeille et archivés) |
 | `GET /api/events/past?days=` | À décider : événements passés (14 j par défaut, 60 max) sans décision ni tâche liée |
@@ -131,16 +136,18 @@ Authentifiées (cookie) :
 | `GET /api/trash` | `{tasks, events, items, archived, done, dismissed, purge_days}` |
 | `POST /api/trash/{task\|event\|item}/{id}/restore` | restaure |
 | `DELETE /api/trash/{task\|event\|item}/{id}`, `DELETE /api/trash` | supprime pour de bon ([trash.md](../domain/trash.md#supprimer-pour-de-bon)), vide → `{count}` |
-| `GET /api/tasks?view=active|review|late|reminders|done|dismissed|history|all&recent_done=true` | listes et files de décision ; `recent_done` ajoute les tâches finies récemment (`done_task_days`) |
+| `GET /api/tasks?view=active|review|late|reminders|done|dismissed|history|all&recent_done=true` | listes et files de décision ; `q` : partie du titre ou de la description, sans tenir compte des accents ni de la casse ; `recent_done` ajoute les tâches finies récemment (`done_task_days`) |
 | `POST /api/tasks` | créer une tâche manuelle ou liée à un élément (`description` acceptée) |
 | `PATCH /api/tasks/{id}` | modifier une tâche active (`description` : `null` efface, 4000 caractères max) |
 | `POST /api/tasks/{id}/action` | `complete`, `reopen`, `keep_overdue`, `reschedule`, `snooze`, `cancel_reminder`, `dismiss` ([effets](../domain/tasks.md#actions-post-apitasksidaction)) |
-| `GET /api/documents?limit=&offset=&q=&source=` | liste des documents (1000 par défaut) |
+| `GET /api/documents?limit=&offset=&q=&source=` | liste des documents (1000 par défaut) ; `q` : partie du titre, sans tenir compte des accents ni de la casse |
 | `GET /api/documents/{id}/file` | téléchargement/affichage du blob |
 | `GET|POST /api/notes`, `PATCH|DELETE /api/notes/{id}` | notes (`GET` : `q`, `tag`, `sort`=updated\|title ; titres triés sans accents). Chaque note porte `version` (texte opaque, change avec le contenu) ; `PATCH` avec `base_version` périmée : 409, rien n’est écrit, `{error, note}` donne la note actuelle ; sans `base_version`, écrit toujours |
 | `POST /api/notes/render` | aperçu Markdown d’un brouillon (même rendu que la liste de documents) |
 | `GET|PUT /api/notes/settings` | tri par défaut et modèle de nouvelle note |
 | `GET /api/sources`, `POST /api/sources/{id}/sync` | état et synchro |
+| `POST /api/sources/discover` | agendas d'un compte CalDAV : `{url, username, password}` → `[{name, url}]` ; n'enregistre rien |
+| `POST /api/sources/{id}/replace` | nouvelle adresse (`url`), `username` ou `password` d'une source ICS, RSS, CalDAV, WebDAV, GitHub ou GitLab (pour ces deux dernières, `password` est le jeton) ; un champ absent ou vide ne change pas. L'adresse est essayée avant ; éléments, tâches et notes restent. Autre serveur : mot de passe obligatoire. `428` : la nouvelle adresse ne contient rien de connu, renvoyer avec `confirm: true` (la synchro suivante retire alors les événements à venir sans tâche, note ni document) |
 | `GET /api/categories` | catégories et couleurs |
 | `GET /api/notifications`, `POST /api/notifications/test` | historique, test ntfy |
 | `GET|PUT /api/notifications/settings` | réglages de notification à chaud |
@@ -220,13 +227,14 @@ systemd et préparation du téléphone.
   `Secure` quand `server.secure_cookies = true`. Le mot de passe n'est saisi que
   par `helvyx user add` ([SERVER.md](../exploitation/SERVER.md#pièges-connus)). Le hash est vérifié par test (`$argon2id$`).
 - `/api/login` : le corps de la requête n'est pas journalisé (le `TraceLayer`
-  ne log que méthode, chemin et statut).
+  ne log que méthode, chemin et statut). Dix échecs par minute au plus, tous appareils confondus,
+  puis 429 ; une session ouverte continue. Un nom inconnu répond aussi lentement qu'un mauvais mot de passe.
 - Le token ICS est un secret de lecture : 24 octets aléatoires, comparable en
   temps constant côté route (à durcir).
 - Aucun port exposé à Internet : le serveur écoute sur `127.0.0.1` derrière Caddy
-  ou `tailscale serve` ; WireGuard pour le réseau privé. Exception actuelle :
-  dans le CT Proxmox, `bind = "0.0.0.0"` pour que `tailscale serve` sur l'hôte
-  le joigne ; 8787 est alors visible sur le LAN seulement.
+  ou `tailscale serve` ; WireGuard pour le réseau privé. Exception :
+  dans un conteneur, par exemple, `bind = "0.0.0.0"` pour que `tailscale serve` sur l'hôte
+  le joigne ; 8787 est alors ouvert en HTTP au réseau local, à ne jamais rediriger depuis le routeur.
 - Les secrets Microsoft devront être chiffrés au repos (clé dérivée d'un secret
   local) avant d'être stockés dans `secrets`.
 - Aucun mot de passe ne transite par le chat, un commit ou un log.
@@ -243,8 +251,8 @@ systemd et préparation du téléphone.
 ## Décisions
 
 Les choix et leurs raisons sont dans [`DECISIONS.md`](../decisions/DECISIONS.md). En résumé :
-Rust + axum pour la robustesse et le coût mémoire, SQLite WAL pour la simplicité
-et les sauvegardes, blobs adressés par hash pour la déduplication, ntfy pour des
+Rust + axum pour la robustesse et le coût mémoire, PostgreSQL pour les dates
+et la recherche (ADR-018), blobs adressés par hash pour la déduplication, ntfy pour des
 notifications multi-appareils sans compte, WireGuard + Tailscale pour l'accès,
 et un plan B ICS pour les sources que Microsoft refuse de laisser interroger.
 

@@ -76,7 +76,7 @@ réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’aff
 ./scripts/install.sh system   # serveur (Proxmox LXC, Pi) : service système (sudo)
 ```
 
-Le script compile en release, installe le binaire, crée la config et la base, démarre le service et affiche l'état. Pour un serveur, voir [docs/exploitation/SERVER.md](docs/exploitation/SERVER.md).
+La base PostgreSQL doit exister avant : voir « Base de données » dans [SERVER.md](docs/exploitation/SERVER.md). Le script compile en release, installe le binaire, crée la config, démarre le service et affiche l'état. Le même guide couvre l'installation sur un serveur. Avec Docker, la base est comprise : [DOCKER.md](docs/exploitation/DOCKER.md).
 
 ```bash
 ./scripts/first-run.sh                # compte + première synchro + état
@@ -123,7 +123,7 @@ cargo build --release
 ./target/release/helvyx serve                 # http://127.0.0.1:8787
 ```
 
-Config : `~/.config/helvyx/config.toml` (créée au premier lancement, token calendrier généré automatiquement). Données : `~/.local/share/helvyx/` (`helvyx.db`, `blobs/`). Variables utiles : `HELVYX_CONFIG`, `HELVYX_DATA_DIR`, `HELVYX_BIND`, `HELVYX_PORT`, `HELVYX_BASE_URL`, `HELVYX_NTFY_URL`, `HELVYX_NTFY_TOPIC`, `HELVYX_SECURE_COOKIES=1`.
+Config : `~/.config/helvyx/config.toml` (créée au premier lancement, token calendrier généré automatiquement). Base : PostgreSQL 16 ou plus récent, à créer avant (étapes : [SERVER.md](docs/exploitation/SERVER.md), « Base de données ») ; son adresse est lue dans `HELVYX_DATABASE_URL`, sinon dans `~/.config/helvyx/secrets/database.env`. Fichiers : `~/.local/share/helvyx/` (`blobs/`). Variables utiles : `HELVYX_DATABASE_URL`, `HELVYX_CONFIG`, `HELVYX_DATA_DIR`, `HELVYX_BIND`, `HELVYX_PORT`, `HELVYX_BASE_URL`, `HELVYX_NTFY_URL`, `HELVYX_NTFY_TOPIC`, `HELVYX_SECURE_COOKIES=1`.
 
 </details>
 

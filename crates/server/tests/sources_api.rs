@@ -67,6 +67,7 @@ async fn setup(temp: &TestDir) -> (axum::Router, String, PathBuf) {
 
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
@@ -106,6 +107,8 @@ async fn source_routes_require_login() {
         ("PATCH", "/api/sources/1"),
         ("DELETE", "/api/sources/1"),
         ("POST", "/api/sources/1/sync"),
+        ("POST", "/api/sources/1/replace"),
+        ("POST", "/api/sources/discover"),
         ("POST", "/api/sync"),
     ] {
         let r = send(&app, m, uri, None, Some(json!({}))).await;
@@ -355,6 +358,7 @@ async fn failing_feeds_never_leak_the_token() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
@@ -412,7 +416,7 @@ async fn failing_feeds_never_leak_the_token() {
     ];
     for (name, url, expect) in feeds {
         let (id,): (i64,) = sqlx::query_as(
-            "INSERT INTO sources (kind, name, config) VALUES ('ics', ?, ?) RETURNING id",
+            "INSERT INTO sources (kind, name, config) VALUES ('ics', $1, $2) RETURNING id",
         )
         .bind(name)
         .bind(json!({ "url": url }).to_string())
@@ -539,6 +543,7 @@ async fn unreadable_events_are_a_readiness_warning_not_an_error() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
@@ -635,6 +640,7 @@ async fn source_test_reports_a_failure_in_french_without_secrets() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.sources.allow_private_ics = true;
     // https to a closed local port: a real connection failure, without Internet.
     for kind in ["ics", "rss", "caldav", "webdav"] {
@@ -681,5 +687,65 @@ async fn dav_source_is_added_without_returning_its_login() {
             !text.contains("PASS456") && !text.contains("alice"),
             "{text}"
         );
+    }
+}
+
+#[tokio::test]
+async fn replace_refuses_private_addresses_and_never_echoes_the_secret() {
+    let temp = TestDir::new();
+    let (app, cookie, _root) = setup(&temp).await;
+    let body = json!({"kind":"ics","name":"Moodle","url":SECRET_URL,"sync":false});
+    let v = json_of(send(&app, "POST", "/api/sources", Some(&cookie), Some(body)).await).await;
+    let id = v["source"]["id"].as_i64().unwrap();
+    let uri = format!("/api/sources/{id}/replace");
+    for (uri, body, status) in [
+        (
+            uri.as_str(),
+            json!({"url":"https://10.0.0.5/x.ics?t=TOPSECRET456"}),
+            400,
+        ),
+        (
+            &uri,
+            json!({"url":"http://moodle.example.ch/x.ics?t=TOPSECRET456"}),
+            400,
+        ),
+        (&uri, json!({}), 400),
+        (
+            &uri,
+            json!({"url":"https://a.ch/x.ics","secret":"TOPSECRET456"}), // verify-pr: ignore
+            400,
+        ),
+        ("/api/sources/9999/replace", json!({"url":SECRET_URL}), 404),
+    ] {
+        let r = send(&app, "POST", uri, Some(&cookie), Some(body)).await;
+        assert_eq!(r.status().as_u16(), status);
+        let text = text_of(r).await;
+        assert!(!text.contains("TOPSECRET"), "{text}");
+    }
+    let list = json_of(send(&app, "GET", "/api/sources", Some(&cookie), None).await).await;
+    assert_eq!(list[0]["location"], "moodle.example.ch/…");
+}
+
+#[tokio::test]
+async fn discovery_checks_the_address_and_never_echoes_the_password() {
+    let temp = TestDir::new();
+    let (app, cookie, _root) = setup(&temp).await;
+    for url in [
+        "http://127.0.0.1:9/",
+        "https://10.0.0.51/",
+        "https://nas.local/dav/",
+        "",
+    ] {
+        let body = json!({"url":url,"username":"u","password":"TOPSECRET"}); // verify-pr: ignore
+        let r = send(
+            &app,
+            "POST",
+            "/api/sources/discover",
+            Some(&cookie),
+            Some(body),
+        )
+        .await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{url}");
+        assert!(!text_of(r).await.contains("TOPSECRET"));
     }
 }

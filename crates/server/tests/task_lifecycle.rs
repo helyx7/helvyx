@@ -60,6 +60,7 @@ async fn overdue_tasks_stay_in_the_review_queue_until_decided() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
@@ -260,9 +261,10 @@ async fn overdue_tasks_stay_in_the_review_queue_until_decided() {
     assert_eq!(removed[0]["id"], another_id);
 }
 
-async fn app_with_login(temp: &TestDir) -> (axum::Router, sqlx::SqlitePool, String) {
+async fn app_with_login(temp: &TestDir) -> (axum::Router, sqlx::PgPool, String) {
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
@@ -298,21 +300,19 @@ async fn app_with_login(temp: &TestDir) -> (axum::Router, sqlx::SqlitePool, Stri
 async fn task_description_falls_back_to_item_body_and_edits_keep_source_link() {
     let temp = TestDir::new();
     let (app, pool, cookie) = app_with_login(&temp).await;
-    let item_id = sqlx::query(
-        "INSERT INTO items (external_id, title, body_md) VALUES ('t-1', 'Devoir', 'Corps de l''élément')",
+    let item_id = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO items (external_id, title, body_md) VALUES ('t-1', 'Devoir', 'Corps de l''élément') RETURNING id",
     )
-    .execute(&pool)
+    .fetch_one(&pool)
     .await
-    .expect("insert item")
-    .last_insert_rowid();
-    let task_id = sqlx::query(
-        "INSERT INTO tasks (item_id, title, status, managed_by_source) VALUES (?, 'Devoir', 'open', 1)",
+    .expect("insert item");
+    let task_id = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO tasks (item_id, title, status, managed_by_source) VALUES ($1, 'Devoir', 'open', 1) RETURNING id",
     )
     .bind(item_id)
-    .execute(&pool)
+    .fetch_one(&pool)
     .await
-    .expect("insert linked task")
-    .last_insert_rowid();
+    .expect("insert linked task");
 
     let list = |view: &'static str| {
         let app = app.clone();
@@ -374,14 +374,13 @@ async fn task_description_falls_back_to_item_body_and_edits_keep_source_link() {
         assert_eq!(listed[0]["description"], Value::Null);
     }
     // A task never edited still falls back to its item body.
-    let other_item = sqlx::query(
-        "INSERT INTO items (external_id, title, body_md) VALUES ('t-2', 'Autre', 'Autre corps')",
+    let other_item = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO items (external_id, title, body_md) VALUES ('t-2', 'Autre', 'Autre corps') RETURNING id",
     )
-    .execute(&pool)
+    .fetch_one(&pool)
     .await
-    .expect("insert item")
-    .last_insert_rowid();
-    sqlx::query("INSERT INTO tasks (item_id, title, status, managed_by_source) VALUES (?, 'Autre', 'open', 1)")
+    .expect("insert item");
+    sqlx::query("INSERT INTO tasks (item_id, title, status, managed_by_source) VALUES ($1, 'Autre', 'open', 1)")
         .bind(other_item).execute(&pool).await.expect("insert task");
     let listed = list("active").await;
     let untouched = listed
@@ -451,15 +450,14 @@ async fn sync_interval_setting_is_validated_and_reported() {
 async fn event_description_falls_back_to_linked_item_body() {
     let temp = TestDir::new();
     let (app, pool, cookie) = app_with_login(&temp).await;
-    let item_id = sqlx::query(
-        "INSERT INTO items (external_id, title, body_md) VALUES ('e-1', 'Cours', 'Salle B12')",
+    let item_id = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO items (external_id, title, body_md) VALUES ('e-1', 'Cours', 'Salle B12') RETURNING id",
     )
-    .execute(&pool)
+    .fetch_one(&pool)
     .await
-    .expect("insert item")
-    .last_insert_rowid();
+    .expect("insert item");
     sqlx::query(
-        "INSERT INTO events (item_id, uid, title, start_at) VALUES (?, 'uid-1', 'Cours', '2026-01-15T10:00:00Z')",
+        "INSERT INTO events (item_id, uid, title, start_at) VALUES ($1, 'uid-1', 'Cours', '2026-01-15T10:00:00Z')",
     )
     .bind(item_id)
     .execute(&pool)
@@ -477,4 +475,40 @@ async fn event_description_falls_back_to_linked_item_body() {
     )
     .await;
     assert_eq!(events[0]["description"], "Salle B12");
+}
+
+#[tokio::test]
+async fn a_task_shows_the_days_written_in_its_note() {
+    let temp = TestDir::new();
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
+    let state = build_state(cfg).await.unwrap();
+    auth::create_user(&state.pool, "u", "test-password-123")
+        .await
+        .unwrap();
+    let (planned, plain): (i64, i64) = sqlx::query_as(
+        "WITH a AS (INSERT INTO tasks (title, scheduled_date, start_date) VALUES ('Prévue', '2030-03-11', '2030-03-09') RETURNING id),
+              b AS (INSERT INTO tasks (title) VALUES ('Sans jour') RETURNING id)
+         SELECT a.id, b.id FROM a, b",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    let app = router(state);
+    let account = json!({"username":"u","password":"test-password-123"});
+    let login = send(&app, "POST", "/api/login", None, Some(account)).await;
+    let cookie = login.headers()[header::SET_COOKIE].to_str().unwrap();
+    let cookie = cookie.split(';').next().unwrap().to_string();
+    let list = body_json(send(&app, "GET", "/api/tasks?view=all", Some(&cookie), None).await).await;
+    let find = |id: i64| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == id)
+            .unwrap()
+    };
+    assert_eq!(find(planned)["scheduled_date"], "2030-03-11");
+    assert_eq!(find(planned)["start_date"], "2030-03-09");
+    assert_eq!(find(plain)["scheduled_date"], Value::Null);
 }

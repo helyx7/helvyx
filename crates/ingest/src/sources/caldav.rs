@@ -72,12 +72,24 @@ impl<'a> Dav<'a> {
         })
     }
 
+    /// One request without the login; the caller reads the redirect, none is followed.
+    pub async fn anonymous(&self, method: Method, url: Url) -> Result<reqwest::Response> {
+        let label = self.label;
+        self.client
+            .request(method, url)
+            .header("Depth", "0")
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("{label} injoignable : {}", describe(&e)))
+    }
+
     /// Send one request; only `expected` is accepted. `url` must be on the host of `base`.
     pub async fn send(
         &self,
         method: &str,
         url: Url,
-        xml: Option<&'static str>,
+        // Body and `Depth`.
+        xml: Option<(&'static str, &'static str)>,
         expected: StatusCode,
         max: usize,
     ) -> Result<Vec<u8>> {
@@ -90,9 +102,9 @@ impl<'a> Dav<'a> {
             .client
             .request(method, url)
             .basic_auth(&self.cfg.username, Some(&self.cfg.password));
-        if let Some(xml) = xml {
+        if let Some((xml, depth)) = xml {
             request = request
-                .header("Depth", "1")
+                .header("Depth", depth)
                 .header("Content-Type", "application/xml; charset=utf-8")
                 .body(xml);
         }
@@ -210,7 +222,7 @@ impl SourceFetcher for CalDav {
             .send(
                 "REPORT",
                 dav.base.clone(),
-                Some(QUERY),
+                Some((QUERY, "1")),
                 StatusCode::MULTI_STATUS,
                 MAX_ICS_BYTES,
             )
@@ -284,11 +296,15 @@ END:VCALENDAR]]></cal:calendar-data></d:prop></d:propstat></d:response>
             (fake::http("401 Unauthorized", "SECRET"), "http_auth"),
             (moved.to_string(), "redirect"),
             (fake::http("200 OK", "<html/>"), "http_other"),
-            (fake::http("207 Multi-Status", "<html/>"), "unknown"),
+            (fake::http("207 Multi-Status", "<html/>"), "bad_answer"),
         ] {
             let (base, seen) = fake::server(vec![reply]);
             let error = source(&base).fetch().await.unwrap_err().to_string();
-            assert_eq!(helvyx_core::syncerr::explain(&error).code, code, "{error}");
+            assert_eq!(
+                helvyx_core::syncerr::explain("caldav", &error).code,
+                code,
+                "{error}"
+            );
             assert!(!error.contains("SECRET") && !error.contains("alice"));
             assert_eq!(seen.lock().unwrap().len(), 1);
         }
@@ -344,20 +360,12 @@ END:VCALENDAR]]></cal:calendar-data></d:prop></d:propstat></d:response>
             ]),
             answer(&[&a, &event("b", "STATUS:CANCELLED\n")]),
         ]);
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations")
-            .run(&pool)
-            .await
-            .unwrap();
+        let pool = helvyx_core::testdb::pool().await;
         let config = serde_json::json!({
             "url": format!("{base}/cal/"), "username": "alice", "password": "SECRET",
         });
         sqlx::query(
-            "INSERT INTO sources (id, kind, name, config) VALUES (1, 'caldav', 'Agenda', ?)",
+            "INSERT INTO sources (id, kind, name, config) VALUES (1, 'caldav', 'Agenda', $1)",
         )
         .bind(config.to_string())
         .execute(&pool)

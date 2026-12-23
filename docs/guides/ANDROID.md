@@ -22,11 +22,9 @@ défilent dans la zone de travail.
 
 ## Partie 1 — sur l'ordinateur (ou le Raspberry Pi)
 
-> Déploiement actuel (Proxmox, CT `<CT>`) : Tailscale tourne sur l'**hôte
-> Proxmox**, pas dans le conteneur, et l'URL est `https://<machine>.<tailnet>.ts.net`.
-> La commande `serve` et la config sont dans `docs/exploitation/REMOTE-ACCESS.md`
-> (« Configuration actuelle »). Les étapes 1.1 ci-dessous valent quand Helvyx et
-> Tailscale sont sur la même machine.
+> Ces étapes valent quand Helvyx et Tailscale sont sur la même machine. Si Helvyx est dans un conteneur, par exemple, et
+> Tailscale sur son hôte : voir
+> [« Exemple : conteneur derrière un hôte »](../exploitation/REMOTE-ACCESS.md#exemple--conteneur-derrière-un-hôte).
 
 ### 1.1 Obtenir HTTPS avec Tailscale (recommandé, gratuit, 5 minutes)
 

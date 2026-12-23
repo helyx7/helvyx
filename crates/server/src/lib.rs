@@ -1,3 +1,4 @@
+mod app_js;
 mod documents_view;
 mod enrichment;
 mod events;
@@ -18,7 +19,7 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, SubsecRound, Utc};
 use futures::StreamExt;
 use helvyx_core::auth;
 use helvyx_core::config::Config;
@@ -30,15 +31,17 @@ use helvyx_core::models::{
 };
 use helvyx_core::notifications;
 use helvyx_core::schedule;
+use helvyx_core::stamp::Stamp;
 use helvyx_core::task::{
     Snooze, TaskAction, TaskRefusal, TaskStatus, UnknownSnooze, postponed_due, transition,
 };
 use helvyx_ingest::Engine;
 use helvyx_ingest::manage::{self, SourceError, SourceInput, SourceView};
+use helvyx_ingest::sources::caldav_discovery::Calendar;
 use helvyx_notify::Notifier;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -49,12 +52,14 @@ use tower_http::trace::TraceLayer;
 #[derive(Clone)]
 pub struct AppState {
     pub cfg: Arc<Config>,
-    pub pool: SqlitePool,
+    pub pool: PgPool,
     pub tx: broadcast::Sender<String>,
     pub notifier: Notifier,
     pub engine: Arc<Engine>,
     /// Limits the public `POST /api/notifications/action` route.
     pub action_limiter: Arc<RateLimiter>,
+    /// Limits the failed attempts on `POST /api/login`.
+    pub login_limiter: Arc<RateLimiter>,
     /// Set to true on shutdown. SSE streams end on it, so graceful shutdown
     /// does not wait for open `/api/stream` connections (they never end).
     pub shutdown: Arc<watch::Sender<bool>>,
@@ -102,10 +107,19 @@ impl RateLimiter {
         s.1 += 1;
         true
     }
+
+    /// Take back one counted request: it was not one to limit.
+    pub fn give_back(&self) {
+        if let Ok(mut s) = self.state.lock() {
+            s.1 = s.1.saturating_sub(1);
+        }
+    }
 }
 
 /// Requests per minute accepted on the public action route.
 const ACTION_RATE_PER_MINUTE: u32 = 30;
+/// Failed logins per minute, all callers together (see [`RateLimiter`]). Open sessions are not touched.
+const LOGIN_FAILURES_PER_MINUTE: u32 = 10;
 
 #[derive(Debug)]
 pub struct AppError {
@@ -138,6 +152,12 @@ impl AppError {
             message: "introuvable".into(),
         }
     }
+    pub fn too_many(msg: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            message: msg.into(),
+        }
+    }
     pub fn unavailable(msg: impl Into<String>) -> Self {
         Self {
             status: StatusCode::SERVICE_UNAVAILABLE,
@@ -167,6 +187,13 @@ impl IntoResponse for AppError {
 
 impl From<sqlx::Error> for AppError {
     fn from(e: sqlx::Error) -> Self {
+        // PostgreSQL text cannot hold a NUL character: the request is wrong, not the hub.
+        if e.as_database_error()
+            .and_then(|d| d.code())
+            .is_some_and(|code| code == "22021")
+        {
+            return Self::bad("le texte contient un caractère interdit");
+        }
         Self::internal(e)
     }
 }
@@ -339,11 +366,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sources", get(list_sources).post(create_source))
         .route("/api/sources/folders", get(source_folders))
         .route("/api/sources/test", post(test_source))
+        .route("/api/sources/discover", post(discover_calendars))
         .route(
             "/api/sources/{id}",
             patch(update_source).delete(delete_source),
         )
         .route("/api/sources/{id}/sync", post(sync_source))
+        .route("/api/sources/{id}/replace", post(replace_source))
         .route("/api/sync", post(sync_all_sources))
         .route("/api/categories", get(list_categories))
         .route("/api/notifications", get(list_notifications))
@@ -413,8 +442,28 @@ async fn auth_mw(
     Ok(next.run(req).await)
 }
 
-async fn healthz() -> Json<Value> {
-    Json(json!({ "ok": true, "service": "helvyx" }))
+/// Public: says whether the hub is usable, never why it is not.
+async fn healthz(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    // Shorter than the shortest client limit (1 s). It covers the wait for a free connection too.
+    let limit = std::time::Duration::from_millis(800);
+    let ok = match tokio::time::timeout(limit, sqlx::query("SELECT 1").execute(&state.pool)).await {
+        Ok(Ok(_)) => true,
+        // The error is not logged: it can quote the server's address.
+        Ok(Err(_)) => {
+            tracing::warn!("/healthz : la base de données refuse la connexion ou la requête");
+            false
+        }
+        Err(_) => {
+            tracing::warn!("/healthz : pas de réponse de la base de données en 800 ms");
+            false
+        }
+    };
+    let status = if ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (status, Json(json!({ "ok": ok, "service": "helvyx" })))
 }
 
 async fn index(State(state): State<AppState>) -> Result<Response, AppError> {
@@ -515,7 +564,7 @@ async fn app_js() -> Response {
             (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
             (header::CACHE_CONTROL, "no-cache"),
         ],
-        include_str!("../assets/dashboard.js"),
+        app_js::APP_JS,
     )
         .into_response()
 }
@@ -619,15 +668,28 @@ async fn login(
     State(state): State<AppState>,
     Json(req): Json<LoginReq>,
 ) -> Result<Response, AppError> {
-    let user = auth::find_user(&state.pool, &req.username)
-        .await?
-        .ok_or_else(|| AppError::bad("identifiants invalides"))?;
-    if !auth::verify_password(&user.password_hash, &req.password) {
-        return Err(AppError::bad("identifiants invalides"));
+    // Counted before the password work, so a burst cannot start more than the limit at once.
+    if !state.login_limiter.allow() {
+        return Err(AppError::too_many(
+            "trop d'essais : réessaie dans une minute",
+        ));
     }
-    let token = auth::create_session(&state.pool, user.id, state.cfg.server.session_hours).await?;
-    let mut user = user;
-    user.password_hash.clear();
+    let user = auth::find_user(&state.pool, &req.username).await?;
+    let hash = user.as_ref().map(|u| u.password_hash.clone());
+    // argon2 is slow on purpose: off the threads that serve the other requests.
+    let valid =
+        tokio::task::spawn_blocking(move || auth::check_login(hash.as_deref(), &req.password))
+            .await
+            .map_err(AppError::internal)?;
+    let Some(user) = user.filter(|_| valid) else {
+        return Err(AppError::bad("identifiants invalides"));
+    };
+    state.login_limiter.give_back();
+    let Some(token) =
+        auth::open_session(&state.pool, &user, state.cfg.server.session_hours).await?
+    else {
+        return Err(AppError::bad("identifiants invalides"));
+    };
     Ok((
         [(header::SET_COOKIE, session_cookie(&state.cfg, &token))],
         Json(json!({ "user": user.username })),
@@ -692,41 +754,47 @@ async fn save_ntfy_topic(
         .filter(|topic| !topic.is_empty())
         .map(str::to_owned);
 
-    let path = Config::config_path();
-    let mut file_cfg = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| toml::from_str::<Config>(&text).ok())
-        .unwrap_or_default();
-    // Keep the existing topic when there is one so re-runs are idempotent;
-    // otherwise generate a long, unpredictable one (like `helvyx connect`).
-    let topic = requested.unwrap_or_else(|| {
-        let existing = file_cfg.notifications.ntfy_topic.trim().to_owned();
-        if existing.is_empty() {
-            format!("helvyx-{}", helvyx_core::config::random_hex(12))
-        } else {
-            existing
-        }
-    });
-    file_cfg.notifications.ntfy_topic = topic.clone();
-    file_cfg.save(&path).map_err(AppError::internal)?;
-
-    let mut ntfy_url = file_cfg
-        .notifications
-        .ntfy_url
-        .trim()
-        .trim_end_matches('/')
-        .to_string();
-    if ntfy_url.is_empty() {
-        ntfy_url = "https://ntfy.sh".into();
-        file_cfg.notifications.ntfy_url = ntfy_url.clone();
-        file_cfg.save(&path).map_err(AppError::internal)?;
-    }
+    let (topic, ntfy_url) = store_ntfy_topic(&Config::config_path(), requested)?;
     Ok(Json(json!({
         "topic": topic,
         "ntfy_url": ntfy_url,
         "url": format!("{}/{}", ntfy_url, topic),
         "configured": true,
     })))
+}
+
+/// Writes the topic to the config file; returns it with the ntfy address.
+fn store_ntfy_topic(
+    path: &std::path::Path,
+    requested: Option<String>,
+) -> Result<(String, String), AppError> {
+    let mut file_cfg = Config::read(path)
+        .map_err(|e| {
+            // Not the cause: a TOML error quotes the line, which may hold a token.
+            tracing::error!("ntfy topic not saved: {e}");
+            AppError {
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                message:
+                    "config.toml est illisible : corrige-le sur le serveur. Rien n'a été enregistré"
+                        .into(),
+            }
+        })?
+        .unwrap_or_default();
+    // Keep the existing topic when there is one so re-runs are idempotent;
+    // otherwise generate a long, unpredictable one (like `helvyx connect`).
+    let ntfy = &mut file_cfg.notifications;
+    let topic = requested.unwrap_or_else(|| match ntfy.ntfy_topic.trim() {
+        "" => format!("helvyx-{}", helvyx_core::config::random_hex(12)),
+        existing => existing.to_owned(),
+    });
+    ntfy.ntfy_topic = topic.clone();
+    let mut ntfy_url = ntfy.ntfy_url.trim().trim_end_matches('/').to_string();
+    if ntfy_url.is_empty() {
+        ntfy_url = "https://ntfy.sh".into();
+        ntfy.ntfy_url = ntfy_url.clone();
+    }
+    file_cfg.save(path).map_err(AppError::internal)?;
+    Ok((topic, ntfy_url))
 }
 
 async fn readiness_report(
@@ -757,26 +825,26 @@ async fn health_report(
 }
 
 async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let now = Utc::now().to_rfc3339();
+    let now = Utc::now();
     let totals: Totals = sqlx::query_as(
         "SELECT
            (SELECT count(*) FROM items WHERE status NOT IN ('trashed', 'purged')) AS items,
            (SELECT count(*) FROM items WHERE status = 'new') AS unread,
            (SELECT count(*) FROM documents) AS documents,
            (SELECT count(*) FROM notes) AS notes,
-           (SELECT count(*) FROM events WHERE julianday(start_at) >= julianday(?) AND hidden = 0 AND archived = 0
+           (SELECT count(*) FROM events WHERE start_at >= $1 AND hidden = 0 AND archived = 0
              AND trashed_at IS NULL AND purged = 0) AS events_upcoming,
            (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
              AND trashed_at IS NULL AND purged = 0) AS tasks_open,
            (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
              AND trashed_at IS NULL AND purged = 0
-             AND due_at IS NOT NULL AND julianday(due_at) < julianday(?)
-             AND (remind_at IS NULL OR julianday(remind_at) <= julianday(?))) AS tasks_overdue,
-           0 AS past_events, 0 AS trash",
+             AND due_at IS NOT NULL AND due_at < $2
+             AND (remind_at IS NULL OR remind_at <= $3)) AS tasks_overdue,
+           0::bigint AS past_events, 0::bigint AS trash",
     )
-    .bind(&now)
-    .bind(&now)
-    .bind(&now)
+    .bind(now)
+    .bind(now)
+    .bind(now)
     .fetch_one(&state.pool)
     .await?;
     let mut totals = totals;
@@ -805,32 +873,32 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     .fetch_all(&state.pool)
     .await?;
 
-    let since = (Utc::now() - Duration::days(30)).to_rfc3339();
+    let since = Utc::now() - Duration::days(30);
     let per_day: Vec<DayRow> = sqlx::query_as(
-        "SELECT substr(created_at, 1, 10) AS day, count(*) AS count
-         FROM items WHERE julianday(created_at) >= julianday(?) AND status NOT IN ('trashed', 'purged') GROUP BY 1 ORDER BY 1",
+        "SELECT to_char(created_at, 'YYYY-MM-DD') AS day, count(*) AS count
+         FROM items WHERE created_at >= $1 AND status NOT IN ('trashed', 'purged') GROUP BY 1 ORDER BY 1",
     )
     .bind(since)
     .fetch_all(&state.pool)
     .await?;
 
     let upcoming: Vec<Item> = sqlx::query_as(
-        "SELECT * FROM items WHERE due_at IS NOT NULL AND julianday(due_at) >= julianday(?) AND status != 'done' AND status NOT IN ('trashed', 'purged')
-         ORDER BY julianday(due_at) LIMIT 8",
+        "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at >= $1 AND status != 'done' AND status NOT IN ('trashed', 'purged')
+         ORDER BY due_at, id LIMIT 8",
     )
-    .bind(&now)
+    .bind(now)
     .fetch_all(&state.pool)
     .await?;
 
     let overdue: Vec<Item> = sqlx::query_as(
-        "SELECT * FROM items WHERE due_at IS NOT NULL AND julianday(due_at) < julianday(?) AND status != 'done' AND status NOT IN ('trashed', 'purged')
-         ORDER BY julianday(due_at) LIMIT 8",
+        "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at < $1 AND status != 'done' AND status NOT IN ('trashed', 'purged')
+         ORDER BY due_at, id LIMIT 8",
     )
-    .bind(&now)
+    .bind(now)
     .fetch_all(&state.pool)
     .await?;
 
-    let recent: Vec<Item> = sqlx::query_as("SELECT * FROM items WHERE status NOT IN ('trashed', 'purged') ORDER BY fetched_at DESC LIMIT 10")
+    let recent: Vec<Item> = sqlx::query_as("SELECT * FROM items WHERE status NOT IN ('trashed', 'purged') ORDER BY fetched_at DESC, id DESC LIMIT 10")
         .fetch_all(&state.pool)
         .await?;
 
@@ -899,17 +967,15 @@ async fn list_items(
 ) -> Result<Json<Vec<Item>>, AppError> {
     let limit = q.limit.unwrap_or(50).clamp(1, 500);
     let offset = q.offset.unwrap_or(0).max(0);
-    let search =
-        q.q.as_ref()
-            .map(|s| format!("\"{}\"", s.replace('"', "\"\"")));
     let rows: Vec<Item> = sqlx::query_as(
         "SELECT * FROM items i
          WHERE i.status NOT IN ('trashed', 'purged')
-           AND (? IS NULL OR i.category = ?)
-           AND (? IS NULL OR i.kind = ?)
-           AND (? IS NULL OR i.status = ?)
-           AND (? IS NULL OR i.id IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?))
-         ORDER BY i.fetched_at DESC LIMIT ? OFFSET ?",
+           AND ($1 IS NULL OR i.category = $2)
+           AND ($3 IS NULL OR i.kind = $4)
+           AND ($5 IS NULL OR i.status = $6)
+           AND ($7 IS NULL OR search_vector(i.title || ' ' || coalesce(i.summary, '') || ' ' || coalesce(i.body_md, ''))
+                @@ search_query($8))
+         ORDER BY i.fetched_at DESC, i.id DESC LIMIT $9 OFFSET $10",
     )
     .bind(&q.category)
     .bind(&q.category)
@@ -917,8 +983,8 @@ async fn list_items(
     .bind(&q.kind)
     .bind(&q.status)
     .bind(&q.status)
-    .bind(&search)
-    .bind(&search)
+    .bind(&q.q)
+    .bind(&q.q)
     .bind(limit)
     .bind(offset)
     .fetch_all(&state.pool)
@@ -930,28 +996,29 @@ async fn get_item(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
-    let item: Item = sqlx::query_as("SELECT * FROM items WHERE id = ?")
+    let item: Item = sqlx::query_as("SELECT * FROM items WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(AppError::not_found)?;
     let documents: Vec<Document> =
-        sqlx::query_as("SELECT * FROM documents WHERE item_id = ? ORDER BY id")
+        sqlx::query_as("SELECT * FROM documents WHERE item_id = $1 ORDER BY id")
             .bind(id)
             .fetch_all(&state.pool)
             .await?;
-    let notes: Vec<Note> = sqlx::query_as("SELECT * FROM notes WHERE item_id = ? ORDER BY id DESC")
-        .bind(id)
-        .fetch_all(&state.pool)
-        .await?;
+    let notes: Vec<Note> =
+        sqlx::query_as("SELECT * FROM notes WHERE item_id = $1 ORDER BY id DESC")
+            .bind(id)
+            .fetch_all(&state.pool)
+            .await?;
     let notes: Vec<Note> = notes.into_iter().map(Note::versioned).collect();
     let events: Vec<Event> =
-        sqlx::query_as("SELECT * FROM events WHERE item_id = ? ORDER BY start_at")
+        sqlx::query_as("SELECT * FROM events WHERE item_id = $1 ORDER BY start_at, id")
             .bind(id)
             .fetch_all(&state.pool)
             .await?;
     let tasks: Vec<Task> = sqlx::query_as(&format!(
-        "{} WHERE item_id = ? ORDER BY id",
+        "{} WHERE item_id = $1 ORDER BY id",
         tasks::TASK_SELECT
     ))
     .bind(id)
@@ -975,9 +1042,9 @@ async fn patch_item(
     Json(p): Json<ItemPatch>,
 ) -> Result<Json<Value>, AppError> {
     sqlx::query(
-        "UPDATE items SET status = coalesce(?, status), priority = coalesce(?, priority),
-         category = coalesce(?, category), updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
-         WHERE id = ?",
+        "UPDATE items SET status = coalesce($1, status), priority = coalesce($2, priority),
+         category = coalesce($3, category), updated_at = now()
+         WHERE id = $4",
     )
     .bind(&p.status)
     .bind(p.priority)
@@ -992,14 +1059,14 @@ async fn patch_item(
 /// Remind later: keep the due date, hide the task from the active lists until
 /// `remind`. `status` comes from [`TaskAction::Snooze`].
 async fn snooze_until(
-    pool: &sqlx::SqlitePool,
+    pool: &sqlx::PgPool,
     task_id: i64,
     status: TaskStatus,
     remind: DateTime<Utc>,
 ) -> Result<(), AppError> {
-    sqlx::query("UPDATE tasks SET status = ?, remind_at = ? WHERE id = ?")
+    sqlx::query("UPDATE tasks SET status = $1, remind_at = $2 WHERE id = $3")
         .bind(status)
-        .bind(remind.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .bind(remind)
         .bind(task_id)
         .execute(pool)
         .await?;
@@ -1023,7 +1090,7 @@ async fn task_action(
     Path(id): Path<i64>,
     Json(req): Json<TaskActionRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let current: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+    let current: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -1039,7 +1106,7 @@ async fn task_action(
         "keep_overdue" => {
             let status = next_status(TaskAction::KeepOverdue)?;
             if status != current.status {
-                sqlx::query("UPDATE tasks SET status = ?, remind_at = NULL WHERE id = ?")
+                sqlx::query("UPDATE tasks SET status = $1, remind_at = NULL WHERE id = $2")
                     .bind(status)
                     .bind(id)
                     .execute(&state.pool)
@@ -1054,17 +1121,14 @@ async fn task_action(
                 .as_deref()
                 .ok_or_else(|| AppError::bad("choisis une nouvelle échéance"))?;
             let due_at = parse_task_due(raw)?;
-            let due = DateTime::parse_from_rfc3339(&due_at)
-                .map_err(|_| AppError::bad("date invalide"))?
-                .with_timezone(&Utc);
-            if due <= Utc::now() {
+            if due_at.at() <= Utc::now() {
                 return Err(AppError::bad(
                     "la nouvelle échéance doit être dans le futur",
                 ));
             }
             sqlx::query(
-                "UPDATE tasks SET due_at = ?, due_all_day = 0, status = ?, done_at = NULL,
-                 remind_at = NULL, managed_by_source = 0 WHERE id = ?",
+                "UPDATE tasks SET due_at = $1, due_all_day = 0, status = $2, done_at = NULL,
+                 remind_at = NULL, managed_by_source = 0 WHERE id = $3",
             )
             .bind(due_at)
             .bind(status)
@@ -1076,7 +1140,7 @@ async fn task_action(
         "dismiss" => {
             let status = next_status(TaskAction::Dismiss)?;
             if status != current.status {
-                sqlx::query("UPDATE tasks SET status = ?, remind_at = NULL, dismissed_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?")
+                sqlx::query("UPDATE tasks SET status = $1, remind_at = NULL, dismissed_at = now() WHERE id = $2")
                     .bind(status)
                     .bind(id)
                     .execute(&state.pool)
@@ -1093,9 +1157,7 @@ async fn task_action(
                     let tz = state.notifier.timezone();
                     Snooze::parse(preset)?.target(Utc::now(), tz)
                 }
-                (None, Some(raw)) => DateTime::parse_from_rfc3339(&parse_task_due(raw)?)
-                    .map_err(|_| AppError::bad("date de rappel invalide"))?
-                    .with_timezone(&Utc),
+                (None, Some(raw)) => parse_task_due(raw)?.at(),
                 (None, None) => return Err(AppError::bad("choisis quand te le rappeler")),
             };
             if remind <= Utc::now() {
@@ -1105,7 +1167,7 @@ async fn task_action(
         }
         "cancel_reminder" => {
             next_status(TaskAction::CancelReminder)?;
-            sqlx::query("UPDATE tasks SET remind_at = NULL WHERE id = ?")
+            sqlx::query("UPDATE tasks SET remind_at = NULL WHERE id = $1")
                 .bind(id)
                 .execute(&state.pool)
                 .await?;
@@ -1119,12 +1181,12 @@ async fn task_action(
                 // A source task whose item still exists follows its source
                 // again (title/date updates), like before it was closed.
                 sqlx::query(
-                    "UPDATE tasks SET status = ?, done_at = NULL, remind_at = NULL,
+                    "UPDATE tasks SET status = $1, done_at = NULL, remind_at = NULL,
                      managed_by_source = CASE
                          WHEN origin = 'source' AND item_id IS NOT NULL
                               AND EXISTS (SELECT 1 FROM items WHERE items.id = tasks.item_id)
                          THEN 1 ELSE managed_by_source END,
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ? AND purged = 0",
+                     updated_at = now() WHERE id = $2 AND purged = 0",
                 )
                 .bind(status)
                 .bind(id)
@@ -1142,19 +1204,17 @@ async fn task_action(
     Ok(Json(value))
 }
 
-pub(crate) fn parse_task_due(raw: &str) -> Result<String, AppError> {
+pub(crate) fn parse_task_due(raw: &str) -> Result<Stamp, AppError> {
     let date = DateTime::parse_from_rfc3339(raw)
         .map_err(|_| AppError::bad("date invalide : utilise une date ISO avec fuseau"))?;
-    Ok(date
-        .with_timezone(&Utc)
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    Ok(date.with_timezone(&Utc).trunc_subsecs(0).into())
 }
 
 pub(crate) async fn cancel_pending_task_reminders(
-    pool: &SqlitePool,
+    pool: &PgPool,
     task_id: i64,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE ?")
+    sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE $1")
         .bind(format!("task:{task_id}:%"))
         .execute(pool)
         .await?;
@@ -1174,18 +1234,12 @@ async fn list_documents(
     State(state): State<AppState>,
     Query(q): Query<DocumentQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    let mut qb: sqlx::QueryBuilder<sqlx::Sqlite> =
+    let mut qb: sqlx::QueryBuilder<sqlx::Postgres> =
         sqlx::QueryBuilder::new("SELECT d.* FROM documents d WHERE 1 = 1");
     if let Some(text) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        let like = format!(
-            "%{}%",
-            text.replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_")
-        );
-        qb.push(" AND d.title LIKE ")
-            .push_bind(like)
-            .push(" ESCAPE '\\'");
+        qb.push(" AND strpos(lower(unaccent(d.title)), lower(unaccent(")
+            .push_bind(text)
+            .push("))) > 0");
     }
     if let Some(source) = q.source {
         qb.push(" AND d.item_id IN (SELECT id FROM items WHERE source_id = ")
@@ -1241,7 +1295,7 @@ async fn document_file(
     Path(id): Path<i64>,
     Query(query): Query<DocumentFileQuery>,
 ) -> Result<Response, AppError> {
-    let doc: Document = sqlx::query_as("SELECT * FROM documents WHERE id = ?")
+    let doc: Document = sqlx::query_as("SELECT * FROM documents WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -1290,7 +1344,7 @@ async fn document_view(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
-    let doc: Document = sqlx::query_as("SELECT * FROM documents WHERE id = ?")
+    let doc: Document = sqlx::query_as("SELECT * FROM documents WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -1368,6 +1422,11 @@ impl From<SourceError> for AppError {
                     "cette source existe déjà".into()
                 },
             },
+            // The only 428 of the API: ask, then send again with `confirm`.
+            SourceError::Unrelated => AppError {
+                status: StatusCode::PRECONDITION_REQUIRED,
+                message: e.to_string(),
+            },
             SourceError::NotFound => AppError::not_found(),
             SourceError::Internal(e) => AppError::internal(e),
         }
@@ -1377,7 +1436,7 @@ impl From<SourceError> for AppError {
 /// Longest time a web request waits for a sync before answering "running".
 const SYNC_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
 
-fn outcome_json(o: &helvyx_ingest::SyncOutcome) -> Value {
+fn outcome_json(kind: &str, o: &helvyx_ingest::SyncOutcome) -> Value {
     json!({
         "status": if o.error.is_some() { "error" } else { "ok" },
         "new": o.new,
@@ -1389,7 +1448,7 @@ fn outcome_json(o: &helvyx_ingest::SyncOutcome) -> Value {
         "error_info": o
             .error
             .as_deref()
-            .map(|e| helvyx_core::syncerr::explain(&helvyx_ingest::manage::mask_urls(e))),
+            .map(|e| helvyx_core::syncerr::explain(kind, &helvyx_ingest::manage::mask_urls(e))),
     })
 }
 
@@ -1414,7 +1473,11 @@ async fn run_sync(
         let mut out = Vec::new();
         for source in sources {
             let outcome = engine.sync_source_locked(&guard, &source).await;
-            out.push((source.id, source.name.clone(), outcome_json(&outcome)));
+            out.push((
+                source.id,
+                source.name.clone(),
+                outcome_json(&source.kind, &outcome),
+            ));
         }
         // Release the lock before the caller can see the result, so a request
         // sent right after this response never meets a still-held lock (409).
@@ -1438,9 +1501,7 @@ async fn list_sources(State(state): State<AppState>) -> Result<Json<Vec<SourceVi
     let (_, _, next) =
         schedule::status(&state.pool, &state.cfg.sync, state.notifier.timezone()).await?;
     for v in &mut views {
-        v.next_sync_at = v
-            .enabled
-            .then(|| next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        v.next_sync_at = v.enabled.then(|| next.trunc_subsecs(0).into());
     }
     Ok(Json(views))
 }
@@ -1532,7 +1593,7 @@ async fn create_source(
 
     let mut sync = Value::Null;
     if req.sync.unwrap_or(true) {
-        let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = ?")
+        let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = $1")
             .bind(id)
             .fetch_one(&state.pool)
             .await?;
@@ -1563,6 +1624,30 @@ async fn create_source(
 struct TestSourceReq {
     kind: String,
     config: SourceInput,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiscoverReq {
+    url: String,
+    username: String,
+    password: String,
+}
+
+/// The calendars of a CalDAV account; the user then adds the ones they want.
+async fn discover_calendars(
+    State(state): State<AppState>,
+    body: Result<Json<DiscoverReq>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Vec<Calendar>>, AppError> {
+    // The rejection text could quote the body, password included.
+    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    let input = SourceInput {
+        url: Some(req.url),
+        username: Some(req.username),
+        password: Some(req.password),
+        ..Default::default()
+    };
+    Ok(Json(manage::discover_calendars(&state.cfg, &input).await?))
 }
 
 /// Try a source before adding it: one bounded read, nothing is stored.
@@ -1621,6 +1706,46 @@ async fn update_source(
     Ok(Json(manage::view(&state.pool, id).await?))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplaceSourceReq {
+    url: Option<String>,
+    username: Option<String>,
+    password: Option<String>,
+    #[serde(default)]
+    confirm: bool,
+}
+
+/// New link or password for a source, which keeps its items. Absent or empty fields stay as
+/// they are; 428 when the new address looks like another source and `confirm` is not set.
+async fn replace_source(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    body: Result<Json<ReplaceSourceReq>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<SourceView>, AppError> {
+    // The rejection text could quote the body, password included.
+    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    let input = SourceInput {
+        url: req.url,
+        username: req.username,
+        password: req.password,
+        ..Default::default()
+    };
+    // No sync may read half of the change, or store the old feed's validators after it.
+    let guard = state.engine.try_lock_sync().ok_or_else(sync_busy)?;
+    let (cfg, pool) = (state.cfg.clone(), state.pool.clone());
+    // In a task: it finishes even if the client goes away.
+    tokio::spawn(async move {
+        let _guard = guard;
+        manage::replace(&cfg, &pool, id, input, req.confirm).await
+    })
+    .await
+    .map_err(AppError::internal)??;
+    tracing::info!("source #{id}: link replaced from the web UI");
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(manage::view(&state.pool, id).await?))
+}
+
 async fn delete_source(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -1637,7 +1762,7 @@ async fn sync_source(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
-    let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = ?")
+    let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -1737,8 +1862,8 @@ async fn list_notifications(
         ));
     }
     let rows: Vec<Notification> = sqlx::query_as(
-        "SELECT * FROM notifications WHERE (? = 'all' OR status = ?)
-         ORDER BY COALESCE(sent_at, created_at) DESC, id DESC LIMIT ?",
+        "SELECT * FROM notifications WHERE ($1 = 'all' OR status = $2)
+         ORDER BY COALESCE(sent_at, created_at) DESC, id DESC LIMIT $3",
     )
     .bind(status)
     .bind(status)
@@ -1770,7 +1895,7 @@ async fn notification_settings_json(state: &AppState) -> Result<Value, AppError>
         sqlx::query_as("SELECT count(*) FROM notifications WHERE status = 'pending'")
             .fetch_one(&state.pool)
             .await?;
-    let (last_sent,): (Option<String>,) =
+    let (last_sent,): (Option<Stamp>,) =
         sqlx::query_as("SELECT max(sent_at) FROM notifications WHERE status = 'sent'")
             .fetch_one(&state.pool)
             .await?;
@@ -1820,13 +1945,12 @@ async fn notification_action(
 ) -> Result<Json<Value>, AppError> {
     // Public route: limit token guessing before touching the database.
     if !state.action_limiter.allow() {
-        return Err(AppError {
-            status: StatusCode::TOO_MANY_REQUESTS,
-            message: "trop de requêtes : réessaie dans une minute".into(),
-        });
+        return Err(AppError::too_many(
+            "trop de requêtes : réessaie dans une minute",
+        ));
     }
     let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
-    let Some((task_id, action)) =
+    let Some((target, action)) =
         notifications::redeem_action_token(&state.pool, &req.token).await?
     else {
         return Err(AppError {
@@ -1834,7 +1958,17 @@ async fn notification_action(
             message: "lien expiré ou déjà utilisé : ouvre Helvyx".into(),
         });
     };
-    let task: Option<Task> = sqlx::query_as(&format!("{} WHERE id = ?", tasks::TASK_SELECT))
+    let task_id = match target {
+        notifications::ActionTarget::Task(id) => id,
+        notifications::ActionTarget::Event(id, start) => {
+            let message = events::push_button(&state.pool, id, start, &action).await?;
+            let _ = state.tx.send("refresh".into());
+            return Ok(Json(
+                json!({ "ok": true, "event_id": id, "message": message }),
+            ));
+        }
+    };
+    let task: Option<Task> = sqlx::query_as(&format!("{} WHERE id = $1", tasks::TASK_SELECT))
         .bind(task_id)
         .fetch_optional(&state.pool)
         .await?;
@@ -1863,7 +1997,7 @@ async fn notification_action(
             };
             let status = transition(&task.state(), TaskAction::Snooze, Utc::now())?;
             snooze_until(&state.pool, task_id, status, preset.target(Utc::now(), tz)).await?;
-            format!("Reporté {} : {}", preset.label(), task.title)
+            format!("Rappel {} : {}", preset.label(), task.title)
         }
         _ => return Err(AppError::bad("action inconnue")),
     };
@@ -1996,7 +2130,7 @@ async fn calendar_feed(
         return Err(AppError::not_found());
     }
     // Manual and synced events, except the ones hidden locally.
-    let rows: Vec<Event> = sqlx::query_as("SELECT * FROM events WHERE hidden = 0 AND trashed_at IS NULL AND purged = 0 ORDER BY start_at")
+    let rows: Vec<Event> = sqlx::query_as("SELECT * FROM events WHERE hidden = 0 AND trashed_at IS NULL AND purged = 0 ORDER BY start_at, id")
         .fetch_all(&state.pool)
         .await?;
     // A moved occurrence (`<master>#<stamp>`) is exported only while its master is live.
@@ -2007,21 +2141,14 @@ async fn calendar_feed(
         if moved.is_some() && !live.contains(master) {
             continue;
         }
-        let Ok(start) = DateTime::parse_from_rfc3339(&e.start_at) else {
-            continue;
-        };
-        let end = e
-            .end_at
-            .as_deref()
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok());
         let excluded = helvyx_core::recurrence::parse_exdates(e.exdates.as_deref());
         events.push(helvyx_core::ics::IcsEvent {
             uid: e.uid,
             title: e.title,
             description: e.description,
             location: e.location,
-            start: start.with_timezone(&Utc),
-            end: end.map(|d| d.with_timezone(&Utc)),
+            start: e.start_at.at(),
+            end: e.end_at.map(|d| d.at()),
             all_day: e.all_day != 0,
             rrule: e.rrule,
             cancelled: false,
@@ -2043,7 +2170,7 @@ async fn calendar_feed(
 pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
     let cfg = Arc::new(cfg);
     let pool = db::connect(&cfg).await?;
-    // Passwords stored in the database by older versions (#34). A failure is not
+    // Passwords stored in the database by older versions. A failure is not
     // fatal: such a source still syncs, and the next start tries again.
     match helvyx_ingest::dav_secret::move_out_of_database(&pool, &cfg.paths.data_dir).await {
         Ok(0) => {}
@@ -2074,6 +2201,10 @@ pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
         ACTION_RATE_PER_MINUTE,
         std::time::Duration::from_secs(60),
     ));
+    let login_limiter = Arc::new(RateLimiter::new(
+        LOGIN_FAILURES_PER_MINUTE,
+        std::time::Duration::from_secs(60),
+    ));
     let (shutdown, _) = watch::channel(false);
     let enrichment = Arc::new(enrichment::Enrichment::new(&cfg));
     Ok(AppState {
@@ -2083,14 +2214,15 @@ pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
         notifier,
         engine,
         action_limiter,
+        login_limiter,
         shutdown: Arc::new(shutdown),
         enrichment,
     })
 }
 
 #[allow(dead_code)]
-async fn annotations_for(pool: &SqlitePool, doc: i64) -> Result<Vec<Annotation>, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM annotations WHERE document_id = ? ORDER BY page, id")
+async fn annotations_for(pool: &PgPool, doc: i64) -> Result<Vec<Annotation>, sqlx::Error> {
+    sqlx::query_as("SELECT * FROM annotations WHERE document_id = $1 ORDER BY page, id")
         .bind(doc)
         .fetch_all(pool)
         .await
@@ -2109,11 +2241,7 @@ mod tests {
         };
         assert_eq!(
             name(include_str!("../assets/sw.js"), "const CACHE = '", '\''),
-            name(
-                include_str!("../assets/dashboard.js"),
-                "const PWA_CACHE_VERSION = \"",
-                '"'
-            ),
+            name(app_js::APP_JS, "const PWA_CACHE_VERSION = \"", '"'),
         );
     }
 
@@ -2134,10 +2262,111 @@ mod tests {
     }
 
     #[test]
+    fn saving_the_ntfy_topic_never_replaces_a_config_it_cannot_read() {
+        let dir = std::env::temp_dir().join(format!("helvyx-topic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let topic = || Some("probe".to_string());
+        // A typo, then bytes that are not text.
+        let typo = b"[server]\nsession_hours = 5\n[calendar\ntoken = \"kept\"\n".as_slice();
+        for broken in [typo, b"[server]\nbind = \"\xff\"\n"] {
+            std::fs::write(&path, broken).unwrap();
+            let refused = store_ntfy_topic(&path, topic());
+            assert!(refused.is_err(), "accepted");
+            assert_eq!(std::fs::read(&path).unwrap(), broken, "file changed");
+        }
+        // A readable file keeps its other settings; a missing one is created.
+        std::fs::write(&path, "[server]\nsession_hours = 5\n").unwrap();
+        store_ntfy_topic(&path, topic()).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("session_hours = 5") && saved.contains("\"probe\""));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(store_ntfy_topic(&path, topic()).unwrap().0, "probe");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The change is held between closing the sessions and its commit: the login has read the old hash by then.
+    #[tokio::test]
+    async fn an_old_password_opens_no_session_while_it_is_being_changed() {
+        let dir = std::env::temp_dir().join(format!("helvyx-passwd-{}", std::process::id()));
+        let mut cfg = Config::default();
+        cfg.paths.data_dir = dir.clone();
+        cfg.database.url = helvyx_core::testdb::url().await;
+        cfg.notifications.desktop = false;
+        let state = build_state(cfg).await.unwrap();
+        let pool = state.pool.clone();
+        auth::create_user(&pool, "ana", "test-old-password")
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "CREATE FUNCTION hold() RETURNS trigger LANGUAGE plpgsql
+             AS $$ BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NULL; END $$;
+             CREATE TRIGGER hold AFTER DELETE ON sessions
+             FOR EACH STATEMENT EXECUTE FUNCTION hold();",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut gate = pool.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock(1)")
+            .execute(&mut *gate)
+            .await
+            .unwrap();
+        let waiting = async |wanted: i64| {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+                >= wanted
+        };
+        let pause = || tokio::time::sleep(std::time::Duration::from_millis(20));
+        let limit = std::time::Duration::from_secs(30);
+
+        let changing = pool.clone();
+        let change =
+            tokio::spawn(async move { auth::set_password(&changing, "ana", "new-password").await });
+        tokio::time::timeout(limit, async {
+            while !waiting(1).await {
+                pause().await;
+            }
+        })
+        .await
+        .expect("the change never reached the gate");
+        let request = LoginReq {
+            username: "ana".into(),
+            password: "test-old-password".into(),
+        };
+        let attempt = tokio::spawn(login(State(state), Json(request)));
+        // It either answers at once or waits for the change.
+        tokio::time::timeout(limit, async {
+            while !attempt.is_finished() && !waiting(2).await {
+                pause().await;
+            }
+        })
+        .await
+        .expect("the login neither answered nor waited");
+        gate.commit().await.unwrap();
+        change.await.unwrap().unwrap();
+
+        assert!(attempt.await.unwrap().is_err(), "old password accepted");
+        let live: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(live, 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn rate_limiter_blocks_after_max_in_window() {
         let limiter = RateLimiter::new(3, std::time::Duration::from_secs(60));
         assert!(limiter.allow() && limiter.allow() && limiter.allow());
         assert!(!limiter.allow());
+        limiter.give_back();
+        assert!(limiter.allow() && !limiter.allow(), "one place, once");
         let short = RateLimiter::new(1, std::time::Duration::from_millis(1));
         assert!(short.allow());
         std::thread::sleep(std::time::Duration::from_millis(5));

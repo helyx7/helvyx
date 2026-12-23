@@ -11,16 +11,18 @@ typography: { display: Playfair, body: Libre Franklin }
 # Design System: Helvyx (Almanach)
 
 The code is the reference: `crates/server/assets/css/almanach.css` (tokens at the top, then one section per page),
-`engrave.js` (pictures) and the markup in `dashboard.js`. If this file and the CSS disagree, the CSS is right.
+`css/responsive.css` (the shape of blocks and the four screens),
+`engrave.js` (pictures) and the markup in `js/*.js`. If this file and the CSS disagree, the CSS is right.
 
 **Tailwind CSS is for new blocks only** (ADR-019). Aujourd'hui was the pilot and stays; the other old screens
 keep their hand-written styles and are not converted. The pilot brought no size gain beyond minifying.
 
 - `css/tailwind.css` is the entry. It gives the tokens below their utility names: `text-ink2`, `border-line`, `bg-rub`.
-- After a change in `css/` or in a class of `dashboard.js`, run `bash scripts/css.sh`. It writes `dashboard.css`, which is
+- After a change in `css/` or in a class of `js/*.js`, run `bash scripts/css.sh`. It writes `dashboard.css`, which is
   committed and never edited by hand. `bash scripts/css.sh --check` fails when that file is stale.
 - A new block uses utilities in its markup. A component used by several screens (`.btn`, `.panel-header`) stays a class.
-- Widths: `max-narrow:` is under 360 px, `max-tablet:` is 800 px and less, `tablet:max-wide:` is 801 to 1240 px.
+- Widths: `max-narrow:` is under 360 px, `max-tablet:` is the phone, `tablet:max-wide:` the tablet, `wide:` 1200 px and up,
+  `cockpit:` 1800 px and up (section 4). JavaScript asks `PHONE` and `COCKPIT`, never a number of its own.
 - Type: `type-h3`, `type-title` (16/24, 500), `type-body`, `type-small` and `type-meta` are the roles of section 3.
 
 ## 1. Idea
@@ -29,8 +31,8 @@ A page of a printed almanac, opened at today.
 
 - **Bright element:** the engraved sun, with the large date. One picture per screen at most.
 - **Signature:** red ink with a pilcrow (¶) on what needs a decision. Nothing else says "urgent".
-- **Quiet part:** everything else is ink on paper. No shadow, no rounded box, no gradient of colour.
-- **Agenda:** soft rounded blocks instead of rules, see section 5. It is the first page of the new look; the others follow later.
+- **Quiet part:** everything else is ink on paper. No shadow, no gradient of colour.
+- **Square and soft together:** the structure is square, what you press or what is laid on the page is soft (section 4).
 
 ## 2. Themes
 
@@ -41,7 +43,7 @@ Old saved values `dark` and `light` become Noir and Blanc. A theme changes varia
 | Variable | Use |
 |---|---|
 | `--leaf`, `--bg` | the sheet, the table around it |
-| `--raised` | sheets from the edge, menus, selects |
+| `--raised` | sheets from the edge, menus, selects, soft blocks (pane, board card) |
 | `--ink`, `--ink2` | text and main rules, secondary text |
 | `--line` | thin separators, decoration only |
 | `--ctl` | edges of controls, 3:1 or more |
@@ -49,10 +51,10 @@ Old saved values `dark` and `light` become Noir and Blanc. A theme changes varia
 | `--fill`, `--fill-ink`, `--fill-up` | main button and current-page rule, text on it, hover |
 | `--hover`, `--focus`, `--veil` | hover ground, focus ring, veil behind a dialog |
 | `--sun` | the sun and its reflection |
-| `--page`, `--card`, `--up` | Agenda: the page, a card, what is raised (today, a task) |
+| `--page`, `--card`, `--up` | Agenda: the page, a day, what is raised on it |
 | `--soft` | Agenda: line between two hours |
 | `--tint`, `--dot` | Agenda: strength of an event's tint, lightness of its dot |
-| `--r-card`, `--r-ctl`, `--r-event`, `--r-small` | Agenda corners: 16, 12, 10, 8 px |
+| `--r-card`, `--r-ctl`, `--r-event`, `--r-small` | soft corners: 16 a pane or a dialog, 12 a card or a menu, 10 an event, 8 a button or a field |
 
 Older names such as `--accent`, `--surface` or `--muted` are aliases of these. Use the names above in new code.
 
@@ -64,8 +66,8 @@ Both fonts are embedded in the binary, with their OFL texts. No request goes to 
 
 | Role | Font | Size / line on PC | Phone |
 |---|---|---|---|
-| Page title `--h1` | Playfair 500 | 40/44 | 30/36 |
-| Rubric `--h2` | Playfair 500 | 28/32 | 26/30 |
+| Page title `--h1` | Playfair 500 | `clamp()`, 41 at 1440, 48 at most | 30 |
+| Rubric `--h2` | Playfair 500 | `clamp()`, 27 at 1440, 28 at most | 24 |
 | Group or note title `--h3` | Playfair 500 | 20/24 | same |
 | Body, list titles, controls | Libre Franklin 400, 500 for titles | 16/24 | same |
 | Secondary | Libre Franklin 400 | 14/20 | same |
@@ -74,47 +76,67 @@ Both fonts are embedded in the binary, with their OFL texts. No request goes to 
 - Playfair is for titles, dates, large figures and the index line. Never for a control.
 - Figures in lists are lining and tabular. Large dates keep the old-style figures.
 - 600 is for main buttons, red marks, unread items and the current choice. No italic or capitals for emphasis.
-- Reading text stays at 64 characters wide, whatever the width of the sheet.
+- Only the two title roles are fluid. Everything from 20 px down has a fixed size.
+- Reading text stays at 65 characters wide, whatever the width of the sheet.
 
 ## 4. Structure
 
 - Steps: 4, 8, 12, 16, 20, 24, 32, 40. Column padding `--col` is 28 on PC and 16 on phone.
-- Corners are square, except in the Agenda. Elsewhere only the task circle, dots and the sun are round.
-- The sheet grows to 1840 px, with a margin of 16 to 24 px around it. The Agenda has no maximum: it takes the whole width.
+- The page takes the whole width of the screen. Lines and the header touch both edges; text keeps a gutter of `--gutter` (16 to 48 px).
+
+| Square: the structure | Soft: a selection |
+|---|---|
+| the header lines, rules, the index line, rows, tables, charts, checkboxes, the side sheet | buttons and fields (8), choice strips, menus, board cards, messages (12), the pane beside a list, dialogs (16) |
+
+A soft block never holds another one of the same kind, and a list is never cut into soft cards. There are no pills.
 
 | Rule | Meaning |
 |---|---|
-| 3px + 1px double frame | the sheet, once per screen |
+| 3px + 1px | under the header, once per screen, edge to edge |
 | 3px double | under a page title |
 | 1px `--ink` | under a rubric or a group |
 | 1px `--line` | between rows and columns |
 | 3px `--fill` | the current page, on the index line and the bottom bar |
 
-| Region | 1101 and up | 801 to 1100 | 800 and less |
-|---|---|---|---|
-| Navigation | index line under the header, stays at the top | same, Corbeille and Réglages as icons | flat bar at the bottom, five entries, "Plus" sheet |
-| Lists with a page | side by side | side by side, narrower list | list, then page with a way back |
-| Sheet | from the right | same | from the bottom |
+Four screens. A wider one shows more panes, never longer lines of text.
 
-Nothing scrolls sideways at 320, 390, 768, 1440 or 1920 px, except the board and the week inside their own area.
+| | Phone, up to 767 | Tablet, 768 to 1199 | Desktop, 1200 to 1799 | Cockpit, 1800 and up |
+|---|---|---|---|---|
+| Navigation | bar at the bottom, five entries, "Plus" | index line, Corbeille and Réglages as icons | index line | same |
+| Aujourd'hui | one column, the last rubrics folded | date and Agenda, then two columns | three columns | four columns |
+| Tâches | list, a task opens as a sheet | list and inspector | same, inspector of 420 px | filters, list, then the inspector above the day; side by side from 2400 px |
+| Boîte | list, an item opens as a sheet | list and reader | same, wider reader | list, reader, the day |
+| Notes & Docs | list, then the item with a way back | list and item | list, item, its facts or contents | filters, list, item, its facts or contents |
+| Statistiques | one column | two | three charts, then two columns | three charts, then four columns |
+| Sheet | from the bottom | from the right | same | same |
+
+- The facts of a task line up in columns by the width of its list (`@container tasks`), not of the screen.
+- Limits under 768 px (640, 480, 400, 380, 359) only fix one component that runs out of room. Do not add another.
+
+Nothing scrolls sideways from 320 to 3840 px, except the board, the filters and the week inside their own area.
 
 ## 5. Components
 
-- **Index line** (`nav.index`): inside the frame, under the header. The current page has more ink weight and the red rule, with `aria-current="page"`. There are no side tabs.
+- **Index line** (`nav.index`): under the header, from edge to edge; Corbeille and Réglages at the far end. The current page has more ink weight and the red rule, with `aria-current="page"`. There are no side tabs.
 - **Buttons** (`.btn`): outlined by default. `.btn-primary` is red: "Nouveau" in the header, the first decision of Aujourd'hui, and the main action of a dialog. Buttons in page titles are outlined. `.btn-quiet` is underlined text.
 - **Red mark**: late, passed, error. Always with words. Never for a category or for a number that is fine.
 - **Choice strip** (`.segmented`): two to four exclusive choices. The chosen one is inked.
+- **Toggle** (`.agenda-toggle`): shows or hides a calendar. On: solid dot and a check. Off: hollow dot.
+- **Chips** (`.pick-chip`): one or several choices in the event and task panel and in Notifications. Chosen: inked, with a check when several.
+- **Search list** (`.pick-search`): a field and its results. Arrows move, Enter picks, Escape closes the list only.
 - **Text filters** (`.filter-tab`): underline on the current one, count beside it.
-- **Selected row**: hover ground and a 3 px ink bar on the left, in Boîte and Notes only.
+- **Selected row**: hover ground and a 3 px ink bar on the left, in Tâches, Boîte and Notes. The row is square.
+- **Pane** (`.pane`): the one soft block of a list page. It shows the chosen row and stays in view. It is not modal: a click on
+  a title fills it, « Modifier… » opens the sheet. When its row leaves, it shows the next first row.
 - **Current settings section**: inverted ink on PC. Settings have no boxes and no icons.
 - **Priority**: the words Très importante, Importante and Basse, in the list and on the board.
 - **Agenda blocks**: a day is a card. An event has the soft tint and the round dot of its calendar (`tint`, `dot`, from `--hue`),
   its hours, a bold title, its place. A past event has half the tint and softer ink, never transparency.
-  A task is neutral grey with a ring (`ring-dot`). Late is the red text **and** the words « à décider » (¶ in Mois, ! on the phone).
+  A task has a dashed outline, no fill, and a circle to tick (22 px, 44 px to touch). With an hour, it ends at that hour in Jour. Late is the red text **and** the words « à décider » (¶ in Mois, ! on the phone).
 - **Calendar colour**: one hue per calendar, manual events are one calendar. The filter is the legend. Automatic hues keep
   30 degrees apart while there is room; a chosen colour never moves. Text reaches 4.5:1 on every tint, a dot 3:1.
-- **Agenda widths**: Semaine is 7 cards in a row from 1241 px, 4 + 3 from 801 px, one per line below. Liste fills columns of 380 px
-  or more. Beside the hours of Jour, 300 to 360 px hold whole days, due tasks and what comes next; on the phone they are above.
+- **Agenda widths**: Semaine is 7 cards in a row from 1200 px, 4 + 3 from 768 px, one per line below. Liste fills columns of 380 px
+  or more. Beside the hours of Jour, 300 to 360 px hold whole days, tasks due without an hour and what comes next; on the phone they are above.
 - **Dialogs and sheets**: native `<dialog>`. Focus stays in, Escape and the phone Back close it, focus goes back.
 - **Permanent removal** always asks first.
 - **Words**: "Reporter" moves the due date. "Me rappeler" moves only the reminder (see `docs/GLOSSARY.md`).
@@ -146,11 +168,14 @@ The mark is a slab H on an ink square, with a red sun on its bar. The app, `crat
 | Token | Value | Used for |
 |---|---|---|
 | `--t-touch` | 120 ms | hover, press, tick |
-| `--t-out` | 180 ms | anything that leaves |
-| `--t-in` | 320 ms | anything that arrives |
+| `--t-out` | 160 ms | anything that leaves |
+| `--t-in` | 240 ms | anything that arrives |
+| `--t-sheet` | 360 ms, `--e-sheet` | a sheet or the new-task panel |
 | `--t-ink` | 520 ms | ink stroke, theme change |
 
-- A page change follows the order of the index: to the right for a later page, to the left for an earlier one.
+- One curve, `--e-in`, for arriving and leaving: it starts fast, so closing never feels late.
+- A button gives way under the finger (scale .97). A pane fills with a 6 px rise only when the user chose the row.
+- A page change is a fade with a 12 px slide. It follows the order of the index: to the right for a later page, to the left for an earlier one.
 - Animate only `transform`, `opacity` and `clip-path`. Nothing loops or bounces. Background refreshes never animate.
 - `prefers-reduced-motion` and the switch in Réglages remove the movement. Everything still works.
 
@@ -159,7 +184,7 @@ The mark is a slab H on an ink square, with a red sun on its bar. The app, `crat
 | Do | Do not |
 |---|---|
 | Keep red for a decision, an error or the main action | Decorate with red |
-| Separate with a rule or with space | Put blocks in cards with a background, outside the Agenda |
+| Separate with a rule or with space | Cut a list into cards, or round a rule, a row or a table |
 | Write the state in words, then mark it | Rely on colour alone |
 | Let a long title wrap, whole words | Cut it in a list or a sheet |
 | Keep touch targets at 44 x 44 or more, and respect safe areas | Shrink a target to fit a row |

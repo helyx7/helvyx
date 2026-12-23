@@ -22,38 +22,38 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError
     let done_hours = c.done_task_days * 24;
     let retired_hours = c.retired_task_days * 24;
     let tasks: Vec<Task> = sqlx::query_as(&format!(
-        "{TASK_SELECT} WHERE trashed_at IS NOT NULL AND purged = 0 ORDER BY julianday(trashed_at) DESC, id DESC LIMIT 500"
+        "{TASK_SELECT} WHERE trashed_at IS NOT NULL AND purged = 0 ORDER BY trashed_at DESC, id DESC LIMIT 500"
     ))
     .fetch_all(pool)
     .await?;
     let done: Vec<Task> = sqlx::query_as(&format!(
         "{TASK_SELECT} WHERE status = 'done' AND trashed_at IS NULL AND purged = 0
-         AND julianday(done_at) < julianday('now', '-{done_hours} hours')
-         ORDER BY julianday(done_at) DESC, id DESC LIMIT 200"
+         AND done_at < now() - interval '{done_hours} hours'
+         ORDER BY done_at DESC, id DESC LIMIT 200"
     ))
     .fetch_all(pool)
     .await?;
     // Retired tasks past their window (rows retired before the date was kept count as old).
     let dismissed: Vec<Task> = sqlx::query_as(&format!(
         "{TASK_SELECT} WHERE status = 'dismissed' AND trashed_at IS NULL AND purged = 0
-         AND (dismissed_at IS NULL OR julianday(dismissed_at) < julianday('now', '-{retired_hours} hours'))
-         ORDER BY julianday(dismissed_at) DESC, id DESC LIMIT 200"
+         AND (dismissed_at IS NULL OR dismissed_at < now() - interval '{retired_hours} hours')
+         ORDER BY dismissed_at DESC NULLS LAST, id DESC LIMIT 200"
     ))
     .fetch_all(pool)
     .await?;
     let trashed: Vec<Event> = sqlx::query_as(&format!(
-        "{EVENT_SELECT} WHERE trashed_at IS NOT NULL AND purged = 0 ORDER BY julianday(trashed_at) DESC, id DESC LIMIT 500"
+        "{EVENT_SELECT} WHERE trashed_at IS NOT NULL AND purged = 0 ORDER BY trashed_at DESC, id DESC LIMIT 500"
     ))
     .fetch_all(pool)
     .await?;
     let archived: Vec<Event> = sqlx::query_as(&format!(
         "{EVENT_SELECT} WHERE archived = 1 AND trashed_at IS NULL AND purged = 0
-         ORDER BY julianday(start_at) DESC, id DESC LIMIT 200"
+         ORDER BY start_at DESC, id DESC LIMIT 200"
     ))
     .fetch_all(pool)
     .await?;
     let items: Vec<Item> = sqlx::query_as(
-        "SELECT * FROM items WHERE status = 'trashed' ORDER BY julianday(trashed_at) DESC, id DESC LIMIT 500",
+        "SELECT * FROM items WHERE status = 'trashed' ORDER BY trashed_at DESC, id DESC LIMIT 500",
     )
     .fetch_all(pool)
     .await?;
@@ -90,18 +90,19 @@ pub async fn restore(
     let changed = match kind.as_str() {
         // A retired task comes back open.
         "task" => {
-            // Write lock first: the status must not change between the read and the write.
-            let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
-            let task: TaskState = sqlx::query_as(
-                "SELECT status, trashed_at, due_at FROM tasks WHERE id = ? AND purged = 0",
+            // FOR UPDATE: the status must not change between the read and the write.
+            let mut tx = state.pool.begin().await?;
+            let (status, trashed_at, due_at) = sqlx::query_as(
+                "SELECT status, trashed_at, due_at FROM tasks WHERE id = $1 AND purged = 0 FOR UPDATE",
             )
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?
             .ok_or_else(AppError::not_found)?;
+            let task = TaskState::new(status, trashed_at, due_at);
             let status = transition(&task, TaskAction::Restore, Utc::now())?;
             let changed = sqlx::query(
-                "UPDATE tasks SET trashed_at = NULL, status = ?, dismissed_at = NULL WHERE id = ?",
+                "UPDATE tasks SET trashed_at = NULL, status = $1, dismissed_at = NULL WHERE id = $2",
             )
             .bind(status)
             .bind(id)
@@ -115,7 +116,7 @@ pub async fn restore(
             // Same series as trashing: the moved occurrences come back with it.
             let mut changed = 0;
             for row in crate::events::with_moved(&state.pool, id).await? {
-                changed += sqlx::query("UPDATE events SET trashed_at = NULL, archived = 0, decided_at = NULL WHERE id = ? AND purged = 0")
+                changed += sqlx::query("UPDATE events SET trashed_at = NULL, archived = 0, decided_at = NULL WHERE id = $1 AND purged = 0")
                     .bind(row)
                     .execute(&state.pool)
                     .await?
@@ -125,7 +126,7 @@ pub async fn restore(
         }
         // An inbox item comes back as unsorted.
         "item" => sqlx::query(
-            "UPDATE items SET status = 'new', trashed_at = NULL, decided_at = NULL WHERE id = ? AND status = 'trashed'",
+            "UPDATE items SET status = 'new', trashed_at = NULL, decided_at = NULL WHERE id = $1 AND status = 'trashed'",
         )
         .bind(id)
         .execute(&state.pool)
@@ -140,7 +141,7 @@ pub async fn restore(
         // A restored synced event may have vanished upstream: the next sync must download in full to clean it.
         sqlx::query(
             "UPDATE sources SET http_etag = NULL, http_last_modified = NULL
-             WHERE id = (SELECT i.source_id FROM items i JOIN events e ON e.item_id = i.id WHERE e.id = ?)",
+             WHERE id = (SELECT i.source_id FROM items i JOIN events e ON e.item_id = i.id WHERE e.id = $1)",
         )
         .bind(id)
         .execute(&state.pool)
@@ -157,7 +158,8 @@ pub async fn delete_one(
     if !matches!(kind.as_str(), "task" | "event" | "item") {
         return Err(kind_error());
     }
-    match trash::can_delete_for_good(&state.pool, &kind, id)
+    let mut tx = state.pool.begin().await?;
+    match trash::can_delete_for_good(&mut tx, &kind, id)
         .await
         .map_err(AppError::internal)?
     {
@@ -170,12 +172,13 @@ pub async fn delete_one(
         Some(true) => {}
     }
     let found = match kind.as_str() {
-        "task" => trash::delete_task_for_good(&state.pool, id).await,
-        "event" => trash::delete_event_for_good(&state.pool, id).await,
-        "item" => trash::delete_item_for_good(&state.pool, id).await,
+        "task" => trash::delete_task_for_good(&mut tx, id).await,
+        "event" => trash::delete_event_for_good(&mut tx, id).await,
+        "item" => trash::delete_item_for_good(&mut tx, id).await,
         _ => return Err(kind_error()),
     }
     .map_err(AppError::internal)?;
+    tx.commit().await?;
     if !found {
         return Err(AppError::not_found());
     }

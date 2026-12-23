@@ -5,7 +5,7 @@
 #
 # Default destination: <data_dir>/backups. That protects against a bad write,
 # NOT against disk loss: scripts/offsite.sh copies it off-site, as root, with
-# credentials this script never sees (#38). See docs/exploitation/SERVER.md.
+# credentials this script never sees. See docs/exploitation/SERVER.md.
 
 set -euo pipefail
 
@@ -19,13 +19,14 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 umask 077
 mkdir -p "$DEST"
 
-if [ ! -f "$DATA/helvyx.db" ]; then
-  echo "!! no database at $DATA/helvyx.db"
-  exit 1
-fi
+. "$(dirname "$0")/pg-env.sh"
+pg_env_load "${HELVYX_SECRETS_DIR:-$(dirname "$CONF")/secrets}" || exit 1
 
-echo "==> sqlite backup"
-sqlite3 "$DATA/helvyx.db" ".backup '$DEST/helvyx-$STAMP.db'"
+echo "==> pg_dump"
+# Written aside then renamed: a failed dump never looks like a backup.
+trap 'rm -f "$DEST/.helvyx.part"' EXIT
+pg_dump --format=custom --no-password > "$DEST/.helvyx.part"
+mv "$DEST/.helvyx.part" "$DEST/helvyx-$STAMP.dump"
 
 if [ -d "$DATA/blobs" ]; then
   echo "==> blobs archive"
@@ -49,7 +50,7 @@ for dir in "$DAVMAIL" "$DATA/source-secrets"; do
 done
 
 # Keep the last 7 database snapshots and 3 blob archives.
-ls -1t "$DEST"/helvyx-*.db 2>/dev/null | tail -n +8 | xargs -r rm -f || true
+ls -1t "$DEST"/helvyx-*.dump 2>/dev/null | tail -n +8 | xargs -r rm -f || true
 ls -1t "$DEST"/blobs-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f || true
 ls -1t "$DEST"/config-*.toml 2>/dev/null | tail -n +8 | xargs -r rm -f || true
 

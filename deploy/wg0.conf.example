@@ -16,7 +16,7 @@ PrivateKey = REPLACE_WITH_SERVER_PRIVATE_KEY
 # PostDown = iptables -D FORWARD -i %i -j ACCEPT; iptables -D FORWARD -o %i -j ACCEPT
 
 [Peer]
-# iPhone 12
+# téléphone
 PublicKey = REPLACE_WITH_IPHONE_PUBLIC_KEY
 AllowedIPs = 10.0.0.x/32
 

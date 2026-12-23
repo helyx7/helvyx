@@ -7,7 +7,7 @@ use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 pub const SETTINGS_KEY: &str = "sync";
 pub const LAST_FULL_KEY: &str = "sync_last_full_at";
@@ -108,7 +108,7 @@ impl SyncSettings {
     }
 }
 
-pub async fn load_settings(pool: &SqlitePool, cfg: &SyncConfig) -> Result<SyncSettings> {
+pub async fn load_settings(pool: &PgPool, cfg: &SyncConfig) -> Result<SyncSettings> {
     let mut defaults = SyncSettings::from_config(cfg);
     // Older servers stored only a minute count under `sync_interval_minutes`.
     if let Some(minutes) = db::get_setting(pool, "sync_interval_minutes")
@@ -129,24 +129,24 @@ pub async fn load_settings(pool: &SqlitePool, cfg: &SyncConfig) -> Result<SyncSe
     }
 }
 
-pub async fn save_settings(pool: &SqlitePool, s: &SyncSettings) -> Result<()> {
+pub async fn save_settings(pool: &PgPool, s: &SyncSettings) -> Result<()> {
     db::set_setting(pool, SETTINGS_KEY, &serde_json::to_string(s)?).await
 }
 
-pub async fn last_full_sync(pool: &SqlitePool) -> Result<Option<DateTime<Utc>>> {
+pub async fn last_full_sync(pool: &PgPool) -> Result<Option<DateTime<Utc>>> {
     Ok(db::get_setting(pool, LAST_FULL_KEY)
         .await?
         .and_then(|v| DateTime::parse_from_rfc3339(&v).ok())
         .map(|d| d.with_timezone(&Utc)))
 }
 
-pub async fn mark_full_sync(pool: &SqlitePool, at: DateTime<Utc>) -> Result<()> {
+pub async fn mark_full_sync(pool: &PgPool, at: DateTime<Utc>) -> Result<()> {
     db::set_setting(pool, LAST_FULL_KEY, &at.to_rfc3339()).await
 }
 
 /// `(last_full_sync_at, next_sync_at)` for the API.
 pub async fn status(
-    pool: &SqlitePool,
+    pool: &PgPool,
     cfg: &SyncConfig,
     tz: Tz,
 ) -> Result<(SyncSettings, Option<DateTime<Utc>>, DateTime<Utc>)> {

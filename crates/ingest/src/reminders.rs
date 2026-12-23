@@ -8,12 +8,14 @@
 use anyhow::Result;
 use chrono::{DateTime, Datelike, Duration, NaiveTime, Timelike, Utc};
 use chrono_tz::Tz;
-use helvyx_core::config::parse_hhmm;
+use helvyx_core::config::{KindSettings, parse_hhmm};
 use helvyx_core::notifications::{
-    self as store, ACTION_COMPLETE, ACTION_SNOOZE_HOUR, ACTION_SNOOZE_TOMORROW,
+    self as store, ACTION_COMPLETE, ACTION_IGNORE, ACTION_REMIND_AGAIN, ACTION_SNOOZE_HOUR,
+    ACTION_SNOOZE_TOMORROW, ActionTarget,
 };
+use helvyx_core::stamp::Stamp;
 use helvyx_notify::{Action, Delivery, Notice, Notifier, local_to_utc, public_text};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 /// Failed sends are retried this many times in total, then marked `failed`.
 const MAX_ATTEMPTS: i64 = 3;
@@ -22,8 +24,15 @@ const MAX_ATTEMPTS: i64 = 3;
 const DIGEST_WINDOW_MINUTES: i64 = 240;
 /// Overdue pushes are only generated for deadlines missed recently.
 const OVERDUE_LOOKBACK_DAYS: i64 = 7;
-/// Event reminders go out this long before the start.
-const EVENT_REMINDER_LEAD_MINUTES: i64 = 30;
+/// Key of the morning push of a whole-day event (it had a lead of 30 minutes at first).
+const ALL_DAY_KEY: &str = "30";
+/// A reminder set « À l'heure » is still sent this long after the start.
+const AT_START_GRACE_MINUTES: i64 = 10;
+/// « Rappeler 10 min », and how long after that the push is still worth sending.
+const REMIND_AGAIN_MINUTES: i64 = 10;
+const REMIND_AGAIN_GRACE_MINUTES: i64 = 60;
+/// `tasks.priority` of « Très importante ».
+const VERY_IMPORTANT: i64 = 3;
 /// Longest description carried in a push body (public topic: keep it short).
 const DESCRIPTION_MAX: usize = 500;
 
@@ -32,12 +41,21 @@ type SnoozedRow = (
     i64,
     Option<i64>,
     String,
-    Option<String>,
-    String,
+    Option<DateTime<Utc>>,
+    Stamp,
     Option<String>,
 );
 /// A task due soon: id, item id, title, due, description, all-day flag.
-type DueRow = (i64, Option<i64>, String, String, Option<String>, i64);
+type DueRow = (i64, Option<i64>, String, DateTime<Utc>, Option<String>, i64);
+/// An event for the digest: title, start, all-day flag, place, rule, deleted occurrences.
+type DigestEventRow = (
+    String,
+    DateTime<Utc>,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 /// The task's own description, else its item body; '' (cleared) gives NULL.
 /// Same rule as the API (`TASK_SELECT` in helvyx-server).
 const TASK_DESCRIPTION_SQL: &str = "CASE WHEN tasks.description IS NULL
@@ -111,6 +129,15 @@ fn reminder_text(
     }
 }
 
+/// "45 min", "3 h", "2 jours".
+fn duration_words(minutes: i64) -> String {
+    match minutes {
+        m if m >= 2 * 24 * 60 => format!("{} jours", m / (24 * 60)),
+        m if m >= 2 * 60 => format!("{} h", m / 60),
+        m => format!("{m} min"),
+    }
+}
+
 fn weekday_fr(d: chrono::Weekday) -> &'static str {
     use chrono::Weekday::*;
     match d {
@@ -124,8 +151,6 @@ fn weekday_fr(d: chrono::Weekday) -> &'static str {
     }
 }
 
-/// Timed tasks get one push this many minutes before their due time.
-const TASK_SOON_MINUTES: i64 = 30;
 /// An error-level health problem is alerted once it lasts this long.
 const HEALTH_GRACE_MINUTES: i64 = 60;
 /// And at most once per this many hours while it lasts.
@@ -136,7 +161,7 @@ const HEALTH_REALERT_HOURS: i64 = 24;
 /// Idempotent: the due-date-specific dedupe key makes a second run a no-op,
 /// and rescheduling a task produces new keys (new due date) on purpose.
 pub async fn enqueue_due_reminders(
-    pool: &SqlitePool,
+    pool: &PgPool,
     notifier: &Notifier,
     base_url: &str,
 ) -> Result<usize> {
@@ -144,14 +169,22 @@ pub async fn enqueue_due_reminders(
 }
 
 pub async fn enqueue_due_reminders_at(
-    pool: &SqlitePool,
+    pool: &PgPool,
     notifier: &Notifier,
     base_url: &str,
     now: DateTime<Utc>,
 ) -> Result<usize> {
     let tz = notifier.timezone();
-    let leads = notifier.settings().lead_days;
-    let horizon = leads.iter().copied().max().unwrap_or(0).max(0);
+    let settings = notifier.settings();
+    let leads = settings.lead_days;
+    let minutes_before = settings.kinds.task_lead_minutes;
+    let horizon = leads
+        .iter()
+        .copied()
+        .chain(minutes_before.iter().map(|m| m / (24 * 60) + 1))
+        .max()
+        .unwrap_or(0)
+        .max(0);
 
     // User-chosen snoozes ("me rappeler") fire at their exact time, whatever the
     // configured lead days. The row is cleared once the push is queued so a
@@ -161,24 +194,23 @@ pub async fn enqueue_due_reminders_at(
         &format!(
             "SELECT id, item_id, title, due_at, remind_at, {TASK_DESCRIPTION_SQL} FROM tasks
              WHERE status IN ('open', 'late') AND remind_at IS NOT NULL AND trashed_at IS NULL AND purged = 0
-               AND julianday(remind_at) <= julianday(?)
-             ORDER BY julianday(remind_at) LIMIT 100"
+               AND remind_at <= $1
+             ORDER BY remind_at LIMIT 100"
         ),
     )
-    .bind(now.to_rfc3339())
+    .bind(now)
     .fetch_all(pool)
     .await?;
 
     for (task_id, item_id, title, due_at, remind_at, description) in snoozed {
         let due_text = due_at
-            .as_deref()
-            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
             .map(|due| due.with_timezone(&tz).format("%d.%m %H:%M").to_string())
             .unwrap_or_else(|| "sans échéance".into());
         let result = sqlx::query(
-            "INSERT OR IGNORE INTO notifications
+            "INSERT INTO notifications
              (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status)
-             VALUES (?, ?, 'reminder', ?, ?, 'ntfy', 4, 'alarm_clock', ?, ?, 'pending')",
+             VALUES ($1, $2, 'reminder', $3, $4, 'ntfy', 4, 'alarm_clock', $5, $6, 'pending')
+                 ON CONFLICT DO NOTHING",
         )
         .bind(item_id)
         .bind(task_id)
@@ -192,39 +224,41 @@ pub async fn enqueue_due_reminders_at(
         .execute(pool)
         .await?;
         created += result.rows_affected() as usize;
-        sqlx::query("UPDATE tasks SET remind_at = NULL WHERE id = ? AND remind_at = ?")
+        sqlx::query("UPDATE tasks SET remind_at = NULL WHERE id = $1 AND remind_at = $2")
             .bind(task_id)
             .bind(remind_at)
             .execute(pool)
             .await?;
     }
 
+    // The switch stops what Helvyx decides, not a « Me rappeler » asked by the user.
+    if !settings.kinds.tasks_enabled {
+        return Ok(created);
+    }
+
     let rows: Vec<DueRow> = sqlx::query_as(&format!(
         "SELECT id, item_id, title, due_at, {TASK_DESCRIPTION_SQL}, due_all_day FROM tasks
              WHERE status = 'open' AND due_at IS NOT NULL AND trashed_at IS NULL AND purged = 0
-               AND julianday(due_at) >= julianday(?)
-               AND julianday(due_at) <= julianday(?)
-             ORDER BY julianday(due_at)"
+               AND due_at >= $1
+               AND due_at <= $2
+             ORDER BY due_at"
     ))
-    .bind((now - Duration::days(OVERDUE_LOOKBACK_DAYS)).to_rfc3339())
-    .bind((now + Duration::days(horizon + 2)).to_rfc3339())
+    .bind(now - Duration::days(OVERDUE_LOOKBACK_DAYS))
+    .bind(now + Duration::days(horizon + 2))
     .fetch_all(pool)
     .await?;
 
     let today = now.with_timezone(&tz).date_naive();
-    for (task_id, item_id, title, due_at, description, due_all_day) in rows {
-        let Ok(due) = DateTime::parse_from_rfc3339(&due_at) else {
-            continue;
-        };
-        let due_utc = due.with_timezone(&Utc);
-        let due_local = due.with_timezone(&tz);
+    for (task_id, item_id, title, due_utc, description, due_all_day) in rows {
+        let due_local = due_utc.with_timezone(&tz);
         let click = task_link(base_url, task_id);
 
         if due_utc < now {
             let result = sqlx::query(
-                "INSERT OR IGNORE INTO notifications
+                "INSERT INTO notifications
                  (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status)
-                 VALUES (?, ?, 'overdue', ?, ?, 'ntfy', 5, 'rotating_light', ?, ?, 'pending')",
+                 VALUES ($1, $2, 'overdue', $3, $4, 'ntfy', 5, 'rotating_light', $5, $6, 'pending')
+                 ON CONFLICT DO NOTHING",
             )
             .bind(item_id)
             .bind(task_id)
@@ -246,24 +280,34 @@ pub async fn enqueue_due_reminders_at(
             continue;
         }
 
-        // Timed task: one push shortly before the due time (#9).
-        if due_all_day == 0 && due_utc - now <= Duration::minutes(TASK_SOON_MINUTES) {
-            let minutes = (due_utc - now).num_minutes().max(1);
+        // Timed task: one push per chosen lead (#9). Several open at once: only the closest one.
+        let lead = minutes_before
+            .iter()
+            .filter(|m| due_all_day == 0 && due_utc - now <= Duration::minutes(**m))
+            .min();
+        if let Some(lead) = lead {
+            let left = duration_words((due_utc - now).num_minutes().max(1));
+            let suffix = if *lead == 30 {
+                String::new()
+            } else {
+                lead.to_string()
+            };
             let result = sqlx::query(
-                "INSERT OR IGNORE INTO notifications
+                "INSERT INTO notifications
                  (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status, expires_at)
-                 VALUES (?, ?, 'reminder', ?, ?, 'ntfy', 4, 'alarm_clock', ?, ?, 'pending', ?)",
+                 VALUES ($1, $2, 'reminder', $3, $4, 'ntfy', 4, 'alarm_clock', $5, $6, 'pending', $7)
+                 ON CONFLICT DO NOTHING",
             )
             .bind(item_id)
             .bind(task_id)
             .bind(format!("{} · {}", due_local.format("%H:%M"), public_text(&title, 200)))
             .bind(with_description(
-                format!("À rendre dans {minutes} min."),
+                format!("À rendre dans {left}."),
                 description.as_deref(),
             ))
             .bind(&click)
-            .bind(format!("task:{task_id}:{}:soon", due_utc.to_rfc3339()))
-            .bind(due_utc.to_rfc3339())
+            .bind(format!("task:{task_id}:{}:soon{suffix}", due_utc.to_rfc3339()))
+            .bind(due_utc)
             .execute(pool)
             .await?;
             created += result.rows_affected() as usize;
@@ -276,9 +320,10 @@ pub async fn enqueue_due_reminders_at(
         let (title, body, priority, tag) = reminder_text(&title, days, due_local);
         let body = with_description(body, description.as_deref());
         let result = sqlx::query(
-            "INSERT OR IGNORE INTO notifications
+            "INSERT INTO notifications
              (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status)
-             VALUES (?, ?, 'reminder', ?, ?, 'ntfy', ?, ?, ?, ?, 'pending')",
+             VALUES ($1, $2, 'reminder', $3, $4, 'ntfy', $5, $6, $7, $8, 'pending')
+                 ON CONFLICT DO NOTHING",
         )
         .bind(item_id)
         .bind(task_id)
@@ -287,7 +332,7 @@ pub async fn enqueue_due_reminders_at(
         .bind(priority)
         .bind(tag)
         .bind(&click)
-        .bind(format!("task:{task_id}:{}:{days}", due.date_naive()))
+        .bind(format!("task:{task_id}:{}:{days}", due_utc.date_naive()))
         .execute(pool)
         .await?;
         created += result.rows_affected() as usize;
@@ -301,7 +346,7 @@ pub async fn enqueue_due_reminders_at(
 /// reminder when it is due today but the 07:00 slot is over. The keys are the
 /// ones `enqueue_due_reminders_at` builds, so it never queues them.
 pub async fn skip_new_task_reminders(
-    pool: &SqlitePool,
+    pool: &PgPool,
     notifier: &Notifier,
     item_id: Option<i64>,
     task_id: i64,
@@ -322,10 +367,11 @@ pub async fn skip_new_task_reminders(
     let mut created = 0usize;
     for (kind, key) in missed {
         let result = sqlx::query(
-            "INSERT OR IGNORE INTO notifications
+            "INSERT INTO notifications
              (item_id, task_id, kind, title, channel, priority, status, error, dedupe_key)
-             VALUES (?, ?, ?, 'Échéance déjà passée à la première synchro', 'ntfy', 3, 'skipped',
-                     'non envoyé : créée par la synchro après l’échéance', ?)",
+             VALUES ($1, $2, $3, 'Échéance déjà passée à la première synchro', 'ntfy', 3, 'skipped',
+                     'non envoyé : créée par la synchro après l’échéance', $4)
+                 ON CONFLICT DO NOTHING",
         )
         .bind(item_id)
         .bind(task_id)
@@ -343,7 +389,7 @@ pub async fn skip_new_task_reminders(
 /// is forgotten, so its next occurrence starts a new grace period. Quiet
 /// hours are enforced by the dispatcher, like every other push.
 pub async fn enqueue_health_alerts(
-    pool: &SqlitePool,
+    pool: &PgPool,
     base_url: &str,
     problems: &[helvyx_core::health::Problem],
     now: DateTime<Utc>,
@@ -354,13 +400,13 @@ pub async fn enqueue_health_alerts(
         .iter()
         .filter(|p| p.level == Level::Error && !p.id.starts_with("readiness:"))
         .collect();
-    let watched: Vec<(String, String, Option<String>)> =
+    let watched: Vec<(String, DateTime<Utc>, Option<DateTime<Utc>>)> =
         sqlx::query_as("SELECT problem_id, first_seen, last_alert FROM health_alerts")
             .fetch_all(pool)
             .await?;
     for (id, _, _) in &watched {
         if !errors.iter().any(|p| &p.id == id) {
-            sqlx::query("DELETE FROM health_alerts WHERE problem_id = ?")
+            sqlx::query("DELETE FROM health_alerts WHERE problem_id = $1")
                 .bind(id)
                 .execute(pool)
                 .await?;
@@ -370,13 +416,11 @@ pub async fn enqueue_health_alerts(
     for problem in errors {
         let row = watched.iter().find(|(id, _, _)| *id == problem.id);
         let first_seen = match row {
-            Some((_, first, _)) => DateTime::parse_from_rfc3339(first)
-                .map(|d| d.with_timezone(&Utc))
-                .unwrap_or(now),
+            Some((_, first, _)) => *first,
             None => {
-                sqlx::query("INSERT INTO health_alerts (problem_id, first_seen) VALUES (?, ?)")
+                sqlx::query("INSERT INTO health_alerts (problem_id, first_seen) VALUES ($1, $2)")
                     .bind(&problem.id)
-                    .bind(now.to_rfc3339())
+                    .bind(now)
                     .execute(pool)
                     .await?;
                 now
@@ -385,17 +429,15 @@ pub async fn enqueue_health_alerts(
         if now - first_seen < Duration::minutes(HEALTH_GRACE_MINUTES) {
             continue;
         }
-        let last = row
-            .and_then(|(_, _, last)| last.as_deref())
-            .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-            .map(|d| d.with_timezone(&Utc));
+        let last = row.and_then(|(_, _, last)| *last);
         if last.is_some_and(|t| now - t < Duration::hours(HEALTH_REALERT_HOURS)) {
             continue;
         }
         let result = sqlx::query(
-            "INSERT OR IGNORE INTO notifications
+            "INSERT INTO notifications
              (kind, title, body, channel, priority, tags, click, dedupe_key, status)
-             VALUES ('health', ?, ?, 'ntfy', 4, 'warning', ?, ?, 'pending')",
+             VALUES ('health', $1, $2, 'ntfy', 4, 'warning', $3, $4, 'pending')
+                 ON CONFLICT DO NOTHING",
         )
         .bind(format!("Helvyx : {}", public_text(&problem.title, 200)))
         .bind(format!(
@@ -408,8 +450,8 @@ pub async fn enqueue_health_alerts(
         .execute(pool)
         .await?;
         created += result.rows_affected() as usize;
-        sqlx::query("UPDATE health_alerts SET last_alert = ? WHERE problem_id = ?")
-            .bind(now.to_rfc3339())
+        sqlx::query("UPDATE health_alerts SET last_alert = $1 WHERE problem_id = $2")
+            .bind(now)
             .bind(&problem.id)
             .execute(pool)
             .await?;
@@ -422,7 +464,7 @@ pub async fn enqueue_health_alerts(
 /// `enqueue_event_reminders_at`). Custom `reminder_minutes` and other days are
 /// left alone.
 pub async fn skip_missed_all_day_reminder(
-    pool: &SqlitePool,
+    pool: &PgPool,
     notifier: &Notifier,
     item_id: Option<i64>,
     event_id: i64,
@@ -440,15 +482,16 @@ pub async fn skip_missed_all_day_reminder(
         return Ok(0);
     }
     let result = sqlx::query(
-        "INSERT OR IGNORE INTO notifications
+        "INSERT INTO notifications
          (item_id, event_id, kind, title, channel, priority, status, error, dedupe_key)
-         VALUES (?, ?, 'event', 'Rappel de 07:00 manqué', 'ntfy', 4, 'skipped',
-                 'non envoyé : événement créé par la synchro après 07:00', ?)",
+         VALUES ($1, $2, 'event', 'Rappel de 07:00 manqué', 'ntfy', 4, 'skipped',
+                 'non envoyé : événement créé par la synchro après 07:00', $3)
+                 ON CONFLICT DO NOTHING",
     )
     .bind(item_id)
     .bind(event_id)
     .bind(format!(
-        "event:{event_id}:{}:{EVENT_REMINDER_LEAD_MINUTES}",
+        "event:{event_id}:{}:{ALL_DAY_KEY}",
         start.to_rfc3339()
     ))
     .execute(pool)
@@ -464,6 +507,17 @@ pub fn todays_all_day_occurrences(
     start: DateTime<Utc>,
     rrule: Option<&str>,
     exdates: Option<&str>,
+    now: DateTime<Utc>,
+) -> Vec<DateTime<Utc>> {
+    occurrences_today(tz, start, rrule, exdates, true, now)
+}
+
+fn occurrences_today(
+    tz: Tz,
+    start: DateTime<Utc>,
+    rrule: Option<&str>,
+    exdates: Option<&str>,
+    all_day: bool,
     now: DateTime<Utc>,
 ) -> Vec<DateTime<Utc>> {
     let today = now.with_timezone(&tz).date_naive();
@@ -495,7 +549,7 @@ pub fn todays_all_day_occurrences(
     starts
         .into_iter()
         .filter(|s| s.with_timezone(&tz).date_naive() == today)
-        .filter(|s| !helvyx_core::recurrence::is_excluded(*s, true, &excluded, tz))
+        .filter(|s| !helvyx_core::recurrence::is_excluded(*s, all_day, &excluded, tz))
         .collect()
 }
 
@@ -514,44 +568,61 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 
 /// Build today's digest (local day in the notifier timezone), or `None` when
 /// there is nothing to say.
-pub async fn build_digest(pool: &SqlitePool, tz: Tz, now: DateTime<Utc>) -> Result<Option<Digest>> {
+pub async fn build_digest(
+    pool: &PgPool,
+    tz: Tz,
+    kinds: &KindSettings,
+    now: DateTime<Utc>,
+) -> Result<Option<Digest>> {
     // "Today" = from now to local midnight; anything already past is overdue.
     let today = now.with_timezone(&tz).date_naive();
-    let start = local_to_utc(tz, today.and_time(NaiveTime::MIN)).unwrap_or(now);
     let end = local_to_utc(tz, (today + Duration::days(1)).and_time(NaiveTime::MIN))
         .unwrap_or(now + Duration::days(1));
 
-    let due_today: Vec<(String, String)> = sqlx::query_as(
+    let due_today: Vec<(String, DateTime<Utc>)> = sqlx::query_as(
         "SELECT title, due_at FROM tasks
          WHERE status IN ('open', 'late') AND due_at IS NOT NULL AND trashed_at IS NULL
-           AND julianday(due_at) >= julianday(?) AND julianday(due_at) < julianday(?)
-         ORDER BY julianday(due_at)",
+           AND due_at >= $1 AND due_at < $2 AND $3
+         ORDER BY due_at",
     )
-    .bind(now.to_rfc3339())
-    .bind(end.to_rfc3339())
+    .bind(now)
+    .bind(end)
+    .bind(kinds.digest_tasks)
     .fetch_all(pool)
     .await?;
 
     let overdue: Vec<(String,)> = sqlx::query_as(
         "SELECT title FROM tasks
          WHERE status IN ('open', 'late') AND due_at IS NOT NULL AND trashed_at IS NULL
-           AND julianday(due_at) < julianday(?)
-         ORDER BY julianday(due_at) DESC",
+           AND due_at < $1 AND $2
+         ORDER BY due_at DESC",
     )
-    .bind(now.to_rfc3339())
+    .bind(now)
+    .bind(kinds.digest_tasks)
     .fetch_all(pool)
     .await?;
 
-    let events: Vec<(String, String, i64, Option<String>)> = sqlx::query_as(
-        "SELECT title, start_at, all_day, location FROM events
-         WHERE hidden = 0 AND trashed_at IS NULL AND archived = 0
-           AND julianday(start_at) >= julianday(?) AND julianday(start_at) < julianday(?)
-         ORDER BY julianday(start_at)",
+    let rows: Vec<DigestEventRow> = sqlx::query_as(
+        "SELECT title, start_at, all_day, location, rrule, exdates FROM events
+         WHERE hidden = 0 AND trashed_at IS NULL AND archived = 0 AND $3
+           AND start_at < $2 AND (rrule IS NOT NULL OR start_at >= $1)
+         ORDER BY start_at, id",
     )
-    .bind(start.to_rfc3339())
-    .bind(end.to_rfc3339())
+    .bind(local_to_utc(tz, today.and_time(NaiveTime::MIN)).unwrap_or(now))
+    .bind(end)
+    .bind(kinds.digest_events)
     .fetch_all(pool)
     .await?;
+    let mut events = Vec::new();
+    for (title, start_at, all_day, location, rrule, exdates) in rows {
+        // As in the Agenda: a rule Helvyx cannot read shows its first date only.
+        let rule = rrule.filter(|r| helvyx_core::recurrence::RRule::parse(r, tz).is_ok());
+        let on = all_day != 0;
+        for at in occurrences_today(tz, start_at, rule.as_deref(), exdates.as_deref(), on, now) {
+            events.push((title.clone(), at, all_day, location.clone()));
+        }
+    }
+    events.sort_by_key(|(_, at, _, _)| *at);
 
     if due_today.is_empty() && overdue.is_empty() && events.is_empty() {
         return Ok(None);
@@ -561,9 +632,7 @@ pub async fn build_digest(pool: &SqlitePool, tz: Tz, now: DateTime<Utc>) -> Resu
     if !due_today.is_empty() {
         lines.push("À rendre aujourd'hui :".to_string());
         for (title, due) in due_today.iter().take(6) {
-            let hour = DateTime::parse_from_rfc3339(due)
-                .map(|d| d.with_timezone(&tz).format("%H:%M").to_string())
-                .unwrap_or_default();
+            let hour = due.with_timezone(&tz).format("%H:%M");
             lines.push(format!("• {hour} {title}"));
         }
         if due_today.len() > 6 {
@@ -585,9 +654,7 @@ pub async fn build_digest(pool: &SqlitePool, tz: Tz, now: DateTime<Utc>) -> Resu
             let when = if *all_day != 0 {
                 "journée".to_string()
             } else {
-                DateTime::parse_from_rfc3339(start_at)
-                    .map(|d| d.with_timezone(&tz).format("%H:%M").to_string())
-                    .unwrap_or_default()
+                start_at.with_timezone(&tz).format("%H:%M").to_string()
             };
             match location.as_deref().filter(|l| !l.trim().is_empty()) {
                 Some(l) => lines.push(format!("• {when} {title} ({l})")),
@@ -629,7 +696,7 @@ pub fn in_digest_window(now_local: NaiveTime, digest_time: &str) -> bool {
 /// Queue today's digest once (key `digest:YYYY-MM-DD`). Quiet hours are
 /// enforced by the dispatcher, which holds the row until the window ends.
 pub async fn enqueue_daily_digest(
-    pool: &SqlitePool,
+    pool: &PgPool,
     notifier: &Notifier,
     base_url: &str,
     now: DateTime<Utc>,
@@ -645,14 +712,14 @@ pub async fn enqueue_daily_digest(
     }
     let key = format!("digest:{}", local.date_naive());
     let exists: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM notifications WHERE dedupe_key = ?")
+        sqlx::query_as("SELECT id FROM notifications WHERE dedupe_key = $1")
             .bind(&key)
             .fetch_optional(pool)
             .await?;
     if exists.is_some() {
         return Ok(false);
     }
-    let Some(digest) = build_digest(pool, tz, now).await? else {
+    let Some(digest) = build_digest(pool, tz, &settings.kinds, now).await? else {
         return Ok(false);
     };
     let tags = if digest.overdue > 0 {
@@ -661,9 +728,10 @@ pub async fn enqueue_daily_digest(
         "sunny"
     };
     let result = sqlx::query(
-        "INSERT OR IGNORE INTO notifications
+        "INSERT INTO notifications
          (kind, title, body, channel, priority, tags, click, dedupe_key, status)
-         VALUES ('digest', ?, ?, 'ntfy', ?, ?, ?, ?, 'pending')",
+         VALUES ('digest', $1, $2, 'ntfy', $3, $4, $5, $6, 'pending')
+                 ON CONFLICT DO NOTHING",
     )
     .bind(&digest.title)
     .bind(&digest.body)
@@ -679,7 +747,7 @@ pub async fn enqueue_daily_digest(
 /// Turn a stored row into a push: tags, click link, "Ouvrir" and, for tasks,
 /// single-use "Terminer" / "+1 h" / "Demain 8h" buttons.
 async fn notice_for_row(
-    pool: &SqlitePool,
+    pool: &PgPool,
     notifier: &Notifier,
     base_url: &str,
     row: &PendingRow,
@@ -702,31 +770,27 @@ async fn notice_for_row(
 
     // ntfy shows 3 buttons max. Task pushes: Terminer, +1 h, Demain 8h (the
     // notification itself opens Helvyx). Others: Ouvrir.
+    // Event pushes: Ouvrir, Rappeler 10 min, Ignorer.
+    let buttons = notifier.config().ntfy_actions && notifier.ntfy_configured();
+    let mut http = Vec::new();
     let task_kind = matches!(row.kind.as_str(), "reminder" | "overdue");
     let mut task_buttons = false;
     if let (true, Some(task_id)) = (task_kind, row.task_id)
-        && notifier.config().ntfy_actions
-        && notifier.ntfy_configured()
+        && buttons
     {
         let active: Option<(i64,)> =
-            sqlx::query_as("SELECT id FROM tasks WHERE id = ? AND status IN ('open', 'late') AND trashed_at IS NULL")
+            sqlx::query_as("SELECT id FROM tasks WHERE id = $1 AND status IN ('open', 'late') AND trashed_at IS NULL")
                 .bind(task_id)
                 .fetch_optional(pool)
                 .await?;
         if active.is_some() {
-            let url = format!("{base}/api/notifications/action");
+            let task = ActionTarget::Task(task_id);
             for (label, action) in [
                 ("Terminer", ACTION_COMPLETE),
                 ("+1 h", ACTION_SNOOZE_HOUR),
                 ("Demain 8h", ACTION_SNOOZE_TOMORROW),
             ] {
-                let token = store::create_action_token(pool, task_id, action).await?;
-                notice = notice.action(Action::Http {
-                    label: label.into(),
-                    url: url.clone(),
-                    body: serde_json::json!({ "token": token }).to_string(),
-                    clear: true,
-                });
+                http.push((label, store::create_token(pool, &task, action).await?));
             }
             task_buttons = true;
         }
@@ -735,6 +799,28 @@ async fn notice_for_row(
         notice = notice.action(Action::View {
             label: "Ouvrir".into(),
             url: click,
+            clear: true,
+        });
+        if let ("event", Some(event_id), Some(start), true) = (
+            row.kind.as_str(),
+            row.event_id,
+            row.occurrence_start,
+            buttons,
+        ) {
+            let event = ActionTarget::Event(event_id, start);
+            for (label, action) in [
+                ("Rappeler 10 min", ACTION_REMIND_AGAIN),
+                ("Ignorer", ACTION_IGNORE),
+            ] {
+                http.push((label, store::create_token(pool, &event, action).await?));
+            }
+        }
+    }
+    for (label, token) in http {
+        notice = notice.action(Action::Http {
+            label: label.into(),
+            url: format!("{base}/api/notifications/action"),
+            body: serde_json::json!({ "token": token }).to_string(),
             clear: true,
         });
     }
@@ -752,40 +838,62 @@ struct PendingRow {
     tags: Option<String>,
     click: Option<String>,
     attempts: i64,
+    event_id: Option<i64>,
+    occurrence_start: Option<DateTime<Utc>>,
 }
 
 /// Send the pending notifications that are due now.
 ///
 /// A row is claimed with `status = 'sending'` before the network call so two
 /// concurrent dispatchers cannot send it twice. During quiet hours nothing is
-/// sent; rows stay pending and go out when the window closes. A failed send
+/// sent, except the very important tasks when the user allows it; rows stay
+/// pending and go out when the window closes. A failed send
 /// is retried later (up to [`MAX_ATTEMPTS`]), never after a success.
 pub async fn dispatch_notifications(
-    pool: &SqlitePool,
+    pool: &PgPool,
     notifier: &Notifier,
     base_url: &str,
 ) -> Result<(usize, usize)> {
-    let now = Utc::now().to_rfc3339();
+    let now = Utc::now();
     // An event reminder that missed its event (e.g. held by quiet hours) is dropped, never late.
     sqlx::query(
         "UPDATE notifications SET status = 'skipped', error = 'trop tard : événement déjà commencé'
-         WHERE status = 'pending' AND expires_at IS NOT NULL AND julianday(expires_at) <= julianday(?)",
+         WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= $1",
     )
-    .bind(&now)
+    .bind(now)
     .execute(pool)
     .await?;
-    if notifier.quiet() {
+    // A switch turned off also empties the queue, except what the user asked for by hand:
+    // « Me rappeler » and « Rappeler 10 min ». Deleted, so turning it on again can queue what is still useful.
+    let kinds = notifier.settings().kinds;
+    sqlx::query(
+        "DELETE FROM notifications
+         WHERE status = 'pending'
+           AND ((NOT $1 AND kind IN ('reminder', 'overdue') AND dedupe_key NOT LIKE 'task:%:remind:%')
+             OR (NOT $2 AND kind = 'event' AND dedupe_key NOT LIKE 'event:%:again%'))",
+    )
+    .bind(kinds.tasks_enabled)
+    .bind(kinds.events_enabled)
+    .execute(pool)
+    .await?;
+    let quiet = notifier.quiet();
+    if quiet && !kinds.tasks_pierce_quiet {
         return Ok((0, 0));
     }
     let rows: Vec<PendingRow> = sqlx::query_as(
-        "SELECT id, kind, task_id, title, body, priority, tags, click, attempts FROM notifications
+        "SELECT id, kind, task_id, title, body, priority, tags, click, attempts, event_id, occurrence_start
+         FROM notifications
          WHERE status = 'pending'
-           AND (scheduled_at IS NULL OR julianday(scheduled_at) <= julianday(?))
-           AND (expires_at IS NULL OR julianday(expires_at) > julianday(?))
+           AND (NOT $3 OR (kind IN ('reminder', 'overdue') AND EXISTS (
+                SELECT 1 FROM tasks t WHERE t.id = notifications.task_id AND t.priority = $4)))
+           AND (scheduled_at IS NULL OR scheduled_at <= $1)
+           AND (expires_at IS NULL OR expires_at > $2)
          ORDER BY priority DESC, id LIMIT 20",
     )
-    .bind(&now)
-    .bind(&now)
+    .bind(now)
+    .bind(now)
+    .bind(quiet)
+    .bind(VERY_IMPORTANT)
     .fetch_all(pool)
     .await?;
 
@@ -794,7 +902,7 @@ pub async fn dispatch_notifications(
     for row in rows {
         let claimed = sqlx::query(
             "UPDATE notifications SET status = 'sending', attempts = attempts + 1
-             WHERE id = ? AND status = 'pending'",
+             WHERE id = $1 AND status = 'pending'",
         )
         .bind(row.id)
         .execute(pool)
@@ -828,17 +936,17 @@ pub async fn dispatch_notifications(
                 if attempts < MAX_ATTEMPTS {
                     let retry = Utc::now() + Duration::minutes(10 * attempts);
                     sqlx::query(
-                        "UPDATE notifications SET status = 'pending', scheduled_at = ?, error = ?
-                         WHERE id = ?",
+                        "UPDATE notifications SET status = 'pending', scheduled_at = $1, error = $2
+                         WHERE id = $3",
                     )
-                    .bind(retry.to_rfc3339())
+                    .bind(retry)
                     .bind(e.to_string())
                     .bind(row.id)
                     .execute(pool)
                     .await?;
                 } else {
                     sqlx::query(
-                        "UPDATE notifications SET status = 'failed', error = ? WHERE id = ?",
+                        "UPDATE notifications SET status = 'failed', error = $1 WHERE id = $2",
                     )
                     .bind(e.to_string())
                     .bind(row.id)
@@ -864,11 +972,11 @@ fn partial_failure(ntfy_configured: bool, delivery: &Delivery) -> Option<anyhow:
     })
 }
 
-async fn mark_sent(pool: &SqlitePool, id: i64, delivery: &Delivery) -> Result<()> {
+async fn mark_sent(pool: &PgPool, id: i64, delivery: &Delivery) -> Result<()> {
     let error = (!delivery.errors.is_empty()).then(|| delivery.errors.join(", "));
     sqlx::query(
-        "UPDATE notifications SET status = 'sent', channel = ?, error = ?,
-         sent_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+        "UPDATE notifications SET status = 'sent', channel = $1, error = $2,
+         sent_at = now() WHERE id = $3",
     )
     .bind(delivery.channels.join(","))
     .bind(error)
@@ -881,14 +989,14 @@ async fn mark_sent(pool: &SqlitePool, id: i64, delivery: &Delivery) -> Result<()
 /// Send a notice right now (ignores quiet hours) and record it in the
 /// history. Used by the test button and `helvyx notify test|digest`.
 pub async fn send_now(
-    pool: &SqlitePool,
+    pool: &PgPool,
     notifier: &Notifier,
     kind: &str,
     notice: &Notice,
 ) -> Result<(i64, Delivery)> {
     let id: (i64,) = sqlx::query_as(
         "INSERT INTO notifications (kind, title, body, channel, priority, tags, click, status, attempts)
-         VALUES (?, ?, ?, 'ntfy', ?, ?, ?, 'sending', 1) RETURNING id",
+         VALUES ($1, $2, $3, 'ntfy', $4, $5, $6, 'sending', 1) RETURNING id",
     )
     .bind(kind)
     .bind(&notice.title)
@@ -904,7 +1012,7 @@ pub async fn send_now(
             Ok((id.0, delivery))
         }
         Err(e) => {
-            sqlx::query("UPDATE notifications SET status = 'failed', error = ? WHERE id = ?")
+            sqlx::query("UPDATE notifications SET status = 'failed', error = $1 WHERE id = $2")
                 .bind(e.to_string())
                 .bind(id.0)
                 .execute(pool)
@@ -932,11 +1040,18 @@ pub fn test_notice(base_url: &str) -> Notice {
 
 /// Send today's digest immediately (CLI preview). `Ok(None)` if empty.
 pub async fn send_digest_now(
-    pool: &SqlitePool,
+    pool: &PgPool,
     notifier: &Notifier,
     base_url: &str,
 ) -> Result<Option<(i64, Delivery)>> {
-    let Some(d) = build_digest(pool, notifier.timezone(), Utc::now()).await? else {
+    let Some(d) = build_digest(
+        pool,
+        notifier.timezone(),
+        &notifier.settings().kinds,
+        Utc::now(),
+    )
+    .await?
+    else {
         return Ok(None);
     };
     let link = today_link(base_url);
@@ -952,44 +1067,110 @@ pub async fn send_digest_now(
     Ok(Some(send_now(pool, notifier, "digest", &notice).await?))
 }
 
-/// One push per event occurrence, inside the window `[remind time, start)`:
-/// timed events `reminder_minutes` before (default
-/// `EVENT_REMINDER_LEAD_MINUTES`), all-day events at 07:00 on the day (or
-/// `reminder_minutes` before midnight when set; the hour is `morning_hour`, 07:00
-/// by default). Recurring events are expanded
-/// (RRULE), hidden ones skipped. A deploy never floods (only occurrences whose
-/// window is open now) and a started event gets nothing: the row expires at
-/// the start (all-day: end of the day). Key `event:<id>:<start>:<lead>`.
+/// When one reminder of an occurrence may go out, and the end of its key.
+struct Window {
+    opens: DateTime<Utc>,
+    closes: DateTime<Utc>,
+    key: String,
+}
+
+/// The reminders of one occurrence. An event with hours: so many minutes before, until it starts.
+/// A whole day: so many days before at `morning`, or minutes before its midnight, until it ends.
+fn reminder_windows(
+    occ: DateTime<Utc>,
+    all_day: bool,
+    own: Option<&[i64]>,
+    kinds: &KindSettings,
+    morning: u32,
+    tz: Tz,
+) -> Vec<Window> {
+    const DAY: i64 = 24 * 60;
+    if !all_day {
+        return own
+            .unwrap_or(&kinds.event_lead_minutes)
+            .iter()
+            .map(|m| Window {
+                opens: occ - Duration::minutes(*m),
+                closes: match m {
+                    0 => occ + Duration::minutes(AT_START_GRACE_MINUTES),
+                    _ => occ,
+                },
+                key: m.to_string(),
+            })
+            .collect();
+    }
+    let day = occ.with_timezone(&tz).date_naive();
+    let at = |d: chrono::NaiveDate, h: u32| {
+        d.and_hms_opt(h, 0, 0)
+            .and_then(|n| local_to_utc(tz, n))
+            .unwrap_or(occ)
+    };
+    let closes = at(day.succ_opt().unwrap_or(day), 0);
+    let on_day = |days: i64, key: String| Window {
+        opens: at(day - Duration::days(days), morning),
+        closes,
+        key,
+    };
+    match own {
+        None => kinds
+            .event_all_day_lead_days
+            .iter()
+            .map(|d| match d {
+                0 => on_day(0, ALL_DAY_KEY.into()),
+                d => on_day(*d, format!("d{d}")),
+            })
+            .collect(),
+        Some(own) => own
+            .iter()
+            .map(|m| match m % DAY {
+                0 => on_day(m / DAY, format!("d{}", m / DAY)),
+                _ => Window {
+                    opens: at(day, 0) - Duration::minutes(*m),
+                    closes,
+                    key: m.to_string(),
+                },
+            })
+            .collect(),
+    }
+}
+
+/// One push per reminder and event occurrence, inside its window (see
+/// [`reminder_windows`]). Reminders come from the event (`reminders`), else from
+/// the setting shared by every event. Recurring events are expanded (RRULE),
+/// hidden ones skipped. A deploy never floods: only windows open now count, and
+/// when several are, the latest one alone. The row expires with its window.
+/// Key `event:<id>:<start>:<lead>`.
 pub async fn enqueue_event_reminders_at(
-    pool: &SqlitePool,
+    pool: &PgPool,
     notifier: &Notifier,
     base_url: &str,
     now: DateTime<Utc>,
 ) -> Result<usize> {
     let tz = notifier.timezone();
+    let settings = notifier.settings();
+    if !settings.kinds.events_enabled {
+        return Ok(0);
+    }
     // The all-day reminder hour is a setting (default 07:00).
-    let morning = notifier.settings().morning_hour.clamp(0, 23) as u32;
+    let morning = settings.morning_hour.clamp(0, 23) as u32;
     let rows: Vec<EventReminderRow> = sqlx::query_as(
-        "SELECT e.id, e.uid, e.item_id, e.title, e.start_at, e.location, e.rrule, e.all_day, e.reminder_minutes,
+        "SELECT e.id, e.uid, e.item_id, e.title, e.start_at, e.location, e.rrule, e.all_day,
+                coalesce(e.reminders, CASE WHEN e.reminder_minutes IS NOT NULL THEN ARRAY[e.reminder_minutes] END) AS reminders,
                 coalesce(NULLIF(e.description, ''), i.body_md) AS description, e.exdates
          FROM events e LEFT JOIN items i ON i.id = e.item_id
-         WHERE e.hidden = 0 AND e.trashed_at IS NULL AND e.archived = 0 AND (e.rrule IS NOT NULL OR julianday(e.start_at) > julianday(?, '-1 day'))",
+         WHERE e.hidden = 0 AND e.trashed_at IS NULL AND e.archived = 0 AND (e.rrule IS NOT NULL OR e.start_at > $1 - interval '1 day')",
     )
-    .bind(now.to_rfc3339())
+    .bind(now)
     .fetch_all(pool)
     .await?;
 
     let mut created = 0usize;
     for row in rows {
-        let Ok(start) = DateTime::parse_from_rfc3339(&row.start_at).map(|d| d.with_timezone(&Utc))
-        else {
-            continue;
-        };
+        let start = row.start_at;
         let all_day = row.all_day != 0;
-        // Look ahead far enough for the longest lead (7 days) plus a day.
-        let lead = Duration::minutes(row.reminder_minutes.unwrap_or(EVENT_REMINDER_LEAD_MINUTES));
         let from = now - Duration::days(1);
-        let to = now + lead + Duration::days(1);
+        // Far enough for the longest reminder (7 days), at any hour of the day.
+        let to = now + Duration::days(9);
         let starts: Vec<DateTime<Utc>> = match row
             .rrule
             .as_deref()
@@ -1009,35 +1190,27 @@ pub async fn enqueue_event_reminders_at(
             if helvyx_core::recurrence::is_excluded(occ, all_day, &excluded, tz) {
                 continue;
             }
-            let local = occ.with_timezone(&tz);
-            let (remind, expires) = if all_day {
-                let day = local.date_naive();
-                let at = |d: chrono::NaiveDate, h: u32| {
-                    d.and_hms_opt(h, 0, 0)
-                        .and_then(|n| local_to_utc(tz, n))
-                        .unwrap_or(occ)
-                };
-                let end = at(day.succ_opt().unwrap_or(day), 0);
-                let remind = match row.reminder_minutes {
-                    Some(m) => at(day, 0) - Duration::minutes(m),
-                    None => at(day, morning),
-                };
-                (remind, end)
-            } else {
-                (occ - lead, occ)
-            };
-            if now < remind || now >= expires {
+            let own = row.reminders.as_deref();
+            let Some(window) = reminder_windows(occ, all_day, own, &settings.kinds, morning, tz)
+                .into_iter()
+                .filter(|w| w.opens <= now && now < w.closes)
+                .max_by_key(|w| w.opens)
+            else {
                 continue;
-            }
-            let title = if all_day {
-                format!("Aujourd'hui · {}", public_text(&row.title, 200))
-            } else {
-                format!(
-                    "{} · {}",
-                    local.format("%H:%M"),
-                    public_text(&row.title, 200)
-                )
             };
+            let local = occ.with_timezone(&tz);
+            let days = (local.date_naive() - now.with_timezone(&tz).date_naive()).num_days();
+            let day = match days {
+                ..=0 => "Aujourd'hui".to_string(),
+                1 => "Demain".to_string(),
+                n => format!("Dans {n} jours"),
+            };
+            let when = match (all_day, days) {
+                (true, _) => day,
+                (false, ..=0) => local.format("%H:%M").to_string(),
+                (false, _) => format!("{day} {}", local.format("%H:%M")),
+            };
+            let title = format!("{when} · {}", public_text(&row.title, 200));
             let mut body = Vec::new();
             if let Some(loc) = row
                 .location
@@ -1057,21 +1230,25 @@ pub async fn enqueue_event_reminders_at(
             }
             let occ_key = occ.to_rfc3339();
             // Servers before the merge keyed pushes `event:<uid>:<start>`.
-            let legacy_key = format!("event:{}:{}", row.uid, row.start_at);
+            let legacy_key = format!("event:{}:{}", row.uid, start.to_rfc3339());
             let result = sqlx::query(
-                "INSERT OR IGNORE INTO notifications
-                 (item_id, event_id, kind, title, body, channel, priority, tags, click, dedupe_key, status, expires_at)
-                 SELECT ?, ?, 'event', ?, ?, 'ntfy', 4, 'calendar', ?, ?, 'pending', ?
-                 WHERE NOT EXISTS (SELECT 1 FROM notifications WHERE dedupe_key = ?)",
+                "INSERT INTO notifications
+                 (item_id, event_id, kind, title, body, channel, priority, tags, click, dedupe_key, status, expires_at, occurrence_start)
+                 SELECT $1, $2, 'event', $3, $4, 'ntfy', 4, 'calendar', $5, $6, 'pending', $7, $9
+                 WHERE NOT EXISTS (SELECT 1 FROM notifications WHERE dedupe_key = $8)
+                   AND NOT EXISTS (SELECT 1 FROM event_reminder_dismissals
+                                   WHERE event_id = $2 AND occurrence_start = $9)
+                 ON CONFLICT DO NOTHING",
             )
             .bind(row.item_id)
             .bind(row.id)
             .bind(title)
             .bind(body.join("\n"))
             .bind(format!("{}/?event={}", base_url.trim_end_matches('/'), row.id))
-            .bind(format!("event:{}:{occ_key}:{}", row.id, lead.num_minutes()))
-            .bind(expires.to_rfc3339())
+            .bind(format!("event:{}:{occ_key}:{}", row.id, window.key))
+            .bind(window.closes)
             .bind(legacy_key)
+            .bind(occ)
             .execute(pool)
             .await?;
             created += result.rows_affected() as usize;
@@ -1081,7 +1258,7 @@ pub async fn enqueue_event_reminders_at(
 }
 
 pub async fn enqueue_event_reminders(
-    pool: &SqlitePool,
+    pool: &PgPool,
     notifier: &Notifier,
     base_url: &str,
     now: DateTime<Utc>,
@@ -1095,18 +1272,74 @@ struct EventReminderRow {
     uid: String,
     item_id: Option<i64>,
     title: String,
-    start_at: String,
+    start_at: DateTime<Utc>,
     location: Option<String>,
     rrule: Option<String>,
     all_day: i64,
-    reminder_minutes: Option<i64>,
+    reminders: Option<Vec<i64>>,
     description: Option<String>,
     exdates: Option<String>,
 }
 
+/// « Rappeler 10 min » : the last push of this occurrence, once more. The event does not move.
+/// False when there is nothing left to remind of (deleted, hidden, archived).
+pub async fn remind_event_again(
+    pool: &PgPool,
+    event_id: i64,
+    occurrence: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let at = now + Duration::minutes(REMIND_AGAIN_MINUTES);
+    let done = sqlx::query(
+        "INSERT INTO notifications
+         (item_id, event_id, kind, title, body, channel, priority, tags, click, dedupe_key, status, scheduled_at, expires_at, occurrence_start)
+         SELECT n.item_id, n.event_id, 'event', n.title, n.body, 'ntfy', n.priority, n.tags, n.click, $3, 'pending', $4, $5, $2
+         FROM notifications n JOIN events e ON e.id = n.event_id
+         WHERE n.event_id = $1 AND n.occurrence_start = $2
+           AND e.hidden = 0 AND e.trashed_at IS NULL AND e.archived = 0
+         ORDER BY n.id DESC LIMIT 1
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(event_id)
+    .bind(occurrence)
+    .bind(format!("event:{event_id}:{}:again{}", occurrence.to_rfc3339(), at.timestamp()))
+    .bind(at)
+    .bind(at + Duration::minutes(REMIND_AGAIN_GRACE_MINUTES))
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// « Ignorer » : no more reminder for this occurrence, waiting or to come.
+pub async fn ignore_event_occurrence(
+    pool: &PgPool,
+    event_id: i64,
+    occurrence: DateTime<Utc>,
+) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO event_reminder_dismissals (event_id, occurrence_start) VALUES ($1, $2)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(event_id)
+    .bind(occurrence)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM notifications
+         WHERE status = 'pending' AND event_id = $1 AND occurrence_start = $2",
+    )
+    .bind(event_id)
+    .bind(occurrence)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Drop pending reminders of an event (edited, hidden or deleted).
-pub async fn cancel_event_reminders(pool: &SqlitePool, event_id: i64) -> Result<()> {
-    sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE ?")
+pub async fn cancel_event_reminders(pool: &PgPool, event_id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE $1")
         .bind(format!("event:{event_id}:%"))
         .execute(pool)
         .await?;
@@ -1116,7 +1349,7 @@ pub async fn cancel_event_reminders(pool: &SqlitePool, event_id: i64) -> Result<
 /// One worker tick: generate reminders and the digest, send what is due,
 /// prune old action tokens.
 pub async fn run_cycle(
-    pool: &SqlitePool,
+    pool: &PgPool,
     notifier: &Notifier,
     base_url: &str,
 ) -> Result<(usize, usize)> {
@@ -1191,16 +1424,8 @@ mod tests {
         (format!("http://{address}"), seen)
     }
 
-    async fn setup(ntfy_url: String) -> (SqlitePool, Notifier) {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations")
-            .run(&pool)
-            .await
-            .unwrap();
+    async fn setup(ntfy_url: String) -> (PgPool, Notifier) {
+        let pool = helvyx_core::testdb::pool().await;
         let cfg = NotificationsConfig {
             desktop: false,
             ntfy_url,
@@ -1212,12 +1437,12 @@ mod tests {
         (pool, Notifier::with_timezone(cfg, "Europe/Zurich"))
     }
 
-    async fn add_task(pool: &SqlitePool, title: &str, due: DateTime<Utc>) -> i64 {
+    async fn add_task(pool: &PgPool, title: &str, due: DateTime<Utc>) -> i64 {
         let (id,): (i64,) = sqlx::query_as(
-            "INSERT INTO tasks (title, due_at, status) VALUES (?, ?, 'open') RETURNING id",
+            "INSERT INTO tasks (title, due_at, status) VALUES ($1, $2, 'open') RETURNING id",
         )
         .bind(title)
-        .bind(due.to_rfc3339())
+        .bind(due)
         .fetch_one(pool)
         .await
         .unwrap();
@@ -1237,9 +1462,11 @@ mod tests {
     #[tokio::test]
     async fn migration_0008_prevents_a_second_overdue_push_after_upgrade() {
         use sqlx::migrate::Migrator;
-        let pool = SqlitePoolOptions::new()
+        let file = std::env::temp_dir().join(format!("helvyx-0008-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let old = SqlitePoolOptions::new()
             .max_connections(1)
-            .connect("sqlite::memory:")
+            .connect(&format!("sqlite:{}?mode=rwc", file.display()))
             .await
             .unwrap();
         let full = sqlx::migrate!("../core/migrations");
@@ -1253,7 +1480,7 @@ mod tests {
             ),
             ..Migrator::DEFAULT
         };
-        before.run(&pool).await.unwrap();
+        before.run(&old).await.unwrap();
 
         // Overdue tasks pushed with the old (date-only) key, in the formats the
         // API ("Z") and the engine ("+00:00", other offsets) store.
@@ -1265,32 +1492,43 @@ mod tests {
             .with_timezone(&chrono_tz::Europe::Zurich)
             .to_rfc3339();
         for (id, due) in [(1, &due_z), (2, &due_plus), (3, &due_off)] {
-            sqlx::query("INSERT INTO tasks (id, title, due_at, status) VALUES (?, 'T', ?, 'open')")
-                .bind(id)
-                .bind(due)
-                .execute(&pool)
-                .await
-                .unwrap();
+            sqlx::query(
+                "INSERT INTO tasks (id, title, due_at, status) VALUES ($1, 'T', $2, 'open')",
+            )
+            .bind(id)
+            .bind(due)
+            .execute(&old)
+            .await
+            .unwrap();
             let utc = DateTime::parse_from_rfc3339(due)
                 .unwrap()
                 .with_timezone(&Utc);
-            sqlx::query("INSERT INTO notifications (task_id, kind, title, status, dedupe_key) VALUES (?, 'overdue', 'x', 'sent', ?)")
+            sqlx::query("INSERT INTO notifications (task_id, kind, title, status, dedupe_key) VALUES ($1, 'overdue', 'x', 'sent', $2)")
                 .bind(id)
                 .bind(format!("task:{id}:{}:overdue", utc.date_naive()))
-                .execute(&pool)
+                .execute(&old)
                 .await
                 .unwrap();
         }
         // Overdue but never pushed (server was off): must still get its push.
         sqlx::query(
-            "INSERT INTO tasks (id, title, due_at, status) VALUES (4, 'Jamais', ?, 'open')",
+            "INSERT INTO tasks (id, title, due_at, status) VALUES (4, 'Jamais', $1, 'open')",
         )
         .bind((Utc::now() - Duration::hours(1)).to_rfc3339())
-        .execute(&pool)
+        .execute(&old)
         .await
         .unwrap();
 
-        full.run(&pool).await.unwrap();
+        full.run(&old).await.unwrap();
+        old.close().await;
+        // The keys must still match once the user has moved to PostgreSQL.
+        let pool = PgPool::connect(&helvyx_core::testdb::url().await)
+            .await
+            .unwrap();
+        helvyx_core::sqlite_import::import(&file, &pool, "Europe/Zurich", true)
+            .await
+            .unwrap();
+        let _ = std::fs::remove_file(&file);
         let mut cfg = NotificationsConfig::default();
         cfg.quiet_start.clear();
         cfg.quiet_end.clear();
@@ -1365,7 +1603,7 @@ mod tests {
         let token = body["token"].as_str().unwrap();
         assert_eq!(
             store::redeem_action_token(&pool, token).await.unwrap(),
-            Some((id, ACTION_COMPLETE.to_string()))
+            Some((ActionTarget::Task(id), ACTION_COMPLETE.to_string()))
         );
 
         let (status, kind, task_id): (String, String, Option<i64>) =
@@ -1411,7 +1649,7 @@ mod tests {
     }
 
     async fn new_sync_task(
-        pool: &SqlitePool,
+        pool: &PgPool,
         notifier: &Notifier,
         title: &str,
         due: DateTime<Utc>,
@@ -1419,10 +1657,10 @@ mod tests {
     ) -> usize {
         let (id,): (i64,) = sqlx::query_as(
             "INSERT INTO tasks (title, due_at, due_all_day, status, origin, managed_by_source)
-             VALUES (?, ?, 1, 'open', 'source', 1) RETURNING id",
+             VALUES ($1, $2, 1, 'open', 'source', 1) RETURNING id",
         )
         .bind(title)
-        .bind(due.to_rfc3339())
+        .bind(due)
         .fetch_one(pool)
         .await
         .unwrap();
@@ -1610,9 +1848,9 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         let (id,): (i64,) = sqlx::query_as(
-            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('today', 'Congé', ?, 1) RETURNING id",
+            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('today', 'Congé', $1, 1) RETURNING id",
         )
-        .bind(midnight.to_rfc3339())
+        .bind(midnight)
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -1647,9 +1885,9 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         let (id,): (i64,) = sqlx::query_as(
-            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('early', 'Congé', ?, 1) RETURNING id",
+            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('early', 'Congé', $1, 1) RETURNING id",
         )
-        .bind(midnight.to_rfc3339())
+        .bind(midnight)
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -1689,9 +1927,9 @@ mod tests {
             .with_timezone(&Utc);
         let (id,): (i64,) = sqlx::query_as(
             "INSERT INTO events (uid, title, start_at, all_day, rrule)
-             VALUES ('weekly', 'Congé', ?, 1, 'FREQ=WEEKLY') RETURNING id",
+             VALUES ('weekly', 'Congé', $1, 1, 'FREQ=WEEKLY') RETURNING id",
         )
-        .bind(series_start.to_rfc3339())
+        .bind(series_start)
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -1781,9 +2019,9 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         sqlx::query(
-            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('hour', 'Congé', ?, 1)",
+            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('hour', 'Congé', $1, 1)",
         )
-        .bind(midnight.to_rfc3339())
+        .bind(midnight)
         .execute(&pool)
         .await
         .unwrap();
@@ -1832,6 +2070,262 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(status, "pending");
+    }
+
+    #[tokio::test]
+    async fn quiet_hours_let_only_very_important_tasks_through_when_asked() {
+        let (url, seen) = fake_ntfy(vec!["200 OK"; 2]);
+        let (pool, notifier) = setup(url).await;
+        let mut s = notifier.settings();
+        let now = notifier.local_now().time();
+        s.quiet_start = (now - Duration::minutes(5)).format("%H:%M").to_string();
+        s.quiet_end = (now + Duration::minutes(10)).format("%H:%M").to_string();
+        s.kinds.tasks_pierce_quiet = true;
+        notifier.apply_settings(&s);
+        for (title, priority) in [("Vital", 3), ("Important", 2)] {
+            let id = add_task(&pool, title, Utc::now() + Duration::minutes(20)).await;
+            sqlx::query("UPDATE tasks SET priority = $1 WHERE id = $2")
+                .bind(priority)
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        insert_event(&pool, "e", Utc::now() + Duration::minutes(20), 0).await;
+        enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap();
+        enqueue_event_reminders_at(&pool, &notifier, BASE, Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(
+            dispatch_notifications(&pool, &notifier, BASE)
+                .await
+                .unwrap(),
+            (2, 0)
+        );
+        let sent = seen.lock().unwrap();
+        // « Aujourd'hui » and « dans 20 min », both for the same task.
+        assert_eq!(sent.len(), 2);
+        assert!(
+            sent.iter()
+                .all(|(_, push)| push["title"].as_str().unwrap().contains("Vital"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_switch_turned_off_drops_what_waits_except_what_the_user_asked_for() {
+        let (pool, notifier) = setup("http://127.0.0.1:9".into()).await;
+        let now = Utc::now();
+        let later = now + Duration::hours(1);
+        let task = add_task(&pool, "T", now + Duration::minutes(20)).await;
+        insert_event(&pool, "e", now + Duration::minutes(20), 0).await;
+        enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap();
+        enqueue_event_reminders_at(&pool, &notifier, BASE, now)
+            .await
+            .unwrap();
+        let (event, start): (i64, DateTime<Utc>) =
+            sqlx::query_as("SELECT id, start_at FROM events")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        // Asked for by hand: « Rappeler 10 min » and « Me rappeler ».
+        assert!(remind_event_again(&pool, event, start, now).await.unwrap());
+        sqlx::query("UPDATE tasks SET remind_at = now() - interval '1 minute' WHERE id = $1")
+            .bind(task)
+            .execute(&pool)
+            .await
+            .unwrap();
+        enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap();
+        // Nothing leaves during this test: only what stays in the queue counts.
+        sqlx::query("UPDATE notifications SET scheduled_at = $1")
+            .bind(later)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let waiting = async || -> (i64, i64, i64) {
+            sqlx::query_as(
+                "SELECT count(*) FILTER (WHERE task_id IS NOT NULL AND dedupe_key NOT LIKE '%:remind:%'),
+                        count(*) FILTER (WHERE event_id IS NOT NULL AND dedupe_key NOT LIKE '%:again%'),
+                        count(*) FILTER (WHERE dedupe_key LIKE '%:remind:%' OR dedupe_key LIKE '%:again%')
+                 FROM notifications WHERE status = 'pending'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        let dispatch = async || {
+            dispatch_notifications(&pool, &notifier, BASE)
+                .await
+                .unwrap()
+        };
+        dispatch().await;
+        let (tasks, events, asked) = waiting().await;
+        assert!(tasks >= 1);
+        assert_eq!((events, asked), (1, 2));
+
+        let mut s = notifier.settings();
+        s.kinds.events_enabled = false;
+        // Dropped at once, not held until the end of the quiet hours.
+        let clock = notifier.local_now().time();
+        s.quiet_start = (clock - Duration::minutes(5)).format("%H:%M").to_string();
+        s.quiet_end = (clock + Duration::minutes(10)).format("%H:%M").to_string();
+        notifier.apply_settings(&s);
+        dispatch().await;
+        assert_eq!(waiting().await, (tasks, 0, 2));
+
+        s.kinds.tasks_enabled = false;
+        notifier.apply_settings(&s);
+        dispatch().await;
+        assert_eq!(waiting().await, (0, 0, 2));
+    }
+
+    #[tokio::test]
+    async fn each_kind_has_its_own_switch_leads_and_digest() {
+        let (pool, notifier) = setup("http://127.0.0.1:9".into()).await;
+        let now = Utc.with_ymd_and_hms(2030, 3, 12, 8, 0, 0).unwrap();
+        insert_event(&pool, "e", now + Duration::minutes(50), 0).await;
+        add_task(&pool, "T", Utc::now() + Duration::minutes(50)).await;
+        let mut s = notifier.settings();
+        s.lead_days.clear();
+        s.kinds.event_lead_minutes = vec![60, 10];
+        s.kinds.events_enabled = false;
+        s.kinds.tasks_enabled = false;
+        notifier.apply_settings(&s);
+        let events = async |at| {
+            enqueue_event_reminders_at(&pool, &notifier, BASE, at)
+                .await
+                .unwrap()
+        };
+        assert_eq!(events(now).await, 0);
+        assert_eq!(
+            enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap(),
+            0
+        );
+        s.kinds.events_enabled = true;
+        s.kinds.tasks_enabled = true;
+        s.kinds.task_lead_minutes = vec![60];
+        notifier.apply_settings(&s);
+        // One push per lead, never twice.
+        assert_eq!(events(now).await, 1);
+        assert_eq!(events(now + Duration::minutes(5)).await, 0);
+        assert_eq!(events(now + Duration::minutes(41)).await, 1);
+        assert!(enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap() >= 1);
+        let (soon,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM notifications WHERE dedupe_key LIKE 'task:%:soon60'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(soon, 1);
+
+        let digest = async |kinds: KindSettings| {
+            build_digest(&pool, notifier.timezone(), &kinds, now)
+                .await
+                .unwrap()
+        };
+        assert!(digest(KindSettings::default()).await.is_some());
+        assert!(
+            digest(KindSettings {
+                digest_events: false,
+                digest_tasks: false,
+                ..Default::default()
+            })
+            .await
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn whole_day_reminders_open_in_the_morning_or_before_midnight() {
+        let tz: Tz = "Europe/Zurich".parse().unwrap();
+        let day = Utc.with_ymd_and_hms(2030, 3, 11, 23, 0, 0).unwrap(); // 12 March, local midnight
+        let kinds = KindSettings::default();
+        let opens = |own: Option<&[i64]>| -> Vec<(String, String)> {
+            reminder_windows(day, true, own, &kinds, 7, tz)
+                .iter()
+                .map(|w| {
+                    let at = w.opens.with_timezone(&tz).format("%d %H:%M").to_string();
+                    (w.key.clone(), at)
+                })
+                .collect()
+        };
+        let pair = |k: &str, at: &str| (k.to_string(), at.to_string());
+        assert_eq!(opens(None), [pair("30", "12 07:00")]);
+        assert_eq!(opens(Some(&[])), []);
+        assert_eq!(
+            opens(Some(&[1440, 360, 0])),
+            [
+                pair("d1", "11 07:00"),
+                pair("360", "11 18:00"),
+                pair("d0", "12 07:00")
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn event_push_buttons_remind_again_or_ignore_one_occurrence() {
+        let (url, seen) = fake_ntfy(vec!["200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        let start = Utc::now() + Duration::minutes(20);
+        insert_event(&pool, "e", start, 0).await;
+        sqlx::query("UPDATE events SET rrule = 'FREQ=WEEKLY', url = 'https://meet.example.test/x'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let queue = async |at| {
+            enqueue_event_reminders_at(&pool, &notifier, BASE, at)
+                .await
+                .unwrap()
+        };
+        assert_eq!(queue(Utc::now()).await, 1);
+        dispatch_notifications(&pool, &notifier, BASE)
+            .await
+            .unwrap();
+        let push = seen.lock().unwrap()[0].1.clone();
+        let actions = push["actions"].as_array().unwrap();
+        let labels: Vec<&str> = actions
+            .iter()
+            .map(|a| a["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(labels, ["Ouvrir", "Rappeler 10 min", "Ignorer"]);
+        assert!(!push.to_string().contains("meet.example.test"));
+
+        let body: Value = serde_json::from_str(actions[1]["body"].as_str().unwrap()).unwrap();
+        let token = body["token"].as_str().unwrap();
+        let (target, action) = store::redeem_action_token(&pool, token)
+            .await
+            .unwrap()
+            .unwrap();
+        let ActionTarget::Event(id, occurrence) = target else {
+            panic!("an event button acts on an event");
+        };
+        assert_eq!(action, ACTION_REMIND_AGAIN);
+        let now = Utc::now();
+        assert!(
+            remind_event_again(&pool, id, occurrence, now)
+                .await
+                .unwrap()
+        );
+        let (at,): (DateTime<Utc>,) =
+            sqlx::query_as("SELECT scheduled_at FROM notifications WHERE status = 'pending'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!((599..=600).contains(&(at - now).num_seconds()));
+
+        // Ignored: the waiting push goes, this occurrence stays silent, next week's does not.
+        ignore_event_occurrence(&pool, id, occurrence)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM notifications")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(queue(Utc::now()).await, 0);
+        let week = occurrence.with_timezone(&notifier.timezone()) + chrono::Days::new(7);
+        assert_eq!(
+            queue(week.with_timezone(&Utc) - Duration::minutes(20)).await,
+            1
+        );
     }
 
     #[tokio::test]
@@ -1911,8 +2405,8 @@ mod tests {
         let tz = notifier.timezone();
         let tomorrow = Utc::now().with_timezone(&tz).date_naive() + Duration::days(1);
         let noon = local_to_utc(tz, tomorrow.and_hms_opt(12, 0, 0).unwrap()).unwrap();
-        sqlx::query("UPDATE tasks SET due_at = ? WHERE id = ?")
-            .bind(noon.to_rfc3339())
+        sqlx::query("UPDATE tasks SET due_at = $1 WHERE id = $2")
+            .bind(noon)
             .bind(id)
             .execute(&pool)
             .await
@@ -1933,14 +2427,17 @@ mod tests {
         add_task(&pool, "Rendre TP", at(16)).await;
         add_task(&pool, "Vieux devoir", at(16) - Duration::days(2)).await;
         sqlx::query(
-            "INSERT INTO events (uid, title, start_at, location) VALUES ('e1', 'Cours', ?, 'B12')",
+            "INSERT INTO events (uid, title, start_at, location) VALUES ('e1', 'Cours', $1, 'B12')",
         )
-        .bind(at(9).to_rfc3339())
+        .bind(at(9))
         .execute(&pool)
         .await
         .unwrap();
 
-        let digest = build_digest(&pool, tz, at(8)).await.unwrap().unwrap();
+        let digest = build_digest(&pool, tz, &KindSettings::default(), at(8))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             digest.title,
             "Ta journée : 1 échéance, 1 en retard, 1 événement"
@@ -1981,15 +2478,58 @@ mod tests {
         assert!(seen[0].1["actions"].as_array().unwrap().len() == 1);
     }
 
+    /// A weekly series created months ago is in today's digest, at its hour of today; a deleted
+    /// occurrence and another weekday's series are not.
+    #[tokio::test]
+    async fn digest_lists_the_occurrences_of_today() {
+        let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
+        // Tuesday 17 March 2026, 07:00 in Zurich. The series started on Tuesday 6 January.
+        let now = Utc.with_ymd_and_hms(2026, 3, 17, 6, 0, 0).unwrap();
+        for (uid, start, all_day, exdates) in [
+            ("Cours", "2026-01-06T09:00:00+00:00", 0, None),
+            ("Ménage", "2026-01-05T23:00:00+00:00", 1, None),
+            ("Piscine", "2026-01-07T09:00:00+00:00", 0, None),
+            (
+                "Annulé",
+                "2026-01-06T13:00:00+00:00",
+                0,
+                Some(r#"["2026-03-17T13:00:00+00:00"]"#),
+            ),
+        ] {
+            sqlx::query(
+                "INSERT INTO events (uid, title, start_at, all_day, rrule, exdates)
+                 VALUES ($1, $1, $2, $3, 'FREQ=WEEKLY', $4)",
+            )
+            .bind(uid)
+            .bind(Stamp::parse(start))
+            .bind(all_day as i64)
+            .bind(exdates)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let digest = build_digest(&pool, notifier.timezone(), &KindSettings::default(), now)
+            .await
+            .unwrap()
+            .expect("a day with a repeated event has a digest");
+        assert_eq!(digest.title, "Ta journée : 2 événements");
+        assert_eq!(digest.body, "Agenda :\n• journée Ménage\n• 10:00 Cours");
+    }
+
     #[tokio::test]
     async fn empty_day_has_no_digest() {
         let (url, _seen) = fake_ntfy(vec![]);
         let (pool, notifier) = setup(url).await;
         assert!(
-            build_digest(&pool, notifier.timezone(), Utc::now())
-                .await
-                .unwrap()
-                .is_none()
+            build_digest(
+                &pool,
+                notifier.timezone(),
+                &KindSettings::default(),
+                Utc::now()
+            )
+            .await
+            .unwrap()
+            .is_none()
         );
     }
 
@@ -2021,10 +2561,10 @@ mod tests {
         let (pool, notifier) = setup(url).await;
         let (task_id,): (i64,) = sqlx::query_as(
             "INSERT INTO tasks (title, due_at, remind_at, status)
-             VALUES ('Dossier à reprendre', ?, ?, 'late') RETURNING id",
+             VALUES ('Dossier à reprendre', $1, $2, 'late') RETURNING id",
         )
-        .bind((Utc::now() - Duration::days(1)).to_rfc3339())
-        .bind((Utc::now() - Duration::minutes(1)).to_rfc3339())
+        .bind(Utc::now() - Duration::days(1))
+        .bind(Utc::now() - Duration::minutes(1))
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -2058,11 +2598,11 @@ mod tests {
         );
     }
 
-    async fn insert_event(pool: &SqlitePool, uid: &str, start: DateTime<Utc>, all_day: i64) {
-        sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES (?, ?, ?, ?)")
+    async fn insert_event(pool: &PgPool, uid: &str, start: DateTime<Utc>, all_day: i64) {
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES ($1, $2, $3, $4)")
             .bind(uid)
             .bind(uid)
-            .bind(start.to_rfc3339())
+            .bind(start)
             .bind(all_day)
             .execute(pool)
             .await
@@ -2112,14 +2652,14 @@ mod tests {
         let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
         // Weekly 10:00 Zurich (09:00Z); the 17 March occurrence moved to 11:00 Zurich
         // (10:00Z) and its original slot is in the series' exdates, as the parser writes it.
-        sqlx::query("INSERT INTO events (uid, title, start_at, all_day, rrule, exdates) VALUES ('s', 'Cours', ?, 0, 'FREQ=WEEKLY;COUNT=3', ?)")
-            .bind("2026-03-10T09:00:00+00:00")
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day, rrule, exdates) VALUES ('s', 'Cours', $1, 0, 'FREQ=WEEKLY;COUNT=3', $2)")
+            .bind(Stamp::parse("2026-03-10T09:00:00+00:00"))
             .bind(r#"["2026-03-17T09:00:00+00:00"]"#)
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES ('s#20260317T090000Z', 'Cours (déplacé)', ?, 0)")
-            .bind("2026-03-17T10:00:00+00:00")
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES ('s#20260317T090000Z', 'Cours (déplacé)', $1, 0)")
+            .bind(Stamp::parse("2026-03-17T10:00:00+00:00"))
             .execute(&pool)
             .await
             .unwrap();
@@ -2151,8 +2691,8 @@ mod tests {
     async fn deleted_occurrence_of_a_series_gets_no_reminder() {
         let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
         // Weekly 10:00 Zurich (09:00Z), the 17 March occurrence deleted.
-        sqlx::query("INSERT INTO events (uid, title, start_at, all_day, rrule, exdates) VALUES ('series', 'Cours', ?, 0, 'FREQ=WEEKLY;COUNT=3', ?)")
-            .bind("2026-03-10T09:00:00+00:00")
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day, rrule, exdates) VALUES ('series', 'Cours', $1, 0, 'FREQ=WEEKLY;COUNT=3', $2)")
+            .bind(Stamp::parse("2026-03-10T09:00:00+00:00"))
             .bind(r#"["2026-03-17T09:00:00+00:00"]"#)
             .execute(&pool)
             .await
@@ -2210,15 +2750,13 @@ mod tests {
             0
         );
         // Expires at the end of the local day.
-        let (expires,): (String,) =
+        let (expires,): (DateTime<Utc>,) =
             sqlx::query_as("SELECT expires_at FROM notifications WHERE kind = 'event'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
         assert_eq!(
-            DateTime::parse_from_rfc3339(&expires)
-                .unwrap()
-                .with_timezone(&Utc),
+            expires,
             Utc.with_ymd_and_hms(2026, 3, 10, 23, 0, 0).unwrap()
         );
     }
@@ -2235,9 +2773,9 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO events (item_id, uid, title, start_at, location) VALUES (?, 'e-body', 'Cours', ?, 'Salle B12')")
+        sqlx::query("INSERT INTO events (item_id, uid, title, start_at, location) VALUES ($1, 'e-body', 'Cours', $2, 'Salle B12')")
             .bind(item_id)
-            .bind(start.to_rfc3339())
+            .bind(start)
             .execute(&pool)
             .await
             .unwrap();
@@ -2266,9 +2804,9 @@ mod tests {
         // Held (e.g. by quiet hours) past the start: the dispatcher must drop it.
         sqlx::query(
             "INSERT INTO notifications (kind, title, channel, priority, status, expires_at)
-             VALUES ('event', '10:00 · Cours', 'ntfy', 4, 'pending', ?)",
+             VALUES ('event', '10:00 · Cours', 'ntfy', 4, 'pending', $1)",
         )
-        .bind((Utc::now() - Duration::minutes(1)).to_rfc3339())
+        .bind(Utc::now() - Duration::minutes(1))
         .execute(&pool)
         .await
         .unwrap();
@@ -2294,13 +2832,13 @@ mod tests {
         let kept = add_task(&pool, "Avec note", due).await;
         let cleared = add_task(&pool, "Note effacée", due).await;
         sqlx::query(
-            "UPDATE tasks SET description = 'Apporter le classeur https://x.test/a' WHERE id = ?",
+            "UPDATE tasks SET description = 'Apporter le classeur https://x.test/a' WHERE id = $1",
         )
         .bind(kept)
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query("UPDATE tasks SET description = '' WHERE id = ?")
+        sqlx::query("UPDATE tasks SET description = '' WHERE id = $1")
             .bind(cleared)
             .execute(&pool)
             .await

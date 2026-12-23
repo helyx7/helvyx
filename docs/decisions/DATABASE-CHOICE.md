@@ -1,5 +1,7 @@
 # SQLite or PostgreSQL? (issue #60)
 
+> Superseded by ADR-018 in [`DECISIONS.md`](DECISIONS.md) (#91): Helvyx moves to PostgreSQL. Kept for the reasons and the costs.
+
 Short answer: **stay on SQLite for now.** Switching costs about 8 to 12 working
 days, adds a second service to look after, and fixes no problem Helvyx has today.
 This page explains why, and gives a plan in case you still want PostgreSQL.
@@ -56,9 +58,9 @@ database, one writer at a time.
 
 ## What it would cost
 
-**Operations in the LXC**
+**Operations on the server**
 - A second service to install, patch, monitor and restart (`postgresql-17` on Debian 13).
-- Roughly 100 to 250 MB RAM at idle with a small config. CT `<CT>` has 4 GB, so it fits,
+- Roughly 100 to 250 MB RAM at idle with a small config. It fits on a small server,
   but SQLite uses almost nothing.
 - Need a user, a password (a new secret), `pg_hba.conf`, and a localhost-only listener.
 - Start-up order: `helvyx.service` must wait for PostgreSQL.
@@ -68,8 +70,8 @@ database, one writer at a time.
 - `sqlite3 .backup` becomes `pg_dump` (or `pg_basebackup` + WAL archive).
 - The restic off-site copy keeps working, but must take the dump file.
 - `self-update.sh` rollback of the database must be rewritten (restore a dump, slower).
-- The simple "copy one file to restore" story is gone. `pct snapshot` still works
-  if the data directory is inside the CT, but a snapshot of a running Postgres is
+- The simple "copy one file to restore" story is gone. A snapshot of the whole
+  machine still works if it holds the data directory, but a snapshot of a running Postgres is
   only crash-safe, not clean.
 - Both backup test scripts must be rewritten.
 
@@ -118,11 +120,11 @@ a second under normal use, `helvyx.db` over about 5 GB.
 
 ## Recommendation
 
-1. **Keep SQLite.** It matches the real use (single user, one process, one LXC).
+1. **Keep SQLite.** It matches the real use (single user, one process, one machine).
    It is already tuned (WAL, busy timeout), cheap on RAM, and backup and restore
    are one file.
 2. **Spend the time on what protects the data**: restore drills from the restic copy,
-   `PRAGMA quick_check` alerts, and the existing snapshot routine.
+   `PRAGMA quick_check` alerts, and machine snapshots.
 3. **Revisit** when one of the triggers above happens. Until then a migration
    is cost with no visible benefit.
 
@@ -147,7 +149,8 @@ Do it in small, safe steps, on a branch, with the SQLite version still deployed.
 5. **Tests on a real Postgres**: a service container in CI and `#[sqlx::test]` locally.
 6. **Write the SQLite-to-Postgres copy tool** (`helvyx db migrate`), run it on a copy of
    the real data and compare row counts and a few screens.
-7. **Update ops**: install Postgres in CT `<CT>`, `pg_dump` in `backup.sh`, restic of the
+7. **Update ops**: install Postgres on the server, `pg_dump` in `backup.sh`, restic of the
    dump, rewritten `self-update.sh` rollback, `helvyx doctor` checks.
-8. **Cut-over**: `pct snapshot <CT> before-pg`, stop Helvyx, final copy, start on
-   Postgres, keep the old `helvyx.db` for 30 days. Rollback is `pct rollback <CT>`.
+8. **Cut-over**: snapshot the machine if it can, stop Helvyx, final copy, start on
+   Postgres, keep the old `helvyx.db` for 30 days. Rollback is that snapshot, or the old
+   version with the old file.

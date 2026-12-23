@@ -28,9 +28,10 @@ impl Drop for TestDir {
     }
 }
 
-async fn app(temp: &TestDir) -> (axum::Router, sqlx::SqlitePool) {
+async fn app(temp: &TestDir) -> (axum::Router, sqlx::PgPool) {
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     let state = build_state(cfg).await.unwrap();
@@ -239,4 +240,27 @@ async fn concurrent_creates_make_only_one_account() {
         .count();
     assert_eq!((created, refused), (1, 7), "{statuses:?}");
     assert_eq!(auth::user_count(&pool).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn login_refuses_after_ten_failures_and_never_counts_a_success() {
+    let temp = TestDir::new();
+    let (app, _) = app(&temp).await;
+    send(&app, "POST", "/api/setup", Some(create_body("admin"))).await;
+    let login = async |user: &str, password: &str| {
+        let body = json!({ "username": user, "password": password });
+        let r = send(&app, "POST", "/api/login", Some(body)).await;
+        (r.status().as_u16(), json_of(r).await["error"].clone())
+    };
+    for _ in 0..12 {
+        assert_eq!(login("admin", "first-run-pass").await.0, 200);
+    }
+    // The same answer for a wrong password and an unknown name.
+    let refused = (400, json!("identifiants invalides"));
+    for _ in 0..5 {
+        assert_eq!(login("admin", "wrong").await, refused);
+        assert_eq!(login("nobody", "wrong").await, refused);
+    }
+    // The right password too: a guess must not be told from a miss.
+    assert_eq!(login("admin", "first-run-pass").await.0, 429);
 }

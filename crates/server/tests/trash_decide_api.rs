@@ -1,6 +1,7 @@
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, Response, StatusCode, header};
 use chrono::{Duration, Utc};
+use helvyx_core::stamp::Stamp;
 use helvyx_core::{auth, config::Config};
 use helvyx_server::{AppState, build_state, router};
 use serde_json::{Value, json};
@@ -38,6 +39,7 @@ impl App {
     async fn new(temp: &TestDir) -> Self {
         let mut cfg = Config::default();
         cfg.paths.data_dir = temp.0.join("data");
+        cfg.database.url = helvyx_core::testdb::url().await;
         cfg.notifications.desktop = false;
         cfg.notifications.ntfy_topic.clear();
         cfg.calendar.token = "test-calendar-token".into();
@@ -121,21 +123,23 @@ fn ids(v: &Value) -> Vec<i64> {
         .collect()
 }
 
-fn ago(d: Duration) -> String {
-    (Utc::now() - d).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+fn ago(d: Duration) -> chrono::DateTime<Utc> {
+    Utc::now() - d
 }
 
 async fn insert_event(app: &App, id: i64, title: &str, start: Duration) {
     // `start` is how long ago the one-hour event began.
-    sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at) VALUES (?, ?, ?, ?, ?)")
-        .bind(id)
-        .bind(format!("uid-{id}"))
-        .bind(title)
-        .bind(ago(start))
-        .bind(ago(start - Duration::hours(1)))
-        .execute(&app.state.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO events (id, uid, title, start_at, end_at) VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(id)
+    .bind(format!("uid-{id}"))
+    .bind(title)
+    .bind(ago(start))
+    .bind(ago(start - Duration::hours(1)))
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -259,7 +263,7 @@ async fn delete_for_good_removes_manual_rows_and_keeps_tombstones_for_synced_one
     }
     // Manual rows are gone; synced rows stay as tombstones (the sync would recreate them).
     let gone: Vec<(i64,)> = sqlx::query_as(
-        "SELECT id FROM tasks WHERE id = ? UNION ALL SELECT id FROM events WHERE id = ?",
+        "SELECT id FROM tasks WHERE id = $1 UNION ALL SELECT id FROM events WHERE id = $2",
     )
     .bind(manual)
     .bind(manual_event)
@@ -267,7 +271,7 @@ async fn delete_for_good_removes_manual_rows_and_keeps_tombstones_for_synced_one
     .await
     .unwrap();
     assert!(gone.is_empty());
-    let (task_status, task_purged, task_trashed): (String, i64, Option<String>) =
+    let (task_status, task_purged, task_trashed): (String, i64, Option<Stamp>) =
         sqlx::query_as("SELECT status, purged, trashed_at FROM tasks WHERE id = 600")
             .fetch_one(pool)
             .await
@@ -276,7 +280,7 @@ async fn delete_for_good_removes_manual_rows_and_keeps_tombstones_for_synced_one
         (task_status.as_str(), task_purged, task_trashed),
         ("dismissed", 1, None)
     );
-    let (hidden, purged, trashed): (i64, i64, Option<String>) =
+    let (hidden, purged, trashed): (i64, i64, Option<Stamp>) =
         sqlx::query_as("SELECT hidden, purged, trashed_at FROM events WHERE id = 601")
             .fetch_one(pool)
             .await
@@ -329,7 +333,7 @@ async fn past_events_inbox_excludes_linked_decided_recurring_and_old_ones() {
         .await
         .unwrap();
     insert_event(&app, 4, "Décidé", day * 2).await;
-    sqlx::query("UPDATE events SET decided_at = ? WHERE id = 4")
+    sqlx::query("UPDATE events SET decided_at = $1 WHERE id = 4")
         .bind(ago(day))
         .execute(pool)
         .await
@@ -347,7 +351,7 @@ async fn past_events_inbox_excludes_linked_decided_recurring_and_old_ones() {
     insert_event(&app, 7, "Vieux", day * 20).await;
     insert_event(&app, 8, "À venir", -day * 2).await;
     insert_event(&app, 9, "Corbeille", day * 2).await;
-    sqlx::query("UPDATE events SET trashed_at = ? WHERE id = 9")
+    sqlx::query("UPDATE events SET trashed_at = $1 WHERE id = 9")
         .bind(ago(day))
         .execute(pool)
         .await
@@ -513,7 +517,7 @@ async fn decide_creates_a_linked_task_archives_or_trashes() {
 }
 
 async fn r_task_id(app: &App, event: i64) -> i64 {
-    let (id,): (i64,) = sqlx::query_as("SELECT id FROM tasks WHERE event_id = ?")
+    let (id,): (i64,) = sqlx::query_as("SELECT id FROM tasks WHERE event_id = $1")
         .bind(event)
         .fetch_one(&app.state.pool)
         .await
@@ -546,7 +550,7 @@ async fn done_tasks_stay_visible_for_a_day_then_live_in_the_trash_view() {
         )
         .await;
     }
-    sqlx::query("UPDATE tasks SET done_at = ? WHERE id = ?")
+    sqlx::query("UPDATE tasks SET done_at = $1 WHERE id = $2")
         .bind(ago(Duration::hours(25)))
         .bind(old)
         .execute(pool)
@@ -617,26 +621,26 @@ async fn empty_trash_and_the_30_day_purge() {
     for (kind, id) in [("tasks", old_task), ("tasks", new_task), ("events", 700)] {
         app.ok("DELETE", &format!("/api/{kind}/{id}"), None).await;
     }
-    sqlx::query("UPDATE tasks SET trashed_at = ? WHERE id = ?")
+    sqlx::query("UPDATE tasks SET trashed_at = $1 WHERE id = $2")
         .bind(ago(Duration::days(31)))
         .bind(old_task)
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE tasks SET trashed_at = ? WHERE id = ?")
+    sqlx::query("UPDATE tasks SET trashed_at = $1 WHERE id = $2")
         .bind(ago(Duration::days(29)))
         .bind(new_task)
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE events SET trashed_at = ? WHERE id = 700")
+    sqlx::query("UPDATE events SET trashed_at = $1 WHERE id = 700")
         .bind(ago(Duration::days(40)))
         .execute(pool)
         .await
         .unwrap();
 
     assert_eq!(helvyx_core::trash::purge_expired(pool).await.unwrap(), 2);
-    let (left,): (i64,) = sqlx::query_as("SELECT count(*) FROM tasks WHERE id = ?")
+    let (left,): (i64,) = sqlx::query_as("SELECT count(*) FROM tasks WHERE id = $1")
         .bind(old_task)
         .fetch_one(pool)
         .await
@@ -652,7 +656,7 @@ async fn empty_trash_and_the_30_day_purge() {
         vec![new_task]
     );
     // The scheduler's cleanup pass runs this with the trash_days setting (default 30).
-    sqlx::query("UPDATE tasks SET trashed_at = ? WHERE id = ?")
+    sqlx::query("UPDATE tasks SET trashed_at = $1 WHERE id = $2")
         .bind(ago(Duration::days(31)))
         .bind(new_task)
         .execute(pool)
@@ -730,6 +734,29 @@ async fn trashed_tasks_and_events_get_no_notifications() {
     assert_eq!(soon, 1);
 }
 
+/// A sync writes many items at the same instant: pages must not repeat or skip one.
+#[tokio::test]
+async fn item_pages_are_complete_when_dates_are_equal() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    sqlx::query(
+        "INSERT INTO items (external_id, title, fetched_at)
+         SELECT 'e' || n, 'item', '2026-01-01T00:00:00Z' FROM generate_series(1, 60) AS n",
+    )
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    let mut seen = Vec::new();
+    for offset in (0..60).step_by(7) {
+        let page = app
+            .ok("GET", &format!("/api/items?limit=7&offset={offset}"), None)
+            .await;
+        seen.extend(page.as_array().unwrap().iter().map(|i| i["id"].as_i64()));
+    }
+    let newest_first: Vec<_> = (1..=60).rev().map(Some).collect();
+    assert_eq!(seen, newest_first);
+}
+
 #[tokio::test]
 async fn documents_support_limit_offset_search_and_source_filter() {
     let temp = TestDir::new();
@@ -737,19 +764,21 @@ async fn documents_support_limit_offset_search_and_source_filter() {
     let pool = &app.state.pool;
     sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'local', 'A', '{\"path\":\"/a\"}'), (2, 'local', 'B', '{\"path\":\"/b\"}')").execute(pool).await.unwrap();
     for (i, source) in [(1, 1), (2, 1), (3, 2)] {
-        sqlx::query("INSERT INTO items (id, source_id, external_id, title) VALUES (?, ?, ?, ?)")
-            .bind(i)
-            .bind(source)
-            .bind(format!("e{i}"))
-            .bind(format!("item {i}"))
-            .execute(pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO items (id, source_id, external_id, title) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(i)
+        .bind(source)
+        .bind(format!("e{i}"))
+        .bind(format!("item {i}"))
+        .execute(pool)
+        .await
+        .unwrap();
     }
     // 350 documents: no silent cap at 300.
     for n in 0..350 {
         let item = [1, 2, 3][n % 3];
-        sqlx::query("INSERT INTO documents (item_id, title, path, sha256, created_at) VALUES (?, ?, 'p', ?, ?)")
+        sqlx::query("INSERT INTO documents (item_id, title, path, sha256, created_at) VALUES ($1, $2, 'p', $3, $4::timestamptz)")
             .bind(item)
             .bind(if n == 7 { "Cours_100%.pdf".to_string() } else { format!("doc-{n}.pdf") })
             .bind(format!("h{n}"))
@@ -787,6 +816,22 @@ async fn documents_support_limit_offset_search_and_source_filter() {
             .len(),
         11
     );
+    // Accents are ignored on both sides, inside a word too, also when stored decomposed (macOS).
+    sqlx::query("UPDATE documents SET title = CASE sha256 WHEN 'h8' THEN 'Rééchéancier.pdf' ELSE U&'E\\0301che\\0301ance.pdf' END WHERE sha256 IN ('h8', 'h9')")
+        .execute(pool)
+        .await
+        .unwrap();
+    for (q, found) in [
+        ("echeanc", 2),
+        ("%C3%A9ch%C3%A9ance", 1),
+        ("D%C3%B3c-12", 11),
+        ("s_1", 1),
+        ("c_u", 0),
+    ] {
+        let path = format!("/api/documents?q={q}");
+        let rows = app.ok("GET", &path, None).await;
+        assert_eq!(rows.as_array().unwrap().len(), found, "{q}");
+    }
     let src2 = app.ok("GET", "/api/documents?source=2", None).await;
     assert_eq!(src2.as_array().unwrap().len(), 116);
     assert!(src2.as_array().unwrap().iter().all(|d| d["item_id"] == 3));
@@ -801,7 +846,7 @@ async fn all_day_event_without_end_is_not_past_until_its_day_is_over() {
     // (today) = still running; started 30 h ago = over.
     for (id, started) in [(21, Duration::hours(2)), (22, Duration::hours(30))] {
         sqlx::query(
-            "INSERT INTO events (id, uid, title, start_at, all_day) VALUES (?, ?, 'Jour', ?, 1)",
+            "INSERT INTO events (id, uid, title, start_at, all_day) VALUES ($1, $2, 'Jour', $3, 1)",
         )
         .bind(id)
         .bind(format!("uid-{id}"))
@@ -845,7 +890,7 @@ async fn trashed_or_purged_tasks_cannot_be_completed_or_reopened() {
             "{action} on a trashed task"
         );
     }
-    let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = ?")
+    let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = $1")
         .bind(id)
         .fetch_one(pool)
         .await
@@ -933,12 +978,12 @@ async fn trashing_a_series_hides_its_moved_occurrences() {
         (2, "s#20990508T080000Z", "Déplacé"),
         (3, "autre", "Autre"),
     ] {
-        sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at, rrule) VALUES (?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO events (id, uid, title, start_at, end_at, rrule) VALUES ($1, $2, $3, $4, $5, $6)")
             .bind(id)
             .bind(uid)
             .bind(title)
-            .bind(&start)
-            .bind(&end)
+            .bind(start)
+            .bind(end)
             .bind(if id == 1 { Some("FREQ=WEEKLY") } else { None })
             .execute(&app.state.pool)
             .await
@@ -948,8 +993,8 @@ async fn trashing_a_series_hides_its_moved_occurrences() {
     let trashed = |id: i64| {
         let pool = app.state.pool.clone();
         async move {
-            let (t,): (Option<String>,) =
-                sqlx::query_as("SELECT trashed_at FROM events WHERE id = ?")
+            let (t,): (Option<Stamp>,) =
+                sqlx::query_as("SELECT trashed_at FROM events WHERE id = $1")
                     .bind(id)
                     .fetch_one(&pool)
                     .await
@@ -965,4 +1010,156 @@ async fn trashing_a_series_hides_its_moved_occurrences() {
     // Restoring the series brings its moved row back too.
     app.ok("POST", "/api/trash/event/1/restore", None).await;
     assert!(!trashed(2).await);
+}
+
+#[tokio::test]
+async fn archiving_the_whole_inbox_never_blocks_the_automatic_archive() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    // The inbox lists the newest first: the second event, then the first.
+    sqlx::raw_sql(
+        "INSERT INTO events (uid, title, start_at) VALUES
+         ('a', 'A', now() - interval '3 hours'), ('b', 'B', now() - interval '2 hours')",
+    )
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    // The automatic archive takes them in the order of their id.
+    let answer = helvyx_core::testdb::save_twice_during(
+        &app.state.pool,
+        "SELECT 1 FROM events WHERE uid = 'a' FOR UPDATE",
+        "SELECT 1 FROM events WHERE uid = 'b' FOR UPDATE",
+        app.ok(
+            "POST",
+            "/api/events/past/decide-all",
+            Some(json!({"action": "archive"})),
+        ),
+    )
+    .await;
+    assert_eq!(answer["count"], 2);
+}
+
+/// Titles listed between two instants, in order.
+async fn agenda(app: &App, from: &str, to: &str) -> Vec<String> {
+    let path = format!("/api/events?from={from}&to={to}");
+    let list = app.ok("GET", &path, None).await;
+    let titles = list.as_array().unwrap().iter();
+    titles
+        .map(|e| e["title"].as_str().unwrap().into())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_whole_day_without_an_end_stays_listed_until_local_midnight() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    // In Zurich: a plain day, then the days of 23 and 25 hours.
+    for (start, evening, last, midnight) in [
+        (
+            "2027-05-01T22:00:00Z",
+            "2027-05-02T16:00:00Z",
+            "2027-05-02T21:59:59Z",
+            "2027-05-02T22:00:00Z",
+        ),
+        (
+            "2027-03-27T23:00:00Z",
+            "2027-03-28T16:00:00Z",
+            "2027-03-28T21:59:59Z",
+            "2027-03-28T22:00:00Z",
+        ),
+        (
+            "2027-10-30T22:00:00Z",
+            "2027-10-31T17:00:00Z",
+            "2027-10-31T22:59:59Z",
+            "2027-10-31T23:00:00Z",
+        ),
+    ] {
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES ($1, $1, $1::timestamptz, 1)")
+            .bind(start)
+            .execute(&app.state.pool)
+            .await
+            .unwrap();
+        let listed = async |from| {
+            let titles = agenda(&app, from, "2027-12-31T00:00:00Z").await;
+            titles.iter().any(|title| title == start)
+        };
+        for from in [start, evening, last] {
+            assert!(listed(from).await, "{start} from {from}");
+        }
+        assert!(!listed(midnight).await, "{start}: over at midnight");
+    }
+}
+
+#[tokio::test]
+async fn the_agenda_lists_what_shares_time_with_the_range() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    sqlx::raw_sql(
+        "INSERT INTO events (uid, title, start_at, end_at, all_day, rrule) VALUES
+             ('1', 'dure encore', '2026-10-20T08:00Z', '2026-10-25T10:00Z', 0, NULL),
+             ('2', 'finit au début', '2026-10-25T08:00Z', '2026-10-25T09:00Z', 0, NULL),
+             ('3', 'commence à la fin', '2026-10-25T18:00Z', '2026-10-25T19:00Z', 0, NULL),
+             ('4', 'à l''envers', '2026-10-25T12:00Z', '2026-10-25T11:00Z', 0, NULL),
+             ('5', 'instant', '2026-10-25T09:00Z', NULL, 0, NULL),
+             ('6', 'fini hier', '2026-10-24T08:00Z', NULL, 0, NULL),
+             ('7', 'jour entier', '2026-10-24T22:00Z', '2026-10-25T23:00Z', 1, NULL),
+             ('8', 'série', '2024-10-27T13:00Z', '2024-10-27T14:00Z', 0, 'FREQ=WEEKLY'),
+             ('9', 'série future', '2026-10-26T13:00Z', NULL, 0, 'FREQ=WEEKLY'),
+             ('10', 'hier entier', '2026-10-23T22:00Z', NULL, 1, NULL)",
+    )
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        agenda(&app, "2026-10-25T09:00:00Z", "2026-10-25T18:00:00Z").await,
+        [
+            "dure encore",
+            "jour entier",
+            "instant",
+            "à l'envers",
+            "série"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn events_that_share_time_are_marked() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    sqlx::raw_sql(
+        "INSERT INTO events (uid, title, start_at, end_at, all_day, rrule, hidden) VALUES
+             ('1', 'cours', '2026-10-05T08:00Z', '2026-10-05T10:00Z', 0, NULL, 0),
+             ('2', 'dentiste', '2026-10-05T09:00Z', '2026-10-05T09:30Z', 0, NULL, 0),
+             ('3', 'juste après', '2026-10-05T10:00Z', '2026-10-05T11:00Z', 0, NULL, 0),
+             ('4', 'jour entier', '2026-10-04T22:00Z', '2026-10-05T22:00Z', 1, NULL, 0),
+             ('5', 'instant', '2026-10-05T10:30Z', NULL, 0, NULL, 0),
+             ('6', 'caché', '2026-10-05T10:15Z', '2026-10-05T10:45Z', 0, NULL, 1),
+             ('7', 'série', '2026-09-22T12:00Z', '2026-09-22T13:00Z', 0, 'FREQ=WEEKLY', 0),
+             ('8', 'visite', '2026-10-06T12:59Z', '2026-10-06T15:00Z', 0, NULL, 0)",
+    )
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    let path = "/api/events?from=2026-10-05T00:00:00Z&to=2026-10-14T00:00:00Z&include_hidden=true";
+    let list = app.ok("GET", path, None).await;
+    let marked: Vec<(&str, bool)> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["title"].as_str().unwrap(), e["conflict"] == true))
+        .collect();
+    assert_eq!(
+        marked,
+        [
+            ("jour entier", false),
+            ("cours", true),
+            ("dentiste", true),
+            ("juste après", false),
+            ("caché", false),
+            ("instant", false),
+            ("série", true),
+            ("visite", true),
+            ("série", false),
+        ]
+    );
 }

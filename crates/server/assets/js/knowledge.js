@@ -1,0 +1,336 @@
+  // ---------- Knowledge workspace: notes and documents in one list, one reader ----------
+  const KNOWLEDGE_TABS = [["all", t("Tout")], ["notes", t("Notes")], ["documents", t("Documents")], ["linked", t("Liés à un événement")]];
+  const docCategory = (doc) => doc.category || doc.module_label || "";
+  // shortcut: the documents list carries no links of its own on an older server; then only documents named by an event-linked note count.
+  const docLinked = (doc) => Boolean(doc.event_ids?.length) || notesUI.notes.some((note) => note.event_id && note.document_id === doc.id);
+
+  // What the list shows for the current tab, category, search and sort. Pinned notes stay first.
+  function knowledgeEntries() {
+    const { filter, category, sort, tag } = notesUI;
+    const query = fold(notesUI.q.trim());
+    const notes = filter === "documents" ? [] : notesUI.notes
+      .filter((note) => filter !== "linked" || note.event_id)
+      .map((note) => ({ type: "note", item: note, title: note.title, category: note.category || "", date: note.updated_at, pinned: Boolean(note.pinned) }));
+    // Tags exist only on notes, so a tag filter hides documents. The server already searched the notes.
+    const docs = filter === "notes" || tag ? [] : notesUI.docs
+      .filter((doc) => filter !== "linked" || docLinked(doc))
+      .filter((doc) => !query || fold(`${doc.title} ${doc.description || ""} ${doc.module || ""} ${doc.module_label || ""}`).includes(query))
+      .map((doc) => ({ type: "doc", item: doc, title: doc.title, category: docCategory(doc), date: doc.created_at, pinned: false }));
+    return [...notes, ...docs]
+      .filter((entry) => !category || entry.category === category)
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned)
+        || (sort === "title" ? a.title.localeCompare(b.title, "fr") : String(b.date).localeCompare(String(a.date))));
+  }
+
+  function knowledgeRowHtml({ type, item, category, date, pinned }) {
+    const note = type === "note";
+    const excerpt = note ? noteExcerpt(item.body_md) || t("Note vide") : item.description || `${DOCUMENT_KINDS[documentKind(item)].label} · ${formatBytes(item.size)}`;
+    const current = note ? item.id === notesUI.active : item.id === notesUI.doc;
+    return `<button class="note-row" type="button" data-type="${type}" data-id="${Number(item.id)}" data-pattern="${categoryPattern(type, category)}" aria-current="${current}">
+      <span class="note-row-title">${pinned ? `<span class="note-pin" role="img" aria-label="${t("Épinglée")}">${icons.pin}</span>` : ""}<span class="note-row-name">${esc(item.title)}</span></span>
+      <span class="note-row-excerpt">${esc(excerpt)}</span>
+      <span class="note-row-meta"><span class="tag is-quiet">${note ? t("Note") : t("Document")}</span>${category ? `<span class="tag">${esc(category)}</span>` : ""}${note ? noteTags(item).map((t) => `<span class="tag">${esc(t)}</span>`).join("") : ""}<span>${esc(formatDate(date, { dateOnly: true }))}</span></span>
+    </button>`;
+  }
+
+  function knowledgeListHtml() {
+    const entries = knowledgeEntries();
+    if (entries.length) return entries.map(knowledgeRowHtml).join("");
+    return notesUI.q || notesUI.tag || notesUI.category || notesUI.filter === "linked"
+      ? emptyHtml(t("Rien ne correspond."), t("Essaie un autre mot ou retire un filtre."))
+      : emptyHtml(t("Rien ici pour l’instant."), t("Crée une note, ou ajoute un dossier de documents."), t("Ajouter une source"), () => openInstallerWizard("fichiers"));
+  }
+
+  function eventOptions(note) {
+    const events = [...notesUI.events].sort((a, b) => String(a.start_at).localeCompare(String(b.start_at)));
+    if (note.event_id && !events.some((event) => event.id === note.event_id)) events.push({ id: note.event_id, title: note.event_title || t("Événement lié"), start_at: null });
+    return `<option value="">${t("Aucun")}</option>${events.map((event) => `<option value="${Number(event.id)}" ${event.id === note.event_id ? "selected" : ""}>${esc(event.title)}${event.start_at ? ` · ${esc(formatDate(event.start_at, { dateOnly: true }))}` : ""}</option>`).join("")}`;
+  }
+
+  function noteChipsHtml(note) {
+    return `${note.event_id ? linkChip("event", note.event_id, note.event_title || t("Événement lié")) : ""}${note.document_id ? linkChip("doc", note.document_id, note.document_title || t("Document lié")) : ""}`;
+  }
+  function paintNoteChips(note) {
+    const box = document.getElementById("noteChips");
+    if (box && note && document.querySelector(`.note-editor[data-id="${note.id}"]`)) box.innerHTML = noteChipsHtml(note);
+  }
+
+  function noteEditorHtml(note) {
+    if (!note) return emptyHtml(t("Choisis une note ou un document"), t("Ou crée une note avec « Nouvelle note »."), t("Nouvelle note"), () => document.getElementById("noteNew")?.click(), "", "note-empty");
+    return `<div class="note-editor" data-id="${Number(note.id)}" data-pattern="${categoryPattern("note", note.category)}">
+      <div class="note-editor-bar">
+        <button class="btn btn-quiet note-back" type="button" id="noteBack">${t("← Liste")}</button>
+        <span class="note-status" id="noteStatus" role="status" aria-live="polite">${t("Enregistré")}</span>
+        <button class="btn btn-small btn-quiet note-pin-toggle" type="button" id="notePin" aria-pressed="${note.pinned ? "true" : "false"}">${icons.pin}<span>${note.pinned ? t("Épinglée") : t("Épingler")}</span></button>
+        <button class="btn btn-small btn-quiet source-remove" type="button" id="noteDelete">${t("Supprimer")}</button>
+      </div>
+      <div id="noteConflict"></div>
+      <div id="noteWaiting"></div>
+      <label class="visually-hidden" for="noteTitle">${t("Titre")}</label>
+      <input id="noteTitle" class="note-title-input" maxlength="160" value="${note.title === "Sans titre" ? "" : esc(note.title)}" placeholder="${t("Sans titre")}">
+      <label class="visually-hidden" for="noteTags">${t("Étiquettes")}</label>
+      <input id="noteTags" class="note-tags-input" maxlength="840" value="${esc(noteTags(note).join(", "))}" placeholder="${t("Étiquettes, séparées par des virgules")}">
+      <div class="form-grid note-meta-fields">
+        <label class="form-field">${t("Catégorie")}<select id="noteCategory"><option value="">${t("Aucune")}</option>${allCategories(note.category).map((name) => `<option value="${esc(name)}" ${name === note.category ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
+        <label class="form-field">${t("Événement lié")}<select id="noteEvent">${eventOptions(note)}</select></label>
+      </div>
+      <div class="link-chips" id="noteChips">${noteChipsHtml(note)}</div>
+      <div class="note-tabs" role="tablist" aria-label="${t("Lire ou modifier")}">
+        <button type="button" role="tab" id="noteTabPreview" aria-selected="${notesUI.tab === "preview"}">${t("Lire")}</button>
+        <button type="button" role="tab" id="noteTabWrite" aria-selected="${notesUI.tab === "write"}">${t("Modifier")}</button>
+      </div>
+      <div class="note-panes" data-tab="${notesUI.tab}">
+        <textarea id="noteBody" class="note-body-input" spellcheck="true" aria-label="${t("Contenu en Markdown")}" placeholder="${t("Écris en Markdown. [[Titre]] relie une autre note.")}">${esc(note.body_md)}</textarea>
+        <div id="notePreview" class="note-preview obsidian-doc doc-rendered" aria-label="${t("Aperçu")}"></div>
+      </div>
+      <section class="note-backlinks" id="noteBacklinks" aria-label="${t("Mentionné dans")}"></section>
+    </div>`;
+  }
+
+  // Reader for one document, inside the workspace. .md and other previews come sanitized from the server.
+  async function openDocReader(main, doc) {
+    const kind = documentKind(doc);
+    const meta = DOCUMENT_KINDS[kind];
+    const fileUrl = `/api/documents/${Number(doc.id)}/file`;
+    const category = docCategory(doc);
+    const related = (doc.related || []).map((item) => `<li><strong>${esc(item.title)}</strong><span>${esc(item.excerpt || "")}</span></li>`).join("");
+    const chips = [
+      ...(doc.event_ids || []).map((id) => linkChip("event", id, notesUI.events.find((event) => event.id === id)?.title || t("Événement lié"))),
+      ...notesUI.notes.filter((note) => note.document_id === doc.id).map((note) => linkChip("note", note.id, note.title)),
+    ].join("");
+    main.innerHTML = `<article class="knowledge-doc" data-doc="${Number(doc.id)}" data-pattern="${categoryPattern("doc", category)}">
+      <div class="note-editor-bar"><button class="btn btn-quiet note-back" type="button" data-back>${t("← Liste")}</button></div>
+      <header class="doc-viewer-head"><div class="doc-viewer-title"><span class="doc-kind ${meta.className}">${meta.label}</span><h2>${esc(doc.title)}</h2><p>${formatBytes(doc.size)}${category ? ` · ${esc(category)}` : ""} · ${formatDate(doc.created_at, { dateOnly: true })}</p></div></header>
+      ${chips ? `<div class="link-chips">${chips}</div>` : ""}
+      <div class="doc-viewer-actions">
+        <a class="btn btn-small" href="${fileUrl}?download=1" rel="noreferrer">${icons.documents}<span>${t("Télécharger")}</span></a>
+        <a class="btn btn-small" href="${fileUrl}" target="_blank" rel="noopener noreferrer">${icons.documents}<span>${t("Ouvrir la source")}</span></a>
+        <button class="btn btn-small" type="button" data-doc-task>${icons.add}<span>${t("Créer une tâche")}</span></button>
+      </div>
+      <div class="doc-viewer-body"><p class="doc-preview-loading">${t("Chargement de l’aperçu…")}</p></div>
+      ${related ? `<footer class="doc-viewer-foot"><h3 class="panel-title">${t("Références")}</h3><ul class="doc-related">${related}</ul></footer>` : ""}
+    </article>`;
+    main.querySelector("[data-doc-task]").addEventListener("click", () => {
+      if (doc.item_id) createTaskFromItem(doc.item_id);
+      else openTaskComposer({ title: doc.title, due_at: "", category });
+    });
+    const body = main.querySelector(".doc-viewer-body");
+    if (kind === "pdf" || kind === "image") return renderDocBody(body, doc, { kind }, fileUrl);
+    try {
+      const view = await api(`/api/documents/${Number(doc.id)}/view`);
+      if (body.isConnected) renderDocBody(body, doc, view, fileUrl);
+    } catch (failure) {
+      if (body.isConnected) body.innerHTML = `<p class="doc-note">${t("Aperçu indisponible : {0}", [esc(failure.message)])}</p>`;
+    }
+  }
+
+  async function viewKnowledge(seq = state.refreshSeq) {
+    const page = document.getElementById("pageView");
+    showSkeleton(page, t("Chargement de tes notes et documents"));
+    await flushNoteSave();
+    const settings = await optionalApi("/api/notes/settings");
+    if (settings) { notesUI.settings = settings; if (!notesUI.sortTouched) notesUI.sort = settings.sort; }
+    const [docs, events] = await Promise.all([api("/api/documents"), api("/api/events").catch(() => []), loadNotesList(), loadCategories()]);
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
+    state.documents = notesUI.docs = docs;
+    notesUI.events = events;
+    if (!notesUI.notes.some((n) => n.id === notesUI.active)) notesUI.active = null;
+    if (!docs.some((doc) => doc.id === notesUI.doc)) notesUI.doc = null;
+    const hasActive = () => notesUI.active != null || notesUI.doc != null;
+    page.innerHTML = `${pageHeader(t("Notes &amp; Docs"), t("{0} · {1}. Tout ce que tu gardes, au même endroit.", [plural(notesUI.notes.length, "note"), plural(docs.length, "document")]), `<button class="btn btn-small" type="button" id="noteNew">${icons.add}<span>${t("Nouvelle note")}</span></button>`)}
+      <div class="knowledge-shell notes-layout${hasActive() ? " has-active" : ""}" id="knowledgeView">
+        <section class="notes-side" aria-label="${t("Liste des notes et documents")}">
+          <div class="search-bar">${icons.search}<label class="visually-hidden" for="noteSearch">${t("Rechercher")}</label><input id="noteSearch" type="search" value="${esc(notesUI.q)}" placeholder="${t("Rechercher…")}"></div>
+          <div class="docs-filters knowledge-tabs" role="group" aria-label="${t("Type de contenu")}" id="knowledgeTabs"></div>
+          <div class="docs-filters knowledge-categories" role="group" aria-label="${t("Filtrer par catégorie")}" id="knowledgeCategories"></div>
+          <div class="notes-filters">
+            <label class="docs-sort"><span>${t("Trier")}</span><select id="noteSort"><option value="updated"${notesUI.sort === "updated" ? " selected" : ""}>${t("Récents")}</option><option value="title"${notesUI.sort === "title" ? " selected" : ""}>${t("Titre A–Z")}</option></select></label>
+            <div class="docs-filters" role="group" aria-label="${t("Filtrer par étiquette")}" id="noteTagFilters"></div>
+          </div>
+          <div class="note-list" id="noteList"></div>
+          ${rollmenu("note-settings", t("Réglages des notes"), `
+            <label class="form-field">${t("Tri par défaut")}<select id="noteDefaultSort"><option value="updated"${notesUI.settings.sort === "updated" ? " selected" : ""}>${t("Récentes")}</option><option value="title"${notesUI.settings.sort === "title" ? " selected" : ""}>${t("Titre A–Z")}</option></select></label>
+            <label class="form-field">${t("Modèle d’une nouvelle note")}<textarea id="noteTemplate" rows="5" placeholder="${t("## Contexte&#10;&#10;## Idées")}">${esc(notesUI.settings.template)}</textarea></label>
+            <button class="btn" type="button" id="noteSettingsSave">${t("Enregistrer")}</button>`)}
+        </section>
+        <section class="notes-main" id="noteMain" aria-label="${t("Élément ouvert")}"></section>
+      </div>`;
+    const list = document.getElementById("noteList");
+    const main = document.getElementById("noteMain");
+    const layout = document.getElementById("knowledgeView");
+    const paintList = () => {
+      list.innerHTML = knowledgeListHtml();
+      const tab = (attr, value, label, pressed) => `<button class="filter-tab" type="button" data-${attr}="${esc(value)}" aria-pressed="${pressed}">${label}</button>`;
+      document.getElementById("knowledgeTabs").innerHTML = KNOWLEDGE_TABS.map(([key, label]) => tab("kfilter", key, label, key === notesUI.filter)).join("");
+      const categories = [...new Set([...notesUI.notes.map((note) => note.category), ...notesUI.docs.map(docCategory)].filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
+      document.getElementById("knowledgeCategories").innerHTML = categories.map((name) => tab("category", name, esc(name), name === notesUI.category)).join("");
+      document.getElementById("noteTagFilters").innerHTML = notesUI.tags.map(({ tag, count }) => tab("tag", tag, `${esc(tag)} <span>${count}</span>`, tag === notesUI.tag)).join("");
+    };
+    const reload = async () => { await loadNotesList(); paintList(); };
+    const markCurrent = () => list.querySelectorAll(".note-row").forEach((row) => row.setAttribute("aria-current", String(Number(row.dataset.id) === (row.dataset.type === "note" ? notesUI.active : notesUI.doc))));
+    const close = () => {
+      notesUI.active = null;
+      notesUI.doc = null;
+      main.innerHTML = noteEditorHtml(null);
+      layout.classList.remove("has-active");
+      markCurrent();
+    };
+    const open = async (id) => { await flushNoteSave(); paint(id); };
+    const paint = (id) => {
+      const held = notesUI.notes.find((n) => n.id === id);
+      if (!held) return close();
+      // The page may have taken a waiting draft since the list was read: what is shown is what a key press adds to.
+      const note = withDraft(held);
+      notesUI.active = id;
+      notesUI.doc = null;
+      notesUI.tagError = "";
+      const draft = notesUI.drafts.get(id);
+      notesUI.base = draft?.base ?? notesUI.server.get(id);
+      main.innerHTML = noteEditorHtml(note);
+      layout.classList.add("has-active");
+      markCurrent();
+      wireEditor(note);
+      paintNoteWaiting();
+      if (draft?.conflict) paintNoteConflict(draft);
+      else if (draft) setNoteStatus(id, t("Non enregistré"));
+    };
+    notesUI.reload = reload;
+    notesUI.paint = paint;
+    notesUI.show = async (id) => { await reload(); await open(id); };
+    const openDoc = async (id) => {
+      await flushNoteSave();
+      const doc = notesUI.docs.find((entry) => entry.id === id);
+      if (!doc) return close();
+      notesUI.doc = id;
+      notesUI.active = null;
+      layout.classList.add("has-active");
+      markCurrent();
+      await openDocReader(main, doc);
+    };
+    const wireEditor = (note) => {
+      const body = document.getElementById("noteBody");
+      const title = document.getElementById("noteTitle");
+      const tags = document.getElementById("noteTags");
+      const refreshPreview = () => { clearTimeout(notesUI.previewTimer); notesUI.previewTimer = setTimeout(() => renderNotePreview(body.value), 250); };
+      title.addEventListener("input", () => queueNoteSave(note.id, { title: title.value }));
+      body.addEventListener("input", () => { queueNoteSave(note.id, { body_md: body.value }); refreshPreview(); });
+      tags.addEventListener("input", () => {
+        const parsed = parseNoteTags(tags.value);
+        notesUI.tagError = parsed.error || "";
+        if (parsed.error) {
+          const status = document.getElementById("noteStatus");
+          if (status) status.textContent = t("Étiquettes non enregistrées : {0}", [parsed.error]);
+          return;
+        }
+        queueNoteSave(note.id, { tags: parsed.tags });
+      });
+      tags.addEventListener("change", async () => { await flushNoteSave(); await reload(); });
+      const saveChoice = async (patch) => { queueNoteSave(note.id, patch); await flushNoteSave(); paintList(); };
+      document.getElementById("noteCategory").addEventListener("change", (event) => {
+        main.querySelector(".note-editor").dataset.pattern = categoryPattern("note", event.target.value);
+        saveChoice({ category: event.target.value });
+      });
+      document.getElementById("noteEvent").addEventListener("change", (event) => saveChoice({ event_id: Number(event.target.value) || null }));
+      document.getElementById("notePin").addEventListener("click", async () => {
+        const pinned = !notesUI.notes.find((n) => n.id === note.id)?.pinned;
+        queueNoteSave(note.id, { pinned });
+        await flushNoteSave();
+        await reload();
+        await open(note.id);
+      });
+      document.getElementById("noteBack").addEventListener("click", async () => { await flushNoteSave(); await reload(); close(); keepNoteDrafts(); });
+      document.getElementById("noteDelete").addEventListener("click", async () => {
+        const ok = await confirmDialog({ title: t("Supprimer « {0} » ?", [title.value || t("Sans titre")]), message: t("La note sera supprimée définitivement."), confirmLabel: t("Supprimer") });
+        if (!ok) return;
+        try {
+          clearTimeout(notesUI.saveTimer);
+          await api(`/api/notes/${note.id}`, { method: "DELETE" });
+          dropDraft(note.id);
+          toast(t("Note supprimée."));
+          close();
+          await reload();
+        } catch (failure) { toast(failure.message); }
+      });
+      const setTab = (tab) => {
+        notesUI.tab = tab;
+        document.querySelector(".note-panes").dataset.tab = tab;
+        document.getElementById("noteTabWrite").setAttribute("aria-selected", String(tab === "write"));
+        document.getElementById("noteTabPreview").setAttribute("aria-selected", String(tab === "preview"));
+        if (tab === "preview") renderNotePreview(body.value);
+      };
+      document.getElementById("noteTabWrite").addEventListener("click", () => setTab("write"));
+      document.getElementById("noteTabPreview").addEventListener("click", () => setTab("preview"));
+      renderNotePreview(body.value);
+      loadBacklinks(note.id);
+    };
+    // Notes that link to this one. Loaded when the note opens; a late answer for another note is dropped.
+    const loadBacklinks = async (id) => {
+      try {
+        const { notes: found } = await api(`/api/notes/${id}/backlinks`);
+        const panel = document.getElementById("noteBacklinks");
+        if (!panel || notesUI.active !== id) return;
+        panel.innerHTML = `<h3 class="panel-title">${t("Mentionné dans")}</h3>${found.length
+          ? `<ul class="note-backlink-list">${found.map((n) => `<li><button class="note-backlink" type="button" data-id="${Number(n.id)}">${esc(n.title)}</button></li>`).join("")}</ul>`
+          : `<p class="panel-description">${t("Aucune autre note ne renvoie ici.")}</p>`}`;
+        panel.addEventListener("click", (event) => {
+          const button = event.target.closest("[data-id]");
+          if (button) open(Number(button.dataset.id));
+        });
+      } catch { /* the panel stays empty */ }
+    };
+    paintList();
+    main.addEventListener("click", (event) => { if (event.target.closest("[data-back]")) close(); });
+    if (notesUI.active != null) await open(notesUI.active);
+    else if (notesUI.doc != null) await openDoc(notesUI.doc);
+    else main.innerHTML = noteEditorHtml(null);
+    list.addEventListener("click", (event) => {
+      const row = event.target.closest(".note-row");
+      if (!row) return;
+      notesUI.tab = "preview";
+      (row.dataset.type === "doc" ? openDoc : open)(Number(row.dataset.id));
+    });
+    document.getElementById("knowledgeTabs").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-kfilter]");
+      if (!button) return;
+      notesUI.filter = button.dataset.kfilter;
+      paintList();
+    });
+    document.getElementById("knowledgeCategories").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-category]");
+      if (!button) return;
+      notesUI.category = notesUI.category === button.dataset.category ? "" : button.dataset.category;
+      paintList();
+    });
+    document.getElementById("noteTagFilters").addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-tag]");
+      if (!button) return;
+      notesUI.tag = notesUI.tag === button.dataset.tag ? "" : button.dataset.tag;
+      await reload();
+    });
+    let searchTimer;
+    document.getElementById("noteSearch").addEventListener("input", (event) => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(async () => { notesUI.q = event.target.value; await reload(); }, 220);
+    });
+    document.getElementById("noteSort").addEventListener("change", async (event) => { notesUI.sort = event.target.value; notesUI.sortTouched = true; await reload(); });
+    document.getElementById("noteNew").addEventListener("click", async () => {
+      try {
+        await flushNoteSave();
+        const note = await api("/api/notes", { method: "POST", body: JSON.stringify({ title: "", body_md: notesUI.settings.template || "", category: notesUI.category }) });
+        notesUI.q = ""; notesUI.tag = "";
+        if (notesUI.filter !== "all") notesUI.filter = "notes";
+        document.getElementById("noteSearch").value = "";
+        await reload();
+        notesUI.tab = "write";
+        await open(note.id);
+        document.getElementById("noteTitle")?.focus();
+      } catch (failure) { toast(failure.message); }
+    });
+    document.getElementById("noteSettingsSave").addEventListener("click", async () => {
+      try {
+        notesUI.settings = await api("/api/notes/settings", { method: "PUT", body: JSON.stringify({ sort: document.getElementById("noteDefaultSort").value, template: document.getElementById("noteTemplate").value }) });
+        toast(t("Réglages enregistrés."));
+      } catch (failure) { toast(failure.message); }
+    });
+  }
+

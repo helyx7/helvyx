@@ -1,0 +1,686 @@
+  // ---------- Tasks: board + list, filters, cards ----------
+  // Capabilities appear as the API grows: a control is shown only when its field exists.
+  function taskCaps(tasks) {
+    const any = (predicate) => tasks.some(predicate);
+    return {
+      tags: any((task) => Array.isArray(task.tags)),
+      checklist: any((task) => Array.isArray(task.checklist) || typeof task.checklist_total === "number"),
+      description: any((task) => "description" in task),
+      recurrence: any((task) => "recurrence" in task),
+      remove: any((task) => "deletable" in task),
+    };
+  }
+
+  const PRIORITY_LABEL = { 3: t("Très importante"), 2: t("Importante"), 1: t("Basse"), 0: t("Normale") };
+  const BOARD_COLUMNS = [
+    ["overdue", t("À décider"), t("Date passée : termine, reporte ou garde en retard.")],
+    ["today", t("Aujourd’hui"), t("À terminer aujourd’hui.")],
+    ["week", t("Cette semaine"), t("Les 7 prochains jours.")],
+    ["later", t("Plus tard"), t("Plus loin, ou sans date.")],
+    ["done", t("Fait"), t("Terminées récemment.")],
+  ];
+
+  function readPref(key, fallback) {
+    try { return localStorage.getItem(`helvyx-${key}`) || fallback; } catch { return fallback; }
+  }
+
+  function writePref(key, value) {
+    try { localStorage.setItem(`helvyx-${key}`, value); } catch { /* per-viewer convenience only */ }
+  }
+
+  function startOfDay(offsetDays = 0) {
+    const date = startOfLocalDay(new Date());
+    date.setDate(date.getDate() + offsetDays);
+    return date;
+  }
+
+  // All-day tasks (due_all_day) show only their date; timed ones show the time too.
+  function dueLabel(task, options = {}) {
+    if (!task.due_at) return "";
+    return task.due_all_day
+      ? formatDate(task.due_at, { ...options, dateOnly: true })
+      : formatDate(task.due_at, options);
+  }
+
+  // Relative label for due chips: "dans 2 h", "demain 14:00", "lundi 09:00". Overdue dates and dates a week or more
+  // away keep the absolute label (fallbackOptions), so red stays reserved for overdue.
+  function dueChip(task, now = new Date(), fallbackOptions = {}) {
+    if (!task.due_at) return "";
+    const due = new Date(task.due_at);
+    if (Number.isNaN(due.getTime())) return dueLabel(task, fallbackOptions);
+    const days = Math.round((startOfLocalDay(due) - startOfLocalDay(now)) / 86400000);
+    // An all-day task is due on its day, so it is only overdue from the next day on.
+    if (task.due_all_day ? days < 0 : due.getTime() < now.getTime()) return dueLabel(task, fallbackOptions);
+    const time = task.due_all_day ? "" : ` ${due.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })}`;
+    if (days === 0 && !task.due_all_day) {
+      const minutes = Math.round((due - now) / 60000);
+      if (minutes < 60) return t("dans {0} min", [Math.max(1, minutes)]);
+      if (minutes < 360) return t("dans {0} h", [Math.round(minutes / 60)]);
+    }
+    if (days === 0) return t("aujourd’hui{0}", [time]);
+    if (days === 1) return t("demain{0}", [time]);
+    if (days < 7) return `${dateText(due, { weekday: "long" })}${time}`;
+    return dueLabel(task, fallbackOptions);
+  }
+
+  function isoDate(date) {
+    return localDateTimeValue(date).slice(0, 10);
+  }
+
+  // Body for a due change: a date alone is an all-day due date.
+  function duePatch(date, time) {
+    if (!date) return { due_at: null };
+    if (!time) return { due_date: date };
+    return { due_at: combineDue(date, time) };
+  }
+
+  function taskBucket(task) {
+    if (task.status === "done") return "done";
+    if (task.status === "dismissed") return null;
+    if (task.status === "late" || isOverdue(task)) return "overdue";
+    if (!task.due_at) return "later";
+    const due = new Date(task.due_at).getTime();
+    if (due < startOfDay(1).getTime()) return "today";
+    if (due < startOfDay(7).getTime()) return "week";
+    return "later";
+  }
+
+  function taskTags(task) {
+    return Array.isArray(task.tags) ? task.tags : [];
+  }
+
+  function checklistCount(task) {
+    if (Array.isArray(task.checklist) && task.checklist.length) {
+      return { done: task.checklist.filter((entry) => entry.done).length, total: task.checklist.length };
+    }
+    if (Number(task.checklist_total) > 0) return { done: Number(task.checklist_done) || 0, total: Number(task.checklist_total) };
+    return null;
+  }
+
+  function checklistBadge(task) {
+    const count = checklistCount(task);
+    if (!count) return "";
+    return `<span class="checklist-count ${count.done === count.total ? "is-complete" : ""}" title="${t("Liste de contrôle")}">${icons.tasks}<span>${count.done}/${count.total}</span><span class="visually-hidden"> ${t("éléments cochés")}</span></span>`;
+  }
+
+  // Days written in the Obsidian note: when to work on it. The due date stays the one that counts, so never red.
+  const dayLabel = (day) => formatDate(`${day}T12:00`, { dateOnly: true }); // noon: no time zone moves the day
+  const plannedTag = (task) => (task.scheduled_date ? `<span class="tag is-quiet is-planned" title="${t("Jour prévu dans ta note Obsidian")}">${icons.calendar}${t("Prévue {0}", [dayLabel(task.scheduled_date)])}</span>` : "");
+
+  // Cards: the same words as the list.
+  function priorityMark(task) {
+    const priority = Number(task.priority) || 0;
+    return priority ? `<span class="prio-mark p${priority}">${PRIORITY_LABEL[priority]}</span>` : "";
+  }
+
+  function priorityTag(task) {
+    const priority = Number(task.priority) || 0;
+    if (priority === 3) return `<span class="tag is-error">${t("Très importante")}</span>`;
+    if (priority === 2) return `<span class="tag is-pending">${t("Importante")}</span>`;
+    if (priority === 1) return `<span class="tag is-quiet">${t("Basse")}</span>`;
+    return "";
+  }
+
+  function taskPassesFilters(task) {
+    const filters = state.taskFilters;
+    const query = fold((state.taskQuery || "").trim());
+    if (query && !fold(`${task.title} ${task.category || ""} ${taskTags(task).join(" ")} ${task.description || ""}`).includes(query)) return false;
+    if (filters.priority !== "" && String(Number(task.priority) || 0) !== filters.priority) return false;
+    if (filters.category && (task.category || "") !== filters.category) return false;
+    if (filters.tag && !taskTags(task).includes(filters.tag)) return false;
+    return true;
+  }
+
+  // One line of labels on a board card: the first two, then "+N" (its tooltip lists them all).
+  function cardLabels(task) {
+    const labels = [...(task.category ? [task.category] : []), ...taskTags(task).map((tag) => `#${tag}`)];
+    if (!labels.length) return "";
+    const rest = labels.length - 2;
+    const chips = labels.slice(0, 2).map((label) => `<span class="tag" title="${esc(label)}">${esc(label)}</span>`).join("");
+    const more = rest > 0 ? `<span class="tag is-more" title="${esc(labels.join(", "))}">+${rest}<span class="visually-hidden"> : ${esc(labels.slice(2).join(", "))}</span></span>` : "";
+    return `<div class="task-card-labels">${chips}${more}</div>`;
+  }
+
+  function taskCard(task) {
+    const id = Number(task.id);
+    const bucket = taskBucket(task);
+    const done = task.status === "done";
+    const due = task.due_at
+      ? `<time class="task-card-due ${isOverdue(task) ? "is-overdue" : bucket === "today" ? "is-today" : ""}" datetime="${esc(task.due_at)}">${icons.clock}${dueChip(task, new Date(), { weekday: "short" })}</time>`
+      : `<span class="task-card-due is-none">${t("Sans date")}</span>`;
+    const moveTargets = BOARD_COLUMNS.filter(([key]) => key !== bucket && key !== "overdue");
+    return `<article class="task-card ${done ? "is-done" : ""} ${isOverdue(task) ? "is-overdue" : ""} ${task.status === "late" ? "is-late" : ""}" data-task-id="${id}" data-bucket="${bucket}">
+      <div class="task-card-head">
+        ${done
+          ? `<button class="task-mark is-checked" type="button" aria-label="${t("Rouvrir « {0} »", [esc(task.title)])}" title="${t("Rouvrir")}" onclick="HelvyxUI.taskAction(${id},'reopen',this,'list')">${icons.check}</button>`
+          : `<button class="task-mark" type="button" aria-label="${t("Marquer « {0} » comme terminée", [esc(task.title)])}" onclick="HelvyxUI.taskAction(${id},'complete',this,'list')">${icons.check}</button>`}
+        <button class="task-card-title" type="button" onclick="HelvyxUI.openTaskDetail(${id})">${esc(task.title)}</button>
+      </div>
+      <div class="task-card-meta">${originChip(task, "task")}${priorityMark(task)}${due}${plannedTag(task)}${isOverdue(task) ? `<span class="tag is-overdue">${t("À décider")}</span>` : ""}${task.status === "late" ? `<span class="tag is-late">${t("Gardée en retard")}</span>` : ""}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="${t("Tâche récurrente")}">${icons.sync}<span class="visually-hidden">${t("Récurrente")}</span></span>` : ""}</div>
+      ${cardLabels(task)}
+      ${done ? "" : `<details class="move-menu">
+        <summary title="${t("Déplacer")}">${icons.more}<span class="visually-hidden">${t("Déplacer « {0} »", [esc(task.title)])}</span></summary>
+        <div class="move-menu-list">${moveTargets.map(([key, label]) => `<button type="button" onclick="HelvyxUI.moveTask(${id},'${key}')">${label}</button>`).join("")}</div>
+      </details>`}
+    </article>`;
+  }
+
+  function taskToolbar(tasks, caps) {
+    const categories = [...new Set(tasks.map((task) => task.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
+    const tags = caps.tags ? [...new Set(tasks.flatMap(taskTags))].sort((a, b) => a.localeCompare(b, "fr")) : [];
+    const filters = state.taskFilters;
+    const option = (value, label, current) => `<option value="${esc(value)}" ${current === value ? "selected" : ""}>${esc(label)}</option>`;
+    const active = filters.priority !== "" || filters.category || filters.tag || state.taskQuery;
+    const count = [filters.priority !== "", filters.category, filters.tag].filter(Boolean).length;
+    const wide = !PHONE.matches;
+    return `<div class="task-toolbar">
+      <label class="search-bar">${icons.search}<span class="visually-hidden">${t("Rechercher dans les tâches")}</span><input id="taskSearch" type="search" placeholder="${t("Rechercher…")}" value="${esc(state.taskQuery)}"></label>
+      <details class="filters-disclosure disclosure" ${wide || count ? "open" : ""}><summary>${t("Filtres{0}", [count ? ` (${count})` : ""])}</summary>
+      <div class="task-toolbar-filters">
+        <label class="form-field compact-field"><span class="field-name">${t("Priorité")}</span><select data-task-filter="priority">${option("", t("Priorité"), filters.priority)}${[3, 2, 0, 1].map((p) => option(String(p), PRIORITY_LABEL[p], filters.priority)).join("")}</select></label>
+        <label class="form-field compact-field"><span class="field-name">${t("Catégorie")}</span><select data-task-filter="category">${option("", t("Catégorie"), filters.category)}${categories.map((name) => option(name, name, filters.category)).join("")}</select></label>
+        ${caps.tags ? `<label class="form-field compact-field"><span class="field-name">${t("Étiquette")}</span><select data-task-filter="tag">${option("", t("Étiquette"), filters.tag)}${tags.map((name) => option(name, `#${name}`, filters.tag)).join("")}</select></label>` : ""}
+        ${active ? `<button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.clearTaskFilters()">${t("Effacer les filtres")}</button>` : ""}
+      </div>
+      </details>
+    </div>`;
+  }
+
+  async function viewTasks(seq = state.refreshSeq) {
+    const page = document.getElementById("pageView");
+    showSkeleton(page, t("Chargement des tâches"));
+    const [tasks, categories, events] = await Promise.all([
+      recentTasks(),
+      state.categories ? Promise.resolve(state.categories) : api("/api/categories"),
+      cockpitEvents(),
+    ]);
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
+    state.categories = categories;
+    state.allTasks = tasks;
+    const caps = taskCaps(tasks);
+    state.taskCaps = caps;
+    const focusTarget = state.focusTask ? tasks.find((task) => Number(task.id) === state.focusTask) : null;
+    if (focusTarget) {
+      state.taskFilter = filterForTask(focusTarget);
+      state.taskMode = "list";
+      state.taskPick = state.focusTask;
+    }
+    const mode = state.taskMode || readPref("task-mode", "list");
+    state.taskMode = mode;
+    const actions = `<div class="segmented" role="group" aria-label="${t("Affichage")}">
+        <button type="button" aria-pressed="${mode === "list"}" onclick="HelvyxUI.setTaskMode('list')">${icons.tasks}<span>${t("Liste")}</span></button>
+        <button type="button" aria-pressed="${mode === "board"}" onclick="HelvyxUI.setTaskMode('board')">${icons.today}<span>${t("Tableau")}</span></button>
+      </div>
+      <button class="btn new-task-action" type="button" onclick="HelvyxUI.openTaskComposer()">${icons.add}<span>${t("Nouvelle tâche")}</span></button>`;
+    setTaskBadge(tasks);
+    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
+    page.innerHTML = `${pageHeader(t("Tâches"), t("Organise, priorise et déplace tes tâches. Une décision explicite quand une échéance est dépassée."), actions)}
+      <div class="${mode === "list" ? "tasks-layout" : ""}">
+      <section class="panel task-filters-panel">
+        ${taskToolbar(tasks, caps)}
+        ${mode === "list" ? `<div class="task-filters" role="group" aria-label="${t("Filtrer par état")}">
+          ${[
+            ["active", t("À faire")],
+            ["today", t("Aujourd’hui")],
+            ["review", t("À décider")],
+            ["late", t("Gardées en retard")],
+            ["done", t("Terminées")],
+            ["dismissed", t("Retirées")],
+          ].map(([key, label]) => `<button class="filter-tab" type="button" aria-pressed="${state.taskFilter === key}" onclick="HelvyxUI.setTaskFilter('${key}')">${label}<span> ${tasks.filter((task) => taskMatchesFilter(task, key) && taskPassesFilters(task)).length}</span></button>`).join("")}
+        </div>` : ""}
+      </section>
+      ${mode === "board" ? '<div class="task-board" id="taskBoard"></div>' : `<section class="panel tasks-list"><div id="taskList" class="list"></div></section>
+      <div class="tasks-side"><aside class="pane" id="taskInspector" aria-label="${t("Tâche choisie")}" tabindex="0"></aside>${dayPane(events)}</div>`}
+      </div>`;
+    document.getElementById("taskSearch").addEventListener("input", (event) => {
+      state.taskQuery = event.target.value;
+      renderTaskCollection();
+    });
+    page.querySelectorAll("[data-task-filter]").forEach((select) => select.addEventListener("change", () => {
+      state.taskFilters[select.dataset.taskFilter] = select.value;
+      refresh({ quiet: true });
+    }));
+    // From the tablet up a title fills the inspector; on the phone, and from "Modifier…", it opens the sheet.
+    document.getElementById("taskList")?.addEventListener("click", (event) => {
+      const row = event.target.closest(".task-title")?.closest(".task-row");
+      if (!row || PHONE.matches) return;
+      event.stopPropagation();
+      state.taskPick = Number(row.dataset.taskId);
+      paintInspector(true);
+    }, true);
+    renderTaskCollection();
+    // Phone: the filters scroll sideways, so bring the selected one back into view after a redraw.
+    const filters = page.querySelector(".task-filters");
+    const selected = filters?.querySelector('[aria-pressed="true"]');
+    if (selected) filters.scrollLeft = Math.max(0, selected.getBoundingClientRect().right - filters.getBoundingClientRect().right);
+    if (state.focusTask) {
+      const row = document.querySelector(`#pageView [data-task-id="${state.focusTask}"]`);
+      state.focusTask = null;
+      if (row) highlightRow(row);
+    }
+  }
+
+  function renderTaskCollection() {
+    if (document.getElementById("taskBoard")) renderTaskBoard();
+    else renderTaskList();
+  }
+
+  function renderTaskBoard() {
+    const board = document.getElementById("taskBoard");
+    if (!board) return;
+    const tasks = (state.allTasks || []).filter(taskPassesFilters);
+    const columns = BOARD_COLUMNS.map(([key, label, hint]) => {
+      let items = tasks.filter((task) => taskBucket(task) === key);
+      if (key === "done") items = items.sort((a, b) => String(b.done_at || "").localeCompare(String(a.done_at || ""))).slice(0, 12);
+      else items = items.sort((a, b) => (Number(b.priority) || 0) - (Number(a.priority) || 0) || String(a.due_at || "9999").localeCompare(String(b.due_at || "9999")));
+      return `<section class="board-column" data-column="${key}" aria-labelledby="col-${key}">
+        <header class="board-column-head"><h2 id="col-${key}">${label}</h2><span class="panel-count ${key === "overdue" && items.length ? "is-danger" : ""}">${items.length}</span></header>
+        <p class="board-column-hint">${hint}</p>
+        <div class="board-column-cards">${items.map(taskCard).join("") || `<p class="board-empty">${t("Aucune tâche.")}</p>`}</div>
+      </section>`;
+    }).join("");
+    board.innerHTML = columns;
+    bindBoardDrag(board);
+    bindBoardFade(board);
+    hidePendingRows();
+  }
+
+  // The right-edge fade means "more columns": it is dropped once the board is scrolled to its end.
+  function syncBoardFade(board) {
+    board.classList.toggle("is-scroll-end", board.scrollLeft + board.clientWidth >= board.scrollWidth - 2);
+  }
+  function bindBoardFade(board) {
+    syncBoardFade(board);
+    board.onscroll = () => syncBoardFade(board); // a property, not addEventListener: re-renders must not stack listeners
+  }
+
+  // Desktop drag & drop. Touch and keyboard use the "Déplacer" menu on each card.
+  function bindBoardDrag(board) {
+    if (!window.matchMedia("(pointer: fine)").matches) return;
+    board.querySelectorAll(".task-card:not(.is-done)").forEach((card) => {
+      card.draggable = true;
+      card.addEventListener("dragstart", (event) => {
+        event.dataTransfer.setData("text/plain", card.dataset.taskId);
+        event.dataTransfer.effectAllowed = "move";
+        card.classList.add("is-dragging");
+        board.classList.add("is-dragging");
+      });
+      card.addEventListener("dragend", () => {
+        card.classList.remove("is-dragging");
+        board.classList.remove("is-dragging");
+        board.querySelectorAll(".is-drop-target").forEach((column) => column.classList.remove("is-drop-target"));
+      });
+    });
+    board.querySelectorAll(".board-column").forEach((column) => {
+      if (column.dataset.column === "overdue") return;
+      column.addEventListener("dragover", (event) => {
+        event.preventDefault();
+        column.classList.add("is-drop-target");
+      });
+      column.addEventListener("dragleave", (event) => {
+        if (!column.contains(event.relatedTarget)) column.classList.remove("is-drop-target");
+      });
+      column.addEventListener("drop", (event) => {
+        event.preventDefault();
+        column.classList.remove("is-drop-target");
+        const id = Number(event.dataTransfer.getData("text/plain"));
+        if (id) moveTask(id, column.dataset.column);
+      });
+    });
+  }
+
+  function atTime(date, hours, minutes = 0) {
+    const copy = new Date(date);
+    copy.setHours(hours, minutes, 0, 0);
+    return copy;
+  }
+
+  // Date a task gets when it is moved into a board column.
+  function dueForColumn(task, column) {
+    const now = new Date();
+    const current = task.due_at ? new Date(task.due_at) : null;
+    if (column === "today") {
+      const keepTime = current && current.getHours() + current.getMinutes() > 0;
+      let due = keepTime ? atTime(now, current.getHours(), current.getMinutes()) : atTime(now, 18);
+      if (due <= now) due = new Date(Math.ceil((now.getTime() + 30 * 60000) / (15 * 60000)) * 15 * 60000);
+      return due;
+    }
+    if (column === "week") {
+      if (current && current >= startOfDay(1) && current < startOfDay(7)) return current;
+      return atTime(startOfDay(1), current ? current.getHours() || 9 : 9, current ? current.getMinutes() : 0);
+    }
+    if (column === "later") return atTime(startOfDay(7), 9);
+    return null;
+  }
+
+  async function moveTask(id, column) {
+    const task = (state.allTasks || []).find((entry) => Number(entry.id) === Number(id));
+    if (!task) return;
+    document.querySelectorAll(".move-menu[open]").forEach((menu) => menu.removeAttribute("open"));
+    if (column === "overdue") return toast(t("Une tâche passe en retard toute seule quand sa date est dépassée."));
+    if (column === "done") return taskAction(id, "complete", null, "list");
+    if (taskBucket(task) === column) return;
+    const due = dueForColumn(task, column);
+    const previous = task.due_at ? (task.due_all_day ? { due_date: isoDate(task.due_at) } : { due_at: task.due_at }) : { due_at: null };
+    const body = task.due_all_day ? { due_date: isoDate(due) } : { due_at: due.toISOString() };
+    try {
+      await api(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+      await refresh({ quiet: true });
+      toast(t("« {0} » : {1}.", [task.title, formatDate(due, task.due_all_day ? { weekday: "long", dateOnly: true } : { weekday: "long" })]), {
+        label: t("Annuler"),
+        run: async () => {
+          try {
+            await api(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(previous) });
+            await refresh({ quiet: true });
+            toast(t("Déplacement annulé."));
+          } catch (failure) {
+            toast(failure.message);
+          }
+        },
+      });
+    } catch (failure) {
+      toast(failure.message);
+    }
+  }
+
+  function setTaskMode(mode) {
+    state.taskMode = mode;
+    writePref("task-mode", mode);
+    refresh();
+  }
+
+  function clearTaskFilters() {
+    state.taskFilters = { priority: "", category: "", tag: "" };
+    state.taskQuery = "";
+    refresh({ quiet: true });
+  }
+
+  function taskMatchesFilter(task, filter) {
+    if (filter === "active") return task.status === "open" || task.status === "late";
+    if (filter === "today") return task.status === "open" && task.due_at && sameDay(task.due_at, new Date()) && !isOverdue(task);
+    if (filter === "review") return isOverdue(task);
+    return task.status === filter;
+  }
+
+  function renderTaskList() {
+    const target = document.getElementById("taskList");
+    if (!target) return;
+    const tasks = (state.allTasks || []).filter((task) => taskMatchesFilter(task, state.taskFilter) && taskPassesFilters(task));
+    if (!tasks.length) {
+      const [title, hint, label, action] = {
+        today: [t("Rien d’autre prévu aujourd’hui."), t("Les tâches avec une échéance aujourd’hui apparaissent ici."), t("Voir toutes les tâches"), () => setTaskFilter("active")],
+        review: [t("Aucune échéance à décider."), t("Si une date passe, Helvyx te demandera quoi faire à la prochaine ouverture."), t("Voir les tâches actives"), () => setTaskFilter("active")],
+        done: [t("Aucune tâche terminée pour l’instant."), t("Une tâche terminée reste ici 24 h, puis tu la retrouves dans la Corbeille."), t("Ouvrir la Corbeille"), () => navigate("trash")],
+        dismissed: [t("Aucune tâche retirée."), t("Retirer une tâche la masque seulement dans Helvyx ; la source reste intacte."), t("Ouvrir la Corbeille"), () => navigate("trash")],
+      }[state.taskFilter] || [t("Ta liste est vide."), t("Ajoute une tâche, ou transforme un événement du calendrier en action concrète."), t("Créer une tâche"), () => openTaskComposer()];
+      target.replaceChildren(emptyState(title, hint, label, action));
+      paintInspector();
+      return;
+    }
+    // Open tasks first (by due date, no date last), then done ones; one group per moment.
+    const ordered = [...tasks].sort((a, b) =>
+      (a.status === "done") - (b.status === "done")
+      || String(a.due_at || "9999").localeCompare(String(b.due_at || "9999")));
+    const groupOf = (task) => (task.status === "late" ? "late" : taskBucket(task) || "dismissed");
+    const groups = [["overdue", t("À décider")], ["late", t("Gardées en retard")], ["today", t("Aujourd’hui")], ["week", t("Cette semaine")], ["later", t("Plus tard")], ["done", t("Terminées")], ["dismissed", t("Retirées")]];
+    target.innerHTML = groups.map(([key, label]) => {
+      const rows = ordered.filter((task) => groupOf(task) === key);
+      return rows.length ? `<section class="task-group" data-group="${key}" aria-labelledby="group-${key}"><h2 id="group-${key}">${label} <span>${rows.length}</span></h2>${rows.map((task) => taskRow(task)).join("")}</section>` : "";
+    }).join("");
+    hydrateMarkdown(target);
+    hidePendingRows();
+  }
+
+  // The task beside the list: the chosen one, or the first one still shown.
+  function paintInspector(chosen = false) {
+    const pane = document.getElementById("taskInspector");
+    if (!pane) return;
+    const rows = [...document.querySelectorAll("#taskList .task-row:not([hidden])")];
+    const row = rows.find((entry) => Number(entry.dataset.taskId) === state.taskPick) || rows[0];
+    rows.forEach((entry) => entry.setAttribute("aria-current", String(entry === row)));
+    const task = row && state.taskIndex.get(Number(row.dataset.taskId));
+    state.taskPick = task ? Number(task.id) : null;
+    pane.classList.toggle("is-new", chosen);
+    if (chosen) pane.parentElement.scrollTop = 0;
+    if (!task) return void (pane.innerHTML = `<p class="pane-empty">${t("Choisis une tâche pour la lire ici.")}</p>`);
+    const id = Number(task.id);
+    const active = task.status === "open" || task.status === "late";
+    const checks = Array.isArray(task.checklist) ? [...task.checklist].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) : [];
+    const facts = [
+      [t("Échéance"), task.due_at ? `<time class="${isOverdue(task) || task.status === "late" ? "rub" : ""}" datetime="${esc(task.due_at)}">${dueLabel(task, { weekday: "long" })}</time>` : t("Sans échéance")],
+      [t("Prévue le"), task.scheduled_date ? dayLabel(task.scheduled_date) : ""],
+      [t("Commence le"), task.start_date ? dayLabel(task.start_date) : ""],
+      [t("Priorité"), PRIORITY_LABEL[Number(task.priority) || 0]],
+      [t("Catégorie"), esc(task.category || "")],
+      [t("Étiquettes"), taskTags(task).map((tag) => `#${esc(tag)}`).join(", ")],
+      [t("Origine"), originChip(task, "task")],
+    ].filter(([, value]) => value);
+    pane.innerHTML = `<h2>${esc(task.title)}</h2>
+      <dl class="pane-facts">${facts.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join("")}</dl>
+      ${task.description ? `<div class="doc-rendered" data-md>${esc(task.description)}</div>` : ""}
+      ${checks.length ? `<ul class="pane-checks" aria-label="${t("Liste de contrôle")}">${checks.map((check) => `<li class="${check.done ? "is-done" : ""}"><span>${esc(check.title ?? check.text ?? "")}${check.done ? `<span class="visually-hidden"> ${t("(fait)")}</span>` : ""}</span></li>`).join("")}</ul>` : ""}
+      <div class="pane-actions">${active
+        ? `<button class="btn btn-primary" type="button" onclick="HelvyxUI.taskAction(${id},'complete',this,'list')">${t("Terminée")}</button>`
+        : `<button class="btn" type="button" onclick="HelvyxUI.taskAction(${id},'reopen',this,'list')">${t("Rouvrir")}</button>`}
+        <button class="btn" type="button" onclick="HelvyxUI.openTaskDetail(${id})">${active ? t("Modifier…") : t("Ouvrir la fiche")}</button></div>`;
+    hydrateMarkdown(pane);
+  }
+
+  function setTaskFilter(filter) {
+    state.taskFilter = filter;
+    refresh();
+  }
+
+  const TASK_MESSAGES = {
+    complete: t("Tâche terminée."),
+    keep_overdue: t("Tâche gardée dans « En retard »."),
+    reschedule: t("Nouvelle échéance enregistrée."),
+    dismiss: t("Tâche retirée de Helvyx. La source n’a pas été modifiée."),
+    reopen: t("Tâche rouverte."),
+  };
+  const UNDOABLE = ["complete", "keep_overdue", "dismiss"];
+
+  function hidePendingRows() {
+    const waiting = new Set(storedDecisions().map((entry) => entry.id));
+    if (state.pendingAction) waiting.add(state.pendingAction.id);
+    document.querySelectorAll("#pageView [data-task-id]").forEach((row) => {
+      row.hidden = waiting.has(Number(row.dataset.taskId));
+      row.classList.remove("is-completing");
+      row.querySelector(".task-mark")?.classList.remove("is-popping");
+    });
+    paintInspector();
+  }
+
+  // Sends a delayed action now (navigation, a second action, the app going to background).
+  function commitPendingAction({ keepalive = false } = {}) {
+    const pending = state.pendingAction;
+    if (!pending) return null;
+    clearTimeout(pending.timer);
+    state.pendingAction = null;
+    // From here "Annuler" is over: any start may send it again (sendStoredDecisions).
+    storeDecision({ ...pending.entry, until: 0 });
+    const request = { method: "POST", body: JSON.stringify({ action: pending.action }) };
+    if (keepalive) {
+      // The page may die before the reply: the decision stays stored until the server has it.
+      fetch(`/api/tasks/${pending.id}/action`, { ...request, credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" } })
+        .then((response) => { if (response.ok) forgetDecision(pending.id); })
+        .catch(() => {});
+      return null;
+    }
+    return api(`/api/tasks/${pending.id}/action`, request)
+      .then(() => {
+        forgetDecision(pending.id);
+        return refresh({ quiet: true });
+      })
+      .catch((failure) => {
+        if (canRetry(failure) && storedDecisions().some((entry) => entry.id === pending.id)) {
+          toast(t("Serveur injoignable : ton action est gardée sur cet appareil et partira dès son retour."));
+          return;
+        }
+        forgetDecision(pending.id);
+        hidePendingRows();
+        toast(t("L’action n’a pas pu être enregistrée : {0}", [failure.message]));
+      });
+  }
+
+  // Decisions the server has not confirmed yet, kept on this device from the click on:
+  // { id, action, until: end of the "Annuler" delay (0 once it is over), before: the task as it was seen }.
+  const UNSENT_KEY = "helvyx-unsent-action";
+  const ACTION_RESULT = { complete: "done", keep_overdue: "late", dismiss: "dismissed" };
+
+  function storedDecisions() {
+    try {
+      // Up to v0.3.1.6 the key held one object.
+      return [JSON.parse(localStorage.getItem(UNSENT_KEY) || "[]")].flat().filter((entry) => entry?.id);
+    } catch { return []; }
+  }
+
+  function writeDecisions(list) {
+    try {
+      if (list.length) localStorage.setItem(UNSENT_KEY, JSON.stringify(list));
+      else localStorage.removeItem(UNSENT_KEY);
+    } catch { /* storage unavailable: the decision is only sent the normal way */ }
+  }
+
+  const forgetDecision = (id) => writeDecisions(storedDecisions().filter((entry) => entry.id !== id));
+  const storeDecision = (decision) => writeDecisions([...storedDecisions().filter((entry) => entry.id !== decision.id), decision]);
+  const taskStamp = (task) => JSON.stringify([task.status, task.due_at ?? null, task.updated_at ?? null]);
+  const canRetry = (failure) => failure.offline || failure.unauthorized || failure.status >= 500;
+
+  // At each start, reconnection and return to the app: sends what the server does not have. It reads the task first, so a
+  // decision that arrived is never sent twice and a change made elsewhere since then wins.
+  async function sendStoredDecisions() {
+    if (state.sendingDecisions || !storedDecisions().length) return;
+    state.sendingDecisions = true;
+    clearTimeout(state.decisionTimer);
+    let sent = false;
+    try {
+      for (const { id, action, until, before } of storedDecisions()) {
+        if (until > Date.now()) continue; // another tab may still cancel it
+        try {
+          const task = await api(`/api/tasks/${id}`);
+          if (task.status !== ACTION_RESULT[action]) {
+            if (task.trashed_at || !before || taskStamp(task) !== before) {
+              toast(t("« {0} » a changé entre-temps : ton action faite avant la fermeture n’a pas été appliquée.", [task.title]));
+            } else {
+              await api(`/api/tasks/${id}/action`, { method: "POST", body: JSON.stringify({ action }) });
+              toast(TASK_MESSAGES[action]);
+            }
+          }
+        } catch (failure) {
+          if (canRetry(failure)) return; // kept for the next start
+        }
+        forgetDecision(id);
+        sent = true;
+      }
+      const waiting = storedDecisions().filter((entry) => entry.until);
+      const known = decisionsSeen;
+      decisionsSeen = new Map(waiting.map((entry) => [decisionKey(entry), known.get(decisionKey(entry)) ?? performance.now()]));
+      const next = Math.min(...waiting.map((entry) => entry.until));
+      // A clock set back must not hold a decision for longer than the delay itself.
+      if (Number.isFinite(next)) state.decisionTimer = setTimeout(releaseDecisions, Math.min(Math.max(next - Date.now(), 0), UNDO_DELAY) + 1000);
+    } finally {
+      state.sendingDecisions = false;
+      if (sent) refresh({ quiet: true });
+    }
+  }
+
+  // When this page first saw each waiting decision, on a clock that nobody sets.
+  let decisionsSeen = new Map();
+  const decisionKey = (entry) => `${entry.id}:${entry.until}`;
+  const delayOver = (entry) => entry.until <= Date.now() || performance.now() - decisionsSeen.get(decisionKey(entry)) >= UNDO_DELAY;
+
+  // The delay of a page that died (crash, battery) is over: its decision may go. A cancelled one is no longer stored, and
+  // one whose own delay still runs waits for the next turn: another window may still cancel it.
+  function releaseDecisions() {
+    writeDecisions(storedDecisions().map((entry) => (entry.id === state.pendingAction?.id || !delayOver(entry) ? entry : { ...entry, until: 0 })));
+    sendStoredDecisions();
+  }
+
+  // Today and Tâches: hide the row, wait UNDO_DELAY, then send. "Annuler" in the toast cancels.
+  function deferTaskAction(id, action) {
+    commitPendingAction();
+    const task = state.taskIndex.get(id);
+    const entry = { id, action, until: Date.now() + UNDO_DELAY, before: task ? taskStamp(task) : null };
+    storeDecision(entry);
+    state.pendingAction = { id, action, entry, timer: setTimeout(() => commitPendingAction(), UNDO_DELAY) };
+    const rows = action === "complete" ? document.querySelectorAll(`#pageView .task-row[data-task-id="${id}"]`) : [];
+    rows.forEach((row) => {
+      row.classList.add("is-completing");
+      row.querySelector("button.task-mark")?.classList.add("is-popping");
+    });
+    if (rows.length) setTimeout(hidePendingRows, 250); // lets the check pop and the row fade (--dur) before it goes
+    else hidePendingRows();
+    toast(TASK_MESSAGES[action], {
+      label: t("Annuler"),
+      run: () => {
+        // Past the delay another window may have sent it, even if this page's timer is late (the computer slept).
+        if (state.pendingAction?.id !== id || Date.now() >= state.pendingAction.entry.until) {
+          toast(t("Trop tard : l’action est déjà envoyée."));
+          return;
+        }
+        clearTimeout(state.pendingAction.timer);
+        state.pendingAction = null;
+        forgetDecision(id);
+        hidePendingRows();
+        toast(t("Action annulée. Rien n’a changé."));
+      },
+    });
+  }
+
+  async function taskAction(id, action, button, context = "list") {
+    if (context !== "dialog" && UNDOABLE.includes(action)) {
+      deferTaskAction(Number(id), action);
+      return;
+    }
+    const previous = button?.innerHTML;
+    if (button) {
+      button.disabled = true;
+      button.textContent = "…";
+    }
+    try {
+      let dueAt;
+      if (action === "reschedule") {
+        const input = document.getElementById(`reschedule-date-${context}-${id}`);
+        dueAt = input?.value ? dateValueToIso(input.value) : null;
+        if (!dueAt) throw new Error(t("Choisis une date et une heure."));
+      }
+      await api(`/api/tasks/${id}/action`, {
+        method: "POST",
+        body: JSON.stringify({ action, ...(dueAt ? { due_at: dueAt } : {}) }),
+      });
+      await refresh({ quiet: true });
+      toast(TASK_MESSAGES[action] || t("Tâche mise à jour."));
+    } catch (failure) {
+      toast(failure.message);
+      if (button) {
+        button.disabled = false;
+        button.innerHTML = previous;
+      }
+    }
+  }
+
+  function toggleReschedule(id, prefix) {
+    const form = document.getElementById(`reschedule-${prefix}-${id}`);
+    if (!form) return;
+    form.hidden = !form.hidden;
+    if (!form.hidden) document.getElementById(`reschedule-date-${prefix}-${id}`)?.focus();
+    else flushPendingRefresh();
+  }
+
+  async function snoozeTask(id, preset, button, context) {
+    button.disabled = true;
+    try {
+      const updated = await api(`/api/tasks/${id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset }) });
+      await refresh({ quiet: true });
+      toast(t("Rappel : {0}.", [updated?.remind_at ? formatDate(updated.remind_at, { weekday: "long" }) : button.textContent]));
+    } catch (failure) {
+      button.disabled = false;
+      toast(failure.message);
+    }
+  }
+
+  async function saveReschedule(id, prefix, button) {
+    return taskAction(id, "reschedule", button, prefix);
+  }
+

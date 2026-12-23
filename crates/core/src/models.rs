@@ -1,3 +1,4 @@
+use crate::stamp::Stamp;
 use crate::task::TaskStatus;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -9,7 +10,7 @@ pub struct User {
     pub username: String,
     #[serde(skip_serializing)]
     pub password_hash: String,
-    pub created_at: String,
+    pub created_at: Stamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -20,13 +21,13 @@ pub struct Source {
     pub config: String,
     pub enabled: i64,
     pub schedule_hours: i64,
-    pub last_sync_at: Option<String>,
+    pub last_sync_at: Option<Stamp>,
     pub last_status: Option<String>,
     pub last_error: Option<String>,
     /// Warning of the last full read (unreadable events); kept by a 304 and by an error.
     #[serde(default)]
     pub unreadable_note: Option<String>,
-    pub created_at: String,
+    pub created_at: Stamp,
     #[serde(skip)]
     pub http_etag: Option<String>,
     #[serde(skip)]
@@ -49,16 +50,16 @@ pub struct Item {
     pub author: Option<String>,
     pub category: Option<String>,
     pub labels: Option<String>,
-    pub due_at: Option<String>,
-    pub start_at: Option<String>,
-    pub end_at: Option<String>,
+    pub due_at: Option<Stamp>,
+    pub start_at: Option<Stamp>,
+    pub end_at: Option<Stamp>,
     pub status: String,
     pub priority: i64,
     pub content_hash: Option<String>,
     pub raw: Option<String>,
-    pub fetched_at: String,
-    pub created_at: String,
-    pub updated_at: String,
+    pub fetched_at: Stamp,
+    pub created_at: Stamp,
+    pub updated_at: Stamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -71,7 +72,7 @@ pub struct Document {
     pub sha256: String,
     pub size: i64,
     pub pages: Option<i64>,
-    pub created_at: String,
+    pub created_at: Stamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -84,8 +85,8 @@ pub struct Annotation {
     pub rect: Option<String>,
     pub color: Option<String>,
     pub note_md: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
+    pub created_at: Stamp,
+    pub updated_at: Stamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -98,8 +99,8 @@ pub struct Note {
     /// JSON array of tags.
     pub tags: String,
     pub pinned: bool,
-    pub created_at: String,
-    pub updated_at: String,
+    pub created_at: Stamp,
+    pub updated_at: Stamp,
     pub event_id: Option<i64>,
     /// Empty when the note has none.
     pub category: String,
@@ -142,25 +143,28 @@ pub struct Event {
     pub item_id: Option<i64>,
     pub uid: String,
     pub title: String,
-    pub start_at: String,
-    pub end_at: Option<String>,
+    pub start_at: Stamp,
+    pub end_at: Option<Stamp>,
     pub all_day: i64,
     pub location: Option<String>,
     pub rrule: Option<String>,
     pub category: Option<String>,
     pub labels: Option<String>,
-    pub created_at: String,
+    pub created_at: Stamp,
     pub description: Option<String>,
     pub color: Option<String>,
     pub reminder_minutes: Option<i64>,
     pub hidden: i64,
     pub note: Option<String>,
     pub manual: i64,
-    pub updated_at: Option<String>,
-    pub trashed_at: Option<String>,
+    pub updated_at: Option<Stamp>,
+    pub trashed_at: Option<Stamp>,
     pub archived: i64,
     /// Deleted occurrences of the series: JSON array of RFC3339 instants.
     pub exdates: Option<String>,
+    /// Minutes before. `None`: the setting shared by every event; empty: no reminder.
+    pub reminders: Option<Vec<i64>>,
+    pub url: Option<String>,
     /// Filled by the event queries only (absent from `SELECT *`): the source
     /// of the event's item, `None` for manual events.
     #[sqlx(default)]
@@ -180,14 +184,14 @@ pub struct Task {
     pub id: i64,
     pub item_id: Option<i64>,
     pub title: String,
-    pub due_at: Option<String>,
-    pub remind_at: Option<String>,
-    pub done_at: Option<String>,
+    pub due_at: Option<Stamp>,
+    pub remind_at: Option<Stamp>,
+    pub done_at: Option<Stamp>,
     pub priority: i64,
     pub category: Option<String>,
     pub labels: Option<String>,
     pub status: TaskStatus,
-    pub created_at: String,
+    pub created_at: Stamp,
     pub managed_by_source: i64,
     /// The user's description, else the linked item's body (see `TASK_COLUMNS`).
     pub description: Option<String>,
@@ -197,8 +201,11 @@ pub struct Task {
     pub event_id: Option<i64>,
     pub position: i64,
     pub origin: String,
-    pub updated_at: Option<String>,
-    pub trashed_at: Option<String>,
+    pub updated_at: Option<Stamp>,
+    pub trashed_at: Option<Stamp>,
+    /// Days written in an Obsidian note (⏳ and 🛫): when to work on it, not when it is due.
+    pub scheduled_date: Option<chrono::NaiveDate>,
+    pub start_date: Option<chrono::NaiveDate>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -209,11 +216,11 @@ pub struct Notification {
     pub body: Option<String>,
     pub channel: String,
     pub priority: i64,
-    pub scheduled_at: Option<String>,
-    pub sent_at: Option<String>,
+    pub scheduled_at: Option<Stamp>,
+    pub sent_at: Option<Stamp>,
     pub status: String,
     pub actions: Option<String>,
-    pub created_at: String,
+    pub created_at: Stamp,
     pub dedupe_key: Option<String>,
     pub kind: String,
     pub task_id: Option<i64>,
@@ -228,8 +235,8 @@ pub struct Notification {
 pub struct SyncRun {
     pub id: i64,
     pub source_id: i64,
-    pub started_at: String,
-    pub finished_at: Option<String>,
+    pub started_at: Stamp,
+    pub finished_at: Option<Stamp>,
     pub status: String,
     pub items_new: i64,
     pub items_updated: i64,

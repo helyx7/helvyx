@@ -13,8 +13,11 @@ use chrono::{DateTime, Utc};
 use helvyx_core::{config::Config, models::Source};
 
 pub mod caldav;
+pub mod caldav_discovery;
+pub mod forge;
 pub mod ics;
 pub mod local;
+pub mod obsidian_parse;
 pub mod rss;
 pub mod vault_tasks;
 pub mod webdav;
@@ -26,7 +29,7 @@ pub use rss::RssFeed;
 pub use webdav::WebDav;
 
 /// One attachment discovered by a source.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct IncomingDoc {
     pub filename: String,
     pub mime: Option<String>,
@@ -38,7 +41,7 @@ pub struct IncomingDoc {
 /// Every source converts its own payload (mail, event, file, page…) into this.
 /// The engine only knows about this shape, so a new source never touches the
 /// database layer.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct IncomingItem {
     pub external_id: String,
     pub kind: String,
@@ -59,6 +62,8 @@ pub struct IncomingItem {
     pub event_uid: Option<String>,
     pub raw: Option<String>,
     pub docs: Vec<IncomingDoc>,
+    /// Set for a task read in an Obsidian note only.
+    pub vault: Option<vault_tasks::VaultTask>,
 }
 
 impl IncomingItem {
@@ -86,6 +91,7 @@ impl IncomingItem {
             event_uid: None,
             raw: None,
             docs: Vec::new(),
+            vault: None,
         }
     }
 }
@@ -103,7 +109,7 @@ pub struct Fetched {
     pub etag: Option<String>,
     pub last_modified: Option<String>,
     pub complete: bool,
-    /// Unreadable entries whose UID is known: their events are protected from removal.
+    /// Unreadable entries whose UID (or path) is known: what they made is protected from removal.
     pub keep: Vec<String>,
     /// Number of unreadable entries, shown to the user after the sync.
     pub unreadable: usize,
@@ -149,9 +155,17 @@ pub trait SourceFetcher: Send + Sync {
 pub const KINDS: &[(&str, &str)] = &[
     ("local", "Dossier local (Markdown, PDF, images…)"),
     ("ics", "Flux iCalendar (Moodle, Outlook, tout agenda)"),
-    ("rss", "Flux RSS ou Atom (blog, actualités)"),
+    ("rss", "Flux RSS, Atom ou JSON Feed (blog, actualités)"),
     ("caldav", "Agenda CalDAV (Nextcloud, Fastmail, DavMail…)"),
     ("webdav", "Dossier WebDAV (Markdown, texte, PDF)"),
+    (
+        "github",
+        "Tickets et pull requests GitHub qui te sont assignés (lecture seule)",
+    ),
+    (
+        "gitlab",
+        "Tickets et merge requests GitLab qui te sont assignés (lecture seule)",
+    ),
     (
         "graph",
         "Microsoft Graph (Outlook, Teams, SharePoint) — à venir",
@@ -190,6 +204,12 @@ pub fn fetcher(cfg: &Config, source: &Source) -> Result<Box<dyn SourceFetcher>> 
         )?)),
         "webdav" => Ok(Box::new(WebDav::from_config(
             &crate::dav_secret::full_config(&cfg.paths.data_dir, source)?,
+            cfg.sources.allow_private_ics,
+        )?)),
+        kind @ ("github" | "gitlab") => Ok(Box::new(forge::Forge::from_config(
+            kind,
+            &crate::dav_secret::full_config(&cfg.paths.data_dir, source)?,
+            tz,
             cfg.sources.allow_private_ics,
         )?)),
         other => bail!("source kind '{other}' is not implemented yet"),

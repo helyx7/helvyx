@@ -1,9 +1,9 @@
 //! CalDAV and WebDAV passwords: one private file per source, `<data_dir>/source-secrets/<id>`
-//! (folder 700, file 600), never in `sources.config` (#34). `scripts/backup.sh` copies the folder.
+//! (folder 700, file 600), never in `sources.config`. `scripts/backup.sh` copies the folder.
 
 use anyhow::{Context, Result};
 use helvyx_core::models::Source;
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -62,26 +62,31 @@ pub(crate) fn full_config(data_dir: &Path, source: &Source) -> Result<String> {
 }
 
 /// Move the passwords older versions kept in `sources.config` to their files, then
-/// rewrite the database so no old page or journal still holds them. Run at startup.
-pub async fn move_out_of_database(pool: &SqlitePool, data_dir: &Path) -> Result<usize> {
+/// rewrite the table so no dead row still holds them (the server's WAL drops them in time). Run at startup.
+pub async fn move_out_of_database(pool: &PgPool, data_dir: &Path) -> Result<usize> {
     let rows: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT id, json_extract(config, '$.password') FROM sources
-         WHERE kind IN ('caldav', 'webdav') AND json_extract(config, '$.password') IS NOT NULL",
+        "SELECT id, config FROM sources
+         WHERE kind IN ('caldav', 'webdav') AND json_field(config, 'password') IS NOT NULL",
     )
     .fetch_all(pool)
     .await?;
-    for (id, password) in &rows {
-        store(data_dir, *id, password)?;
-        sqlx::query("UPDATE sources SET config = json_remove(config, '$.password') WHERE id = ?")
+    for (id, config) in &rows {
+        let mut config: serde_json::Value = serde_json::from_str(config)?;
+        let password = config
+            .as_object_mut()
+            .and_then(|c| c.remove("password"))
+            .unwrap_or_default();
+        store(data_dir, *id, password.as_str().unwrap_or_default())?;
+        sqlx::query("UPDATE sources SET config = $1 WHERE id = $2")
+            .bind(config.to_string())
             .bind(id)
             .execute(pool)
             .await?;
     }
     if !rows.is_empty() {
-        sqlx::query("VACUUM").execute(pool).await?;
-        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-            .execute(pool)
-            .await?;
+        // A plain UPDATE leaves the old row in the table's file.
+        // shortcut: a session opening at this very moment can keep it until the next vacuum.
+        sqlx::query("VACUUM FULL sources").execute(pool).await?;
     }
     Ok(rows.len())
 }
@@ -97,13 +102,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let mut cfg = helvyx_core::config::Config::default();
         cfg.paths.data_dir = dir.clone();
+        cfg.database.url = helvyx_core::testdb::url().await;
         let pool = helvyx_core::db::connect(&cfg).await.unwrap();
-        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'caldav', 'A', ?)")
+        let file = || async {
+            sqlx::query_scalar::<_, Vec<u8>>(
+                "SELECT pg_read_binary_file(pg_relation_filepath('sources'))",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        let holds = |bytes: &[u8]| bytes.windows(9).any(|w| w == b"OLDSECRET");
+        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'caldav', 'A', $1)")
             .bind(r#"{"url":"https://c.ex.ch/","username":"alice","password":"OLDSECRET"}"#)
             .execute(&pool)
             .await
             .unwrap();
+        sqlx::query("CHECKPOINT").execute(&pool).await.unwrap();
+        assert!(holds(&file().await), "the check below can see it");
         assert_eq!(move_out_of_database(&pool, &dir).await.unwrap(), 1);
+        // Other tests open sessions all the time: vacuum again until none protects the old row.
+        for attempt in 0.. {
+            sqlx::query("CHECKPOINT").execute(&pool).await.unwrap();
+            if !holds(&file().await) {
+                break;
+            }
+            assert!(attempt < 50, "a dead row keeps the password");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            sqlx::query("VACUUM FULL sources")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
         assert_eq!(move_out_of_database(&pool, &dir).await.unwrap(), 0);
 
         let mut source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = 1")
@@ -112,10 +142,6 @@ mod tests {
             .unwrap();
         assert!(!source.config.contains("OLDSECRET"), "{}", source.config);
         assert!(full_config(&dir, &source).unwrap().contains("OLDSECRET"));
-        for name in ["helvyx.db", "helvyx.db-wal"] {
-            let bytes = std::fs::read(dir.join(name)).unwrap_or_default();
-            assert!(!bytes.windows(9).any(|w| w == b"OLDSECRET"), "{name}");
-        }
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&path(&dir, 1)), 0o600);
         assert_eq!(mode(&dir.join("source-secrets")), 0o700);

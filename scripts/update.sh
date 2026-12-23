@@ -20,6 +20,15 @@ if [ -f /etc/systemd/system/helvyx.service ]; then
   exit "$rc"
 fi
 
+# Same check as install.sh, before anything is pulled or replaced: without a database
+# address the new version cannot start, the running one keeps working.
+secrets="$HOME/.config/helvyx/secrets"
+if ! [ -s "$secrets/database.env" ]; then
+  echo "!! $secrets/database.env manque : Helvyx a besoin d'une base PostgreSQL." >&2
+  echo "   Étapes : docs/exploitation/SERVER.md, « Base de données »." >&2
+  exit 1
+fi
+
 if [ -n "$(git status --porcelain)" ]; then
   echo "!! working tree is dirty — commit or stash before updating"
   git status --short

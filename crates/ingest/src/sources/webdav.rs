@@ -142,7 +142,7 @@ impl WebDav {
                 .send(
                     "PROPFIND",
                     folder,
-                    Some(PROPS),
+                    Some((PROPS, "1")),
                     StatusCode::MULTI_STATUS,
                     MAX_LIST_BYTES,
                 )
@@ -338,7 +338,10 @@ mod tests {
     async fn a_refused_login_is_an_error_without_secrets() {
         let (base, _) = fake::server(vec![fake::http("401 Unauthorized", "")]);
         let error = source(&base).fetch().await.unwrap_err().to_string();
-        assert_eq!(helvyx_core::syncerr::explain(&error).code, "http_auth");
+        assert_eq!(
+            helvyx_core::syncerr::explain("webdav", &error).code,
+            "http_auth"
+        );
         assert!(
             !error.contains("SECRET") && !error.contains("alice"),
             "{error}"

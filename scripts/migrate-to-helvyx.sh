@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Migration Helix -> Helvyx : une fois, en root, dans le CT (voir docs/exploitation/MIGRATION-HELVYX.md).
+# Migration Helix -> Helvyx : une fois, en root, sur le serveur (voir docs/exploitation/MIGRATION-HELVYX.md).
 #
 #   migrate-to-helvyx.sh --binary /chemin/vers/helvyx [--repo /root/helvyx] [--dry-run]
 #

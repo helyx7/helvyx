@@ -92,14 +92,16 @@ Chaque méthode porte un badge, le même que dans l'assistant d'installation
 
 Prends la méthode 🟢 quand elle existe.
 
-### Les cinq types de sources
+### Les sept types de sources
 
 | Type | Réglages | Ce que ça rapporte |
 |---|---|---|
 | `ics` | `url` | Agenda (iCalendar). `webcal://` devient `https://`. |
-| `rss` | `url` | Flux RSS ou Atom (200 entrées max, 4 MiB). |
-| `caldav` | `url`, `username`, `password` | Un calendrier CalDAV. L'adresse doit être celle **du calendrier lui-même** (collection) : Helvyx ne fait pas de découverte. |
+| `rss` | `url` | Flux RSS, Atom ou JSON Feed (200 entrées max, 4 MiB). |
+| `caldav` | `url`, `username`, `password` | Un calendrier CalDAV. L'adresse enregistrée est celle **du calendrier lui-même** (collection). Helvyx peut la trouver à partir de l'adresse du serveur (section 10). |
 | `webdav` | `url`, `username`, `password` | Les 40 premiers fichiers `.md`, `.txt`, `.pdf` d'un dossier, 4 MiB chacun. |
+| `github` | `password` (jeton) | Les tickets et pull requests GitHub qui te sont assignés (les 100 plus récents). |
+| `gitlab` | `url`, `password` (jeton) | Les tickets et merge requests GitLab qui te sont assignés (les 100 plus récents de chaque sorte). |
 | `local` | `path` | Un dossier du serveur, situé sous `[sources] local_roots`. |
 
 Toutes les sources sont en **lecture seule**. Pour les adresses distantes :
@@ -110,8 +112,14 @@ Toutes les sources sont en **lecture seule**. Pour les adresses distantes :
 - avec CalDAV et WebDAV, identifiants dans leurs champs (jamais dans
   l'adresse) et redirections refusées.
 
-Les mots de passe restent sur le serveur et ne sont jamais renvoyés au
-navigateur. Helvyx ne lit pas encore les boîtes mail.
+Les mots de passe et les jetons restent sur le serveur, dans un fichier privé
+par source, et ne sont jamais renvoyés au navigateur.
+
+Si le même événement se trouve dans deux sources, la première le garde. Quand
+elle est retirée ou désactivée, il continue avec l'autre à la synchronisation suivante. Un
+événement que tu as créé à la main n'est jamais remplacé.
+
+Helvyx ne lit pas encore les boîtes mail.
 
 ---
 
@@ -126,8 +134,11 @@ navigateur. Helvyx ne lit pas encore les boîtes mail.
 7. [Moodle — cours et devoirs](#7-moodle--cours-et-devoirs)
 8. [DavMail — passerelle Microsoft 365](#8-davmail--passerelle-microsoft-365)
 9. [Nextcloud / WebDAV — notes et documents](#9-nextcloud--webdav--notes-et-documents)
-10. [Flux RSS / Atom et dossiers locaux](#10-flux-rss--atom-et-dossiers-locaux)
-11. [Tester une source avant de l'enregistrer](#11-tester-une-source-avant-de-lenregistrer)
+10. [CalDAV — Radicale, Fastmail et autres serveurs](#10-caldav--radicale-fastmail-et-autres-serveurs)
+11. [Flux RSS / Atom et dossiers locaux](#11-flux-rss--atom-et-dossiers-locaux)
+12. [Dépannage rapide](#12-dépannage-rapide)
+13. [Tester une source avant de l'enregistrer](#13-tester-une-source-avant-de-lenregistrer)
+14. [GitHub et GitLab — tickets assignés](#14-github-et-gitlab--tickets-assignés)
 
 ---
 
@@ -167,14 +178,24 @@ Un gros coffre ne passera donc pas en entier : préfère la méthode A.
 
 ### Méthode A — lien ICS publié
 
-1. Outlook sur le web → **Paramètres** → **Calendrier** → **Calendriers
-   partagés** → **Publier un calendrier**.
-2. Choisis « Tous les détails », publie, copie le **lien ICS**.
-3. Ajoute une source `ics`.
+Où trouver le lien, étape par étape :
+
+1. Ouvre [outlook.office.com](https://outlook.office.com) → **Calendrier**
+   (icône dans la barre de gauche).
+2. Menu **Calendriers partagés** (ou **Partager**) → choisis ton calendrier
+   principal → **Publier un calendrier**.
+3. Sous « Détails de publication », choisis **Tous les détails** : sinon le
+   lien ICS n'expose que les titres des rendez-vous.
+4. Copie le **lien ICS** affiché après publication.
+5. Ajoute une source `ics` dans Helvyx et colle ce lien.
+
+⚠️ Le lien ICS est un secret : quiconque le possède voit ton agenda. S'il
+fuite, republie le calendrier pour obtenir un nouveau lien.
 
 ### Méthode B — DavMail
 
-Utile quand ton organisation bloque la publication ICS. Voir
+Utile quand ton organisation bloque la publication ICS. DavMail s'installe et
+se configure à part ; Helvyx ne fait que consommer son CalDAV. Voir
 [8. DavMail](#8-davmail--passerelle-microsoft-365).
 
 ---
@@ -253,9 +274,12 @@ Deux exports de Moodle. Le flux RSS donne les annonces, pas les échéances.
 
 1. Connecte-toi à ton Moodle → **Calendrier** (ou l'onglet calendrier du
    cours).
-2. **Gérer / Exporter le calendrier** → choisis le format **iCal (.ics)** et
-   copie l'URL d'export (elle contient un jeton personnel).
-3. Ajoute une source `ics` dans Helvyx.
+2. Ouvre le menu **Gérer / Exporter le calendrier** (le libellé exact varie
+   selon la version de Moodle).
+3. Choisis le format **iCal (.ics)** : Moodle génère une URL d'export.
+4. Copie cette URL — elle contient un **jeton personnel** : c'est l'adresse à
+   donner à Helvyx.
+5. Ajoute une source `ics` dans Helvyx et colle cette URL.
 
 ### Méthode B — flux RSS
 
@@ -288,24 +312,131 @@ Si DavMail tourne sur la même machine que Helvyx :
 
 ## 9. Nextcloud / WebDAV — notes et documents
 
-1. Nextcloud → **Paramètres** → **Sécurité** → crée un mot de passe
-   d'application.
-2. Fichiers : copie l'adresse WebDAV du dossier à lire et ajoute une source
-   `webdav` (🟢).
-3. Agenda : app Agenda → menu du calendrier → **Copier le lien privé**, puis
-   ajoute une source `caldav` (🟢).
+### Trouver un mot de passe d'application
+
+1. Nextcloud → avatar (haut à droite) → **Paramètres personnels**.
+2. Section **Sécurité** → **Appareils et sessions** (ou « Sécurité » selon la
+   version) → tape un nom (par exemple `helvyx`) → **Générer un mot de
+   passe**.
+3. Copie-le tout de suite : il ne s'affiche qu'une seule fois. C'est ce mot
+   de passe à mettre dans le champ `password` des sources `webdav` et
+   `caldav` — pas celui de ton compte.
+
+### Lire un dossier en WebDAV
+
+1. App **Fichiers** → ouvre le dossier à lire → note son chemin.
+2. L'adresse WebDAV a la forme
+   `https://<ton-serveur>/remote.php/dav/files/<user>/<dossier>`.
+3. Ajoute une source `webdav` (🟢) : cette adresse, ton utilisateur, le mot
+   de passe d'application. Limite : 40 fichiers, 4 MiB chacun.
+
+### Lire un calendrier (CalDAV)
+
+1. App **Agenda** → menu du calendrier → **Copier le lien privé**.
+2. Ajoute une source `caldav` (🟢) avec l'adresse du calendrier, ton
+   utilisateur et le même mot de passe d'application.
 
 ---
 
-## 10. Flux RSS / Atom et dossiers locaux
+## 10. CalDAV — Radicale, Fastmail et autres serveurs
 
-- **RSS / Atom** (🟢) : copie l'adresse du flux et ajoute une source `rss`.
-- **Dossier local** (🟢) : autorise-le dans `[sources] local_roots`, redémarre,
-  puis ajoute une source `local`.
+Helvyx parle CalDAV directement : une source `caldav` avec `url`, `username`
+et `password`. L'adresse enregistrée est celle **du calendrier lui-même** (sa
+collection).
+
+### Trouver l'adresse à partir du serveur
+
+Avec l'adresse du serveur, l'utilisateur et le mot de passe, Helvyx liste les
+calendriers du compte ; tu choisis, et l'adresse exacte est enregistrée.
+
+| Service | Adresse de départ |
+|---|---|
+| Nextcloud | `https://<ton-serveur>/remote.php/dav/` |
+| Radicale | `https://<ton-serveur>/` |
+| Fastmail | `https://caldav.fastmail.com/` |
+
+Helvyx ne contacte que ce serveur. S'il renvoie vers un autre (c'est le cas
+d'iCloud), la recherche s'arrête et le mot de passe n'est pas envoyé : entre
+alors l'adresse du calendrier à la main, comme ci-dessous.
+
+Pour les développeurs : `POST /api/sources/discover` (session requise) avec
+`{ "url": "...", "username": "...", "password": "..." }` répond
+`[{ "name", "url" }]` et n'enregistre rien.
+
+### Radicale
+
+1. Ouvre ton Radicale dans un navigateur : `https://<ton-serveur>/`.
+   L'interface liste tes calendriers.
+2. Clique sur le calendrier voulu et copie l'adresse depuis le champ d'URL
+   (lecture seule) affiché sur la page : c'est l'URL de la collection
+   (souvent terminée par `/calendar/`). Ne copie pas celle de la barre du
+   navigateur.
+3. Identifiants : ton utilisateur et ton mot de passe **Radicale** (pas ceux
+   de ton mail).
+4. Ajoute une source `caldav` avec cette adresse, cet utilisateur et ce mot
+   de passe.
+
+### Fastmail
+
+1. Crée un mot de passe d'application : **Paramètres** → **Confidentialité**
+   → **Mots de passe d'application** → **Générer**. C'est lui à mettre dans
+   le champ `password`.
+2. L'utilisateur est ton adresse Fastmail complète.
+3. L'adresse du calendrier a la forme
+   `https://caldav.fastmail.com/dav/calendars/user/<user>/<calendrier>/` :
+   le dernier segment est le nom du calendrier.
+4. Ajoute une source `caldav` avec cette adresse.
+
+### Autre serveur
+
+1. Cherche dans la documentation du serveur l'« URL du calendrier » (elle
+   s'appelle aussi collection, principal URL ou calendar address).
+2. S'il existe une interface web (Radicale, Nextcloud…), liste les calendriers
+   et copie l'adresse affichée.
+3. Ajoute la source `caldav`, puis teste-la (section 13) : un 404 signifie
+   que l'adresse n'est pas celle du calendrier.
 
 ---
 
-## 11. Tester une source avant de l'enregistrer
+## 11. Flux RSS / Atom et dossiers locaux
+
+### Flux RSS / Atom
+
+1. Repère l'adresse du flux : icône RSS en bas de page, ou champ « Flux » des
+   réglages du site.
+2. Ouvre l'adresse dans un navigateur : tu dois voir une liste d'entrées
+   (titre, date, lien). Un JSON Feed (1.0 ou 1.1) convient aussi.
+3. Ajoute une source `rss` (🟢) et colle l'adresse. Limite : 200 entrées,
+   4 MiB.
+
+### Dossier local
+
+1. Mets le dossier sur la machine qui héberge Helvyx (copie, Syncthing…).
+2. Autorise son dossier parent dans `config.toml` :
+   `[sources] local_roots = ["/chemin/vers/coffres"]`, puis redémarre Helvyx.
+3. Ajoute une source `local` et choisis le dossier.
+
+Pour un **coffre Obsidian** : laisse Syncthing synchroniser le coffre dans un
+dossier autorisé, puis pointe la source `local` dessus. Helvyx lit le
+Markdown (callouts, liens internes, blocs de code) ; les nouvelles notes
+arrivent à la synchro suivante.
+
+---
+
+## 12. Dépannage rapide
+
+| Symptôme | Cause probable | Que faire |
+|---|---|---|
+| 401 / 403 (identifiants refusés) | Mot de passe de compte au lieu d'un mot de passe d'application, ou identifiants dans l'URL. | Génère un mot de passe d'application (sections 5, 9, 10) et mets-le dans le champ `password` — jamais dans l'adresse. |
+| 404 (adresse introuvable) | URL du compte ou du dossier au lieu de celle du calendrier. | Recopie l'adresse depuis l'interface web du service ; pour CalDAV, vérifie qu'elle pointe sur la collection du calendrier. |
+| Timeout / connexion qui pend | Serveur injoignable, pare-feu, ou route réseau. | Teste l'URL dans un navigateur ; vérifie Tailscale ou la route ; pour WebDAV, 40 fichiers / 4 MiB max par dossier. |
+| Erreur TLS (certificat) | `https://` avec un certificat auto-signé ou expiré. | Corrige le certificat côté serveur, ou passe par Tailscale (`tailscale serve`) qui fournit le HTTPS. |
+| Source privée refusée | IP privée dans l'adresse sans autorisation. | Pour une adresse CalDAV privée : `[sources] allow_private_ics = true` dans `config.toml` (le flag couvre les adresses CalDAV privées, pas `http://` pour les ICS), puis redémarre Helvyx. Le `http://` CalDAV n'est accepté que sur la boucle `127.x.x.x` / `[::1]`, et seulement avec ce même réglage (sans lui, erreur 400 ; section 8). |
+| Le test passe mais rien n'apparaît | La source vient d'être ajoutée ; sa première synchronisation a eu lieu à l'ajout, mais peut avoir échoué silencieusement. | Déclenche une synchronisation manuelle et lis le message d'état ou d'erreur affiché sur la source. Sinon, patiente le prochain cycle automatique : il a lieu toutes les 15 minutes. |
+
+---
+
+## 13. Tester une source avant de l'enregistrer
 
 Dans l'assistant, appuie sur **Tester la connexion** avant **Ajouter et
 synchroniser**. Le test lit la source une fois (30 s maximum), n'enregistre
@@ -317,3 +448,37 @@ Pour les développeurs : `POST /api/sources/test` (session requise) avec
 
 Après un rechargement manuel des sources, attends **30 secondes** avant le
 suivant.
+
+---
+
+## 14. GitHub et GitLab — tickets assignés
+
+Helvyx lit seulement ce qui t'est **assigné**, et n'écrit jamais rien.
+
+- Un ticket avec une échéance (la sienne sur GitLab, sinon celle de son jalon)
+  devient une tâche, terminée quand le ticket est fermé ou fusionné.
+- Un ticket sans échéance arrive dans la Boîte, et la quitte quand il est fermé.
+- Une tâche datée a les rappels habituels, sur ntfy aussi s'il est activé.
+- Un ticket qui ne t'est plus assigné, ou dont tu perds l'accès, sort de la
+  liste : Helvyx ne voit plus sa fermeture, et sa tâche reste ouverte jusqu'à ce
+  que tu la termines.
+- Un ticket déjà fermé avant l'ajout de la source n'est pas importé.
+
+### GitHub
+
+1. Sur GitHub : **Settings** → **Developer settings** → **Personal access
+   tokens** → **Fine-grained tokens**. Choisis les dépôts, puis les droits
+   **Issues** et **Pull requests** en **Read-only**.
+2. Ajoute une source `github` et colle le jeton dans `password`. Il n'y a pas
+   d'adresse à donner. GitHub Enterprise n'est pas pris en charge.
+
+### GitLab
+
+1. Sur GitLab : **Preferences** → **Access tokens**. Coche seulement
+   `read_api`.
+2. Ajoute une source `gitlab` : l'adresse de ton GitLab
+   (`https://gitlab.com/` si elle est vide) et le jeton dans `password`.
+
+Un jeton expire : Helvyx affiche alors qu'il est refusé. Crées-en un nouveau et
+remplace-le sur la même source ; les tâches restent. Une seule source par
+serveur : un second compte GitHub n'est pas possible.

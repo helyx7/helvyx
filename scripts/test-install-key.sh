@@ -28,9 +28,9 @@ fails=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=1; fi; }
 conf=$T/fs/srv/helvyx/config.toml
 env_file=$T/fs/srv/helvyx/secrets/calendar.env
-fresh() { rm -rf "$T/fs/srv" "$T/calls" "$T/out" "$T/show" "$T/dropin.env"; mkdir -p "$T/fs/srv"; }
+fresh() { rm -rf "$T/fs/srv" "$T/calls" "$T/out" "$T/show" "$T/dropin.env"; seed "$T/fs/srv/helvyx/secrets/database.env" 'HELVYX_DATABASE_URL=postgres://helvyx@127.0.0.1/helvyx'; }
 seed() { mkdir -p "$(dirname "$1")"; printf '%s\n' "$2" > "$1"; }
-run() { (cd "$T" && env -u HELVYX_CALENDAR_TOKEN -u HELVYX_SECRETS_DIR PATH="$T/bin:$PATH" HELVYX_PREBUILT_BIN="$bin" bash "$T/repo/scripts/install.sh" system) >> "$T/out" 2>&1 || { echo "FAIL install.sh"; cat "$T/out"; exit 1; }; }
+run() { (cd "$T" && env -u HELVYX_CALENDAR_TOKEN -u HELVYX_SECRETS_DIR PATH="$T/bin:$PATH" HELVYX_PREBUILT_BIN="$bin" bash "$T/repo/scripts/install.sh" --no-log system) >> "$T/out" 2>&1 || { echo "FAIL install.sh"; cat "$T/out"; exit 1; }; }
 value() { sed -n 's/^HELVYX_CALENDAR_TOKEN=//p' "$env_file" 2>/dev/null || true; }
 config_token() { grep -Eq '^[[:space:]]*token[[:space:]]*=[[:space:]]*"[^"]+"' "$conf"; }
 

@@ -64,7 +64,7 @@ for s in backup.sh self-update.sh offsite.sh backup-status.sh calendar-token.sh 
   echo "new $s" > "$t/repo/scripts/$s"
 done
 
-make_old() { # old layout of a Helix CT under $1
+make_old() { # old layout of a Helix server under $1
   local r=$1
   mkdir -p "$r/srv/helix/data" "$r/srv/helix/secrets" "$r/srv/helix/davmail" "$r/etc/helix" \
     "$r/var/lib/helix-update" "$r/var/lib/helix-build/cargo" "$r/var/lib/helix-backup" \

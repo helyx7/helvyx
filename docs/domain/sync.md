@@ -63,5 +63,7 @@ un point) et n'importe pas un fichier de plus de 50 Mo.
 
 Les notes Markdown donnent des tâches : lignes d'un tableau sous un titre « Échéances », et cases
 avec `📅 AAAA-MM-JJ` ou `@due(AAAA-MM-JJ)`. Les échéances de plus de 7 jours sont ignorées.
-Corriger la date met à jour la même tâche ; changer le titre en crée une autre.
-Format exact : `crates/ingest/src/sources/vault_tasks.rs`.
+Corriger la date, la priorité ou le titre d'une ligne met à jour la même tâche. Deux lignes de même titre à des dates
+différentes sont deux tâches. Une ligne disparue ne supprime rien : la tâche reste, marquée « absente de la note », et la
+marque part si la ligne revient. Un dossier vide ou lu à moitié ne marque rien. Helvyx n'écrit jamais dans le coffre.
+Format exact : `crates/ingest/src/sources/obsidian_parse.rs` (lecture) et `vault_tasks.rs` (suivi des lignes).

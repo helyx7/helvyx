@@ -3,6 +3,30 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [Non publié]
+
+- **Français et anglais** : la page existe dans les deux langues, au choix dans Réglages › Apparence. Les messages du serveur et la saisie de l’ajout rapide restent en français.
+- **Toute la largeur** : la page va d’un bord à l’autre ; les réglages utilisent toute la place.
+- **GitHub et GitLab** : les tickets et demandes qui te sont assignés, en lecture seule ; « Remplacer le jeton » quand il expire.
+- **JSON Feed** : un lien RSS l’accepte aussi.
+- **Ajouter une source** : la tester avant, et « Trouver mes agendas » pour un compte CalDAV.
+- **« Remplacer le lien »** : nouveau bouton pour changer l’adresse d’une source sans la supprimer.
+- **Obsidian** : les jours « Prévue le » et « Commence le » sont affichés.
+- **Événement dans deux sources** : la première le garde ; un événement créé à la main n’est plus écrasé.
+- **Base de données** : migration 0005 (index des durées et du texte sans accents) ; une liste abîmée ne provoque plus d’erreur sur PostgreSQL 18.
+- **Sécurité** : l’ancien mot de passe n’ouvre plus de session pendant son changement ; les adresses IPv6 qui mènent à une adresse IPv4 privée sont refusées.
+- **Agenda** : un jour chargé reste lisible, au clavier aussi ; une journée entière répétée sans fin reste listée jusqu’à minuit ; quatre points tiennent dans un jour du mois sur petit écran.
+- **Ajout rapide** : « pas du tout urgent », « Non, urgent » et « Repas midi 14h30 » sont lus pareil par la page et le serveur.
+- **Page en direct** : elle se remet à jour quand le serveur revient, sans recharger en boucle.
+- **PostgreSQL (#91)** : la base passe de SQLite à PostgreSQL 16 ou plus récent (ADR-018). **À faire avant la mise à jour** : créer la base, donner son adresse (`secrets/database.env`), puis copier l'ancienne avec `helvyx db import-sqlite` (essai à blanc par défaut). Étapes dans `docs/exploitation/SERVER.md`, « Base de données ». Sur un poste de bureau aussi : l’ancien `update.sh` ne vérifie pas que cette adresse existe et remplacerait le programme.
+- **Dates (#91)** : instants en UTC ; une journée entière garde sa date même si le fuseau change.
+- **Sauvegarde (#91)** : `backup.sh` utilise `pg_dump` ; `restore-db.sh` remet une copie ; `helvyx doctor` signale l'absence de `pg_dump` et ne compte plus que les copies de la base.
+- **`/healthz` (#91)** : répond 503 quand la base ne répond pas ; une mise à jour qui ne peut pas l’utiliser est annulée.
+- **Recherche dans l'API** : `q` ignore les accents pour les tâches et les documents ; « echeance » trouve « échéance ».
+- **Connexion** : dix essais ratés par minute au plus, et la réponse ne dit plus par son délai si un identifiant existe. Une session ouverte n’est pas touchée.
+- **`config.toml`** : à chaque enregistrement, le fichier est fermé aux autres comptes de la machine (il peut contenir le jeton du calendrier).
+- **Sujet ntfy** : l’enregistrer dans Réglages n’efface plus `config.toml` quand ce fichier contient une erreur ; Helvyx le dit et ne change rien.
+
 ## [0.3.3.1] - 2026-12-23
 
 - **Ajout rapide** : « pas urgent », « non urgent » et « peu urgent » gardent leurs mots et ne donnent plus de priorité.

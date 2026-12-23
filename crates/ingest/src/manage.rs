@@ -5,10 +5,14 @@
 //! calendar id). They are stored in `sources.config` only and never leave
 //! this module except through [`url_hint`] (host only).
 
-use helvyx_core::{config::Config, models::Source};
+use chrono::DateTime;
+use helvyx_core::{config::Config, models::Source, stamp::Stamp};
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 use std::path::{Path, PathBuf};
+
+use crate::sources::caldav_discovery::{self, Calendar};
+use crate::sources::forge;
 
 #[derive(Debug)]
 pub enum SourceError {
@@ -16,6 +20,8 @@ pub enum SourceError {
     Invalid(String),
     /// A source with the same feed/folder already exists.
     Duplicate(i64),
+    /// The new address holds none of the items already imported: the user must confirm.
+    Unrelated,
     NotFound,
     Internal(anyhow::Error),
 }
@@ -25,6 +31,9 @@ impl std::fmt::Display for SourceError {
         match self {
             SourceError::Invalid(m) => f.write_str(m),
             SourceError::Duplicate(id) => write!(f, "cette source existe déjà (#{id})"),
+            SourceError::Unrelated => f.write_str(
+                "cette adresse ne contient aucun des éléments déjà importés : confirme pour la remplacer quand même",
+            ),
             SourceError::NotFound => f.write_str("source introuvable"),
             SourceError::Internal(e) => write!(f, "{e}"),
         }
@@ -186,6 +195,24 @@ fn checked_config(
                 "url",
             ))
         }
+        "github" | "gitlab" => {
+            let url = match (kind, url.trim()) {
+                ("github", _) => forge::GITHUB_URL.to_string(),
+                (_, "") => forge::GITLAB_URL.to_string(),
+                _ => normalize_dav_url(kind, url, allow_private)?,
+            };
+            let token = input.password.as_deref().unwrap_or_default().trim();
+            if token.is_empty() {
+                return Err(invalid("le jeton d'accès est obligatoire"));
+            }
+            if token.len() > 1024 || !token.bytes().all(|b| b.is_ascii_graphic()) {
+                return Err(invalid("ce jeton n'est pas valide : copie-le de nouveau"));
+            }
+            Ok((
+                serde_json::json!({ "url": url, "password": token, "category": category }),
+                "url",
+            ))
+        }
         "local" => {
             let path = resolve_local_path(input.path.as_deref().unwrap_or_default(), roots)?;
             Ok((
@@ -194,7 +221,7 @@ fn checked_config(
             ))
         }
         _ => Err(invalid(
-            "type de source inconnu (ics, rss, caldav, webdav ou local)",
+            "type de source inconnu (ics, rss, caldav, webdav, github, gitlab ou local)",
         )),
     }
 }
@@ -213,6 +240,47 @@ pub struct TestReport {
 /// Longest time a source test may take, whatever the kind.
 const TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// One bounded read of settings that are not stored. The inner error is the source's answer.
+async fn probe(
+    cfg: &Config,
+    kind: &str,
+    config: &serde_json::Value,
+) -> Result<anyhow::Result<crate::sources::Fetched>, SourceError> {
+    let source = Source {
+        id: 0,
+        kind: kind.to_string(),
+        name: String::new(),
+        config: config.to_string(),
+        enabled: 1,
+        schedule_hours: 0,
+        last_sync_at: None,
+        last_status: None,
+        last_error: None,
+        unreadable_note: None,
+        created_at: DateTime::UNIX_EPOCH.into(),
+        http_etag: None,
+        http_last_modified: None,
+        color: None,
+    };
+    let fetcher = crate::sources::fetcher(cfg, &source).map_err(SourceError::Internal)?;
+    Ok(
+        match tokio::time::timeout(TEST_TIMEOUT, fetcher.probe()).await {
+            Ok(result) => result,
+            Err(_) => Err(anyhow::anyhow!("source injoignable : délai dépassé")),
+        },
+    )
+}
+
+/// Why a source could not be read: the sentence to show, and the masked detail.
+fn failure(kind: &str, error: &anyhow::Error) -> (String, String) {
+    let friendly = helvyx_core::syncerr::explain(kind, &error.to_string());
+    let message = match friendly.code {
+        "unknown" => "La source ne peut pas être lue : regarde le détail.".into(),
+        _ => format!("{} {}", friendly.message, friendly.action),
+    };
+    (message, friendly.detail)
+}
+
 /// Read a source once without storing anything. `Err` only when the settings
 /// themselves are refused; a source that fails is a report with `ok: false`.
 pub async fn test_source(
@@ -226,28 +294,8 @@ pub async fn test_source(
         cfg.sources.allow_private_ics,
         Some(&cfg.sources.local_roots),
     )?;
-    let source = Source {
-        id: 0,
-        kind: kind.to_string(),
-        name: String::new(),
-        config: config.to_string(),
-        enabled: 1,
-        schedule_hours: 0,
-        last_sync_at: None,
-        last_status: None,
-        last_error: None,
-        unreadable_note: None,
-        created_at: String::new(),
-        http_etag: None,
-        http_last_modified: None,
-        color: None,
-    };
-    let fetcher = crate::sources::fetcher(cfg, &source).map_err(SourceError::Internal)?;
     let started = std::time::Instant::now();
-    let result = match tokio::time::timeout(TEST_TIMEOUT, fetcher.probe()).await {
-        Ok(result) => result,
-        Err(_) => Err(anyhow::anyhow!("source injoignable : délai dépassé")),
-    };
+    let result = probe(cfg, kind, &config).await?;
     let latency_ms = started.elapsed().as_millis() as u64;
     Ok(match result {
         Ok(fetched) => {
@@ -273,24 +321,44 @@ pub async fn test_source(
             }
         }
         Err(e) => {
-            let friendly = helvyx_core::syncerr::explain(&e.to_string());
+            let (message, detail) = failure(kind, &e);
             TestReport {
                 ok: false,
                 count: 0,
                 sample_titles: Vec::new(),
                 latency_ms,
-                message: match (friendly.code, kind) {
-                    ("http_auth", "caldav" | "webdav") => {
-                        "Identifiant ou mot de passe refusé. Vérifie-les ; avec la double \
-                         authentification, crée un mot de passe d’application."
-                            .into()
-                    }
-                    ("unknown", _) => "La source ne peut pas être lue : regarde le détail.".into(),
-                    _ => format!("{} {}", friendly.message, friendly.action),
-                },
-                detail: Some(friendly.detail),
+                message,
+                detail: Some(detail),
             }
         }
+    })
+}
+
+/// The calendars of a CalDAV account, before any source exists. Nothing is stored.
+pub async fn discover_calendars(
+    cfg: &Config,
+    input: &SourceInput,
+) -> Result<Vec<Calendar>, SourceError> {
+    let allow_private = cfg.sources.allow_private_ics;
+    let (config, _) = checked_config("caldav", input, allow_private, None)?;
+    let account = serde_json::from_value(config).map_err(|e| SourceError::Internal(e.into()))?;
+    let found = tokio::time::timeout(
+        TEST_TIMEOUT,
+        caldav_discovery::discover(&account, allow_private),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err(anyhow::anyhow!(
+            "serveur CalDAV injoignable : délai dépassé"
+        ))
+    });
+    found.map_err(|e| {
+        let friendly = helvyx_core::syncerr::explain("caldav", &e.to_string());
+        SourceError::Invalid(match friendly.code {
+            // Names the other server: the user types its address only if they know it.
+            "redirect" => format!("{} ({})", friendly.message, friendly.detail),
+            _ => failure("caldav", &e).0,
+        })
     })
 }
 
@@ -331,13 +399,13 @@ pub fn resolve_local_path(raw: &str, roots: Option<&[PathBuf]>) -> Result<PathBu
 }
 
 async fn existing(
-    pool: &SqlitePool,
+    pool: &PgPool,
     kind: &str,
     field: &str,
     value: &str,
 ) -> Result<Option<i64>, SourceError> {
     let sql = format!(
-        "SELECT id FROM sources WHERE kind = ? AND json_extract(config, '$.{field}') = ? LIMIT 1"
+        "SELECT id FROM sources WHERE kind = $1 AND json_field(config, '{field}') = $2 LIMIT 1"
     );
     let row: Option<(i64,)> = sqlx::query_as(&sql)
         .bind(kind)
@@ -347,15 +415,10 @@ async fn existing(
     Ok(row.map(|r| r.0))
 }
 
-async fn insert(
-    pool: &SqlitePool,
-    kind: &str,
-    name: &str,
-    config: String,
-) -> Result<i64, SourceError> {
+async fn insert(pool: &PgPool, kind: &str, name: &str, config: String) -> Result<i64, SourceError> {
     let row: Option<(i64,)> = sqlx::query_as(
-        "INSERT INTO sources (kind, name, config) VALUES (?, ?, ?)
-         ON CONFLICT(kind, config) DO NOTHING RETURNING id",
+        "INSERT INTO sources (kind, name, config) VALUES ($1, $2, $3)
+         ON CONFLICT (kind, md5(config)) DO NOTHING RETURNING id",
     )
     .bind(kind)
     .bind(name)
@@ -368,7 +431,7 @@ async fn insert(
 /// Validate and store a source of any kind. A CalDAV or WebDAV password goes to
 /// its own private file under `data_dir`, never to the database.
 pub async fn add(
-    pool: &SqlitePool,
+    pool: &PgPool,
     data_dir: &Path,
     name: &str,
     kind: &str,
@@ -395,7 +458,7 @@ pub async fn add(
 }
 
 pub async fn add_ics(
-    pool: &SqlitePool,
+    pool: &PgPool,
     data_dir: &Path,
     name: &str,
     url: &str,
@@ -411,7 +474,7 @@ pub async fn add_ics(
 }
 
 pub async fn add_local(
-    pool: &SqlitePool,
+    pool: &PgPool,
     data_dir: &Path,
     name: &str,
     path: &str,
@@ -426,42 +489,57 @@ pub async fn add_local(
     add(pool, data_dir, name, "local", &input, false, roots).await
 }
 
+/// Source `id` leaves its events to the others: one that holds the same event is read in full
+/// next time, a 304 would hide it.
+async fn release_events(tx: &mut sqlx::PgConnection, id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE sources SET http_etag = NULL, http_last_modified = NULL
+         WHERE id <> $1 AND id IN (
+             SELECT other.source_id FROM items other
+             JOIN items mine ON mine.external_id = other.external_id
+             WHERE mine.source_id = $1 AND mine.kind = 'event' AND other.kind = 'event')",
+    )
+    .bind(id)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// Delete a source and (by cascade) its items, events, documents and tasks.
 /// Returns its name and how many items were removed.
-pub async fn remove(
-    pool: &SqlitePool,
-    data_dir: &Path,
-    id: i64,
-) -> Result<(String, i64), SourceError> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT name FROM sources WHERE id = ?")
+pub async fn remove(pool: &PgPool, data_dir: &Path, id: i64) -> Result<(String, i64), SourceError> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT name FROM sources WHERE id = $1")
         .bind(id)
         .fetch_optional(pool)
         .await?;
     let Some((name,)) = row else {
         return Err(SourceError::NotFound);
     };
-    let (items,): (i64,) = sqlx::query_as("SELECT count(*) FROM items WHERE source_id = ?")
+    let (items,): (i64,) = sqlx::query_as("SELECT count(*) FROM items WHERE source_id = $1")
         .bind(id)
         .fetch_one(pool)
         .await?;
-    sqlx::query("DELETE FROM sources WHERE id = ?")
+    let mut tx = pool.begin().await?;
+    release_events(&mut tx, id).await?;
+    sqlx::query("DELETE FROM sources WHERE id = $1")
         .bind(id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     crate::dav_secret::remove(data_dir, id);
     Ok((name, items))
 }
 
 /// Rename, re-categorise or enable/disable a source.
 pub async fn update(
-    pool: &SqlitePool,
+    pool: &PgPool,
     id: i64,
     name: Option<&str>,
     category: Option<Option<&str>>,
     enabled: Option<bool>,
     color: Option<Option<i64>>,
 ) -> Result<(), SourceError> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT config FROM sources WHERE id = ?")
+    let row: Option<(String,)> = sqlx::query_as("SELECT config FROM sources WHERE id = $1")
         .bind(id)
         .fetch_optional(pool)
         .await?;
@@ -470,7 +548,7 @@ pub async fn update(
     };
     if let Some(name) = name {
         let name = clean_name(name)?;
-        sqlx::query("UPDATE sources SET name = ? WHERE id = ?")
+        sqlx::query("UPDATE sources SET name = $1 WHERE id = $2")
             .bind(name)
             .bind(id)
             .execute(pool)
@@ -483,25 +561,157 @@ pub async fn update(
         value["category"] = serde_json::json!(category);
         // The category is written into items only on a real fetch: forget the
         // validators so the next sync is not a 304 that keeps the old category.
-        sqlx::query("UPDATE sources SET config = ?, http_etag = NULL, http_last_modified = NULL WHERE id = ?")
+        sqlx::query("UPDATE sources SET config = $1, http_etag = NULL, http_last_modified = NULL WHERE id = $2")
             .bind(value.to_string())
             .bind(id)
             .execute(pool)
             .await?;
     }
     if let Some(enabled) = enabled {
-        sqlx::query("UPDATE sources SET enabled = ? WHERE id = ?")
+        let mut tx = pool.begin().await?;
+        sqlx::query("UPDATE sources SET enabled = $1 WHERE id = $2")
             .bind(enabled as i64)
             .bind(id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
+        if !enabled {
+            release_events(&mut tx, id).await?;
+        }
+        tx.commit().await?;
     }
     if let Some(color) = color {
-        sqlx::query("UPDATE sources SET color = ? WHERE id = ?")
+        sqlx::query("UPDATE sources SET color = $1 WHERE id = $2")
             .bind(clean_color(color)?)
             .bind(id)
             .execute(pool)
             .await?;
+    }
+    Ok(())
+}
+
+/// Change the address, login or password of a source that is read over the network. A field
+/// left empty keeps its value. The source, its items, tasks and notes stay; nothing changes
+/// unless the new settings could be read. The caller holds the sync lock.
+pub async fn replace(
+    cfg: &Config,
+    pool: &PgPool,
+    id: i64,
+    input: SourceInput,
+    confirm: bool,
+) -> Result<(), SourceError> {
+    let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or(SourceError::NotFound)?;
+    let kind = source.kind.as_str();
+    let data_dir = &cfg.paths.data_dir;
+    let allow_private = cfg.sources.allow_private_ics;
+    let old: serde_json::Value =
+        serde_json::from_str(&source.config).map_err(|e| SourceError::Internal(e.into()))?;
+    let old_url = old["url"].as_str().unwrap_or_default();
+    let mut input = SourceInput {
+        url: input.url.filter(|v| !v.trim().is_empty()),
+        username: input.username.filter(|v| !v.trim().is_empty()),
+        password: input.password.filter(|v| !v.is_empty()),
+        ..Default::default()
+    };
+    let mut old_password = None;
+    match kind {
+        "ics" | "rss" => {}
+        "caldav" | "webdav" | "github" | "gitlab" => {
+            if input.url.is_none() && input.username.is_none() && input.password.is_none() {
+                return Err(invalid(
+                    "donne la nouvelle adresse, l'identifiant ou le mot de passe",
+                ));
+            }
+            let url =
+                normalize_dav_url(kind, input.url.as_deref().unwrap_or(old_url), allow_private)?;
+            old_password = crate::dav_secret::full_config(data_dir, &source)
+                .ok()
+                .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
+                .and_then(|c| c["password"].as_str().map(str::to_string));
+            if input.password.is_none() {
+                // The stored password belongs to the old server: never send it to another one.
+                let origin = |u: &str| url::Url::parse(u).ok().map(|u| u.origin());
+                if origin(&url) != origin(old_url) {
+                    return Err(invalid(
+                        "cette adresse est sur un autre serveur : donne aussi le mot de passe",
+                    ));
+                }
+                input.password = old_password.clone();
+            }
+            input.url = Some(url);
+            if input.username.is_none() {
+                input.username = old["username"].as_str().map(str::to_string);
+            }
+        }
+        _ => return Err(invalid("cette source n'a pas de lien à remplacer")),
+    }
+    let (mut config, key) = checked_config(kind, &input, allow_private, None)?;
+    let url = config[key].as_str().unwrap_or_default().to_string();
+    if let Some(other) = existing(pool, kind, key, &url).await?
+        && other != id
+    {
+        return Err(SourceError::Duplicate(other));
+    }
+
+    let fetched = probe(cfg, kind, &config)
+        .await?
+        .map_err(|e| SourceError::Invalid(failure(kind, &e).0))?;
+    if url != old_url && !confirm {
+        let found: Vec<String> = fetched
+            .items
+            .unwrap_or_default()
+            .into_iter()
+            .map(|i| i.external_id)
+            .chain(fetched.keep)
+            // As stored: PostgreSQL would refuse the whole list.
+            .map(|id| id.replace('\0', ""))
+            .collect();
+        let unrelated: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM items WHERE source_id = $1)
+             AND NOT EXISTS (SELECT 1 FROM items WHERE source_id = $1 AND external_id = ANY($2))",
+        )
+        .bind(id)
+        .bind(found)
+        .fetch_one(pool)
+        .await?;
+        if unrelated {
+            return Err(SourceError::Unrelated);
+        }
+    }
+
+    let password = config.as_object_mut().and_then(|c| c.remove("password"));
+    let mut tx = pool.begin().await?;
+    // Read again under the lock: the category may have changed during the test.
+    let stored: String = sqlx::query_scalar("SELECT config FROM sources WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(SourceError::NotFound)?;
+    let stored: serde_json::Value =
+        serde_json::from_str(&stored).map_err(|e| SourceError::Internal(e.into()))?;
+    config["category"] = stored["category"].clone();
+    // The validators and the last error belong to the old address.
+    sqlx::query(
+        "UPDATE sources SET config = $1, http_etag = NULL, http_last_modified = NULL,
+         last_status = NULL, last_error = NULL WHERE id = $2",
+    )
+    .bind(config.to_string())
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    // Password first, address second: a crash in between never sends the old password to
+    // the new server.
+    if let Some(password) = password.as_ref().and_then(|p| p.as_str()) {
+        crate::dav_secret::store(data_dir, id, password).map_err(SourceError::Internal)?;
+    }
+    if let Err(e) = tx.commit().await {
+        if let Some(old) = old_password {
+            crate::dav_secret::store(data_dir, id, &old).map_err(SourceError::Internal)?;
+        }
+        return Err(e.into());
     }
     Ok(())
 }
@@ -515,6 +725,8 @@ pub fn kind_label(kind: &str) -> &'static str {
         "rss" => "Flux RSS",
         "caldav" => "Agenda CalDAV",
         "webdav" => "Dossier WebDAV",
+        "github" => "GitHub",
+        "gitlab" => "GitLab",
         "graph" => "Microsoft 365",
         _ => "Source",
     }
@@ -531,7 +743,7 @@ pub struct SourceView {
     pub enabled: bool,
     /// `moodle.example.ch/…` for feeds, the folder path for local sources.
     pub location: String,
-    pub last_sync_at: Option<String>,
+    pub last_sync_at: Option<Stamp>,
     pub last_status: Option<String>,
     pub last_error: Option<String>,
     /// `last_error` in plain French with a next step; the raw text is its `detail` (#28).
@@ -541,9 +753,9 @@ pub struct SourceView {
     pub items: i64,
     pub events: i64,
     pub documents: i64,
-    pub created_at: String,
+    pub created_at: Stamp,
     /// Next automatic sync (filled by the API; `None` when disabled).
-    pub next_sync_at: Option<String>,
+    pub next_sync_at: Option<Stamp>,
     /// Chosen calendar hue; `None` for the automatic colour.
     pub color: Option<i64>,
 }
@@ -555,11 +767,11 @@ struct SourceRow {
     name: String,
     config: String,
     enabled: i64,
-    last_sync_at: Option<String>,
+    last_sync_at: Option<Stamp>,
     last_status: Option<String>,
     last_error: Option<String>,
     unreadable_note: Option<String>,
-    created_at: String,
+    created_at: Stamp,
     items: i64,
     events: i64,
     documents: i64,
@@ -570,12 +782,16 @@ fn to_view(r: SourceRow) -> SourceView {
     let cfg: serde_json::Value = serde_json::from_str(&r.config).unwrap_or_default();
     let category = cfg["category"].as_str().map(str::to_string);
     let location = match r.kind.as_str() {
-        "ics" | "rss" | "caldav" | "webdav" => {
+        "ics" | "rss" | "caldav" | "webdav" | "github" | "gitlab" => {
             cfg["url"].as_str().map(url_hint).unwrap_or_default()
         }
         "local" => cfg["path"].as_str().unwrap_or_default().to_string(),
         _ => String::new(),
     };
+    let last_error_info = r
+        .last_error
+        .as_deref()
+        .map(|e| helvyx_core::syncerr::explain(&r.kind, &mask_urls(e)));
     SourceView {
         id: r.id,
         kind_label: kind_label(&r.kind),
@@ -587,10 +803,7 @@ fn to_view(r: SourceRow) -> SourceView {
         last_sync_at: r.last_sync_at,
         last_status: r.last_status,
         last_error: r.last_error.as_deref().map(mask_urls),
-        last_error_info: r
-            .last_error
-            .as_deref()
-            .map(|e| helvyx_core::syncerr::explain(&mask_urls(e))),
+        last_error_info,
         unreadable_note: r.unreadable_note,
         items: r.items,
         events: r.events,
@@ -609,15 +822,15 @@ const VIEW_SQL: &str = "SELECT s.id, s.kind, s.name, s.config, s.enabled, s.last
         s.color
      FROM sources s";
 
-pub async fn list_views(pool: &SqlitePool) -> Result<Vec<SourceView>, SourceError> {
+pub async fn list_views(pool: &PgPool) -> Result<Vec<SourceView>, SourceError> {
     let rows: Vec<SourceRow> = sqlx::query_as(&format!("{VIEW_SQL} ORDER BY s.id"))
         .fetch_all(pool)
         .await?;
     Ok(rows.into_iter().map(to_view).collect())
 }
 
-pub async fn view(pool: &SqlitePool, id: i64) -> Result<SourceView, SourceError> {
-    let row: Option<SourceRow> = sqlx::query_as(&format!("{VIEW_SQL} WHERE s.id = ?"))
+pub async fn view(pool: &PgPool, id: i64) -> Result<SourceView, SourceError> {
+    let row: Option<SourceRow> = sqlx::query_as(&format!("{VIEW_SQL} WHERE s.id = $1"))
         .bind(id)
         .fetch_optional(pool)
         .await?;
@@ -669,19 +882,10 @@ pub fn folder_choices(roots: &[PathBuf]) -> Vec<FolderChoice> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::sqlite::SqlitePoolOptions;
+    use crate::sources::ics::fake;
 
-    async fn pool() -> SqlitePool {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations")
-            .run(&pool)
-            .await
-            .unwrap();
-        pool
+    async fn pool() -> PgPool {
+        helvyx_core::testdb::pool().await
     }
 
     /// For the kinds without a password: nothing is written there.
@@ -770,7 +974,7 @@ mod tests {
             matches!(add_ics(&pool, &no_dir(), "Bis", url, None, false).await, Err(SourceError::Duplicate(d)) if d == id)
         );
 
-        sqlx::query("UPDATE sources SET last_error = ? WHERE id = ?")
+        sqlx::query("UPDATE sources SET last_error = $1 WHERE id = $2")
             .bind(format!("échec ({url})"))
             .bind(id)
             .execute(&pool)
@@ -808,6 +1012,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_access_token_is_in_its_own_file_and_never_shown() {
+        let pool = pool().await;
+        let dir = std::env::temp_dir().join(format!("helvyx-token-add-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let input = |url: &str, token: &str| SourceInput {
+            url: Some(url.into()),
+            password: Some(token.into()),
+            ..Default::default()
+        };
+        for (url, token) in [
+            ("", ""),
+            ("", "deux mots"),
+            ("http://git.ex.ch/", "test-jeton"),
+            ("https://10.0.0.51/", "test-jeton"), // verify-pr: ignore
+        ] {
+            let r = add(&pool, &dir, "X", "gitlab", &input(url, token), false, None).await;
+            assert!(matches!(r, Err(SourceError::Invalid(_))), "{url} {token}");
+        }
+        for (kind, url, stored) in [
+            // The address of GitHub is fixed: a typed one never receives the token.
+            ("github", "https://evil.example.ch/", forge::GITHUB_URL),
+            ("gitlab", "", forge::GITLAB_URL),
+            ("gitlab", "https://git.ex.ch/sub", "https://git.ex.ch/sub/"),
+        ] {
+            let id = add(
+                &pool,
+                &dir,
+                "Code",
+                kind,
+                &input(url, " test-jeton\n"),
+                false,
+                None,
+            )
+            .await
+            .unwrap();
+            let config: String = sqlx::query_scalar("SELECT config FROM sources WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert!(config.contains(&format!("\"{stored}\"")), "{config}");
+            assert!(!config.contains("test-jeton"), "{config}");
+            let file = dir.join("source-secrets").join(id.to_string());
+            assert_eq!(std::fs::read_to_string(file).unwrap(), "test-jeton");
+            let source: Source = sqlx::query_as("SELECT * FROM sources WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            let mut cfg = Config::default();
+            cfg.paths.data_dir = dir.clone();
+            assert_eq!(crate::sources::fetcher(&cfg, &source).unwrap().kind(), kind);
+        }
+        let json = serde_json::to_string(&list_views(&pool).await.unwrap()).unwrap();
+        assert!(
+            json.contains("git.ex.ch") && !json.contains("test-jeton"),
+            "{json}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn dav_password_is_in_its_own_file_and_never_shown() {
         let pool = pool().await;
         let dir = std::env::temp_dir().join(format!("helvyx-dav-add-{}", std::process::id()));
@@ -824,7 +1090,7 @@ mod tests {
         let id = add(&pool, &dir, "Cloud", "caldav", &input, false, None)
             .await
             .unwrap();
-        let (config,): (String,) = sqlx::query_as("SELECT config FROM sources WHERE id = ?")
+        let (config,): (String,) = sqlx::query_as("SELECT config FROM sources WHERE id = $1")
             .bind(id)
             .fetch_one(&pool)
             .await
@@ -838,7 +1104,7 @@ mod tests {
         update(&pool, id, None, Some(Some("École")), None, None)
             .await
             .unwrap();
-        let (config,): (String,) = sqlx::query_as("SELECT config FROM sources WHERE id = ?")
+        let (config,): (String,) = sqlx::query_as("SELECT config FROM sources WHERE id = $1")
             .bind(id)
             .fetch_one(&pool)
             .await
@@ -923,5 +1189,267 @@ mod tests {
         }
         // https keeps working as before.
         assert!(check("caldav", "https://127.0.0.1:1080/c/", true).is_ok());
+    }
+
+    /// A CalDAV answer with one future event per UID.
+    fn agenda(uids: &[&str]) -> String {
+        let events: String = uids
+            .iter()
+            .map(|uid| {
+                format!(
+                    "BEGIN:VEVENT\nUID:{uid}\nSUMMARY:{uid}\nDTSTART:20990501T080000Z\nEND:VEVENT\n"
+                )
+            })
+            .collect();
+        fake::http(
+            "207 Multi-Status",
+            &format!(
+                r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/c/1.ics</d:href><d:propstat><d:prop><c:calendar-data>BEGIN:VCALENDAR
+{events}END:VCALENDAR</c:calendar-data></d:prop></d:propstat></d:response></d:multistatus>"#
+            ),
+        )
+    }
+
+    fn input(url: Option<String>, password: Option<&str>) -> SourceInput {
+        SourceInput {
+            url,
+            password: password.map(Into::into),
+            ..Default::default()
+        }
+    }
+
+    /// An engine with one synced CalDAV source holding the events `a` and `b`.
+    async fn synced_agenda(name: &str) -> (crate::Engine, PgPool, i64) {
+        let mut cfg = Config::default();
+        cfg.paths.data_dir =
+            std::env::temp_dir().join(format!("helvyx-replace-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cfg.paths.data_dir);
+        cfg.notifications.desktop = false;
+        cfg.sources.allow_private_ics = true;
+        let pool = pool().await;
+        let (base, _) = fake::server(vec![agenda(&["a", "b"])]);
+        let first = SourceInput {
+            url: Some(format!("{base}/c/")),
+            username: Some("alice".into()),
+            password: Some("OLDSECRET".into()),
+            category: Some("École".into()),
+            ..Default::default()
+        };
+        let dir = cfg.paths.data_dir.clone();
+        let id = add(&pool, &dir, "Cours", "caldav", &first, true, None)
+            .await
+            .unwrap();
+        let (tx, _) = tokio::sync::broadcast::channel(8);
+        let notifier = helvyx_notify::Notifier::new(cfg.notifications.clone());
+        let engine = crate::Engine::new(cfg.into(), pool.clone(), notifier, tx);
+        assert_eq!(engine.sync_all().await[0].1.new, 2);
+        (engine, pool, id)
+    }
+
+    /// Everything a refused replacement must leave alone.
+    async fn state(engine: &crate::Engine, id: i64) -> (String, String) {
+        let config = sqlx::query_scalar("SELECT config FROM sources WHERE id = $1")
+            .bind(id)
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        let file = engine
+            .cfg
+            .paths
+            .data_dir
+            .join(format!("source-secrets/{id}"));
+        (config, std::fs::read_to_string(file).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_replaced_link_keeps_the_source_its_items_tasks_and_notes() {
+        let (engine, pool, id) = synced_agenda("keep").await;
+        let items = || async {
+            sqlx::query_as::<_, (i64, String)>("SELECT id, external_id FROM items ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+        };
+        let before = items().await;
+        for (sql, item) in [
+            (
+                "INSERT INTO tasks (title, item_id) VALUES ('Réviser', $1)",
+                before[0].0,
+            ),
+            (
+                "INSERT INTO notes (title, body_md, item_id) VALUES ('Note', 'x', $1)",
+                before[1].0,
+            ),
+        ] {
+            sqlx::query(sql).bind(item).execute(&pool).await.unwrap();
+        }
+        sqlx::query("UPDATE sources SET http_etag = 'v', last_status = 'error', last_error = 'x'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        // The new address only holds `a`; `b` has a note.
+        let (base, seen) = fake::server(vec![agenda(&["a"])]);
+        replace(
+            &engine.cfg,
+            &pool,
+            id,
+            input(Some(format!("{base}/new")), Some("NEWSECRET")),
+            false,
+        )
+        .await
+        .unwrap();
+        let (config, password) = state(&engine, id).await;
+        assert!(config.contains(&format!("{base}/new/")), "{config}");
+        assert!(
+            config.contains("alice") && config.contains("École"),
+            "{config}"
+        );
+        assert!(!config.contains("SECRET"), "{config}");
+        assert_eq!(password, "NEWSECRET");
+        let clean: (Option<String>, Option<String>, Option<String>) =
+            sqlx::query_as("SELECT http_etag, last_status, last_error FROM sources")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(clean, (None, None, None));
+
+        let outcome = engine.sync_all().await;
+        assert_eq!((outcome[0].1.new, &outcome[0].1.error), (0, &None));
+        assert_eq!(items().await, before);
+        let linked: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM tasks WHERE item_id IS NOT NULL)
+                  + (SELECT count(*) FROM notes WHERE item_id IS NOT NULL)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(linked, 2);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+
+        // Only the password: the address stays.
+        replace(
+            &engine.cfg,
+            &pool,
+            id,
+            input(None, Some("THIRDSECRET")),
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(state(&engine, id).await, (config, "THIRDSECRET".into()));
+        let _ = std::fs::remove_dir_all(&engine.cfg.paths.data_dir);
+    }
+
+    #[tokio::test]
+    async fn a_refused_replacement_changes_nothing() {
+        let (engine, pool, id) = synced_agenda("refused").await;
+        let before = state(&engine, id).await;
+        let try_with = |new: SourceInput, confirm: bool| {
+            let (cfg, pool) = (engine.cfg.clone(), pool.clone());
+            async move { replace(&cfg, &pool, id, new, confirm).await }
+        };
+
+        // Another server without its password: it is not even contacted.
+        let (other, seen) = fake::server(vec![agenda(&["a"])]);
+        let r = try_with(input(Some(format!("{other}/c/")), None), true).await;
+        assert!(matches!(&r, Err(SourceError::Invalid(m)) if m.contains("mot de passe")));
+        assert!(seen.lock().unwrap().is_empty());
+
+        let (locked, _) = fake::server(vec![fake::http("401 Unauthorized", "NEWSECRET")]);
+        let r = try_with(input(Some(format!("{locked}/c/")), Some("NEWSECRET")), true).await;
+        let Err(SourceError::Invalid(message)) = r else {
+            panic!("a refused login must be refused");
+        };
+        assert!(message.contains("mot de passe"), "{message}");
+        assert!(
+            !message.contains("NEWSECRET") && !message.contains("127.0.0.1"),
+            "{message}"
+        );
+
+        // Another agenda, or an empty one: ask first.
+        for uids in [&["z"][..], &[]] {
+            let (base, _) = fake::server(vec![agenda(uids)]);
+            let r = try_with(input(Some(format!("{base}/c/")), Some("NEWSECRET")), false).await;
+            assert!(matches!(r, Err(SourceError::Unrelated)), "{uids:?}");
+        }
+        for url in [
+            "http://192.0.2.1/c/",
+            "http://cloud.example.ch/c/",
+            "file:///etc/passwd",
+            "https://a:b@cloud.example.ch/",
+        ] {
+            let r = try_with(input(Some(url.into()), Some("NEWSECRET")), true).await;
+            assert!(matches!(r, Err(SourceError::Invalid(_))), "{url}");
+        }
+        assert!(matches!(
+            try_with(input(None, None), true).await,
+            Err(SourceError::Invalid(_))
+        ));
+        assert_eq!(state(&engine, id).await, before);
+
+        // Confirmed: done.
+        let (base, _) = fake::server(vec![agenda(&["z"])]);
+        try_with(input(Some(format!("{base}/c/")), Some("NEWSECRET")), true)
+            .await
+            .unwrap();
+        assert_eq!(state(&engine, id).await.1, "NEWSECRET");
+
+        // The password cannot be written: the old address stays.
+        let (config, _) = state(&engine, id).await;
+        let dir = engine.cfg.paths.data_dir.join("source-secrets");
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, "").unwrap();
+        let (base, _) = fake::server(vec![agenda(&["z"])]);
+        let r = try_with(input(Some(format!("{base}/c/")), Some("X")), true).await;
+        assert!(matches!(r, Err(SourceError::Internal(_))));
+        let now: String = sqlx::query_scalar("SELECT config FROM sources")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(now, config);
+        let _ = std::fs::remove_dir_all(&engine.cfg.paths.data_dir);
+    }
+
+    #[tokio::test]
+    async fn a_replaced_address_passes_the_same_checks_as_a_new_one() {
+        let pool = pool().await;
+        let cfg = Config::default();
+        let url = "https://moodle.ex.ch/cal.ics?authtoken=SECRET";
+        let id = add_ics(&pool, &no_dir(), "Moodle", url, None, false)
+            .await
+            .unwrap();
+        let other = add_ics(
+            &pool,
+            &no_dir(),
+            "Bis",
+            "https://b.ex.ch/x.ics",
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        for bad in [
+            "https://127.0.0.1/x.ics",
+            "https://[::1]/x.ics",
+            "https://10.0.0.5/x.ics", // verify-pr: ignore
+            "https://nas.local/x.ics",
+            "http://moodle.ex.ch/x.ics",
+            "",
+        ] {
+            let r = replace(&cfg, &pool, id, input(Some(bad.into()), None), true).await;
+            assert!(matches!(r, Err(SourceError::Invalid(_))), "{bad}");
+        }
+        let same = input(Some("https://b.ex.ch/x.ics".into()), None);
+        let r = replace(&cfg, &pool, id, same, true).await;
+        assert!(matches!(r, Err(SourceError::Duplicate(d)) if d == other));
+
+        let folder = add_local(&pool, &no_dir(), "Notes", "/srv/notes", None, None)
+            .await
+            .unwrap();
+        let r = replace(&cfg, &pool, folder, input(Some(url.into()), None), true).await;
+        assert!(matches!(r, Err(SourceError::Invalid(_))));
+        let r = replace(&cfg, &pool, 9999, input(Some(url.into()), None), true).await;
+        assert!(matches!(r, Err(SourceError::NotFound)));
     }
 }

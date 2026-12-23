@@ -1,10 +1,11 @@
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use helvyx_core::task::{TaskAction, TaskState, TaskStatus, transition};
-use helvyx_core::{config::Config, models::Source};
+use helvyx_core::{config::Config, models::Source, stamp::Stamp};
 use helvyx_notify::Notifier;
 use sha2::{Digest, Sha256};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast;
@@ -20,6 +21,7 @@ pub use reminders::{
     send_digest_now, send_now, test_notice,
 };
 
+use sources::vault_tasks::{self, Known};
 pub use sources::{IncomingDoc, IncomingItem, KINDS, SourceFetcher, fetcher};
 
 #[derive(Debug, Default, Clone)]
@@ -35,7 +37,7 @@ pub struct SyncOutcome {
 
 pub struct Engine {
     pub cfg: Arc<Config>,
-    pub pool: SqlitePool,
+    pub pool: PgPool,
     pub notifier: Notifier,
     pub tx: broadcast::Sender<String>,
     /// One sync at a time in this process: the scheduler, `sync_all` and
@@ -45,7 +47,7 @@ pub struct Engine {
     health_cache: std::sync::Mutex<Option<(std::time::Instant, helvyx_core::health::Health)>>,
 }
 
-/// Readiness spawns tailscale and systemctl and runs a SQLite check: the report
+/// Readiness spawns tailscale and systemctl and runs database checks: the report
 /// is reused for this long, by the dot, the pane and the alert loop.
 const HEALTH_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -71,15 +73,15 @@ fn open_lock_file(data_dir: &Path) -> std::io::Result<std::fs::File> {
 type SourceTaskRow = (
     i64,
     TaskStatus,
-    Option<String>,
-    Option<String>,
-    Option<String>,
+    Option<Stamp>,
+    Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
 );
 
 impl Engine {
     pub fn new(
         cfg: Arc<Config>,
-        pool: SqlitePool,
+        pool: PgPool,
         notifier: Notifier,
         tx: broadcast::Sender<String>,
     ) -> Self {
@@ -186,9 +188,11 @@ impl Engine {
                 return Vec::new();
             }
         };
-        let sources = match sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE enabled = 1")
-            .fetch_all(&self.pool)
-            .await
+        let sources = match sqlx::query_as::<_, Source>(
+            "SELECT * FROM sources WHERE enabled = 1 ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await
         {
             Ok(s) => s,
             Err(e) => {
@@ -216,14 +220,13 @@ impl Engine {
     }
 
     async fn sync_source_inner(&self, _guard: &SyncGuard, source: &Source) -> SyncOutcome {
-        let run_id = sqlx::query(
+        let run_id: i64 = sqlx::query_scalar(
             "INSERT INTO sync_runs (source_id, started_at, status)
-             VALUES (?, strftime('%Y-%m-%dT%H:%M:%SZ','now'), 'running')",
+             VALUES ($1, now(), 'running') RETURNING id",
         )
         .bind(source.id)
-        .execute(&self.pool)
+        .fetch_one(&self.pool)
         .await
-        .map(|r| r.last_insert_rowid())
         .unwrap_or(0);
 
         let fetcher = match fetcher(&self.cfg, source) {
@@ -251,7 +254,25 @@ impl Engine {
             })
             .or_else(|| fetched.skipped_note());
         let refreshed = fetched.items.is_some();
-        if let Some(items) = fetched.items {
+        if let Some(mut items) = fetched.items {
+            if source.kind == "local" {
+                let read_all = fetched.complete;
+                match self
+                    .follow_vault(source, &mut items, &fetched.keep, read_all)
+                    .await
+                {
+                    Ok(0) => {}
+                    Ok(n) => {
+                        tracing::info!("{}: {n} tâche(s) absente(s) de leur note", source.name)
+                    }
+                    // Without this step every edited line would make a second task.
+                    Err(e) => {
+                        items.retain(|i| i.vault.is_none());
+                        outcome.failed += 1;
+                        tracing::warn!("{}: tâches des notes non lues : {e}", source.name);
+                    }
+                }
+            }
             // An ICS feed or a CalDAV answer is a full snapshot: remember what it still contains,
             // and what it could not read (those events are not vanished).
             let seen: Vec<String> = if matches!(source.kind.as_str(), "ics" | "caldav") {
@@ -259,10 +280,18 @@ impl Engine {
                     .iter()
                     .map(|i| i.external_id.clone())
                     .chain(fetched.keep.iter().cloned())
+                    // As stored (`strip_nul`): PostgreSQL would refuse the whole list.
+                    .map(|id| id.replace('\0', ""))
                     .collect()
             } else {
                 Vec::new()
             };
+            if matches!(source.kind.as_str(), "github" | "gitlab") {
+                match self.without_old_tickets(source, items).await {
+                    Ok(kept) => items = kept,
+                    Err(e) => return self.fail(run_id, source, e.to_string()).await,
+                }
+            }
             for item in items {
                 match self.upsert(source, item).await {
                     Ok((created, changed, _title, _due)) => {
@@ -303,7 +332,7 @@ impl Engine {
             // Same for a failed removal: left unretried, the next 304 would skip it.
             if outcome.failed == 0 && removal_ok && fetched.complete {
                 let _ = sqlx::query(
-                    "UPDATE sources SET http_etag = ?, http_last_modified = ? WHERE id = ?",
+                    "UPDATE sources SET http_etag = $1, http_last_modified = $2 WHERE id = $3",
                 )
                 .bind(&fetched.etag)
                 .bind(&fetched.last_modified)
@@ -315,8 +344,8 @@ impl Engine {
 
         if run_id != 0 {
             let _ = sqlx::query(
-                "UPDATE sync_runs SET finished_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
-                 status = 'ok', items_new = ?, items_updated = ? WHERE id = ?",
+                "UPDATE sync_runs SET finished_at = now(),
+                 status = 'ok', items_new = $1, items_updated = $2 WHERE id = $3",
             )
             .bind(outcome.new)
             .bind(outcome.updated)
@@ -326,9 +355,9 @@ impl Engine {
 
             // Only a full read (200) renews the notice; a 304 keeps the one from the last full read.
             let _ = sqlx::query(
-                "UPDATE sources SET last_sync_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), last_status = 'ok', last_error = NULL,
-                 unreadable_note = CASE WHEN ? THEN ? ELSE unreadable_note END
-                 WHERE id = ?",
+                "UPDATE sources SET last_sync_at = now(), last_status = 'ok', last_error = NULL,
+                 unreadable_note = CASE WHEN $1 THEN $2 ELSE unreadable_note END
+                 WHERE id = $3",
             )
             .bind(refreshed)
             .bind(&outcome.warning)
@@ -347,17 +376,59 @@ impl Engine {
         outcome
     }
 
+    /// Tickets already closed when Helvyx first sees them are left out: years of them would
+    /// fill the inbox.
+    async fn without_old_tickets(
+        &self,
+        source: &Source,
+        mut items: Vec<IncomingItem>,
+    ) -> Result<Vec<IncomingItem>> {
+        let known: std::collections::HashSet<String> =
+            sqlx::query_scalar("SELECT external_id FROM items WHERE source_id = $1")
+                .bind(source.id)
+                .fetch_all(&self.pool)
+                .await?
+                .into_iter()
+                .collect();
+        items.retain(|item| !item.done || known.contains(&item.external_id));
+        Ok(items)
+    }
+
     /// Delete events of `source` the feed no longer lists (deleted or cancelled
     /// upstream). Future events only: feeds such as Moodle drop past events on
     /// their own, and those must stay in the agenda, recurring ones included. Events the user
     /// trashed, archived, hid or wrote a note on are left alone, and so are
     /// events a task or a note points to, or with an attached document. Never called with an empty feed.
     async fn remove_vanished_events(&self, source: &Source, seen: &[String]) -> Result<u64> {
+        // Lock, then decide: a DELETE that waits for a row does not read the other tables
+        // again, so it would miss the task or note just saved. The second statement sees it.
+        let mut tx = self.pool.begin().await?;
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT i.id FROM items i JOIN events e ON e.item_id = i.id
+             WHERE i.source_id = $1 AND i.kind = 'event' AND i.external_id <> ALL($2)
+             AND e.start_at > now()
+             ORDER BY i.id, e.id FOR UPDATE",
+        )
+        .bind(source.id)
+        .bind(seen)
+        .fetch_all(&mut *tx)
+        .await?;
+        // Another source may hold the same event: read it in full next time, a 304 would hide it.
+        sqlx::query(
+            "UPDATE sources SET http_etag = NULL, http_last_modified = NULL
+             WHERE id <> $2 AND id IN (
+                 SELECT other.source_id FROM items other
+                 JOIN items mine ON mine.external_id = other.external_id
+                 WHERE mine.id = ANY($1) AND other.kind = 'event')",
+        )
+        .bind(&ids)
+        .bind(source.id)
+        .execute(&mut *tx)
+        .await?;
         let r = sqlx::query(
-            "DELETE FROM items WHERE source_id = ? AND kind = 'event'
-             AND external_id NOT IN (SELECT value FROM json_each(?))
+            "DELETE FROM items WHERE id = ANY($1)
              AND id IN (SELECT item_id FROM events
-                        WHERE julianday(start_at) > julianday('now')
+                        WHERE start_at > now()
                         AND trashed_at IS NULL AND archived = 0 AND purged = 0 AND hidden = 0
                         AND coalesce(note, '') = '')
              AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = items.id)
@@ -366,11 +437,130 @@ impl Engine {
              AND NOT EXISTS (SELECT 1 FROM event_documents l JOIN events e ON e.id = l.event_id WHERE e.item_id = items.id)
              AND NOT EXISTS (SELECT 1 FROM tasks t JOIN events e ON e.id = t.event_id WHERE e.item_id = items.id)",
         )
-        .bind(source.id)
-        .bind(serde_json::to_string(seen)?)
-        .execute(&self.pool)
+        .bind(&ids)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(r.rows_affected())
+    }
+
+    /// Before the tasks of Obsidian notes are written: a task follows its line when the line
+    /// is edited or moved, and a task whose line is gone is marked, never removed. The user
+    /// decides: it is labelled [`MISSING_LABEL`] and its item comes back to the inbox.
+    /// `keep` are the notes that could not be read; with `read_all` false nothing is marked.
+    /// Returns the number of tasks marked now.
+    async fn follow_vault(
+        &self,
+        source: &Source,
+        items: &mut Vec<IncomingItem>,
+        keep: &[String],
+        read_all: bool,
+    ) -> Result<u64> {
+        let mut tx = self.pool.begin().await?;
+        let rows: Vec<(i64, String, Option<DateTime<Utc>>, bool)> = sqlx::query_as(
+            "SELECT i.id, i.external_id, i.due_at,
+                    EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = i.id
+                            AND t.source_missing_since IS NOT NULL)
+             FROM items i WHERE i.source_id = $1 AND i.kind = 'task' ORDER BY i.id FOR UPDATE",
+        )
+        .bind(source.id)
+        .fetch_all(&mut *tx)
+        .await?;
+        // An empty folder is an unmounted disk, not a vault without notes.
+        let read_all = read_all && !items.is_empty();
+        let mut notes: HashSet<String> = items
+            .iter()
+            .filter(|i| i.kind == "document")
+            .map(|i| i.external_id.clone())
+            .chain(keep.iter().cloned())
+            .collect();
+        if !read_all {
+            // A note that was not seen may still be there: none counts as moved.
+            notes.extend(
+                rows.iter()
+                    .map(|(_, id, ..)| vault_tasks::note_of(id).to_string()),
+            );
+        }
+        let known: Vec<Known> = rows
+            .into_iter()
+            .map(|(item_id, external_id, due_at, missing)| Known {
+                item_id,
+                external_id,
+                due_at,
+                missing,
+            })
+            // The lines of an unread note are unknown: its tasks take no part.
+            .filter(|k| {
+                !keep
+                    .iter()
+                    .any(|note| note == vault_tasks::note_of(&k.external_id))
+            })
+            .collect();
+        let lines: Vec<IncomingItem> = items.extract_if(.., |i| i.vault.is_some()).collect();
+        let plan = vault_tasks::reconcile(&known, &lines, &notes);
+
+        // Two steps: a new id may still belong to a row that is about to leave it.
+        for (id, _) in &plan.renamed {
+            sqlx::query("UPDATE items SET external_id = 'renaming:' || id WHERE id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        for (id, name) in &plan.renamed {
+            sqlx::query("UPDATE items SET external_id = $1 WHERE id = $2")
+                .bind(name)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let present: Vec<i64> = known
+            .iter()
+            .map(|k| k.item_id)
+            .filter(|id| !plan.gone.contains(id))
+            .collect();
+        sqlx::query(
+            "UPDATE tasks SET source_missing_since = NULL,
+                    labels = ((labels::jsonb) - $1::text)::text
+             WHERE item_id = ANY($2) AND source_missing_since IS NOT NULL",
+        )
+        .bind(MISSING_LABEL)
+        .bind(&present)
+        .execute(&mut *tx)
+        .await?;
+        let mut marked: Vec<i64> = Vec::new();
+        if read_all {
+            marked = sqlx::query_scalar(
+                "UPDATE tasks SET source_missing_since = now(),
+                        labels = ((labels::jsonb - $1::text) || jsonb_build_array($1::text))::text
+                 WHERE item_id = ANY($2) AND origin = 'source' AND source_missing_since IS NULL
+                   AND status IN ('open', 'late') AND trashed_at IS NULL AND purged = 0
+                 RETURNING item_id",
+            )
+            .bind(MISSING_LABEL)
+            .bind(&plan.gone)
+            .fetch_all(&mut *tx)
+            .await?;
+            sqlx::query(
+                "UPDATE items SET status = 'new', read_at = NULL, decided_at = NULL
+                 WHERE id = ANY($1) AND status IN ('read', 'sorted', 'archived')",
+            )
+            .bind(&marked)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+
+        let stored: HashSet<&str> = known
+            .iter()
+            .filter(|k| present.contains(&k.item_id))
+            .map(|k| k.external_id.as_str())
+            .chain(plan.renamed.iter().map(|(_, name)| name.as_str()))
+            .collect();
+        items.extend(lines.into_iter().filter(|line| {
+            stored.contains(line.external_id.as_str())
+                || !line.vault.as_ref().is_some_and(|v| v.only_known)
+        }));
+        Ok(marked.len() as u64)
     }
 
     async fn fail(&self, run_id: i64, source: &Source, error: String) -> SyncOutcome {
@@ -380,8 +570,8 @@ impl Engine {
         tracing::error!("sync {} failed: {error}", source.name);
         if run_id != 0 {
             let _ = sqlx::query(
-                "UPDATE sync_runs SET finished_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
-                 status = 'error', error = ? WHERE id = ?",
+                "UPDATE sync_runs SET finished_at = now(),
+                 status = 'error', error = $1 WHERE id = $2",
             )
             .bind(&error)
             .bind(run_id)
@@ -389,8 +579,8 @@ impl Engine {
             .await;
         }
         let _ = sqlx::query(
-            "UPDATE sources SET last_sync_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
-             last_status = 'error', last_error = ? WHERE id = ?",
+            "UPDATE sources SET last_sync_at = now(),
+             last_status = 'error', last_error = $1 WHERE id = $2",
         )
         .bind(&error)
         .bind(source.id)
@@ -405,8 +595,9 @@ impl Engine {
     async fn upsert(
         &self,
         source: &Source,
-        item: IncomingItem,
+        mut item: IncomingItem,
     ) -> Result<(bool, bool, String, Option<DateTime<Utc>>)> {
+        strip_nul(&mut item);
         let hash = content_hash(&item);
         let category = match item.category.clone() {
             Some(c) => Some(c),
@@ -416,26 +607,43 @@ impl Engine {
             }
         };
         let labels = serde_json::to_string(&item.labels).unwrap_or_else(|_| "[]".into());
-        let due = item.due_at.map(|d| d.to_rfc3339());
-        let start = item.start_at.map(|d| d.to_rfc3339());
-        let end = item.end_at.map(|d| d.to_rfc3339());
-
-        let existing: Option<(i64, Option<String>)> = sqlx::query_as(
-            "SELECT id, content_hash FROM items WHERE source_id = ? AND external_id = ?",
+        let existing: Option<(i64, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT id, content_hash, raw FROM items
+             WHERE source_id = $1 AND md5(external_id) = md5($2) AND external_id = $2",
         )
         .bind(source.id)
         .bind(&item.external_id)
         .fetch_optional(&self.pool)
         .await?;
 
-        let (id, created, changed) = if let Some((id, old_hash)) = existing {
+        // Was the line already ticked (or the ticket closed) at the last sync? Then a task reopened in Helvyx stays open,
+        // whatever else changes on it.
+        let was_done = existing.as_ref().is_some_and(|(_, old_hash, raw)| {
+            match raw
+                .as_deref()
+                .map(serde_json::from_str::<serde_json::Value>)
+            {
+                Some(raw) => raw.is_ok_and(|raw| raw["done"] == true),
+                // Stored by 0.3.3.1 or older: the hash of the same line, as it was read then.
+                None => item.vault.as_ref().is_some_and(|vault| {
+                    let before = IncomingItem {
+                        title: vault.before.0.clone(),
+                        body_md: Some(vault.before.1.clone()),
+                        raw: None,
+                        ..item.clone()
+                    };
+                    item.done && *old_hash == Some(content_hash(&before))
+                }),
+            }
+        });
+        let (id, created, changed) = if let Some((id, old_hash, _)) = existing {
             let changed = old_hash.as_deref() != Some(hash.as_str());
             if changed {
                 sqlx::query(
-                    "UPDATE items SET title = ?, summary = ?, body_md = ?, url = ?, author = ?,
-                     category = ?, labels = ?, due_at = ?, start_at = ?, end_at = ?, content_hash = ?,
-                     raw = ?, fetched_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
-                     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+                    "UPDATE items SET title = $1, summary = $2, body_md = $3, url = $4, author = $5,
+                     category = $6, labels = $7, due_at = $8, start_at = $9, end_at = $10, content_hash = $11,
+                     raw = $12, fetched_at = now(),
+                     updated_at = now() WHERE id = $13",
                 )
                 .bind(&item.title)
                 .bind(&item.summary)
@@ -444,9 +652,9 @@ impl Engine {
                 .bind(&item.author)
                 .bind(&category)
                 .bind(&labels)
-                .bind(&due)
-                .bind(&start)
-                .bind(&end)
+                .bind(item.due_at)
+                .bind(item.start_at)
+                .bind(item.end_at)
                 .bind(&hash)
                 .bind(&item.raw)
                 .bind(id)
@@ -455,10 +663,10 @@ impl Engine {
             }
             (id, false, changed)
         } else {
-            let r = sqlx::query(
+            let id: i64 = sqlx::query_scalar(
                 "INSERT INTO items (source_id, external_id, kind, title, summary, body_md, url, author,
                  category, labels, due_at, start_at, end_at, content_hash, raw)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
             )
             .bind(source.id)
             .bind(&item.external_id)
@@ -470,14 +678,14 @@ impl Engine {
             .bind(&item.author)
             .bind(&category)
             .bind(&labels)
-            .bind(&due)
-            .bind(&start)
-            .bind(&end)
+            .bind(item.due_at)
+            .bind(item.start_at)
+            .bind(item.end_at)
             .bind(&hash)
             .bind(&item.raw)
-            .execute(&self.pool)
+            .fetch_one(&self.pool)
             .await?;
-            (r.last_insert_rowid(), true, true)
+            (id, true, true)
         };
 
         for doc in item.docs {
@@ -485,7 +693,7 @@ impl Engine {
         }
 
         if let Some(uid) = &item.event_uid
-            && let Some(start_at) = &start
+            && let Some(start_at) = item.start_at
         {
             // The ICS source carries RRULE and EXDATE in `raw` (sources never touch SQL).
             let raw: Option<serde_json::Value> = item
@@ -499,55 +707,61 @@ impl Engine {
                 .as_ref()
                 .and_then(|v| v["exdates"].as_array().filter(|a| !a.is_empty()))
                 .map(|a| serde_json::Value::Array(a.clone()).to_string());
-            let existed: bool =
-                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE uid = ?)")
-                    .bind(uid)
-                    .fetch_one(&self.pool)
-                    .await?;
+            let existed: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM events WHERE md5(uid) = md5($1) AND uid = $1)",
+            )
+            .bind(uid)
+            .fetch_one(&self.pool)
+            .await?;
             sqlx::query(
                 "INSERT INTO events
                  (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule, exdates)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                 ON CONFLICT(uid) DO UPDATE SET title = excluded.title,
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                 ON CONFLICT(md5(uid)) DO UPDATE SET item_id = excluded.item_id, title = excluded.title,
                  description = excluded.description, start_at = excluded.start_at,
                  end_at = excluded.end_at, all_day = excluded.all_day, location = excluded.location,
                  category = excluded.category, labels = excluded.labels, rrule = excluded.rrule,
-                 exdates = excluded.exdates",
+                 exdates = excluded.exdates
+                 -- The first source keeps the event until it is switched off or removed; a manual one
+                 -- (no item) is never overwritten.
+                 WHERE events.item_id = excluded.item_id
+                    OR ($13 AND EXISTS (SELECT 1 FROM items i JOIN sources s ON s.id = i.source_id
+                                        WHERE i.id = events.item_id AND s.enabled = 0))",
             )
             .bind(id)
             .bind(uid)
             .bind(&item.title)
             .bind(&item.body_md)
             .bind(start_at)
-            .bind(&end)
+            .bind(item.end_at)
             .bind(item.all_day as i64)
             .bind(&item.location)
             .bind(&category)
             .bind(&labels)
             .bind(&rrule)
             .bind(&exdates)
+            .bind(source.enabled != 0)
             .execute(&self.pool)
             .await?;
 
             // First import of an all-day event or series: today's occurrence may have
             // its 07:00 push already passed (#17, #42).
-            if !existed
-                && item.all_day
-                && let Some(start_utc) = item.start_at
-            {
+            if !existed && item.all_day {
                 let now = Utc::now();
                 let occurrences = reminders::todays_all_day_occurrences(
                     self.notifier.timezone(),
-                    start_utc,
+                    start_at,
                     rrule.as_deref(),
                     exdates.as_deref(),
                     now,
                 );
                 if !occurrences.is_empty() {
-                    let (event_id,): (i64,) = sqlx::query_as("SELECT id FROM events WHERE uid = ?")
-                        .bind(uid)
-                        .fetch_one(&self.pool)
-                        .await?;
+                    let (event_id,): (i64,) = sqlx::query_as(
+                        "SELECT id FROM events WHERE md5(uid) = md5($1) AND uid = $1",
+                    )
+                    .bind(uid)
+                    .fetch_one(&self.pool)
+                    .await?;
                     for occ in occurrences {
                         reminders::skip_missed_all_day_reminder(
                             &self.pool,
@@ -565,12 +779,19 @@ impl Engine {
         }
 
         if item.kind != "event" {
-            if let (Some(due_at), Some(due_utc)) = (&due, item.due_at) {
-                let created_task = sqlx::query(
+            let mut new_task = false;
+            if let Some(due_at) = item.due_at {
+                // The item's row is held: the inbox can create its task at the same moment.
+                let mut tx = self.pool.begin().await?;
+                sqlx::query("SELECT 1 FROM items WHERE id = $1 FOR UPDATE")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                let created_task: Option<i64> = sqlx::query_scalar(
                     "INSERT INTO tasks
-                     (item_id, title, due_at, source_due_at, due_all_day, priority, category, labels, managed_by_source)
-                     SELECT ?, ?, ?, ?, ?, 0, ?, ?, 1
-                     WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE item_id = ?)",
+                     (item_id, title, due_at, source_due_at, due_all_day, category, labels, managed_by_source)
+                     SELECT $1, $2, $3, $4, $5, $6, $7, 1
+                     WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE item_id = $8) RETURNING id",
                 )
                 .bind(id)
                 .bind(&item.title)
@@ -580,16 +801,18 @@ impl Engine {
                 .bind(&category)
                 .bind(&labels)
                 .bind(id)
-                .execute(&self.pool)
+                .fetch_optional(&mut *tx)
                 .await?;
+                tx.commit().await?;
+                new_task = created_task.is_some();
                 // First import: deadlines already past must not push "en retard" (#17).
-                if created_task.rows_affected() == 1 {
+                if let Some(task_id) = created_task {
                     reminders::skip_new_task_reminders(
                         &self.pool,
                         &self.notifier,
                         Some(id),
-                        created_task.last_insert_rowid(),
-                        due_utc,
+                        task_id,
+                        due_at,
                         item.all_day,
                         Utc::now(),
                     )
@@ -601,9 +824,10 @@ impl Engine {
                 // Title, category and labels follow the source until the user
                 // edits the task (managed_by_source = 0). The date has its own owner (#81).
                 sqlx::query(
-                    "UPDATE tasks SET title = ?, category = ?, labels = ?
-                     WHERE item_id = ? AND managed_by_source = 1 AND status = 'open'
-                       AND (title IS NOT ? OR category IS NOT ? OR labels IS NOT ?)",
+                    "UPDATE tasks SET title = $1, category = $2, labels = $3
+                     WHERE item_id = $4 AND managed_by_source = 1 AND status = 'open'
+                       AND (title IS DISTINCT FROM $5 OR category IS DISTINCT FROM $6
+                            OR labels IS DISTINCT FROM $7)",
                 )
                 .bind(&item.title)
                 .bind(&category)
@@ -614,49 +838,77 @@ impl Engine {
                 .bind(&labels)
                 .execute(&self.pool)
                 .await?;
-                // A ticked line (`- [x]`) finishes the task it made. Only when the
-                // item changed (or is new), so a task reopened in Helvyx stays open.
-                let open_task: Option<(i64, TaskStatus, Option<String>, Option<String>)> =
-                    sqlx::query_as(
-                        "SELECT id, status, trashed_at, due_at FROM tasks
-                         WHERE item_id = ? AND managed_by_source = 1 AND status IN ('open', 'late')
-                         LIMIT 1",
+                if let Some(vault) = &item.vault {
+                    sqlx::query(
+                        "UPDATE tasks SET priority = $1, scheduled_date = $2, start_date = $3
+                         WHERE item_id = $4 AND managed_by_source = 1 AND status = 'open'
+                           AND (priority IS DISTINCT FROM $1 OR scheduled_date IS DISTINCT FROM $2
+                                OR start_date IS DISTINCT FROM $3)",
                     )
+                    .bind(vault.priority)
+                    .bind(vault.scheduled)
+                    .bind(vault.start)
                     .bind(id)
-                    .fetch_optional(&self.pool)
-                    .await?;
-                if let (true, true, Some((task_id, status, trashed_at, due_at))) =
-                    (item.done, changed, open_task)
-                    && let Ok(status) = transition(
-                        &TaskState {
-                            status,
-                            trashed_at,
-                            due_at,
-                        },
-                        TaskAction::CompleteFromSource,
-                        Utc::now(),
-                    )
-                {
-                    sqlx::query(
-                        "DELETE FROM notifications
-                         WHERE status = 'pending' AND dedupe_key LIKE ?",
-                    )
-                    .bind(format!("task:{task_id}:%"))
-                    .execute(&self.pool)
-                    .await?;
-                    sqlx::query(
-                        "UPDATE tasks SET status = ?, done_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
-                         updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
-                         WHERE id = ?",
-                    )
-                    .bind(status)
-                    .bind(task_id)
                     .execute(&self.pool)
                     .await?;
                 }
             } else {
                 // A source may remove a deadline; don't leave a stale due date.
                 self.follow_source_due(id, None, false).await?;
+            }
+            // A closed ticket or a ticked line (`- [x]`) finishes the task it made, dated or not, a cancelled one (`- [-]`)
+            // retires it. Only when the item changed (or is new), so a task reopened in
+            // Helvyx stays open.
+            let ended = match &item.vault {
+                Some(vault) if vault.cancelled => Some(TaskAction::Dismiss),
+                _ if item.done && (!was_done || new_task) => Some(TaskAction::CompleteFromSource),
+                _ => None,
+            };
+            let open_task: Option<(i64, TaskStatus, Option<Stamp>, Option<Stamp>)> =
+                sqlx::query_as(
+                    "SELECT id, status, trashed_at, due_at FROM tasks
+                     WHERE item_id = $1 AND managed_by_source = 1 AND status IN ('open', 'late')
+                     LIMIT 1",
+                )
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+            if let (true, Some(action), Some((task_id, status, trashed_at, due_at))) =
+                (changed, ended, open_task)
+                && let Ok(status) = transition(
+                    &TaskState::new(status, trashed_at, due_at),
+                    action,
+                    Utc::now(),
+                )
+            {
+                sqlx::query(
+                    "DELETE FROM notifications
+                     WHERE status = 'pending' AND dedupe_key LIKE $1",
+                )
+                .bind(format!("task:{task_id}:%"))
+                .execute(&self.pool)
+                .await?;
+                sqlx::query(
+                    "UPDATE tasks SET status = $1,
+                     done_at = CASE WHEN $1 = 'done' THEN now() END,
+                     dismissed_at = CASE WHEN $1 = 'dismissed' THEN now() END,
+                     updated_at = now()
+                     WHERE id = $2 AND managed_by_source = 1 AND status IN ('open', 'late')",
+                )
+                .bind(status)
+                .bind(task_id)
+                .execute(&self.pool)
+                .await?;
+            }
+            // A closed ticket without a date leaves the inbox.
+            if changed && item.done && item.due_at.is_none() && item.vault.is_none() {
+                sqlx::query(
+                    "UPDATE items SET status = 'archived', decided_at = now(), updated_at = now()
+                     WHERE id = $1 AND status IN ('new', 'read')",
+                )
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
             }
         }
 
@@ -673,61 +925,66 @@ impl Engine {
     async fn follow_source_due(
         &self,
         item_id: i64,
-        new_due: Option<&str>,
+        new_due: Option<DateTime<Utc>>,
         all_day: bool,
     ) -> Result<()> {
+        // Locked: a date the user sets meanwhile must not be read as untouched.
+        // The item first, like the removal of a source, which goes from the item to its task.
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT 1 FROM items WHERE id = $1 FOR UPDATE")
+            .bind(item_id)
+            .execute(&mut *tx)
+            .await?;
         let task: Option<SourceTaskRow> = sqlx::query_as(
             "SELECT id, status, trashed_at, due_at, source_due_at FROM tasks
-                 WHERE item_id = ? AND origin = 'source' AND purged = 0 LIMIT 1",
+                 WHERE item_id = $1 AND origin = 'source' AND purged = 0 LIMIT 1 FOR UPDATE",
         )
         .bind(item_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
         let Some((task_id, status, trashed_at, due_at, source_due)) = task else {
             return Ok(());
         };
-        if same_instant(source_due.as_deref(), new_due) {
+        if source_due == new_due {
             return Ok(());
         }
-        if !same_instant(due_at.as_deref(), source_due.as_deref()) {
-            sqlx::query("UPDATE tasks SET source_due_at = ? WHERE id = ?")
+        if due_at != source_due {
+            sqlx::query("UPDATE tasks SET source_due_at = $1 WHERE id = $2")
                 .bind(new_due)
                 .bind(task_id)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await?;
-            if !same_instant(due_at.as_deref(), new_due) {
+            if due_at != new_due {
                 sqlx::query(
                     "UPDATE items SET status = 'new', read_at = NULL, decided_at = NULL
-                     WHERE id = ? AND status IN ('read', 'sorted', 'archived')",
+                     WHERE id = $1 AND status IN ('read', 'sorted', 'archived')",
                 )
                 .bind(item_id)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await?;
             }
+            tx.commit().await?;
             return Ok(());
         }
-        let state = TaskState {
-            status,
-            trashed_at,
-            due_at: new_due.map(String::from),
-        };
+        let state = TaskState::new(status, trashed_at, new_due.map(Into::into));
         // Done or dismissed: the date follows, the status does not move.
         let status = transition(&state, TaskAction::SourceDueChange, Utc::now()).unwrap_or(status);
-        sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE ?")
+        sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE $1")
             .bind(format!("task:{task_id}:%"))
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
         sqlx::query(
-            "UPDATE tasks SET due_at = ?, source_due_at = ?, due_all_day = ?, status = ?,
-             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+            "UPDATE tasks SET due_at = $1, source_due_at = $2, due_all_day = $3, status = $4,
+             updated_at = now() WHERE id = $5",
         )
         .bind(new_due)
         .bind(new_due)
         .bind(all_day as i64 * new_due.is_some() as i64)
         .bind(status)
         .bind(task_id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -740,7 +997,7 @@ impl Engine {
             tokio::fs::write(&path, &doc.bytes).await?;
         }
         let exists: Option<(i64,)> =
-            sqlx::query_as("SELECT id FROM documents WHERE sha256 = ? AND item_id = ?")
+            sqlx::query_as("SELECT id FROM documents WHERE sha256 = $1 AND item_id = $2")
                 .bind(&sha)
                 .bind(item_id)
                 .fetch_optional(&self.pool)
@@ -748,7 +1005,7 @@ impl Engine {
         if exists.is_none() {
             sqlx::query(
                 "INSERT INTO documents (item_id, title, path, mime, sha256, size)
-                 VALUES (?, ?, ?, ?, ?, ?)",
+                 VALUES ($1, $2, $3, $4, $5, $6)",
             )
             .bind(item_id)
             .bind(&doc.filename)
@@ -814,8 +1071,16 @@ fn content_hash(item: &IncomingItem) -> String {
     if item.done {
         h.update(b"done");
     }
+    // The line of an Obsidian task as written, the properties of a note. The `raw` of an
+    // event is not counted: every stored event would look changed.
+    if let Some(raw) = item.raw.as_deref().filter(|_| item.kind != "event") {
+        h.update(raw.as_bytes());
+    }
     hex::encode(h.finalize())
 }
+
+/// Label of a task whose line is no longer in its note.
+const MISSING_LABEL: &str = "absente de la note";
 
 pub fn default_lead_days(cfg: &Config) -> Vec<i64> {
     helvyx_core::config::parse_lead_days(&cfg.notifications.lead_days)
@@ -825,18 +1090,27 @@ pub fn resolve_path(data_dir: &Path, rel: &str) -> PathBuf {
     data_dir.join(rel)
 }
 
-/// Two stored dates name the same moment. Dates are stored as `…Z` by the API
-/// and `…+00:00` by the sync, so text equality is not enough.
-fn same_instant(a: Option<&str>, b: Option<&str>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => match (
-            DateTime::parse_from_rfc3339(a),
-            DateTime::parse_from_rfc3339(b),
-        ) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => a == b,
-        },
-        (a, b) => a == b,
+/// PostgreSQL text cannot hold a NUL character: one in a feed would lose the whole item.
+fn strip_nul(item: &mut IncomingItem) {
+    let optional = [
+        &mut item.summary,
+        &mut item.body_md,
+        &mut item.url,
+        &mut item.author,
+        &mut item.category,
+        &mut item.location,
+        &mut item.event_uid,
+        &mut item.raw,
+    ];
+    for text in [&mut item.external_id, &mut item.kind, &mut item.title]
+        .into_iter()
+        .chain(optional.into_iter().flatten())
+        .chain(&mut item.labels)
+        .chain(item.docs.iter_mut().map(|d| &mut d.filename))
+    {
+        if text.contains('\0') {
+            text.retain(|c| c != '\0');
+        }
     }
 }
 
@@ -851,10 +1125,7 @@ mod lock_tests {
         cfg.paths.data_dir = dir.clone();
         cfg.notifications.desktop = false;
         let cfg = Arc::new(cfg);
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
+        let pool = helvyx_core::testdb::pool().await;
         let (tx, _) = broadcast::channel(4);
         let notifier = Notifier::new(cfg.notifications.clone());
         // Two engines = two processes sharing one data dir (separate mutexes).
@@ -884,15 +1155,7 @@ mod trash_sync_tests {
             std::env::temp_dir().join(format!("helvyx-trash-sync-{}", std::process::id()));
         cfg.notifications.desktop = false;
         let cfg = Arc::new(cfg);
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations")
-            .run(&pool)
-            .await
-            .unwrap();
+        let pool = helvyx_core::testdb::pool().await;
         sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'S', '{}')")
             .execute(&pool)
             .await
@@ -955,12 +1218,27 @@ mod trash_sync_tests {
     }
 
     #[tokio::test]
+    async fn a_nul_character_in_a_feed_does_not_lose_the_item() {
+        let (engine, source) = engine().await;
+        let mut item = assignment("Ren\0du");
+        item.body_md = Some("a\0b".into());
+        item.labels = vec!["x\0".into()];
+        engine.upsert(&source, item).await.unwrap();
+        let stored: (String, String, String) =
+            sqlx::query_as("SELECT title, body_md, labels FROM items")
+                .fetch_one(&engine.pool)
+                .await
+                .unwrap();
+        assert_eq!(stored, ("Rendu".into(), "ab".into(), r#"["x"]"#.into()));
+    }
+
+    #[tokio::test]
     async fn ticked_line_completes_its_source_task_once() {
         let (engine, source) = engine().await;
         let mut ticked = assignment("Rendu coché");
         ticked.done = true;
         engine.upsert(&source, ticked).await.unwrap();
-        let status = |pool: sqlx::SqlitePool| async move {
+        let status = |pool: sqlx::PgPool| async move {
             let (s,): (String,) = sqlx::query_as("SELECT status FROM tasks")
                 .fetch_one(&pool)
                 .await
@@ -990,16 +1268,16 @@ mod trash_sync_tests {
         ] {
             let (engine, source) = engine().await;
             engine.upsert(&source, assignment("Rendu")).await.unwrap();
-            sqlx::query("UPDATE tasks SET status = ?, trashed_at = ?")
+            sqlx::query("UPDATE tasks SET status = $1, trashed_at = $2")
                 .bind(from)
-                .bind(trashed_at)
+                .bind(trashed_at.and_then(Stamp::parse))
                 .execute(&engine.pool)
                 .await
                 .unwrap();
             let mut ticked = assignment("Rendu");
             ticked.done = true;
             engine.upsert(&source, ticked).await.unwrap();
-            let (status, trash): (String, Option<String>) =
+            let (status, trash): (String, Option<Stamp>) =
                 sqlx::query_as("SELECT status, trashed_at FROM tasks")
                     .fetch_one(&engine.pool)
                     .await
@@ -1040,25 +1318,23 @@ mod trash_sync_tests {
         item
     }
 
-    fn api_date(item: &IncomingItem) -> String {
-        item.due_at
-            .unwrap()
-            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    fn api_date(item: &IncomingItem) -> Stamp {
+        item.due_at.unwrap().into()
     }
 
-    async fn task_row(pool: &sqlx::SqlitePool) -> (String, String, Option<String>) {
+    async fn task_row(pool: &sqlx::PgPool) -> (String, Stamp, Option<Stamp>) {
         sqlx::query_as("SELECT status, due_at, source_due_at FROM tasks")
             .fetch_one(pool)
             .await
             .unwrap()
     }
 
-    async fn run(pool: &sqlx::SqlitePool, sql: &str) {
+    async fn run(pool: &sqlx::PgPool, sql: &str) {
         sqlx::query(sql).execute(pool).await.unwrap();
     }
 
-    fn same(a: &str, b: &IncomingItem) -> bool {
-        same_instant(Some(a), Some(&api_date(b)))
+    fn same(a: &Stamp, b: &IncomingItem) -> bool {
+        *a == api_date(b)
     }
 
     #[tokio::test]
@@ -1086,7 +1362,7 @@ mod trash_sync_tests {
         let (status, due, _) = task_row(&engine.pool).await;
         assert_eq!(status, "open");
         assert!(same(&due, &moved));
-        let (remind,): (Option<String>,) = sqlx::query_as("SELECT remind_at FROM tasks")
+        let (remind,): (Option<Stamp>,) = sqlx::query_as("SELECT remind_at FROM tasks")
             .fetch_one(&engine.pool)
             .await
             .unwrap();
@@ -1098,7 +1374,7 @@ mod trash_sync_tests {
         let (engine, source) = engine().await;
         engine.upsert(&source, due_in(5)).await.unwrap();
         let mine = api_date(&due_in(9));
-        sqlx::query("UPDATE tasks SET due_at = ?, managed_by_source = 0")
+        sqlx::query("UPDATE tasks SET due_at = $1, managed_by_source = 0")
             .bind(&mine)
             .execute(&engine.pool)
             .await
@@ -1107,7 +1383,7 @@ mod trash_sync_tests {
         let moved = due_in(2);
         engine.upsert(&source, moved.clone()).await.unwrap();
         let (status, due, source_due) = task_row(&engine.pool).await;
-        assert_eq!((status.as_str(), due.as_str()), ("open", mine.as_str()));
+        assert_eq!((status.as_str(), due), ("open", mine));
         assert!(same(&source_due.unwrap(), &moved), "both dates are kept");
         let (item_status,): (String,) = sqlx::query_as("SELECT status FROM items")
             .fetch_one(&engine.pool)
@@ -1171,7 +1447,7 @@ mod trash_sync_tests {
         let first = due_in(5);
         engine.upsert(&source, first.clone()).await.unwrap();
         // The API rewrites the same instant as `…Z`; the sync stored `…+00:00`.
-        sqlx::query("UPDATE tasks SET due_at = ?")
+        sqlx::query("UPDATE tasks SET due_at = $1")
             .bind(api_date(&first))
             .execute(&engine.pool)
             .await
@@ -1183,20 +1459,62 @@ mod trash_sync_tests {
     }
 
     #[tokio::test]
+    async fn a_date_the_user_sets_during_the_sync_wins() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, due_in(5)).await.unwrap();
+        let user = "UPDATE tasks SET due_at = '2099-01-01T08:00:00Z', managed_by_source = 0";
+        let sync = engine.upsert(&source, due_in(2));
+        helvyx_core::testdb::save_during(&engine.pool, user, sync)
+            .await
+            .unwrap();
+        let kept: bool = sqlx::query_scalar("SELECT due_at = '2099-01-01T08:00:00Z' FROM tasks")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        assert!(kept, "the source date replaced the user's");
+    }
+
+    #[tokio::test]
+    async fn a_new_source_date_never_blocks_the_removal_of_the_source() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, due_in(5)).await.unwrap();
+        // A decided item and a date the user owns: the sync writes both rows.
+        run(&engine.pool, "UPDATE items SET status = 'sorted'").await;
+        run(
+            &engine.pool,
+            "UPDATE tasks SET due_at = '2099-01-01T08:00:00Z'",
+        )
+        .await;
+        let (item_id,): (i64,) = sqlx::query_as("SELECT id FROM items")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        // The removal of a source takes the item, then its task.
+        helvyx_core::testdb::save_twice_during(
+            &engine.pool,
+            "SELECT 1 FROM items FOR UPDATE",
+            "SELECT 1 FROM tasks FOR UPDATE",
+            engine.follow_source_due(item_id, due_in(2).due_at, false),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
     async fn a_removed_source_date_clears_an_untouched_task_only() {
         let (engine, source) = engine().await;
         engine.upsert(&source, due_in(5)).await.unwrap();
         let mut none = due_in(5);
         none.due_at = None;
         engine.upsert(&source, none).await.unwrap();
-        let (due,): (Option<String>,) = sqlx::query_as("SELECT due_at FROM tasks")
+        let (due,): (Option<Stamp>,) = sqlx::query_as("SELECT due_at FROM tasks")
             .fetch_one(&engine.pool)
             .await
             .unwrap();
         assert_eq!(due, None);
     }
 
-    async fn uids(pool: &sqlx::SqlitePool) -> Vec<String> {
+    async fn uids(pool: &sqlx::PgPool) -> Vec<String> {
         sqlx::query_as::<_, (String,)>("SELECT uid FROM events ORDER BY uid")
             .fetch_all(pool)
             .await
@@ -1270,6 +1588,254 @@ mod trash_sync_tests {
     }
 
     #[tokio::test]
+    async fn closed_tickets_do_not_fill_the_inbox() {
+        let (engine, source) = engine().await;
+        let pool = &engine.pool;
+        sqlx::query("UPDATE sources SET kind = 'github'")
+            .execute(pool)
+            .await
+            .unwrap();
+        let ticket = |id: &str, due: bool, done: bool| {
+            let mut item = IncomingItem::new(id, "task", id);
+            item.due_at = due.then(|| Utc::now() + chrono::Duration::days(3));
+            item.done = done;
+            item
+        };
+        let source = Source {
+            kind: "github".into(),
+            ..source
+        };
+        let sync = async |items: Vec<IncomingItem>| {
+            for item in engine.without_old_tickets(&source, items).await.unwrap() {
+                engine.upsert(&source, item).await.unwrap();
+            }
+            sqlx::query_as::<_, (String, String, Option<String>)>(
+                "SELECT i.external_id, i.status, t.status FROM items i
+                 LEFT JOIN tasks t ON t.item_id = i.id ORDER BY 1",
+            )
+            .fetch_all(pool)
+            .await
+            .unwrap()
+        };
+        let row = |id: &str, item: &str, task: Option<&str>| {
+            (id.to_string(), item.to_string(), task.map(String::from))
+        };
+        // Closed before Helvyx knew them: left out.
+        let first = sync(vec![
+            ticket("dated", true, false),
+            ticket("undated", false, false),
+            ticket("old", false, true),
+            ticket("old dated", true, true),
+        ])
+        .await;
+        assert_eq!(first.len(), 2, "{first:?}");
+        assert_eq!(first[1], row("undated", "new", None));
+        // Closed since: the task is finished, the ticket without a date leaves the inbox.
+        let mut dated = ticket("dated", true, true);
+        dated.title = "dated".into();
+        let second = sync(vec![dated, ticket("undated", false, true)]).await;
+        assert_eq!(second[0].2.as_deref(), Some("done"));
+        assert_eq!(second[1], row("undated", "archived", None));
+    }
+
+    #[tokio::test]
+    async fn a_ticket_task_ends_once_whatever_happens_to_its_date() {
+        let (engine, source) = engine().await;
+        let pool = &engine.pool;
+        let sync = async |id: &str, title: &str, due: bool, done: bool| {
+            let mut item = IncomingItem::new(id, "task", title);
+            item.due_at = due.then(|| Utc::now() + chrono::Duration::days(3));
+            item.done = done;
+            // As `sources/forge.rs` writes it.
+            item.raw = Some(serde_json::json!({ "done": done }).to_string());
+            engine.upsert(&source, item).await.unwrap();
+            sqlx::query_scalar::<_, String>(
+                "SELECT t.status FROM tasks t JOIN items i ON i.id = t.item_id WHERE i.external_id = $1",
+            )
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .unwrap()
+            .unwrap_or_default()
+        };
+        // The date goes, then the ticket is closed; or both in one sync.
+        assert_eq!(sync("slow", "A", true, false).await, "open");
+        assert_eq!(sync("slow", "A", false, false).await, "open");
+        assert_eq!(sync("slow", "A", false, true).await, "done");
+        assert_eq!(sync("fast", "B", true, false).await, "open");
+        assert_eq!(sync("fast", "B", false, true).await, "done");
+
+        // Reopened in Helvyx: a new title on the closed ticket does not finish it again.
+        sqlx::query("UPDATE tasks SET status = 'open', done_at = NULL")
+            .execute(pool)
+            .await
+            .unwrap();
+        assert_eq!(sync("slow", "A bis", false, true).await, "open");
+        assert_eq!(sync("fast", "B bis", true, true).await, "open");
+        // Reopened and closed again on the server: finished again.
+        assert_eq!(sync("slow", "A bis", false, false).await, "open");
+        assert_eq!(sync("slow", "A bis", false, true).await, "done");
+
+        // A date given to a ticket that is already closed makes no open task.
+        assert_eq!(sync("late", "C", false, false).await, "");
+        assert_eq!(sync("late", "C", false, true).await, "");
+        assert_eq!(sync("late", "C", true, true).await, "done");
+    }
+
+    #[tokio::test]
+    async fn another_source_takes_the_events_of_a_source_switched_off() {
+        let (engine, first) = engine().await;
+        let pool = &engine.pool;
+        sqlx::raw_sql(
+            r#"INSERT INTO sources (id, kind, name, config, http_etag, http_last_modified) VALUES
+                 (2, 'ics', 'Deux', '{"url":"2"}', 'v', 'lm'), (3, 'ics', 'Autre', '{"url":"3"}', 'v', 'lm');
+             INSERT INTO events (uid, title, start_at) VALUES ('mine', 'À moi', now());"#,
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        let second: Source = sqlx::query_as("SELECT * FROM sources WHERE id = 2")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        let named = |uid: &str, title: &str| {
+            let mut item = at(uid, 3);
+            item.title = title.into();
+            item
+        };
+        let owned = |title: &str, source| Some((title.to_string(), source));
+        engine.upsert(&first, named("cours", "Un")).await.unwrap();
+        engine
+            .upsert(&second, named("cours", "Deux"))
+            .await
+            .unwrap();
+        assert_eq!(owner(pool, "cours").await, owned("Un", Some(1)));
+
+        manage::update(pool, 1, None, None, Some(false), None)
+            .await
+            .unwrap();
+        // Only the source that shares an event is read in full again.
+        let cached: Vec<i64> =
+            sqlx::query_scalar("SELECT id FROM sources WHERE http_etag IS NOT NULL")
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        assert_eq!(cached, [3]);
+        // A source that is off too takes nothing; a manual event is still never overwritten.
+        let off = Source {
+            enabled: 0,
+            ..second.clone()
+        };
+        engine.upsert(&off, named("cours", "Deux")).await.unwrap();
+        assert_eq!(owner(pool, "cours").await, owned("Un", Some(1)));
+        engine
+            .upsert(&second, named("cours", "Deux"))
+            .await
+            .unwrap();
+        engine.upsert(&second, named("mine", "Deux")).await.unwrap();
+        assert_eq!(owner(pool, "cours").await, owned("Deux", Some(2)));
+        assert_eq!(owner(pool, "mine").await, owned("À moi", None));
+
+        // Switched on again, the first source does not take it back, and leaves it when removed.
+        manage::update(pool, 1, None, None, Some(true), None)
+            .await
+            .unwrap();
+        engine.upsert(&first, named("cours", "Un")).await.unwrap();
+        manage::remove(pool, &engine.cfg.paths.data_dir, 1)
+            .await
+            .unwrap();
+        assert_eq!(owner(pool, "cours").await, owned("Deux", Some(2)));
+    }
+
+    async fn owner(pool: &PgPool, uid: &str) -> Option<(String, Option<i64>)> {
+        sqlx::query_as(
+            "SELECT e.title, i.source_id FROM events e LEFT JOIN items i ON i.id = e.item_id WHERE e.uid = $1",
+        )
+        .bind(uid)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_event_has_one_owner_and_the_second_source_takes_over() {
+        let (engine, first) = engine().await;
+        let pool = &engine.pool;
+        sqlx::raw_sql(
+            r#"INSERT INTO sources (id, kind, name, config, http_etag, http_last_modified) VALUES
+                 (2, 'ics', 'Deux', '{"url":"2"}', 'v', 'lm'), (3, 'ics', 'Autre', '{"url":"3"}', 'v', 'lm');
+             INSERT INTO events (uid, title, start_at) VALUES ('mine', 'À moi', now());"#,
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        let second: Source = sqlx::query_as("SELECT * FROM sources WHERE id = 2")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        let named = |uid: &str, title: &str| {
+            let mut item = at(uid, 3);
+            item.title = title.into();
+            item
+        };
+        let validators = async || -> Vec<i64> {
+            sqlx::query_scalar(
+                "SELECT id FROM sources WHERE http_etag IS NOT NULL AND http_last_modified IS NOT NULL ORDER BY id",
+            )
+            .fetch_all(pool)
+            .await
+            .unwrap()
+        };
+        let owned = |title: &str, source| Some((title.to_string(), source));
+
+        for uid in ["vanishes", "removed"] {
+            engine.upsert(&first, named(uid, "Un")).await.unwrap();
+            engine.upsert(&second, named(uid, "Deux")).await.unwrap();
+            assert_eq!(owner(pool, uid).await, owned("Un", Some(1)));
+            // Its owner still updates it.
+            engine.upsert(&first, named(uid, "Un bis")).await.unwrap();
+            assert_eq!(owner(pool, uid).await, owned("Un bis", Some(1)));
+        }
+        // A manual event is never overwritten.
+        engine.upsert(&first, named("mine", "Flux")).await.unwrap();
+        assert_eq!(owner(pool, "mine").await, owned("À moi", None));
+
+        // Gone from the first feed: the second is read in full, so a 304 cannot hide it.
+        assert_eq!(validators().await, [2, 3]);
+        let kept = ["removed".to_string(), "mine".to_string()];
+        assert_eq!(
+            engine.remove_vanished_events(&first, &kept).await.unwrap(),
+            1
+        );
+        assert_eq!(validators().await, [3]);
+        assert_eq!(owner(pool, "vanishes").await, None);
+        engine
+            .upsert(&second, named("vanishes", "Deux"))
+            .await
+            .unwrap();
+        assert_eq!(owner(pool, "vanishes").await, owned("Deux", Some(2)));
+
+        // The same when the first source is removed.
+        sqlx::query("UPDATE sources SET http_etag = 'v', http_last_modified = 'lm' WHERE id = 2")
+            .execute(pool)
+            .await
+            .unwrap();
+        let dir = &engine.cfg.paths.data_dir;
+        // Removing another source changes nothing for this event.
+        manage::remove(pool, dir, 3).await.unwrap();
+        assert_eq!(owner(pool, "removed").await, owned("Un bis", Some(1)));
+        assert_eq!(validators().await, [2]);
+        manage::remove(pool, dir, 1).await.unwrap();
+        assert!(validators().await.is_empty());
+        engine
+            .upsert(&second, named("removed", "Deux"))
+            .await
+            .unwrap();
+        assert_eq!(owner(pool, "removed").await, owned("Deux", Some(2)));
+        assert_eq!(owner(pool, "mine").await, owned("À moi", None));
+    }
+
+    #[tokio::test]
     async fn vanished_past_recurring_event_stays() {
         let (engine, source) = engine().await;
         let mut series = at("series", -3);
@@ -1331,6 +1897,43 @@ mod trash_sync_tests {
             uids(&engine.pool).await,
             ["filed", "kept", "noted", "page", "tasked"]
         );
+    }
+
+    /// What the user saves while the cleanup waits for the row must survive it (#91).
+    async fn cleanup_during(user_saves: &str) -> (u64, i64, Vec<String>) {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, at("gone", 3)).await.unwrap();
+        let seen = ["other".to_string()];
+        let cleanup = engine.remove_vanished_events(&source, &seen);
+        let removed = helvyx_core::testdb::save_during(&engine.pool, user_saves, cleanup)
+            .await
+            .unwrap();
+        let linked = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM tasks) + (SELECT count(*) FROM notes WHERE item_id IS NOT NULL)",
+        )
+        .fetch_one(&engine.pool)
+        .await
+        .unwrap();
+        (removed, linked, uids(&engine.pool).await)
+    }
+
+    #[tokio::test]
+    async fn a_task_made_during_the_cleanup_keeps_its_event() {
+        let kept = (0, 1, vec!["gone".to_string()]);
+        // Like the inbox: the item is locked, then the task is created.
+        let inbox = "SELECT 1 FROM items FOR UPDATE;
+                     INSERT INTO tasks (item_id, title) SELECT id, 'Préparer' FROM items";
+        assert_eq!(cleanup_during(inbox).await, kept, "task of the item");
+        let task = "INSERT INTO tasks (title, event_id) SELECT 'Préparer', id FROM events";
+        assert_eq!(cleanup_during(task).await, kept, "task of the event");
+        let note = "INSERT INTO notes (title, item_id) SELECT 'Cours', id FROM items";
+        assert_eq!(cleanup_during(note).await, kept, "note of the item");
+    }
+
+    #[tokio::test]
+    async fn a_note_written_on_an_event_during_the_cleanup_keeps_it() {
+        let note = "UPDATE events SET note = 'important'";
+        assert_eq!(cleanup_during(note).await, (0, 0, vec!["gone".to_string()]));
     }
 
     #[tokio::test]
@@ -1451,8 +2054,8 @@ mod trash_sync_tests {
         let (title, archived, decided, trashed, hidden): (
             String,
             i64,
-            Option<String>,
-            Option<String>,
+            Option<Stamp>,
+            Option<Stamp>,
             i64,
         ) = sqlx::query_as("SELECT title, archived, decided_at, trashed_at, hidden FROM events")
             .fetch_one(pool)
@@ -1463,7 +2066,7 @@ mod trash_sync_tests {
             ("Cours (salle B)", 1, 1)
         );
         assert!(decided.is_some() && trashed.is_some());
-        let tasks: Vec<(String, Option<String>)> =
+        let tasks: Vec<(String, Option<Stamp>)> =
             sqlx::query_as("SELECT title, trashed_at FROM tasks")
                 .fetch_all(pool)
                 .await
@@ -1484,25 +2087,26 @@ mod trash_sync_tests {
             .fetch_one(pool)
             .await
             .unwrap();
+        let mut db = pool.acquire().await.unwrap();
         assert!(
-            helvyx_core::trash::delete_event_for_good(pool, event_id)
+            helvyx_core::trash::delete_event_for_good(&mut db, event_id)
                 .await
                 .unwrap()
         );
         assert!(
-            helvyx_core::trash::delete_task_for_good(pool, task_id)
+            helvyx_core::trash::delete_task_for_good(&mut db, task_id)
                 .await
                 .unwrap()
         );
         engine.upsert(&source, event("Cours")).await.unwrap();
         engine.upsert(&source, assignment("Devoir")).await.unwrap();
         let (events, purged_events): (i64, i64) =
-            sqlx::query_as("SELECT count(*), sum(purged) FROM events")
+            sqlx::query_as("SELECT count(*), sum(purged)::bigint FROM events")
                 .fetch_one(pool)
                 .await
                 .unwrap();
         let (tasks, purged_tasks, status): (i64, i64, String) =
-            sqlx::query_as("SELECT count(*), sum(purged), max(status) FROM tasks")
+            sqlx::query_as("SELECT count(*), sum(purged)::bigint, max(status) FROM tasks")
                 .fetch_one(pool)
                 .await
                 .unwrap();
@@ -1615,16 +2219,8 @@ mod http_cache_tests {
             std::env::temp_dir().join(format!("helvyx-incomplete-{}", std::process::id()));
         cfg.notifications.desktop = false;
         cfg.sources.allow_private_ics = true;
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations")
-            .run(&pool)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Moodle', ?)")
+        let pool = helvyx_core::testdb::pool().await;
+        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Moodle', $1)")
             .bind(
                 serde_json::json!({ "url": format!("http://127.0.0.1:{port}/cal.ics") })
                     .to_string(),
@@ -1718,22 +2314,14 @@ mod http_cache_tests {
     }
 
     /// Engine and pool on a feed served by `body_server`, one source (id 1).
-    async fn feed_engine(port: u16) -> (Engine, SqlitePool) {
+    async fn feed_engine(port: u16) -> (Engine, PgPool) {
         let mut cfg = Config::default();
         cfg.paths.data_dir =
             std::env::temp_dir().join(format!("helvyx-validators-{}-{port}", std::process::id()));
         cfg.notifications.desktop = false;
         cfg.sources.allow_private_ics = true;
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations")
-            .run(&pool)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Moodle', ?)")
+        let pool = helvyx_core::testdb::pool().await;
+        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Moodle', $1)")
             .bind(
                 serde_json::json!({ "url": format!("http://127.0.0.1:{port}/cal.ics") })
                     .to_string(),
@@ -1746,12 +2334,72 @@ mod http_cache_tests {
         (Engine::new(Arc::new(cfg), pool.clone(), notifier, tx), pool)
     }
 
-    async fn etag_of(pool: &SqlitePool) -> Option<String> {
+    async fn etag_of(pool: &PgPool) -> Option<String> {
         sqlx::query_as::<_, (Option<String>,)>("SELECT http_etag FROM sources WHERE id = 1")
             .fetch_one(pool)
             .await
             .unwrap()
             .0
+    }
+
+    #[tokio::test]
+    async fn a_nul_in_a_feed_uid_does_not_stop_the_cleanup() {
+        let event = |uid: &str| {
+            format!("BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART:20990501T080000Z\r\nEND:VEVENT\r\n")
+        };
+        let calendar = |events: String| format!("BEGIN:VCALENDAR\r\n{events}END:VCALENDAR\r\n");
+        let body = Arc::new(Mutex::new(calendar(event("a\0b") + &event("gone"))));
+        let (engine, pool) = feed_engine(body_server(body.clone())).await;
+        let reload =
+            || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        assert_eq!(engine.sync_source(&reload().await.unwrap()).await.new, 2);
+        assert_eq!(etag_of(&pool).await.as_deref(), Some("\"v\""));
+        *body.lock().unwrap() = calendar(event("a\0b"));
+        engine.sync_source(&reload().await.unwrap()).await;
+        let uids: Vec<String> = sqlx::query_scalar("SELECT uid FROM events")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(uids, ["ab"]);
+    }
+
+    #[tokio::test]
+    async fn sources_sync_in_id_order_whatever_was_updated_last() {
+        let (engine, pool) = feed_engine(1).await;
+        sqlx::raw_sql(
+            "INSERT INTO sources (id, kind, name, config) VALUES (2, 'ics', 'B', '{}'), (3, 'rss', 'C', '{}');
+             UPDATE sources SET last_status = 'ok' WHERE id = 1",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let names: Vec<String> = engine.sync_all().await.into_iter().map(|s| s.0).collect();
+        assert_eq!(names, ["Moodle", "B", "C"]);
+    }
+
+    #[tokio::test]
+    async fn an_event_with_a_very_long_uid_is_stored_then_updated() {
+        let (engine, pool) = feed_engine(1).await;
+        let source: Source = sqlx::query_as("SELECT * FROM sources")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        // Hashes: the index would shrink a repeated text below its limit.
+        let uid: String = (0..100)
+            .map(|i| hex::encode(Sha256::digest([i as u8])))
+            .collect();
+        for title in ["Avant", "Après"] {
+            let mut item = IncomingItem::new(uid.clone(), "event", title);
+            item.event_uid = Some(uid.clone());
+            item.start_at = Some(Utc::now() + chrono::Duration::days(3));
+            engine.upsert(&source, item).await.unwrap();
+        }
+        let titles: Vec<String> =
+            sqlx::query_scalar("SELECT title FROM events UNION ALL SELECT title FROM items")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(titles, ["Après", "Après"]);
     }
 
     #[tokio::test]
@@ -1764,7 +2412,7 @@ mod http_cache_tests {
         // Sparse: a size, no data on the disk.
         let film = std::fs::File::create(dir.join("Cours/film.pdf")).unwrap();
         film.set_len((50 << 20) + 1).unwrap();
-        sqlx::query("UPDATE sources SET kind = 'local', config = ? WHERE id = 1")
+        sqlx::query("UPDATE sources SET kind = 'local', config = $1 WHERE id = 1")
             .bind(serde_json::json!({ "path": dir }).to_string())
             .execute(&pool)
             .await
@@ -1851,7 +2499,8 @@ mod http_cache_tests {
     async fn validators_are_not_stored_after_a_failed_item() {
         let port = body_server(Arc::new(Mutex::new(FEED_TWO.to_string())));
         let (engine, pool) = feed_engine(port).await;
-        sqlx::query("CREATE TRIGGER refuse_cours1 BEFORE INSERT ON events WHEN NEW.uid = 'cours-1' BEGIN SELECT RAISE(ABORT, 'refus'); END")
+        sqlx::raw_sql("CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''refus''; END';
+            CREATE TRIGGER refuse_cours1 BEFORE INSERT ON events FOR EACH ROW WHEN (NEW.uid = 'cours-1') EXECUTE FUNCTION refuse()")
             .execute(&pool)
             .await
             .unwrap();
@@ -1884,7 +2533,8 @@ mod http_cache_tests {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("CREATE TRIGGER refuse_delete BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'refus'); END")
+        sqlx::raw_sql("CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''refus''; END';
+            CREATE TRIGGER refuse_delete BEFORE DELETE ON items FOR EACH ROW EXECUTE FUNCTION refuse()")
             .execute(&pool)
             .await
             .unwrap();
@@ -1930,17 +2580,9 @@ mod http_cache_tests {
             std::env::temp_dir().join(format!("helvyx-http-cache-{}", std::process::id()));
         cfg.notifications.desktop = false;
         cfg.sources.allow_private_ics = true;
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations")
-            .run(&pool)
-            .await
-            .unwrap();
+        let pool = helvyx_core::testdb::pool().await;
         let url = format!("http://127.0.0.1:{port}/cal.ics");
-        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Moodle', ?)")
+        sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Moodle', $1)")
             .bind(serde_json::json!({ "url": url }).to_string())
             .execute(&pool)
             .await
@@ -2002,7 +2644,7 @@ mod http_cache_tests {
             .await
             .unwrap();
         assert_eq!(rows, 2, "the events row must survive too");
-        let (status, last_sync): (String, Option<String>) =
+        let (status, last_sync): (String, Option<Stamp>) =
             sqlx::query_as("SELECT last_status, last_sync_at FROM sources WHERE id = 1")
                 .fetch_one(&pool)
                 .await
@@ -2019,7 +2661,7 @@ mod http_cache_tests {
         let (engine, pool) = feed_engine(port).await;
         let reload =
             || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
-        let state = |pool: sqlx::SqlitePool| async move {
+        let state = |pool: sqlx::PgPool| async move {
             let (status, error, note): (String, Option<String>, Option<String>) = sqlx::query_as(
                 "SELECT last_status, last_error, unreadable_note FROM sources WHERE id = 1",
             )
@@ -2044,7 +2686,7 @@ mod http_cache_tests {
             .local_addr()
             .unwrap()
             .port();
-        sqlx::query("UPDATE sources SET config = ? WHERE id = 1")
+        sqlx::query("UPDATE sources SET config = $1 WHERE id = 1")
             .bind(
                 serde_json::json!({ "url": format!("http://127.0.0.1:{dead}/cal.ics") })
                     .to_string(),
@@ -2058,7 +2700,7 @@ mod http_cache_tests {
         assert_eq!(state(pool.clone()).await.2, notice);
 
         // Back online: 304 with the stored validators. The broken event is still there, so the notice stays.
-        sqlx::query("UPDATE sources SET config = ? WHERE id = 1")
+        sqlx::query("UPDATE sources SET config = $1 WHERE id = 1")
             .bind(
                 serde_json::json!({ "url": format!("http://127.0.0.1:{port}/cal.ics") })
                     .to_string(),
@@ -2087,20 +2729,12 @@ mod health_cache_tests {
         let mut cfg = Config::default();
         cfg.paths.data_dir = dir.clone();
         cfg.notifications.desktop = false;
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations")
-            .run(&pool)
-            .await
-            .unwrap();
+        let pool = helvyx_core::testdb::pool().await;
         let (tx, _) = broadcast::channel(4);
         let notifier = Notifier::new(cfg.notifications.clone());
         let engine = Engine::new(Arc::new(cfg), pool.clone(), notifier, tx);
         // A source of an unknown kind fails at once, without any network access.
-        sqlx::query("INSERT INTO sources (kind, name, config, enabled, schedule_hours, created_at) VALUES ('inconnu', 'test', '{}', 1, 24, strftime('%Y-%m-%dT%H:%M:%SZ','now'))")
+        sqlx::query("INSERT INTO sources (kind, name, config, enabled, schedule_hours, created_at) VALUES ('inconnu', 'test', '{}', 1, 24, now())")
             .execute(&pool)
             .await
             .unwrap();
@@ -2125,15 +2759,7 @@ mod health_cache_tests {
         let mut cfg = Config::default();
         cfg.paths.data_dir = dir.clone();
         cfg.notifications.desktop = false;
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("../core/migrations")
-            .run(&pool)
-            .await
-            .unwrap();
+        let pool = helvyx_core::testdb::pool().await;
         let (tx, _) = broadcast::channel(4);
         let notifier = Notifier::new(cfg.notifications.clone());
         let engine = Engine::new(Arc::new(cfg), pool, notifier, tx);
@@ -2161,5 +2787,319 @@ mod health_cache_tests {
         *engine.health_cache.lock().unwrap() = Some((old, stale));
         assert_ne!(engine.health_report().await.summary, "trop vieux");
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod vault_sync_tests {
+    use super::*;
+
+    /// A vault of its own, synced for real: files, parser, database.
+    struct Vault {
+        engine: Engine,
+        source: Source,
+        dir: PathBuf,
+    }
+
+    impl Vault {
+        async fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("helvyx-vault-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("notes")).unwrap();
+            let mut cfg = Config::default();
+            cfg.paths.data_dir = dir.join("data");
+            cfg.notifications.desktop = false;
+            std::fs::create_dir_all(cfg.blobs_dir()).unwrap();
+            let pool = helvyx_core::testdb::pool().await;
+            let config = serde_json::json!({ "path": dir.join("notes") }).to_string();
+            let source: Source = sqlx::query_as(
+                "INSERT INTO sources (id, kind, name, config) VALUES (1, 'local', 'Notes', $1) RETURNING *",
+            )
+            .bind(config)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            let (tx, _) = broadcast::channel(4);
+            let notifier = Notifier::new(cfg.notifications.clone());
+            let engine = Engine::new(Arc::new(cfg), pool, notifier, tx);
+            Self {
+                engine,
+                source,
+                dir,
+            }
+        }
+
+        fn write(&self, note: &str, text: &str) {
+            std::fs::write(self.dir.join("notes").join(note), text).unwrap();
+        }
+
+        async fn sync(&self) -> SyncOutcome {
+            let outcome = self.engine.sync_source(&self.source).await;
+            assert_eq!((&outcome.error, outcome.failed), (&None, 0));
+            outcome
+        }
+
+        async fn run(&self, sql: &str) {
+            sqlx::query(sql).execute(&self.engine.pool).await.unwrap();
+        }
+
+        /// Id, title, status, day it is due.
+        async fn tasks(&self) -> Vec<(i64, String, String, String)> {
+            sqlx::query_as(
+                "SELECT id, title, status, to_char(due_at AT TIME ZONE 'Europe/Zurich', 'DD.MM')
+                 FROM tasks ORDER BY id",
+            )
+            .fetch_all(&self.engine.pool)
+            .await
+            .unwrap()
+        }
+
+        async fn tasks_without_date(&self) -> i64 {
+            sqlx::query_scalar("SELECT count(*) FROM tasks WHERE due_at IS NULL")
+                .fetch_one(&self.engine.pool)
+                .await
+                .unwrap()
+        }
+
+        async fn missing(&self) -> Vec<(i64, bool, bool)> {
+            sqlx::query_as(
+                "SELECT id, source_missing_since IS NOT NULL,
+                        labels::jsonb ? 'absente de la note' FROM tasks ORDER BY id",
+            )
+            .fetch_all(&self.engine.pool)
+            .await
+            .unwrap()
+        }
+    }
+
+    impl Drop for Vault {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn row(id: i64, title: &str, status: &str, due: &str) -> (i64, String, String, String) {
+        (id, title.into(), status.into(), due.into())
+    }
+
+    #[tokio::test]
+    async fn two_tasks_with_the_same_title_are_both_imported_once() {
+        let vault = Vault::new("twins").await;
+        vault.write(
+            "Home.md",
+            "- [ ] Rapport 📅 2099-12-08\n- [ ] Rapport 📅 2099-12-15",
+        );
+        vault.sync().await;
+        let first = vault.tasks().await;
+        assert_eq!(
+            first,
+            [
+                row(1, "Rapport", "open", "08.12"),
+                row(2, "Rapport", "open", "15.12")
+            ]
+        );
+        let again = vault.sync().await;
+        assert_eq!((again.new, again.updated), (0, 0), "nothing changed");
+        assert_eq!(vault.tasks().await, first);
+    }
+
+    #[tokio::test]
+    async fn the_next_occurrence_is_a_new_task_and_the_ticked_one_is_done() {
+        let vault = Vault::new("repeat").await;
+        vault.write("Home.md", "- [ ] Rapport 🔁 every week 📅 2099-12-08");
+        vault.sync().await;
+        vault.write(
+            "Home.md",
+            "- [ ] Rapport 🔁 every week 📅 2099-12-15\n- [x] Rapport 🔁 every week 📅 2099-12-08 ✅ 2099-12-07",
+        );
+        vault.sync().await;
+        let mut tasks = vault.tasks().await;
+        assert_eq!(
+            tasks,
+            [
+                row(1, "Rapport", "done", "08.12"),
+                row(2, "Rapport", "open", "15.12")
+            ]
+        );
+        // The user takes the ticked line out: the open task keeps its state.
+        vault.write("Home.md", "- [ ] Rapport 🔁 every week 📅 2099-12-15");
+        vault.sync().await;
+        assert_eq!(vault.tasks().await, tasks);
+        assert_eq!(
+            vault.missing().await,
+            [(1, false, false), (2, false, false)]
+        );
+        vault.write("Home.md", "- [x] Rapport 🔁 every week 📅 2099-12-15");
+        vault.sync().await;
+        tasks[1].2 = "done".into();
+        assert_eq!(vault.tasks().await, tasks);
+    }
+
+    /// Rows as 0.3.3.1 wrote them for the same note (keys from its own test and rule).
+    #[tokio::test]
+    async fn an_update_from_0_3_3_1_keeps_every_task() {
+        let vault = Vault::new("upgrade").await;
+        let line =
+            "- [ ] Rendre le dossier 📅 2099-12-16 🔁 every week\n- [x] Fini ⏫ 📅 2099-12-17";
+        vault.write("Home.md", line);
+        let fini = hex::encode(&Sha256::digest("fini ⏫".as_bytes())[..8]);
+        let mut old = IncomingItem::new(format!("Home.md#todo-{fini}"), "task", "Fini ⏫");
+        old.due_at = Some("2099-12-17T22:59:00Z".parse().unwrap());
+        old.done = true;
+        old.body_md = Some("Depuis la note « Home.md ».".into());
+        vault
+            .run(&format!(
+                "INSERT INTO items (id, source_id, external_id, kind, title, body_md, due_at, content_hash)
+                 VALUES (101, 1, 'Home.md#todo-98b3adec704742aa', 'task', 'Rendre le dossier',
+                         'Depuis la note « Home.md ».', '2099-12-16T22:59:00Z', 'x'),
+                        (102, 1, '{}', 'task', 'Fini ⏫', 'Depuis la note « Home.md ».',
+                         '2099-12-17T22:59:00Z', '{}')",
+                old.external_id,
+                content_hash(&old)
+            ))
+            .await;
+        // The first task has a date the user chose; the second was ticked in the note, then
+        // reopened in Helvyx.
+        vault
+            .run(
+                "INSERT INTO tasks (id, item_id, title, due_at, source_due_at, due_all_day, managed_by_source)
+                 VALUES (901, 101, 'Rendre le dossier', '2099-12-20T22:59:00Z', '2099-12-16T22:59:00Z', 1, 0),
+                        (902, 102, 'Fini ⏫', '2099-12-17T22:59:00Z', '2099-12-17T22:59:00Z', 1, 1)",
+            )
+            .await;
+        for _ in 0..2 {
+            vault.sync().await;
+            assert_eq!(
+                vault.tasks().await,
+                [
+                    row(901, "Rendre le dossier", "open", "20.12"),
+                    row(902, "Fini", "open", "17.12"),
+                ]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_line_that_disappears_is_marked_and_comes_back() {
+        let vault = Vault::new("gone").await;
+        let both = "- [ ] A 📅 2099-12-08\n- [ ] B 📅 2099-12-09";
+        vault.write("Home.md", both);
+        vault.sync().await;
+        vault.run("UPDATE items SET status = 'sorted'").await;
+        vault.write("Home.md", "- [ ] A 📅 2099-12-08");
+        for _ in 0..2 {
+            vault.sync().await;
+            assert_eq!(vault.missing().await, [(1, false, false), (2, true, true)]);
+        }
+        assert_eq!(vault.tasks().await[1], row(2, "B", "open", "09.12"));
+        let inbox: Vec<String> =
+            sqlx::query_scalar("SELECT status FROM items WHERE kind = 'task' ORDER BY id")
+                .fetch_all(&vault.engine.pool)
+                .await
+                .unwrap();
+        assert_eq!(inbox, ["sorted", "new"], "the user is asked");
+        vault.write("Home.md", both);
+        vault.sync().await;
+        assert_eq!(
+            vault.missing().await,
+            [(1, false, false), (2, false, false)]
+        );
+        // A date taken out is not a line taken out.
+        vault.write("Home.md", "- [ ] A\n- [ ] B 📅 2099-12-09");
+        vault.sync().await;
+        assert_eq!(
+            vault.missing().await,
+            [(1, false, false), (2, false, false)]
+        );
+        assert_eq!(vault.tasks_without_date().await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_was_not_read_marks_nothing() {
+        let vault = Vault::new("unread").await;
+        vault.write("Home.md", "- [ ] A 📅 2099-12-08");
+        vault.sync().await;
+        // Unmounted disk: the folder is there, empty.
+        std::fs::remove_file(vault.dir.join("notes/Home.md")).unwrap();
+        vault.sync().await;
+        assert_eq!(vault.missing().await, [(1, false, false)]);
+        // A note that cannot be read, next to one that can.
+        vault.write("Autre.md", "Texte");
+        std::os::unix::fs::symlink("/nowhere", vault.dir.join("notes/lien.md")).unwrap();
+        vault.write("Home.md", "- [ ] A 📅 2099-12-08");
+        use std::os::unix::fs::PermissionsExt;
+        let locked = std::fs::Permissions::from_mode(0o000);
+        std::fs::set_permissions(vault.dir.join("notes/Home.md"), locked).unwrap();
+        vault.sync().await;
+        assert_eq!(vault.missing().await, [(1, false, false)]);
+        // The note itself is deleted.
+        std::fs::remove_file(vault.dir.join("notes/Home.md")).unwrap();
+        vault.sync().await;
+        assert_eq!(vault.missing().await, [(1, true, true)]);
+    }
+
+    #[tokio::test]
+    async fn an_edited_or_moved_line_keeps_its_task() {
+        let vault = Vault::new("edit").await;
+        vault.write("Home.md", "- [ ] Rapport 📅 2099-12-08");
+        vault.sync().await;
+        vault.write(
+            "Home.md",
+            "- [ ] Rapport final ⏫ ⏳ 2099-12-06 📅 2099-12-08",
+        );
+        vault.sync().await;
+        let tasks = [row(1, "Rapport final", "open", "08.12")];
+        assert_eq!(vault.tasks().await, tasks);
+        let (priority, scheduled): (i64, String) =
+            sqlx::query_as("SELECT priority, scheduled_date::text FROM tasks")
+                .fetch_one(&vault.engine.pool)
+                .await
+                .unwrap();
+        assert_eq!((priority, scheduled.as_str()), (2, "2099-12-06"));
+        std::fs::rename(
+            vault.dir.join("notes/Home.md"),
+            vault.dir.join("notes/Ailleurs.md"),
+        )
+        .unwrap();
+        vault.sync().await;
+        assert_eq!(vault.tasks().await, tasks);
+        assert_eq!(vault.missing().await, [(1, false, false)]);
+        // An edit in Helvyx wins over the note.
+        vault
+            .run("UPDATE tasks SET title = 'Le mien', priority = 3, managed_by_source = 0")
+            .await;
+        vault.write("Ailleurs.md", "- [ ] Rapport final 🔽 📅 2099-12-08");
+        vault.sync().await;
+        let mine: (String, i64) = sqlx::query_as("SELECT title, priority FROM tasks")
+            .fetch_one(&vault.engine.pool)
+            .await
+            .unwrap();
+        assert_eq!(mine, ("Le mien".into(), 3));
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_line_retires_its_task_and_creates_none() {
+        let vault = Vault::new("cancel").await;
+        vault.write("Home.md", "- [ ] A 📅 2099-12-08\n- [-] B 📅 2099-12-08");
+        vault.sync().await;
+        assert_eq!(vault.tasks().await, [row(1, "A", "open", "08.12")]);
+        vault.write("Home.md", "- [-] A 📅 2099-12-08 ❌ 2099-12-01");
+        vault.sync().await;
+        assert_eq!(vault.tasks().await, [row(1, "A", "dismissed", "08.12")]);
+    }
+
+    #[tokio::test]
+    async fn a_task_reopened_in_helvyx_stays_open_when_its_ticked_line_is_edited() {
+        let vault = Vault::new("reopen").await;
+        vault.write("Home.md", "- [x] A 📅 2099-12-08");
+        vault.sync().await;
+        assert_eq!(vault.tasks().await[0].2, "done");
+        vault
+            .run("UPDATE tasks SET status = 'open', done_at = NULL")
+            .await;
+        vault.write("Home.md", "# Partie\n- [x] A ⏫ 📅 2099-12-08");
+        vault.sync().await;
+        assert_eq!(vault.tasks().await[0].2, "open");
     }
 }

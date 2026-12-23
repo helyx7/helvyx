@@ -7,6 +7,7 @@
 //! minute pour suivre les notes sans redémarrer le serveur.
 
 use helvyx_core::config::Config;
+use helvyx_ingest::sources::obsidian_parse;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -303,10 +304,18 @@ impl Library {
             if meta.len() > MAX_NOTE_BYTES {
                 continue;
             }
-            let Ok(raw) = std::fs::read_to_string(path) else {
+            let Ok(raw) = std::fs::read(path) else {
                 continue;
             };
-            let (body, tags) = split_frontmatter(&raw);
+            // The same reading as the sync: properties, code and comments are not text.
+            let parsed = obsidian_parse::Note::parse(&String::from_utf8_lossy(&raw));
+            let tags = parsed.tags();
+            let body = &parsed
+                .lines
+                .iter()
+                .map(|line| line.as_deref().unwrap_or(""))
+                .collect::<Vec<_>>()
+                .join("\n");
             let file_name = path
                 .file_name()
                 .unwrap_or_default()
@@ -327,7 +336,9 @@ impl Library {
                 })
                 .or_else(|| detect_module_in(&title, &self.modules));
             let excerpt = extract_excerpt(body);
-            let links = extract_links(body);
+            let mut links: Vec<String> = parsed.links().iter().map(|l| normalize_key(l)).collect();
+            links.sort();
+            links.dedup();
             let sample: String = body.chars().take(4_000).collect();
             let tokens = tokenize(&format!("{title} {sample}"));
             let is_deadline = tags
@@ -665,32 +676,6 @@ fn known_label(code: &str) -> Option<&'static str> {
     }
 }
 
-fn split_frontmatter(raw: &str) -> (&str, Vec<String>) {
-    if !raw.starts_with("---") {
-        return (raw, Vec::new());
-    }
-    let Some(offset) = raw[3..].find("\n---") else {
-        return (raw, Vec::new());
-    };
-    let frontmatter = &raw[3..3 + offset];
-    let body_start = (3 + offset + 4).min(raw.len());
-    let mut tags = Vec::new();
-    for line in frontmatter.lines() {
-        let line = line.trim();
-        if let Some(tag) = line.strip_prefix("- ") {
-            tags.push(tag.trim().trim_matches('"').to_string());
-        } else if let Some(value) = line.strip_prefix("tags:") {
-            for tag in value.trim().trim_matches(['[', ']']).split(',') {
-                let tag = tag.trim().trim_matches('"');
-                if !tag.is_empty() {
-                    tags.push(tag.to_string());
-                }
-            }
-        }
-    }
-    (raw[body_start..].trim_start_matches('\n'), tags)
-}
-
 fn first_heading(body: &str) -> Option<String> {
     body.lines()
         .map(str::trim)
@@ -702,17 +687,9 @@ fn first_heading(body: &str) -> Option<String> {
 fn extract_excerpt(body: &str) -> String {
     let mut callout = Vec::new();
     let mut paragraph = Vec::new();
-    let mut in_code = false;
 
     for raw in body.lines() {
         let line = raw.trim();
-        if line.starts_with("```") {
-            in_code = !in_code;
-            continue;
-        }
-        if in_code {
-            continue;
-        }
         if line.is_empty() {
             if !paragraph.is_empty() || !callout.is_empty() {
                 break;
@@ -766,78 +743,12 @@ fn extract_excerpt(body: &str) -> String {
     truncate_chars(&text, MAX_EXCERPT)
 }
 
-fn extract_links(body: &str) -> Vec<String> {
-    let mut links = Vec::new();
-    let mut rest = body;
-    while let Some(start) = rest.find("[[") {
-        rest = &rest[start + 2..];
-        let Some(end) = rest.find("]]") else {
-            break;
-        };
-        let target = rest[..end].split('|').next().unwrap_or_default().trim();
-        if !target.is_empty() {
-            links.push(normalize_key(target));
-        }
-        rest = &rest[end + 2..];
-    }
-
-    let mut rest = body;
-    while let Some(start) = rest.find("](") {
-        rest = &rest[start + 2..];
-        let Some(end) = rest.find(')') else {
-            break;
-        };
-        let target = rest[..end].trim();
-        let lower = target.to_ascii_lowercase();
-        if !lower.starts_with("http")
-            && (lower.ends_with(".pdf") || lower.ends_with(".md") || lower.ends_with(".docx"))
-        {
-            links.push(normalize_key(target));
-        }
-        rest = &rest[end + 1..];
-    }
-
-    links.sort();
-    links.dedup();
-    links
-}
-
 fn clean_inline(input: &str) -> String {
-    let mut text = input.to_string();
-
-    while let Some(start) = text.find("[[") {
-        let Some(relative_end) = text[start + 2..].find("]]") else {
-            break;
-        };
-        let end = start + 2 + relative_end;
-        let inner = text[start + 2..end].to_string();
-        let label = inner
-            .split_once('|')
-            .map(|(_, label)| label.trim().to_string())
-            .unwrap_or(inner);
-        text.replace_range(start..end + 2, &label);
-    }
-
-    while let Some(start) = text.find('[') {
-        let Some(relative_mid) = text[start..].find("](") else {
-            break;
-        };
-        let mid = start + relative_mid;
-        let Some(relative_end) = text[mid + 2..].find(')') else {
-            break;
-        };
-        let end = mid + 2 + relative_end;
-        let label = text[start + 1..mid].to_string();
-        text.replace_range(start..=end, &label);
-    }
-
-    for token in ["**", "__", "`", "*", "=="] {
+    let mut text = obsidian_parse::plain(input);
+    for token in ["__", "==", "\\"] {
         text = text.replace(token, "");
     }
-    text.replace('\\', "")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn truncate_chars(input: &str, max: usize) -> String {
@@ -1006,6 +917,21 @@ mod tests {
                 .iter()
                 .any(|related| related.kind == "note")
         );
+    }
+
+    #[test]
+    fn an_alias_is_not_a_tag_and_code_is_not_a_link() {
+        let tree = TempTree::new();
+        tree.write(
+            "Projet.md",
+            "---\naliases:\n  - module/162\n  - moc\ntags: [module/122]\n---\n# Projet\n\n~~~\n[[Secret.pdf]]\n~~~\nVoir [[Plan.pdf#page=2|le plan]].\n",
+        );
+        let library = Library::load(Some(&tree.0), None);
+        let note = &library.notes[0];
+        assert_eq!(note.module.as_deref(), Some("122"));
+        assert!(!note.low_quality);
+        assert_eq!(note.links, ["plan pdf"]);
+        assert_eq!(note.excerpt, "Voir le plan.");
     }
 
     #[test]

@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
 use std::path::{Path, PathBuf};
 
 pub const APP_NAME: &str = "helvyx";
@@ -26,7 +28,7 @@ pub struct Config {
     pub secret_sources: SecretSources,
 }
 
-/// Where a secret value comes from, strongest first (#33).
+/// Where a secret value comes from, strongest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SecretSource {
     /// No value at all.
@@ -44,6 +46,7 @@ pub enum SecretSource {
 pub struct SecretSources {
     pub ntfy_token: SecretSource,
     pub calendar_token: SecretSource,
+    pub database_url: SecretSource,
 }
 
 /// Where the automatic update writes its last result. The file lives in a
@@ -109,11 +112,24 @@ impl Default for ServerConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct DatabaseConfig {
-    /// Optional override; defaults to <data_dir>/helvyx.db
+    /// `postgres://user:password@host/base`. A secret: `HELVYX_DATABASE_URL` or `secrets/database.env`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    /// SQLite file of the versions before PostgreSQL; defaults to <data_dir>/helvyx.db.
+    /// Only read, to find data that was not imported yet.
     pub path: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for DatabaseConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DatabaseConfig")
+            .field("url", &redacted(&self.url))
+            .field("path", &self.path)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,9 +170,90 @@ pub struct NotificationsConfig {
     pub digest_time: String,
     /// Hour (0-23, local) of the all-day morning reminder (07:00 by default).
     pub morning_hour: i64,
+    #[serde(flatten)]
+    pub kinds: KindSettings,
+}
+
+/// What tasks and events do not share: reminders and place in the digest.
+/// Settings saved before these existed read as the defaults.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KindSettings {
+    pub tasks_enabled: bool,
+    /// Minutes before the hour of a task that has one (`lead_days` counts the days).
+    pub task_lead_minutes: Vec<i64>,
+    /// Reminders of « Très importante » tasks go out during the quiet hours too.
+    pub tasks_pierce_quiet: bool,
+    pub digest_tasks: bool,
+    pub events_enabled: bool,
+    /// Minutes before an event that has hours, unless it has its own reminders.
+    pub event_lead_minutes: Vec<i64>,
+    /// Days before a whole-day event, at `morning_hour`. 0 is the day itself.
+    pub event_all_day_lead_days: Vec<i64>,
+    pub digest_events: bool,
+}
+
+impl Default for KindSettings {
+    fn default() -> Self {
+        Self {
+            tasks_enabled: true,
+            task_lead_minutes: vec![30],
+            tasks_pierce_quiet: false,
+            digest_tasks: true,
+            events_enabled: true,
+            event_lead_minutes: vec![30],
+            event_all_day_lead_days: vec![0],
+            digest_events: true,
+        }
+    }
+}
+
+/// Reminders one item, or one setting, may have.
+pub const MAX_REMINDERS: usize = 5;
+/// Longest time before: 7 days, in minutes.
+pub const MAX_REMINDER_MINUTES: i64 = 10_080;
+
+/// Longest first, each once.
+pub fn sorted_leads(mut leads: Vec<i64>) -> Vec<i64> {
+    leads.sort_unstable_by(|a, b| b.cmp(a));
+    leads.dedup();
+    leads
 }
 
 /// A secret never shows in Debug output (logs, panics, test failures).
+/// A new file beside `path`, then renamed over it. Keeps the owner and the group's access.
+fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
+    let old = fs::metadata(path).ok();
+    let new = path.with_extension(format!("toml.{}", random_hex(6)));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&new)?;
+    let done = (|| {
+        file.write_all(text.as_bytes())?;
+        if let Some(old) = old {
+            fchown(&file, Some(old.uid()), Some(old.gid()))?;
+            file.set_permissions(fs::Permissions::from_mode(old.mode() & 0o770))?;
+        }
+        file.sync_all()?;
+        fs::rename(&new, path)
+    })();
+    if done.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    done
+}
+
+fn close_to_others(path: &Path) -> std::io::Result<()> {
+    let mode = fs::metadata(path)?.mode();
+    if mode & 0o007 != 0 {
+        // Only the owner may do it; a hub that can only write the file still saves.
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o770));
+    }
+    Ok(())
+}
+
 fn redacted(value: &str) -> &'static str {
     if value.trim().is_empty() {
         "<vide>"
@@ -180,6 +277,7 @@ impl std::fmt::Debug for NotificationsConfig {
             .field("digest_enabled", &self.digest_enabled)
             .field("digest_time", &self.digest_time)
             .field("morning_hour", &self.morning_hour)
+            .field("kinds", &self.kinds)
             .finish()
     }
 }
@@ -199,6 +297,7 @@ impl Default for NotificationsConfig {
             ntfy_actions: true,
             digest_enabled: true,
             digest_time: "07:30".into(),
+            kinds: KindSettings::default(),
         }
     }
 }
@@ -281,14 +380,9 @@ impl Config {
 
     pub fn load() -> Result<Self> {
         let path = Self::config_path();
-        let exists = path.exists();
-        let mut cfg = if exists {
-            let text =
-                fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-            toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?
-        } else {
-            Self::default()
-        };
+        let stored = Self::read(&path)?;
+        let exists = stored.is_some();
+        let mut cfg = stored.unwrap_or_default();
 
         // Persist the file itself (generated token, new defaults) BEFORE
         // applying environment overrides. Environment is runtime-only: a dev
@@ -321,7 +415,7 @@ impl Config {
         Ok(cfg)
     }
 
-    /// Directory of the secret files (`ntfy.env`, `calendar.env`): `HELVYX_SECRETS_DIR`,
+    /// Directory of the secret files (`ntfy.env`, `calendar.env`, `database.env`): `HELVYX_SECRETS_DIR`,
     /// else `secrets/` next to config.toml (`/srv/helvyx/secrets` on the server).
     pub fn secrets_dir() -> PathBuf {
         if let Ok(p) = std::env::var("HELVYX_SECRETS_DIR") {
@@ -360,6 +454,7 @@ impl Config {
                 &mut self.notifications.ntfy_token,
             ),
             calendar_token: pick("HELVYX_CALENDAR_TOKEN", files, &mut self.calendar.token),
+            database_url: pick("HELVYX_DATABASE_URL", files, &mut self.database.url),
         };
     }
 
@@ -377,6 +472,11 @@ impl Config {
                 "calendar.token",
                 self.secret_sources.calendar_token,
                 "calendar.env",
+            ),
+            (
+                "database.url",
+                self.secret_sources.database_url,
+                "database.env",
             ),
         ] {
             if source == SecretSource::Config {
@@ -422,15 +522,41 @@ impl Config {
         }
     }
 
+    /// The file as written, without the environment or `secrets/`. `None`: there is no file.
+    /// Any other trouble is an error: whoever saves next must not take it for an empty config.
+    pub fn read(path: &Path) -> Result<Option<Self>> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
+        toml::from_str(&text)
+            .map(Some)
+            .with_context(|| format!("parsing {}", path.display()))
+    }
+
+    /// Whole or not at all where the folder allows it. The file may hold the calendar token:
+    /// it is closed to the other accounts of the machine.
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(path, toml::to_string_pretty(self)?)?;
+        let text = toml::to_string_pretty(self)?;
+        // A link stays a link: the file it points to is the one replaced.
+        let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        match replace_file(&path, &text) {
+            // /srv/helvyx belongs to root: the hub may write config.toml, not create or rename beside it.
+            Err(e) if e.kind() == ErrorKind::PermissionDenied && path.exists() => {
+                close_to_others(&path)?;
+                fs::write(&path, text)?;
+            }
+            done => done?,
+        }
         Ok(())
     }
 
-    pub fn db_path(&self) -> PathBuf {
+    /// The old SQLite file (see [`DatabaseConfig::path`]).
+    pub fn sqlite_path(&self) -> PathBuf {
         self.database
             .path
             .clone()
@@ -478,6 +604,8 @@ pub struct NotificationSettings {
     pub ntfy_actions: bool,
     #[serde(default = "default_morning_hour")]
     pub morning_hour: i64,
+    #[serde(flatten)]
+    pub kinds: KindSettings,
 }
 
 fn default_morning_hour() -> i64 {
@@ -497,6 +625,14 @@ pub struct NotificationSettingsPatch {
     pub digest_time: Option<String>,
     pub ntfy_actions: Option<bool>,
     pub morning_hour: Option<i64>,
+    pub tasks_enabled: Option<bool>,
+    pub task_lead_minutes: Option<Vec<i64>>,
+    pub tasks_pierce_quiet: Option<bool>,
+    pub digest_tasks: Option<bool>,
+    pub events_enabled: Option<bool>,
+    pub event_lead_minutes: Option<Vec<i64>>,
+    pub event_all_day_lead_days: Option<Vec<i64>>,
+    pub digest_events: Option<bool>,
 }
 
 impl NotificationSettings {
@@ -513,6 +649,7 @@ impl NotificationSettings {
             digest_time: cfg.digest_time.trim().to_string(),
             ntfy_actions: cfg.ntfy_actions,
             morning_hour: cfg.morning_hour,
+            kinds: cfg.kinds.clone(),
         }
     }
 
@@ -531,6 +668,7 @@ impl NotificationSettings {
         cfg.digest_time = self.digest_time.clone();
         cfg.ntfy_actions = self.ntfy_actions;
         cfg.morning_hour = self.morning_hour;
+        cfg.kinds = self.kinds.clone();
     }
 
     /// Apply a patch and validate the result. Errors are French, user-facing.
@@ -548,10 +686,8 @@ impl NotificationSettings {
         if let Some(v) = patch.quiet_end {
             next.quiet_end = v.trim().to_string();
         }
-        if let Some(mut v) = patch.lead_days {
-            v.sort_unstable_by(|a, b| b.cmp(a));
-            v.dedup();
-            next.lead_days = v;
+        if let Some(v) = patch.lead_days {
+            next.lead_days = sorted_leads(v);
         }
         if let Some(v) = patch.digest_enabled {
             next.digest_enabled = v;
@@ -564,6 +700,28 @@ impl NotificationSettings {
         }
         if let Some(v) = patch.morning_hour {
             next.morning_hour = v;
+        }
+        let kinds = &mut next.kinds;
+        for (field, value) in [
+            (&mut kinds.tasks_enabled, patch.tasks_enabled),
+            (&mut kinds.tasks_pierce_quiet, patch.tasks_pierce_quiet),
+            (&mut kinds.digest_tasks, patch.digest_tasks),
+            (&mut kinds.events_enabled, patch.events_enabled),
+            (&mut kinds.digest_events, patch.digest_events),
+        ] {
+            *field = value.unwrap_or(*field);
+        }
+        for (field, value) in [
+            (&mut kinds.task_lead_minutes, patch.task_lead_minutes),
+            (&mut kinds.event_lead_minutes, patch.event_lead_minutes),
+            (
+                &mut kinds.event_all_day_lead_days,
+                patch.event_all_day_lead_days,
+            ),
+        ] {
+            if let Some(v) = value {
+                *field = sorted_leads(v);
+            }
         }
         next.validate()?;
         Ok(next)
@@ -590,6 +748,32 @@ impl NotificationSettings {
         }
         if self.lead_days.iter().any(|d| !(0..=60).contains(d)) {
             return Err("les rappels doivent être entre 0 et 60 jours avant".into());
+        }
+        let k = &self.kinds;
+        // At its hour a task is late: that push exists already.
+        for (leads, range, message) in [
+            (
+                &k.task_lead_minutes,
+                1..=MAX_REMINDER_MINUTES,
+                "rappel d'une tâche : entre 1 minute et 7 jours avant",
+            ),
+            (
+                &k.event_lead_minutes,
+                0..=MAX_REMINDER_MINUTES,
+                "rappel d'un événement : entre 0 minute et 7 jours avant",
+            ),
+            (
+                &k.event_all_day_lead_days,
+                0..=7,
+                "rappel d'une journée entière : entre 0 et 7 jours avant",
+            ),
+        ] {
+            if leads.len() > MAX_REMINDERS {
+                return Err(format!("{MAX_REMINDERS} rappels au maximum"));
+            }
+            if leads.iter().any(|m| !range.contains(m)) {
+                return Err(message.into());
+            }
         }
         Ok(())
     }
@@ -628,14 +812,15 @@ pub fn broken_secret_files() -> Vec<&'static str> {
     read_secret_files(&Config::secrets_dir()).broken
 }
 
-/// `KEY=VALUE` lines of `ntfy.env` and `calendar.env` (the files systemd
+/// `KEY=VALUE` lines of the secret files (the files systemd
 /// loads too), so a command run by hand sees the same secrets as the service.
 /// A missing file is fine; one that is there but cannot be used is reported.
 fn read_secret_files(dir: &Path) -> SecretFiles {
     // Each file must give a non-empty value for its own variable; otherwise it is broken.
-    const EXPECTED: [(&str, &str); 2] = [
+    const EXPECTED: [(&str, &str); 3] = [
         ("ntfy.env", "HELVYX_NTFY_TOKEN"),
         ("calendar.env", "HELVYX_CALENDAR_TOKEN"),
+        ("database.env", "HELVYX_DATABASE_URL"),
     ];
     let mut out = SecretFiles::default();
     for (name, expected) in EXPECTED {
@@ -653,7 +838,7 @@ fn read_secret_files(dir: &Path) -> SecretFiles {
                 continue;
             };
             let key = key.trim();
-            if !matches!(key, "HELVYX_NTFY_TOKEN" | "HELVYX_CALENDAR_TOKEN") {
+            if !EXPECTED.iter().any(|(_, known)| *known == key) {
                 continue;
             }
             let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
@@ -743,6 +928,25 @@ mod tests {
             })
             .unwrap();
         assert!(no_quiet.quiet_start.is_empty());
+    }
+
+    #[test]
+    fn settings_saved_before_the_split_keep_their_values() {
+        let old = r#"{"ntfy_enabled":true,"desktop":false,"quiet_start":"22:00","quiet_end":"07:00",
+            "lead_days":[2],"digest_enabled":true,"digest_time":"06:45","ntfy_actions":true}"#;
+        let read: NotificationSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(
+            (read.lead_days, read.digest_time.as_str()),
+            (vec![2], "06:45")
+        );
+        assert_eq!(read.kinds, KindSettings::default());
+        // config.toml: written flat, read back the same.
+        let mut cfg = NotificationsConfig::default();
+        cfg.kinds.events_enabled = false;
+        cfg.kinds.event_lead_minutes = vec![60, 10];
+        let toml = toml::to_string_pretty(&cfg).unwrap();
+        let back: NotificationsConfig = toml::from_str(&toml).unwrap();
+        assert_eq!(back.kinds, cfg.kinds);
     }
 
     // Config::load reads process-wide environment variables: keep these tests in one place, one at a time.
@@ -923,5 +1127,48 @@ mod tests {
         for d in [dir, fresh, outside] {
             let _ = fs::remove_dir_all(d);
         }
+    }
+
+    /// config.toml may hold the calendar token: never readable by the other accounts of the machine.
+    #[test]
+    fn a_saved_config_is_closed_to_other_accounts() {
+        let dir = std::env::temp_dir().join(format!("helvyx-config-mode-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let mode = || fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        Config::default().save(&path).unwrap();
+        assert_eq!(mode(), 0o600, "new file");
+        // The group the installer gave stays.
+        for (before, after) in [(0o644, 0o640), (0o640, 0o640), (0o600, 0o600)] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(before)).unwrap();
+            Config::default().save(&path).unwrap();
+            assert_eq!(mode(), after, "was {before:o}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_save_replaces_the_file_whole_or_writes_it_where_the_folder_is_closed() {
+        let dir = std::env::temp_dir().join(format!("helvyx-config-swap-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        let mut cfg = Config::default();
+        cfg.save(&path).unwrap();
+        let before = fs::read_to_string(&path).unwrap();
+        let mut reader = fs::File::open(&path).unwrap();
+        cfg.server.session_hours = 5;
+        cfg.save(&path).unwrap();
+        // Whoever had the old file open still reads all of it: it was never cut short.
+        let mut seen = String::new();
+        std::io::Read::read_to_string(&mut reader, &mut seen).unwrap();
+        assert_eq!(seen, before);
+        // The server's folder belongs to root: no new file there, the save must still work.
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        cfg.server.session_hours = 6;
+        let saved = cfg.save(&path);
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        saved.unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("session_hours = 6"), "{text}");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "leftover file");
+        fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -13,10 +13,10 @@ web
 
 ## Users
 
-- One owner: a student who self-hosts Helvyx for personal use. The user is named `admin` in the docs. *(inferred: single user, student. Moodle école, "cours", the training file and the school's Microsoft tenant all point to vocational/college study.)*
-- Daily situation: opens Helvyx at the start of the day and between classes to see what's due, what's late and what arrived. Then decides what to do with each item and gets back to work. *(inferred from the Today-first layout and the overdue-decision flow)*
-- Devices: a desktop PC (browser, screens up to 4K) and an Android phone with Helvyx installed as a PWA, reached over Tailscale. *(inferred: desktop browser and 4K usage come from the team-lead brief; Android PWA over Tailscale comes from docs/guides/ANDROID.md)*
-- Server: Helvyx itself runs on Debian (a Proxmox container; a Raspberry Pi 4 is the documented target). Server-side instructions such as `apt` are correct; only the browser runs on the desktop PC. (Confirmed by the team lead.)
+- One owner who self-hosts Helvyx for personal use. The docs call this user `admin`.
+- Daily situation: opens Helvyx at the start of the day and during the day to see what's due, what's late and what arrived. Then decides what to do with each item and gets back to work. *(inferred from the Today-first layout and the overdue-decision flow)*
+- Devices: a computer with a browser (screens up to 4K) and a phone with Helvyx installed as a PWA, reached over HTTPS, for example with Tailscale.
+- Server: any always-on Debian machine, for example a small PC, a virtual machine, a container or a Raspberry Pi 4. Server-side instructions such as `apt` are correct; the other devices only run the browser. To try Helvyx, one computer is enough (`http://localhost:8787`).
 
 ## Product Purpose
 
@@ -35,7 +35,7 @@ Success means the owner never misses a deadline because it was hidden in another
 - Sources:
   - local folders and Obsidian vaults: working;
   - ICS feeds (Moodle, Outlook): working;
-  - Microsoft Graph: planned; the school tenant may refuse it, and ICS is the fallback.
+  - Microsoft Graph: planned; the organisation that owns the account may refuse it, and ICS is the fallback.
 - Notifications: ntfy push to the phone (reminders 7/3/1 days before a due date, overdue push, quiet hours, optional daily digest, Terminer/Reporter action buttons) and desktop notifications.
 - Typical sessions:
   - a quick check on the phone (a glance, then one or two actions);
@@ -60,7 +60,7 @@ Success means the owner never misses a deadline because it was hidden in another
 
 ## Evidence on Hand
 
-- Real app UI: `crates/server/src/dashboard.html`, `crates/server/assets/css/` (sources; `dashboard.css` is compiled from them by `scripts/css.sh` and committed), `crates/server/assets/dashboard.js`.
+- Real app UI: `crates/server/src/dashboard.html`, `crates/server/assets/css/` (sources; `dashboard.css` is compiled from them by `scripts/css.sh` and committed), `crates/server/assets/js/` (joined by `crates/server/src/app_js.rs`).
 - Icons: `crates/server/assets/icon.svg`, `icon-maskable.svg` and PNG renders.
 - No testimonials, users beyond the owner, metrics or marketing material exist. Do not fabricate any.
 

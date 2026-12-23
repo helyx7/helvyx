@@ -5,14 +5,14 @@
 use crate::config::{NotificationSettings, NotificationsConfig};
 use crate::db;
 use anyhow::Result;
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use sha2::{Digest, Sha256};
-use sqlx::SqlitePool;
+use sqlx::PgPool;
 
 /// Effective settings: `config.toml` defaults overlaid by the saved runtime
 /// settings. A corrupt or invalid saved value is ignored (and logged).
 pub async fn load_settings(
-    pool: &SqlitePool,
+    pool: &PgPool,
     cfg: &NotificationsConfig,
 ) -> Result<NotificationSettings> {
     let defaults = NotificationSettings::from_config(cfg);
@@ -28,7 +28,7 @@ pub async fn load_settings(
     }
 }
 
-pub async fn save_settings(pool: &SqlitePool, settings: &NotificationSettings) -> Result<()> {
+pub async fn save_settings(pool: &PgPool, settings: &NotificationSettings) -> Result<()> {
     db::set_setting(
         pool,
         NotificationSettings::KEY,
@@ -36,6 +36,18 @@ pub async fn save_settings(pool: &SqlitePool, settings: &NotificationSettings) -
     )
     .await
 }
+
+/// What a push button acts on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActionTarget {
+    Task(i64),
+    /// One occurrence: event id and its start.
+    Event(i64, DateTime<Utc>),
+}
+
+/// On an event: remind again in 10 minutes, or no more for this occurrence.
+pub const ACTION_REMIND_AGAIN: &str = "remind_10m";
+pub const ACTION_IGNORE: &str = "ignore";
 
 /// Actions a push button may perform on a task.
 pub const ACTION_COMPLETE: &str = "complete";
@@ -52,64 +64,95 @@ fn hash_token(token: &str) -> String {
 }
 
 /// Create a single-use action token for `task_id`. Only its hash is stored.
-pub async fn create_action_token(pool: &SqlitePool, task_id: i64, action: &str) -> Result<String> {
+pub async fn create_action_token(pool: &PgPool, task_id: i64, action: &str) -> Result<String> {
+    create_token(pool, &ActionTarget::Task(task_id), action).await
+}
+
+/// Same for a button of an event's push.
+pub async fn create_token(pool: &PgPool, target: &ActionTarget, action: &str) -> Result<String> {
+    let (task_id, event_id, occurrence) = match target {
+        ActionTarget::Task(id) => (Some(*id), None, None),
+        ActionTarget::Event(id, start) => (None, Some(*id), Some(*start)),
+    };
     let token = crate::config::random_hex(24);
-    let expires = (Utc::now() + Duration::days(ACTION_TTL_DAYS)).to_rfc3339();
+    let expires = Utc::now() + Duration::days(ACTION_TTL_DAYS);
     sqlx::query(
-        "INSERT INTO notification_actions (token_hash, task_id, action, expires_at)
-         VALUES (?, ?, ?, ?)",
+        "INSERT INTO notification_actions (token_hash, task_id, action, expires_at, event_id, occurrence_start)
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(hash_token(&token))
     .bind(task_id)
     .bind(action)
     .bind(expires)
+    .bind(event_id)
+    .bind(occurrence)
     .execute(pool)
     .await?;
     Ok(token)
 }
 
-/// Consume a token: returns `(task_id, action)` once, then never again.
+/// Consume a token: returns `(target, action)` once, then never again.
 ///
 /// Using any button of a task also burns the task's other buttons, so
 /// "Terminer" then "Reporter" from an older push cannot undo each other.
-pub async fn redeem_action_token(pool: &SqlitePool, token: &str) -> Result<Option<(i64, String)>> {
+/// Same for the buttons of one occurrence of an event.
+pub async fn redeem_action_token(
+    pool: &PgPool,
+    token: &str,
+) -> Result<Option<(ActionTarget, String)>> {
     let token = token.trim();
     if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Ok(None);
     }
-    let now = Utc::now().to_rfc3339();
-    // One transaction: the redeem and the sibling burn commit together, so
-    // two buttons of the same task pressed at once cannot both succeed (the
-    // second UPDATE waits for the write lock, then finds its token burned).
+    let now = Utc::now();
+    // One transaction holding the task's or event's row: two buttons of the same one pressed at
+    // once cannot both succeed (the second waits here, then finds its token burned).
     let mut tx = pool.begin().await?;
-    let row: Option<(i64, String)> = sqlx::query_as(
-        "UPDATE notification_actions SET used_at = ?
-         WHERE token_hash = ? AND used_at IS NULL AND julianday(expires_at) > julianday(?)
-         RETURNING task_id, action",
+    for (table, column) in [("tasks", "task_id"), ("events", "event_id")] {
+        sqlx::query(&format!(
+            "SELECT 1 FROM {table}
+             WHERE id = (SELECT {column} FROM notification_actions WHERE token_hash = $1) FOR UPDATE"
+        ))
+        .bind(hash_token(token))
+        .execute(&mut *tx)
+        .await?;
+    }
+    type Redeemed = (Option<i64>, Option<i64>, Option<DateTime<Utc>>, String);
+    let row: Option<Redeemed> = sqlx::query_as(
+        "UPDATE notification_actions SET used_at = $1
+         WHERE token_hash = $2 AND used_at IS NULL AND expires_at > $3
+         RETURNING task_id, event_id, occurrence_start, action",
     )
-    .bind(&now)
+    .bind(now)
     .bind(hash_token(token))
-    .bind(&now)
+    .bind(now)
     .fetch_optional(&mut *tx)
     .await?;
-    if let Some((task_id, _)) = &row {
+    if let Some((task_id, event_id, occurrence, _)) = &row {
         sqlx::query(
-            "UPDATE notification_actions SET used_at = ? WHERE task_id = ? AND used_at IS NULL",
+            "UPDATE notification_actions SET used_at = $1
+             WHERE (task_id = $2 OR (event_id = $3 AND occurrence_start = $4)) AND used_at IS NULL",
         )
-        .bind(&now)
+        .bind(now)
         .bind(task_id)
+        .bind(event_id)
+        .bind(occurrence)
         .execute(&mut *tx)
         .await?;
     }
     tx.commit().await?;
-    Ok(row)
+    Ok(row.and_then(|row| match row {
+        (Some(task), _, _, action) => Some((ActionTarget::Task(task), action)),
+        (_, Some(event), Some(start), action) => Some((ActionTarget::Event(event, start), action)),
+        _ => None,
+    }))
 }
 
 /// Crash recovery, run once at startup: a row left in `sending` without
 /// `sent_at` was claimed but the process stopped before the result was saved.
 /// It may or may not have reached the phone, so it is marked `failed` and
 /// never re-sent automatically (no double push).
-pub async fn fail_interrupted_sends(pool: &SqlitePool) -> Result<u64> {
+pub async fn fail_interrupted_sends(pool: &PgPool) -> Result<u64> {
     let done = sqlx::query(
         "UPDATE notifications SET status = 'failed', error = 'interrompu avant envoi'
          WHERE status = 'sending' AND sent_at IS NULL",
@@ -120,13 +163,13 @@ pub async fn fail_interrupted_sends(pool: &SqlitePool) -> Result<u64> {
 }
 
 /// Drop expired or used tokens older than the TTL.
-pub async fn prune_action_tokens(pool: &SqlitePool) -> Result<u64> {
-    let cutoff = (Utc::now() - Duration::days(ACTION_TTL_DAYS)).to_rfc3339();
+pub async fn prune_action_tokens(pool: &PgPool) -> Result<u64> {
+    let cutoff = Utc::now() - Duration::days(ACTION_TTL_DAYS);
     let done = sqlx::query(
         "DELETE FROM notification_actions
-         WHERE julianday(expires_at) < julianday(?) OR (used_at IS NOT NULL AND julianday(used_at) < julianday(?))",
+         WHERE expires_at < $1 OR (used_at IS NOT NULL AND used_at < $2)",
     )
-    .bind(Utc::now().to_rfc3339())
+    .bind(Utc::now())
     .bind(cutoff)
     .execute(pool)
     .await?;
@@ -136,15 +179,9 @@ pub async fn prune_action_tokens(pool: &SqlitePool) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::sqlite::SqlitePoolOptions;
 
-    async fn pool() -> SqlitePool {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    async fn pool() -> PgPool {
+        let pool = crate::testdb::pool().await;
         sqlx::query("INSERT INTO tasks (id, title) VALUES (1, 'T')")
             .execute(&pool)
             .await
@@ -163,7 +200,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             redeem_action_token(&pool, &done).await.unwrap(),
-            Some((1, ACTION_COMPLETE.to_string()))
+            Some((ActionTarget::Task(1), ACTION_COMPLETE.to_string()))
         );
         assert_eq!(redeem_action_token(&pool, &done).await.unwrap(), None);
         assert_eq!(redeem_action_token(&pool, &later).await.unwrap(), None);
@@ -172,25 +209,7 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_buttons_of_one_task_redeem_only_once() {
-        // File database with several connections, so the two redeems really
-        // run on separate connections (an in-memory pool has only one).
-        let path = std::env::temp_dir().join(format!("helvyx-redeem-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let opts = sqlx::sqlite::SqliteConnectOptions::new()
-            .filename(&path)
-            .create_if_missing(true)
-            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-            .busy_timeout(std::time::Duration::from_secs(10));
-        let pool = SqlitePoolOptions::new()
-            .max_connections(4)
-            .connect_with(opts)
-            .await
-            .unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        sqlx::query("INSERT INTO tasks (id, title) VALUES (1, 'T')")
-            .execute(&pool)
-            .await
-            .unwrap();
+        let pool = pool().await;
         for _ in 0..20 {
             let done = create_action_token(&pool, 1, ACTION_COMPLETE)
                 .await
@@ -208,10 +227,33 @@ mod tests {
                 .count();
             assert_eq!(wins, 1);
         }
-        pool.close().await;
-        for ext in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
-        }
+    }
+
+    #[tokio::test]
+    async fn an_event_button_burns_those_of_its_occurrence_only() {
+        let pool = pool().await;
+        sqlx::query("INSERT INTO events (id, uid, title, start_at) VALUES (1, 'e', 'E', now())")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let first = ActionTarget::Event(1, "2030-03-12T09:00:00Z".parse().unwrap());
+        let next = ActionTarget::Event(1, "2030-03-19T09:00:00Z".parse().unwrap());
+        let ignore = create_token(&pool, &first, ACTION_IGNORE).await.unwrap();
+        let again = create_token(&pool, &first, ACTION_REMIND_AGAIN)
+            .await
+            .unwrap();
+        let other = create_token(&pool, &next, ACTION_IGNORE).await.unwrap();
+        // Event 1 is not task 1.
+        let task = create_action_token(&pool, 1, ACTION_COMPLETE)
+            .await
+            .unwrap();
+        assert_eq!(
+            redeem_action_token(&pool, &ignore).await.unwrap(),
+            Some((first, ACTION_IGNORE.to_string()))
+        );
+        assert_eq!(redeem_action_token(&pool, &again).await.unwrap(), None);
+        assert!(redeem_action_token(&pool, &other).await.unwrap().is_some());
+        assert!(redeem_action_token(&pool, &task).await.unwrap().is_some());
     }
 
     #[tokio::test]

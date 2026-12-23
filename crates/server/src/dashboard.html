@@ -14,6 +14,7 @@
     const light = saved === "blanc" || saved === "light" || (saved === "auto" && matchMedia("(prefers-color-scheme: light)").matches);
     document.documentElement.dataset.theme = light ? "blanc" : "noir";
     document.querySelector('meta[name="theme-color"]').content = light ? "#ffffff" : "#0e0c0c";
+    try { if (localStorage.getItem("helvyx-lang") === "en") document.documentElement.lang = "en"; } catch { /* French */ }
   })();
 </script>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">

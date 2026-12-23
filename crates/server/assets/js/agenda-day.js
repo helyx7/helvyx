@@ -1,0 +1,159 @@
+  // ---------- Agenda: Jour ----------
+  // What has hours goes in the grid, cut at midnight. Beside it, above it on the phone: whole days, due tasks and, today, what comes next.
+  function dayGrid(day, events, tasks, linkedItems) {
+    const HOUR = 56; // px
+    const LOW = PHONE.matches ? 46 : 26; // px, the lowest block: with its gap, a touch target of 44 on the phone
+    const from = day.getTime();
+    const to = addDays(day, 1).getTime();
+    const now = new Date();
+    const isToday = sameDay(day, now);
+    const minutes = (date) => date.getHours() * 60 + date.getMinutes(); // as the clock says, also when it changes
+    const whole = [];
+    const timed = [];
+    for (const event of events) {
+      const start = new Date(occStart(event)).getTime();
+      const end = occEnd(event) ? new Date(occEnd(event)).getTime() : start;
+      if (!eventOnDay(event, day)) continue;
+      if (event.all_day || (start <= from && end >= to)) whole.push(event);
+      else {
+        const top = start <= from ? 0 : minutes(new Date(start));
+        const bottom = end >= to ? 1440 : end <= start ? top + 30 : minutes(new Date(end));
+        // Low blocks collide as they are drawn, not as they last. At the end of the day they move up.
+        const height = Math.max((bottom - top) * HOUR / 60, LOW);
+        const at = Math.min(top * HOUR / 60, 24 * HOUR - height);
+        timed.push({ event, at, end: at + height });
+      }
+    }
+    // A task with an hour ends at that hour. 48 px: 44 to touch, inside its outline.
+    const TASK = 48;
+    for (const task of tasks.filter((entry) => !entry.due_all_day && sameDay(entry.due_at, day))) {
+      const end = Math.max(minutes(new Date(task.due_at)) * HOUR / 60, TASK);
+      timed.push({ task, at: end - TASK, end });
+    }
+    // Side by side: each block takes the first free column; a group of blocks that touch shares the width.
+    timed.sort((a, b) => a.at - b.at || b.end - a.end);
+    let group = [];
+    let reach = 0;
+    const close = () => { const columns = Math.max(...group.map((block) => block.column)) + 1; group.forEach((block) => { block.columns = columns; }); };
+    for (const block of timed) {
+      if (group.length && block.at >= reach) { close(); group = []; }
+      const taken = new Set(group.filter((other) => other.end > block.at).map((other) => other.column));
+      block.column = 0;
+      while (taken.has(block.column)) block.column += 1;
+      group.push(block);
+      reach = Math.max(group.length > 1 ? reach : 0, block.end);
+    }
+    if (group.length) close();
+    // Too many side by side to read: each keeps 88 px and the blocks scroll sideways, the hours stay. A refresh keeps the place.
+    const crowded = Math.max(0, ...timed.map((block) => block.columns)) > (PHONE.matches ? 2 : 4);
+    const place = ({ at, end, column, columns }) => {
+      const width = crowded ? `max(${100 / columns}%, 88px)` : `${100 / columns}%`;
+      return `top:${y(at)}px;height:${end - at}px;left:calc(${column} * ${width});width:${width}`;
+    };
+    const list = () => document.querySelector(`[data-hours="${isoDate(day)}"] ul`);
+    const scrolled = list()?.scrollLeft;
+    if (scrolled) requestAnimationFrame(() => { if (list()) list().scrollLeft = scrolled; });
+    // 7 h to 21 h, and further when something is earlier or later.
+    const first = Math.min(7, ...timed.map((block) => Math.floor(block.at / HOUR)), ...(isToday ? [now.getHours()] : []));
+    const last = Math.max(21, ...timed.map((block) => Math.ceil(block.end / HOUR)), ...(isToday ? [now.getHours() + 1] : []));
+    const y = (px) => px - first * HOUR;
+    const blocks = timed.map((block) => {
+      const { event, task, at, end } = block;
+      if (task) return `<li class="absolute px-0.5 py-px" style="${place(block)}">${agendaTask(task, { line: true, className: "h-full bg-card" })}</li>`;
+      const undecided = state.pastEventIds.has(Number(event.id));
+      const label = `${t("{0} : {1}", [eventTime(event, day), event.title])}${event.location ? `, ${event.location}` : ""}${event.recurring ? t(", répété") : ""}${undecided ? t(", à décider") : ""}${event.hidden ? t(", masqué") : ""}`;
+      const low = end - at < 46;
+      const roomy = end - at >= 74;
+      const past = !undecided && new Date(occEnd(event) || occStart(event)).getTime() < now.getTime();
+      const time = `<span class="min-w-0 ${low ? "shrink-[99]" : ""} overflow-hidden text-ellipsis whitespace-nowrap type-meta text-ink2">${undecided ? `<span class="font-semibold text-rub">${t("À décider")} · </span>` : ""}${esc(eventTime(event, day))}${event.location && !roomy ? ` · ${esc(event.location)}` : ""}</span>`;
+      const title = `<span class="min-w-0 truncate ${low ? "type-small" : "type-title leading-5"} group-hover:underline ${past || event.hidden ? "text-ink2" : "font-semibold"}">${esc(event.title)}</span>`;
+      return `<li class="absolute px-0.5 py-px" style="${place(block)}"><button type="button" class="day-event group flex size-full min-w-0 overflow-hidden rounded-event px-2.5 text-start text-ink ${past || event.hidden ? "tint-past" : "tint"} ${end - at < 56 ? "py-0.5" : "py-1.5"} ${low ? "items-center gap-2" : "flex-col items-stretch gap-0"} ${event.hidden ? "border border-dashed border-ink2" : "border-0"} ${crowded ? "focus-visible:-outline-offset-3" : ""}" style="--hue:${eventHue(event)}" title="${esc(label)}" aria-label="${esc(label)}" data-event-id="${Number(event.id)}" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
+        ${low ? `<span class="dot"></span>${title}${time}` : `<span class="flex min-w-0 items-center gap-1.5"><span class="dot"></span>${time}</span>${title}${event.location && roomy ? `<span class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap type-meta text-ink2">${esc(event.location)}</span>` : ""}`}
+      </button></li>`;
+    }).join("");
+    const dues = tasks.filter((task) => task.due_all_day && sameDay(task.due_at, day));
+    const next = isToday ? timed.flatMap(({ event }) => event || []).filter((event) => new Date(occStart(event)) > now) : [];
+    const part = (title, list) => (list.length ? `<section class="grid grid-cols-[minmax(0,1fr)] gap-1.5"><h3 class="m-0 mb-0.5 type-h3">${title}</h3>${list.join("")}</section>` : "");
+    const card = (event) => eventCard(event, linkedItems, day);
+    const side = part(t("Toute la journée"), whole.map(card)) + part(t("À rendre ce jour"), dues.map((task) => agendaTask(task))) + part(t("Ensuite"), next.map(card));
+    // The line is drawn before the blocks, so under them: it never crosses a title.
+    const nowAt = y(minutes(now) * HOUR / 60);
+    return `<div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 ${side ? "tablet:grid-cols-[minmax(0,1fr)_300px] wide:grid-cols-[minmax(0,1fr)_360px]" : ""}">
+      <div class="rounded-card bg-card p-4 max-tablet:px-2">
+        ${timed.length || side ? "" : `<p class="m-0 mb-3 type-small text-ink2">${t("Rien de prévu.")}</p>`}
+        <section class="relative" data-hours="${isoDate(day)}" data-from="${first}" style="height:${(last - first) * HOUR}px" aria-label="${t("Heure par heure")}">
+          <div aria-hidden="true">${[...Array(last - first)].map((_, index) => `<div class="absolute inset-x-0 border-t border-soft" style="top:${index * HOUR}px">${isToday && Math.abs(nowAt - index * HOUR - 13) < 18 ? "" : `<span class="type-meta block w-12 pt-1 text-ink2">${String(first + index).padStart(2, "0")}:00</span>`}</div>`).join("")}</div>
+          ${isToday ? `<div class="day-now pointer-events-none absolute end-0 start-12 h-0.5 rounded-small bg-rub" style="top:${nowAt}px"><span class="absolute -start-1 -top-1 size-2.5 rounded-small bg-rub"></span><span class="type-meta absolute end-full -top-2 me-1.5 bg-card font-semibold text-rub"><span class="visually-hidden">Maintenant, </span>${timeLabel(now)}</span></div>` : ""}
+          <ul class="absolute inset-y-0 end-0 start-14 m-0 list-none p-0"${crowded ? ' style="overflow:auto hidden"' : ""}>${blocks}</ul>
+        </section>
+      </div>
+      ${side ? `<aside class="day-whole grid grid-cols-[minmax(0,1fr)] gap-5 rounded-card bg-card p-4 max-tablet:order-first" aria-label="${t("Le jour en bref")}">${side}</aside>` : ""}
+    </div>`;
+  }
+
+  const setAgendaDay = (day) => { state.agendaDay = sameDay(day, new Date()) ? null : startOfLocalDay(day).toISOString(); };
+  const focusMonthDay = (value) => document.querySelector(`#pageView [data-day="${value}"]`)?.focus();
+
+  // A day opens at its date; today goes down to the present hour when that is out of sight.
+  function placeDay() {
+    const main = root.querySelector(".app-main");
+    if (!main || state.agendaMode !== "day") return;
+    main.scrollTop = 0;
+    const now = document.querySelector("#pageView .day-now");
+    const top = now ? now.getBoundingClientRect().top - main.getBoundingClientRect().top : 0;
+    if (top > main.clientHeight * 0.75) main.scrollTop = top - main.clientHeight / 3;
+  }
+
+  // A day of the month opens in the Jour view. The view kept on the device stays Mois: Back returns to it.
+  async function openAgendaDay(value) {
+    setAgendaDay(new Date(`${value}T12:00:00`));
+    state.agendaMode = "day";
+    state.agendaFrom = "month";
+    await refresh();
+    placeDay();
+    document.querySelector("#pageView .agenda-title")?.focus({ preventScroll: true });
+  }
+
+  async function backToMonth() {
+    const value = isoDate(agendaDay());
+    state.agendaMode = "month";
+    state.agendaFrom = null;
+    await refresh();
+    focusMonthDay(value);
+  }
+
+  // Arrows move between days, Home and End to the ends of the week, Page Up and Page Down by month.
+  async function agendaMonthKey(event) {
+    const from = event.target.closest?.("[data-day]");
+    if (!from || event.ctrlKey || event.metaKey || event.altKey) return;
+    const day = new Date(`${from.dataset.day}T12:00:00`);
+    const weekday = (day.getDay() + 6) % 7;
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7, Home: -weekday, End: 6 - weekday }[event.key];
+    const month = { PageUp: -1, PageDown: 1 }[event.key];
+    if (step === undefined && !month) return;
+    event.preventDefault();
+    const last = month ? new Date(day.getFullYear(), day.getMonth() + month + 1, 0).getDate() : 0;
+    const target = isoDate(month ? new Date(day.getFullYear(), day.getMonth() + month, Math.min(day.getDate(), last), 12) : addDays(day, step));
+    const button = document.querySelector(`#pageView [data-day="${target}"]`);
+    if (!button || month) {
+      setAgendaDay(new Date(`${target}T12:00:00`));
+      await refresh({ quiet: true });
+      return focusMonthDay(target);
+    }
+    from.tabIndex = -1;
+    button.tabIndex = 0;
+    button.focus();
+  }
+
+  function setAgendaMode(mode) {
+    state.agendaMode = mode;
+    state.agendaFrom = null;
+    writePref("agenda-mode", mode);
+    refresh().then(placeDay);
+  }
+
+  function toggleHiddenEvents(show) {
+    state.agendaShowHidden = show;
+    refresh({ quiet: true });
+  }
+

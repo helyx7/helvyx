@@ -62,11 +62,19 @@ est fixée par l'[ADR-016](decisions/DECISIONS.md#adr-016--échéance--la-source
 - **Exemple** : vendredi 18 décembre à 17:00.
 - **Ce que ce n'est pas** : le moment où Helvyx te prévient.
 
+### Prévue le, Commence le
+
+- **Interface** : « Prévue le », « Commence le » (fiche et panneau d'une tâche)
+- **Code** : `tasks.scheduled_date`, `tasks.start_date`
+- **Définition** : les jours écrits dans une note Obsidian (⏳ et 🛫) pour dire quand travailler à la tâche.
+- **Exemple** : prévue le 11 mars, à rendre le 15.
+- **Ce que ce n'est pas** : une échéance. Elles ne sont jamais rouges et ne mènent jamais à « À décider ».
+
 ### Rappel
 
 - **Interface** : « Rappel »
-- **Code** : `tasks.remind_at` (demandé pour une tâche), `events.reminder_minutes` (événement),
-  `lead_days` (automatique, avant l'échéance) ; notification `kind = 'reminder'` ou `'event'`
+- **Code** : `tasks.remind_at` (demandé pour une tâche), `events.reminders` (événement),
+  `lead_days` et `task_lead_minutes` (automatiques, avant l'échéance) ; notification `kind = 'reminder'` ou `'event'`
 - **Définition** : le moment où Helvyx te prévient.
 - **Exemple** : une notification la veille de l'échéance.
 - **Ce que ce n'est pas** : l'échéance. Un rappel ne la change jamais.
@@ -81,6 +89,14 @@ est fixée par l'[ADR-016](decisions/DECISIONS.md#adr-016--échéance--la-source
   échéance reste 17:00.
 - **Ce que ce n'est pas** : changer l'échéance. Après l'action, l'interface affiche l'heure du
   rappel (« Rappel à … »), jamais l'échéance.
+
+### Ignorer
+
+- **Interface** : bouton ntfy « Ignorer » d'un événement
+- **Code** : action `ignore`, table `event_reminder_dismissals`
+- **Définition** : ne plus être prévenu pour cette occurrence.
+- **Exemple** : ignorer le cours de mardi laisse le rappel de mardi prochain.
+- **Ce que ce n'est pas** : masquer ou supprimer l'événement, qui reste dans l'Agenda.
 
 ### Changer l'échéance
 
@@ -188,3 +204,26 @@ est fixée par l'[ADR-016](decisions/DECISIONS.md#adr-016--échéance--la-source
 - **Exemple** : le cours du lundi 7 décembre, dans la série « chaque lundi ».
 - **Ce que ce n'est pas** : la série entière. Les occurrences d'un événement sont calculées à l'affichage ;
   pour une tâche, la suivante est une vraie tâche, créée quand tu termines la précédente.
+
+## En anglais
+
+La page existe en français et en anglais (Réglages › Apparence › Langue). Le texte français est la clé de
+`crates/server/assets/js/i18n.js`. Un mot de ce glossaire a une seule traduction :
+
+| Français | English | | Français | English |
+|---|---|---|---|---|
+| Aujourd’hui | Today | | À décider | To decide |
+| Tâche | Task | | Gardée en retard | Kept overdue |
+| Agenda | Calendar | | Garder en retard | Keep overdue |
+| Boîte de réception | Inbox | | En retard | Overdue |
+| Corbeille | Trash | | Échéance | Due date |
+| Réglages | Settings | | Reporter | Reschedule |
+| Élément | Item | | Rappel, Me rappeler | Reminder, Remind me |
+| Événement | Event | | Terminée | Done |
+| Source | Source | | Retirer de Helvyx | Remove from Helvyx |
+| Prévue le | Planned | | Supprimer définitivement | Delete permanently |
+| Commence le | Starts | | Répétition | Repeat |
+
+« Remind me » n'est jamais « Snooze » et « Reschedule » n'est jamais « Postpone » : le rappel et l'échéance
+restent deux choses. Ce que le serveur écrit (erreurs, état du hub, notifications) reste en français, comme la
+saisie de l'ajout rapide (« lundi 14h »).

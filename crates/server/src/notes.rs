@@ -25,7 +25,7 @@ const NOTE_SELECT: &str = "SELECT n.*,
     FROM notes n";
 
 async fn check_links(
-    pool: &sqlx::SqlitePool,
+    pool: &sqlx::PgPool,
     event_id: Option<i64>,
     document_id: Option<i64>,
 ) -> Result<(), AppError> {
@@ -119,19 +119,12 @@ pub async fn list(
     let settings = load_settings(&state).await?;
     let sort = q.sort.as_deref().unwrap_or(&settings.sort);
     let order = match sort {
-        // Titles are ordered in Rust below (accent-aware), not by SQLite's ASCII-only NOCASE.
+        // Titles are ordered in Rust below (accent-aware), not by the database's collation.
         "title" => "n.pinned DESC, n.id DESC",
-        "updated" => "n.pinned DESC, julianday(n.updated_at) DESC, n.id DESC",
+        "updated" => "n.pinned DESC, n.updated_at DESC, n.id DESC",
         _ => return Err(AppError::bad("tri invalide (updated ou title)")),
     };
-    // Every word is a quoted prefix term: user text never reaches FTS syntax.
-    let fts = q.q.as_deref().map(|s| {
-        s.split_whitespace()
-            .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" ")
-    });
-    let fts = fts.filter(|s| !s.is_empty());
+    let text = q.q.as_deref().filter(|s| !s.trim().is_empty());
     let tag = q.tag.as_deref().map(|t| t.trim().to_lowercase());
     let category = q
         .category
@@ -140,14 +133,14 @@ pub async fn list(
         .filter(|c| !c.is_empty());
     let mut notes: Vec<Note> = sqlx::query_as(&format!(
         "{NOTE_SELECT}
-         WHERE (? IS NULL OR n.id IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?))
-           AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(n.tags) WHERE value = ?))
-           AND (? IS NULL OR n.event_id = ?)
-           AND (? IS NULL OR n.category = ?)
+         WHERE ($1 IS NULL OR search_vector(n.title || ' ' || n.tags || ' ' || n.body_md) @@ search_query($2))
+           AND ($3 IS NULL OR $4 IN (SELECT json_list(n.tags)))
+           AND ($5 IS NULL OR n.event_id = $6)
+           AND ($7 IS NULL OR n.category = $8)
          ORDER BY {order} LIMIT 500"
     ))
-    .bind(&fts)
-    .bind(&fts)
+    .bind(text)
+    .bind(text)
     .bind(&tag)
     .bind(&tag)
     .bind(q.event_id)
@@ -166,7 +159,7 @@ pub async fn list(
         });
     }
     let all_tags: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT value, count(*) FROM notes, json_each(notes.tags) GROUP BY value ORDER BY 2 DESC, 1",
+        "SELECT value, count(*) FROM notes, json_list(notes.tags) AS value GROUP BY value ORDER BY 2 DESC, 1",
     )
     .fetch_all(&state.pool)
     .await?;
@@ -202,10 +195,10 @@ pub async fn create(
     let tags = serde_json::to_string(&clean_tags(req.tags)?).map_err(AppError::internal)?;
     let category = clean_category(req.category)?.unwrap_or_default();
     check_links(&state.pool, req.event_id, req.document_id).await?;
-    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
-    let id = sqlx::query(
+    let mut tx = state.pool.begin().await?;
+    let id: i64 = sqlx::query_scalar(
         "INSERT INTO notes (item_id, document_id, title, body_md, tags, pinned, event_id, category)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
     )
     .bind(req.item_id)
     .bind(req.document_id)
@@ -215,17 +208,16 @@ pub async fn create(
     .bind(req.pinned)
     .bind(req.event_id)
     .bind(category)
-    .execute(&mut *tx)
-    .await?
-    .last_insert_rowid();
+    .fetch_one(&mut *tx)
+    .await?;
     let note = load(&mut *tx, id).await?;
     tx.commit().await?;
     let _ = state.tx.send("refresh".into());
     Ok(Json(note))
 }
 
-async fn load(db: impl sqlx::SqliteExecutor<'_>, id: i64) -> Result<Note, AppError> {
-    sqlx::query_as(&format!("{NOTE_SELECT} WHERE n.id = ?"))
+async fn load(db: impl sqlx::PgExecutor<'_>, id: i64) -> Result<Note, AppError> {
+    sqlx::query_as(&format!("{NOTE_SELECT} WHERE n.id = $1"))
         .bind(id)
         .fetch_optional(db)
         .await?
@@ -272,9 +264,13 @@ pub async fn update(
         .transpose()?
         .map(Option::unwrap_or_default);
     check_links(&state.pool, p.event_id.flatten(), p.document_id.flatten()).await?;
-    // Check, write and reply in one write transaction: of two requests at once, the second sees the
-    // first. The reply never carries the version of someone else's later write.
-    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    // Lock, check, write and reply in one transaction: of two requests at once, the second waits here,
+    // then sees the first. The reply never carries the version of someone else's later write.
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("SELECT 1 FROM notes WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     let current = load(&mut *tx, id).await?;
     if p.base_version.is_some_and(|base| base != current.version) {
         let error = "cette note a été modifiée ailleurs : rien n'a été enregistré";
@@ -282,12 +278,12 @@ pub async fn update(
         return Ok((StatusCode::CONFLICT, body).into_response());
     }
     sqlx::query(
-        "UPDATE notes SET title = coalesce(?, title), body_md = coalesce(?, body_md),
-         tags = coalesce(?, tags), pinned = coalesce(?, pinned),
-         event_id = CASE WHEN ? THEN ? ELSE event_id END,
-         document_id = CASE WHEN ? THEN ? ELSE document_id END,
-         category = coalesce(?, category),
-         updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+        "UPDATE notes SET title = coalesce($1, title), body_md = coalesce($2, body_md),
+         tags = coalesce($3, tags), pinned = coalesce($4, pinned),
+         event_id = CASE WHEN $5 THEN $6 ELSE event_id END,
+         document_id = CASE WHEN $7 THEN $8 ELSE document_id END,
+         category = coalesce($9, category),
+         updated_at = now() WHERE id = $10",
     )
     .bind(title)
     .bind(&p.body_md)
@@ -311,7 +307,7 @@ pub async fn delete(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
-    sqlx::query("DELETE FROM notes WHERE id = ?")
+    sqlx::query("DELETE FROM notes WHERE id = $1")
         .bind(id)
         .execute(&state.pool)
         .await?;
@@ -333,7 +329,7 @@ fn like_escape(text: &str) -> String {
 
 /// Names a `[[link]]` may resolve to: every note title and document title (file names).
 /// A body without `[[` has no links, so it skips the title query.
-pub async fn link_names(pool: &sqlx::SqlitePool, body: &str) -> Result<HashSet<String>, AppError> {
+pub async fn link_names(pool: &sqlx::PgPool, body: &str) -> Result<HashSet<String>, AppError> {
     if !body.contains("[[") {
         return Ok(HashSet::new());
     }
@@ -367,14 +363,14 @@ pub async fn backlinks(
     let mut found = Vec::new();
     let stem = documents_view::link_search_stem(&note.title);
     if !stem.is_empty() {
-        // SQL keeps only notes whose body contains the name (LIKE is ASCII case-insensitive, which matches
+        // SQL keeps only notes whose body contains the name (ILIKE ignores case, like
         // link matching); the exact check then reads the links. A non-ASCII name cannot be folded in SQL,
         // so it scans every note that has a link.
         let candidates: Vec<(i64, String, String)> = if stem.is_ascii() {
             sqlx::query_as(
                 "SELECT id, title, body_md FROM notes
-                 WHERE id != ? AND body_md LIKE '%[[%' AND body_md LIKE ? ESCAPE '\\'
-                 ORDER BY julianday(updated_at) DESC, id DESC",
+                 WHERE id != $1 AND body_md LIKE '%[[%' AND body_md ILIKE $2 ESCAPE '\\'
+                 ORDER BY updated_at DESC, id DESC",
             )
             .bind(id)
             .bind(format!("%{}%", like_escape(&stem)))
@@ -383,8 +379,8 @@ pub async fn backlinks(
         } else {
             sqlx::query_as(
                 "SELECT id, title, body_md FROM notes
-                 WHERE id != ? AND body_md LIKE '%[[%'
-                 ORDER BY julianday(updated_at) DESC, id DESC",
+                 WHERE id != $1 AND body_md LIKE '%[[%'
+                 ORDER BY updated_at DESC, id DESC",
             )
             .bind(id)
             .fetch_all(&state.pool)
@@ -436,7 +432,7 @@ pub async fn resolve(
         "SELECT kind, id, title FROM (
              SELECT 'note' AS kind, id, title FROM notes
              UNION ALL SELECT 'document' AS kind, id, title FROM documents
-         ) WHERE title LIKE ? ESCAPE '\\'
+         ) AS t WHERE title ILIKE $1 ESCAPE '\\'
          ORDER BY CASE kind WHEN 'note' THEN 0 ELSE 1 END, id",
     )
     .bind(pattern)
