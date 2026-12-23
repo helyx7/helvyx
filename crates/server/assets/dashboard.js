@@ -3640,7 +3640,7 @@
   }
 
   // ---------- Agenda: Jour ----------
-  // What has hours goes in the grid, cut at midnight; whole days and due tasks stay above it.
+  // What has hours goes in the grid, cut at midnight. Beside it, above it on the phone: whole days, due tasks and, today, what comes next.
   function dayGrid(day, events, tasks, linkedItems) {
     const HOUR = 56; // px
     const LOW = PHONE.matches ? 46 : 26; // px, the lowest block: with its gap, a touch target of 44 on the phone
@@ -3687,21 +3687,31 @@
       const undecided = state.pastEventIds.has(Number(event.id));
       const label = `${eventTime(event, day)} : ${event.title}${event.location ? `, ${event.location}` : ""}${event.recurring ? ", répété" : ""}${undecided ? ", à décider" : ""}${event.hidden ? ", masqué" : ""}`;
       const low = end - at < 46;
-      return `<li class="absolute p-px" style="top:${y(at)}px;height:${end - at}px;left:${100 * column / columns}%;width:${100 / columns}%"><button type="button" class="day-event group flex size-full min-w-0 overflow-hidden border ${undecided ? "border-rub" : "border-ink"} bg-leaf px-2 py-0.5 text-start text-ink ${low ? "items-center gap-2" : "flex-col items-stretch gap-0"} ${event.hidden ? "border-dashed" : ""}" title="${esc(label)}" aria-label="${esc(label)}" data-event-id="${Number(event.id)}" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
-        <span class="flex min-w-0 items-center gap-1.5 type-small font-medium ${low ? "" : "w-full"}"><span class="category-dot flex-none" style="--hue:${eventHue(event)}"></span><span class="min-w-0 truncate group-hover:underline">${esc(event.title)}</span></span>
-        <span class="type-meta min-w-0 truncate text-ink2">${undecided ? '<span class="rub">¶ </span>' : ""}${esc(eventTime(event, day))}${event.location ? ` · ${esc(event.location)}` : ""}</span>
+      const roomy = end - at >= 74;
+      const past = !undecided && new Date(occEnd(event) || occStart(event)).getTime() < now.getTime();
+      const time = `<span class="min-w-0 ${low ? "shrink-[99]" : ""} overflow-hidden text-ellipsis whitespace-nowrap type-meta text-ink2">${undecided ? '<span class="font-semibold text-rub">À décider · </span>' : ""}${esc(eventTime(event, day))}${event.location && !roomy ? ` · ${esc(event.location)}` : ""}</span>`;
+      const title = `<span class="min-w-0 truncate ${low ? "type-small" : "type-title leading-5"} group-hover:underline ${past || event.hidden ? "text-ink2" : "font-semibold"}">${esc(event.title)}</span>`;
+      return `<li class="absolute px-0.5 py-px" style="top:${y(at)}px;height:${end - at}px;left:${100 * column / columns}%;width:${100 / columns}%"><button type="button" class="day-event group flex size-full min-w-0 overflow-hidden rounded-event px-2.5 text-start text-ink ${past || event.hidden ? "tint-past" : "tint"} ${end - at < 56 ? "py-0.5" : "py-1.5"} ${low ? "items-center gap-2" : "flex-col items-stretch gap-0"} ${event.hidden ? "border border-dashed border-ink2" : "border-0"}" style="--hue:${eventHue(event)}" title="${esc(label)}" aria-label="${esc(label)}" data-event-id="${Number(event.id)}" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
+        ${low ? `<span class="dot"></span>${title}${time}` : `<span class="flex min-w-0 items-center gap-1.5"><span class="dot"></span>${time}</span>${title}${event.location && roomy ? `<span class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap type-meta text-ink2">${esc(event.location)}</span>` : ""}`}
       </button></li>`;
     }).join("");
     const dues = tasks.filter((task) => sameDay(task.due_at, day));
-    const above = `${whole.map((event) => eventCard(event, linkedItems, day)).join("")}${dues.map(agendaTaskChip).join("")}`;
+    const next = isToday ? timed.map(({ event }) => event).filter((event) => new Date(occStart(event)) > now) : [];
+    const part = (title, list) => (list.length ? `<section class="grid grid-cols-[minmax(0,1fr)] gap-1.5"><h3 class="m-0 mb-0.5 type-h3">${title}</h3>${list.join("")}</section>` : "");
+    const card = (event) => eventCard(event, linkedItems, day);
+    const side = part("Toute la journée", whole.map(card)) + part("À rendre ce jour", dues.map(agendaTaskChip)) + part("Ensuite", next.map(card));
     const nowAt = y(minutes(now) * HOUR / 60);
-    return `${above ? `<section class="day-whole mb-4 grid gap-1.5" aria-label="Toute la journée">${above}</section>` : ""}
-      ${timed.length || above ? "" : '<p class="board-empty">Rien de prévu.</p>'}
-      <section class="relative mt-3 border-t border-ink" data-hours="${isoDate(day)}" data-from="${first}" style="height:${(last - first) * HOUR}px" aria-label="Heure par heure">
-        <div aria-hidden="true">${[...Array(last - first)].map((_, index) => `<div class="absolute inset-x-0 ${index ? "border-t border-line" : ""}" style="top:${index * HOUR}px"><span class="type-meta block w-12 pt-1 text-ink2">${String(first + index).padStart(2, "0")}:00</span></div>`).join("")}</div>
-        <ul class="absolute inset-y-0 end-0 start-14 m-0 list-none p-0">${blocks}</ul>
-        ${isToday ? `<div class="day-now pointer-events-none absolute inset-x-0 border-t-2 border-rub" style="top:${nowAt}px"><span class="type-meta absolute start-0 bottom-0 bg-leaf pe-1 font-semibold text-rub"><span class="visually-hidden">Maintenant, </span>${timeLabel(now)}</span></div>` : ""}
-      </section>`;
+    return `<div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 ${side ? "tablet:grid-cols-[minmax(0,1fr)_300px] wide:grid-cols-[minmax(0,1fr)_360px]" : ""}">
+      <div class="rounded-card bg-card p-4 max-tablet:px-2">
+        ${timed.length || side ? "" : '<p class="m-0 mb-3 type-small text-ink2">Rien de prévu.</p>'}
+        <section class="relative" data-hours="${isoDate(day)}" data-from="${first}" style="height:${(last - first) * HOUR}px" aria-label="Heure par heure">
+          <div aria-hidden="true">${[...Array(last - first)].map((_, index) => `<div class="absolute inset-x-0 border-t border-soft" style="top:${index * HOUR}px">${isToday && Math.abs(nowAt - index * HOUR - 13) < 18 ? "" : `<span class="type-meta block w-12 pt-1 text-ink2">${String(first + index).padStart(2, "0")}:00</span>`}</div>`).join("")}</div>
+          <ul class="absolute inset-y-0 end-0 start-14 m-0 list-none p-0">${blocks}</ul>
+          ${isToday ? `<div class="day-now pointer-events-none absolute end-0 start-12 h-0.5 rounded-small bg-rub" style="top:${nowAt}px"><span class="absolute -start-1 -top-1 size-2.5 rounded-small bg-rub"></span><span class="type-meta absolute end-full -top-2 me-1.5 bg-card font-semibold text-rub"><span class="visually-hidden">Maintenant, </span>${timeLabel(now)}</span></div>` : ""}
+        </section>
+      </div>
+      ${side ? `<aside class="day-whole grid grid-cols-[minmax(0,1fr)] gap-5 rounded-card bg-card p-4 max-tablet:order-first" aria-label="Le jour en bref">${side}</aside>` : ""}
+    </div>`;
   }
 
   const setAgendaDay = (day) => { state.agendaDay = sameDay(day, new Date()) ? null : startOfLocalDay(day).toISOString(); };
