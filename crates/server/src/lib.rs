@@ -967,23 +967,29 @@ async fn list_items(
 ) -> Result<Json<Vec<Item>>, AppError> {
     let limit = q.limit.unwrap_or(50).clamp(1, 500);
     let offset = q.offset.unwrap_or(0).max(0);
-    let rows: Vec<Item> = sqlx::query_as(
+    // Without `$7 IS NULL OR …`, and with search_query in a subquery (it runs once), a search always uses its
+    // index. Otherwise PostgreSQL reads every text again: 10 s for a common word in 10 000 items.
+    let search = if q.q.is_some() {
+        "search_vector(i.title || ' ' || coalesce(i.summary, '') || ' ' || coalesce(i.body_md, ''))
+                @@ (SELECT search_query($7))"
+    } else {
+        "$7::text IS NULL"
+    };
+    let rows: Vec<Item> = sqlx::query_as(&format!(
         "SELECT * FROM items i
          WHERE i.status NOT IN ('trashed', 'purged')
            AND ($1 IS NULL OR i.category = $2)
            AND ($3 IS NULL OR i.kind = $4)
            AND ($5 IS NULL OR i.status = $6)
-           AND ($7 IS NULL OR search_vector(i.title || ' ' || coalesce(i.summary, '') || ' ' || coalesce(i.body_md, ''))
-                @@ search_query($8))
-         ORDER BY i.fetched_at DESC, i.id DESC LIMIT $9 OFFSET $10",
-    )
+           AND {search}
+         ORDER BY i.fetched_at DESC, i.id DESC LIMIT $8 OFFSET $9"
+    ))
     .bind(&q.category)
     .bind(&q.category)
     .bind(&q.kind)
     .bind(&q.kind)
     .bind(&q.status)
     .bind(&q.status)
-    .bind(&q.q)
     .bind(&q.q)
     .bind(limit)
     .bind(offset)
@@ -1006,11 +1012,14 @@ async fn get_item(
             .bind(id)
             .fetch_all(&state.pool)
             .await?;
-    let notes: Vec<Note> =
-        sqlx::query_as("SELECT * FROM notes WHERE item_id = $1 ORDER BY id DESC")
-            .bind(id)
-            .fetch_all(&state.pool)
-            .await?;
+    // Not `*`: the search vector is as long as the note.
+    let notes: Vec<Note> = sqlx::query_as(
+        "SELECT id, item_id, document_id, title, body_md, tags, pinned, created_at, updated_at, event_id, category
+         FROM notes WHERE item_id = $1 ORDER BY id DESC",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
     let notes: Vec<Note> = notes.into_iter().map(Note::versioned).collect();
     let events: Vec<Event> =
         sqlx::query_as("SELECT * FROM events WHERE item_id = $1 ORDER BY start_at, id")
@@ -1236,17 +1245,20 @@ async fn list_documents(
 ) -> Result<Json<Vec<Value>>, AppError> {
     let mut qb: sqlx::QueryBuilder<sqlx::Postgres> =
         sqlx::QueryBuilder::new("SELECT d.* FROM documents d WHERE 1 = 1");
-    if let Some(text) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        qb.push(" AND strpos(lower(unaccent(d.title)), lower(unaccent(")
-            .push_bind(text)
-            .push("))) > 0");
+    let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    if let Some(text) = text {
+        tasks::push_search(&mut qb, text, &["title"]);
     }
     if let Some(source) = q.source {
         qb.push(" AND d.item_id IN (SELECT id FROM items WHERE source_id = ")
             .push_bind(source)
             .push(")");
     }
-    qb.push(" ORDER BY d.created_at DESC, d.id DESC LIMIT ")
+    qb.push(" ORDER BY ");
+    if let Some(text) = text {
+        tasks::push_rank(&mut qb, text);
+    }
+    qb.push("d.created_at DESC, d.id DESC LIMIT ")
         .push_bind(q.limit.unwrap_or(1000).clamp(1, 5000));
     qb.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
     let rows: Vec<Document> = qb.build_query_as().fetch_all(&state.pool).await?;

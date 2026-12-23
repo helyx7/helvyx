@@ -11,12 +11,12 @@ cp -r "$repo/scripts" "$repo/deploy" "$repo/VERSION" "$T/repo/"
 sed -i -E "s#(/srv/helvyx|/usr/local|/etc/|/var/lib|/var/log)#$T/fs\1#g" "$T/repo/scripts/install.sh" "$T/repo/scripts/calendar-token.sh"
 
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$T/bin/$1"; chmod +x "$T/bin/$1"; }
-stub sudo '[ "$1" = -u ] && shift 2; exec "$@"'
+stub sudo '[ "$1" = -u ] && { export RUN_AS=$2; shift 2; }; exec "$@"'
 stub runuser 'shift 3; exec "$@"'
 stub install 'a=(); while [ $# -gt 0 ]; do case $1 in -o|-g) shift 2;; *) a+=("$1"); shift;; esac; done; exec /usr/bin/install "${a[@]}"'
 for c in chown id useradd systemctl ss sleep; do stub $c 'exit 0'; done
 # Comme le vrai : le premier lancement écrit config.toml.
-stub helvyx "[ -s \"\$HELVYX_CONFIG\" ] || echo 'port = 8787' > \"\$HELVYX_CONFIG\"; cat '$T/says' 2>/dev/null; echo 'une ligne sur stderr' >&2"
+stub helvyx "[ -s \"\$HELVYX_CONFIG\" ] || echo 'port = 8787' > \"\$HELVYX_CONFIG\"; cat '$T/says' 2>/dev/null; echo \"compte : \${RUN_AS:-celui du script}\"; echo 'une ligne sur stderr' >&2"
 
 fails=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=1; fi; }
@@ -72,6 +72,7 @@ check "disque plein : installe quand même" installed
 echo "== system"
 fresh; mkdir -p "$T/fs/var/log"; run system
 check "installe, journal dans /var/log" 'sys_installed && framed "$sys_log" system 0 && stamped "$sys_log"'
+check "le bilan final tourne sous le compte helvyx" '[ "$(grep "^compte : " "$T/out")" = "compte : helvyx" ]'
 check "droits 600" '[ "$(stat -c %a "$sys_log")" = 600 ]'
 fresh; run system
 check "/var/log impossible : journal dans le dossier personnel" 'sys_installed && framed "$user_log" system 0'

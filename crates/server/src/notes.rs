@@ -19,7 +19,10 @@ const SETTINGS_KEY: &str = "notes_settings";
 
 /// Note columns with the titles of the linked event and document.
 /// An event deleted for good stays as a tombstone (`purged`): its title is not shown.
-const NOTE_SELECT: &str = "SELECT n.*,
+/// Not `n.*`: the search vector is as long as the note.
+const NOTE_SELECT: &str =
+    "SELECT n.id, n.item_id, n.document_id, n.title, n.body_md, n.tags, n.pinned,
+    n.created_at, n.updated_at, n.event_id, n.category,
     (SELECT e.title FROM events e WHERE e.id = n.event_id AND e.purged = 0) AS event_title,
     (SELECT d.title FROM documents d WHERE d.id = n.document_id) AS document_title
     FROM notes n";
@@ -118,13 +121,18 @@ pub async fn list(
 ) -> Result<Json<Value>, AppError> {
     let settings = load_settings(&state).await?;
     let sort = q.sort.as_deref().unwrap_or(&settings.sort);
+    let text = q.q.as_deref().filter(|s| !s.trim().is_empty());
+    // A search is sorted by rank, unless the request asks for a sort.
+    let ranked = text.is_some() && q.sort.is_none();
     let order = match sort {
+        _ if ranked => {
+            "n.pinned DESC, ts_rank(n.search, (SELECT search_query($2))) DESC, n.updated_at DESC, n.id DESC"
+        }
         // Titles are ordered in Rust below (accent-aware), not by the database's collation.
         "title" => "n.pinned DESC, n.id DESC",
         "updated" => "n.pinned DESC, n.updated_at DESC, n.id DESC",
         _ => return Err(AppError::bad("tri invalide (updated ou title)")),
     };
-    let text = q.q.as_deref().filter(|s| !s.trim().is_empty());
     let tag = q.tag.as_deref().map(|t| t.trim().to_lowercase());
     let category = q
         .category
@@ -133,7 +141,7 @@ pub async fn list(
         .filter(|c| !c.is_empty());
     let mut notes: Vec<Note> = sqlx::query_as(&format!(
         "{NOTE_SELECT}
-         WHERE ($1 IS NULL OR search_vector(n.title || ' ' || n.tags || ' ' || n.body_md) @@ search_query($2))
+         WHERE ($1 IS NULL OR n.search @@ (SELECT search_query($2)))
            AND ($3 IS NULL OR $4 IN (SELECT json_list(n.tags)))
            AND ($5 IS NULL OR n.event_id = $6)
            AND ($7 IS NULL OR n.category = $8)
@@ -149,7 +157,7 @@ pub async fn list(
     .bind(category)
     .fetch_all(&state.pool)
     .await?;
-    if sort == "title" {
+    if sort == "title" && !ranked {
         notes.sort_by_cached_key(|n| {
             (
                 std::cmp::Reverse(n.pinned),

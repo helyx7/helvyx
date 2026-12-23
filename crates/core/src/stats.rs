@@ -51,6 +51,9 @@ type CourseRow = (
     Option<String>,
 );
 
+/// done, due, due all day (0 or 1).
+type DoneRow = (DateTime<Utc>, Option<DateTime<Utc>>, i64);
+
 const NO_CATEGORY: &str = "Sans catégorie";
 const NO_MODULE: &str = "Sans module";
 const NO_SOURCE: &str = "Sans source";
@@ -207,11 +210,20 @@ pub async fn compute(
 ) -> Result<Stats> {
     let today = now.with_timezone(&tz).date_naive();
     let this_monday = monday_of(today);
-    let (days, heatmap, window, streak) = daily(pool, tz, now, today).await?;
+    // One read of the done tasks: the week, delay, heatmap and streak windows are all inside it.
+    let since = midnight_utc(tz, today - Duration::days(STREAK_WINDOW - 1))?;
+    let done: Vec<DoneRow> = sqlx::query_as(
+        "SELECT done_at, due_at, due_all_day FROM tasks
+         WHERE status = 'done' AND done_at >= $1 AND trashed_at IS NULL AND purged = 0",
+    )
+    .bind(since)
+    .fetch_all(pool)
+    .await?;
+    let (days, heatmap, window, streak) = daily(pool, tz, now, today, &done).await?;
     Ok(Stats {
         generated_at: now.to_rfc3339(),
         timezone: tz.name().to_string(),
-        tasks: tasks(pool, tz, now, this_monday).await?,
+        tasks: tasks(pool, tz, now, this_monday, &done).await?,
         courses: courses(pool, tz, this_monday, module_of).await?,
         imports: imports(pool, tz, now, today).await?,
         library: library(pool, tz, today).await?,
@@ -227,21 +239,12 @@ async fn tasks(
     tz: Tz,
     now: DateTime<Utc>,
     this_monday: NaiveDate,
+    done: &[DoneRow],
 ) -> Result<TaskStats> {
     let first_week = this_monday - Duration::weeks(DONE_WEEKS - 1);
-    let since = midnight_utc(tz, first_week)?;
-
-    let done_at: Vec<(DateTime<Utc>,)> = sqlx::query_as(
-        "SELECT done_at FROM tasks
-         WHERE status = 'done' AND done_at IS NOT NULL AND done_at >= $1
-           AND trashed_at IS NULL AND purged = 0",
-    )
-    .bind(since)
-    .fetch_all(pool)
-    .await?;
     let mut per_week = vec![0i64; DONE_WEEKS as usize];
-    for (at,) in done_at {
-        let index = (monday_of(local_date(at, tz)) - first_week).num_days() / 7;
+    for (at, _, _) in done {
+        let index = (monday_of(local_date(*at, tz)) - first_week).num_days() / 7;
         if let Ok(index) = usize::try_from(index)
             && let Some(slot) = per_week.get_mut(index)
         {
@@ -257,51 +260,34 @@ async fn tasks(
         })
         .collect();
 
-    let (open, overdue): (i64, i64) = sqlx::query_as(
-        "SELECT
-           (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
-             AND trashed_at IS NULL AND purged = 0) AS open,
-           (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
-             AND trashed_at IS NULL AND purged = 0
-             AND due_at IS NOT NULL AND due_at < $1
-             AND (remind_at IS NULL OR remind_at <= $2)) AS overdue",
-    )
-    .bind(now)
-    .bind(now)
-    .fetch_one(pool)
-    .await?;
-
     let delay_since = now - Duration::days(DELAY_DAYS);
-    let delay_rows: Vec<(DateTime<Utc>, DateTime<Utc>, i64)> = sqlx::query_as(
-        "SELECT due_at, done_at, due_all_day FROM tasks
-         WHERE status = 'done' AND due_at IS NOT NULL AND done_at IS NOT NULL
-           AND done_at >= $1
-           AND trashed_at IS NULL AND purged = 0",
-    )
-    .bind(delay_since)
-    .fetch_all(pool)
-    .await?;
-    let delays: Vec<f64> = delay_rows
+    let delays: Vec<f64> = done
         .iter()
-        .map(|(due, done, all_day)| delay_days(tz, *due, *done, *all_day != 0))
+        .filter(|(at, _, _)| *at >= delay_since)
+        .filter_map(|(at, due, all_day)| Some(delay_days(tz, (*due)?, *at, *all_day != 0)))
         .collect();
     let sample = delays.len() as i64;
     let avg = (!delays.is_empty()).then(|| delays.iter().sum::<f64>() / delays.len() as f64);
 
-    let rows: Vec<(String, i64, i64)> = sqlx::query_as(
+    let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(
         "SELECT coalesce(NULLIF(trim(category), ''), $1) AS category,
                 count(*) FILTER (WHERE status IN ('open', 'late')) AS open,
-                count(*) FILTER (WHERE status = 'done') AS done
+                count(*) FILTER (WHERE status = 'done') AS done,
+                count(*) FILTER (WHERE status IN ('open', 'late') AND due_at < $2
+                  AND (remind_at IS NULL OR remind_at <= $2)) AS overdue
          FROM tasks
          WHERE status IN ('open', 'late', 'done') AND trashed_at IS NULL AND purged = 0
          GROUP BY 1",
     )
     .bind(NO_CATEGORY)
+    .bind(now)
     .fetch_all(pool)
     .await?;
+    let open: i64 = rows.iter().map(|(_, open, _, _)| open).sum();
+    let overdue: i64 = rows.iter().map(|(_, _, _, overdue)| overdue).sum();
     let mut by_category: Vec<CategoryCount> = rows
         .into_iter()
-        .map(|(category, open, done)| CategoryCount {
+        .map(|(category, open, done, _)| CategoryCount {
             category,
             open,
             done,
@@ -536,39 +522,28 @@ async fn daily(
     tz: Tz,
     now: DateTime<Utc>,
     today: NaiveDate,
+    done: &[DoneRow],
 ) -> Result<(Vec<DayStat>, Vec<DayCount>, DoneWindow, Streak)> {
-    let first = today - Duration::days(STREAK_WINDOW - 1);
-    let since = midnight_utc(tz, first)?;
-
-    let done: Vec<(DateTime<Utc>, Option<DateTime<Utc>>, i64)> = sqlx::query_as(
-        "SELECT done_at, due_at, due_all_day FROM tasks
-         WHERE status = 'done' AND done_at IS NOT NULL AND done_at >= $1
-           AND trashed_at IS NULL AND purged = 0",
-    )
-    .bind(since)
-    .fetch_all(pool)
-    .await?;
-
+    let window_first = today - Duration::days(DAYS_WINDOW - 1);
     let due: Vec<(DateTime<Utc>, TaskStatus, Option<DateTime<Utc>>)> = sqlx::query_as(
         "SELECT due_at, status, done_at FROM tasks
          WHERE due_at IS NOT NULL AND due_at >= $1
            AND trashed_at IS NULL AND purged = 0",
     )
-    .bind(since)
+    .bind(midnight_utc(tz, window_first)?)
     .fetch_all(pool)
     .await?;
 
-    let window_first = today - Duration::days(DAYS_WINDOW - 1);
     let mut done_per_day: BTreeMap<NaiveDate, i64> = BTreeMap::new();
     let (mut window_done, mut with_due, mut on_time) = (0i64, 0i64, 0i64);
     for (at, due_at, all_day) in done {
-        let day = local_date(at, tz);
+        let day = local_date(*at, tz);
         *done_per_day.entry(day).or_default() += 1;
         if day >= window_first {
             window_done += 1;
             if let Some(due_at) = due_at {
                 with_due += 1;
-                if delay_days(tz, due_at, at, all_day != 0) <= 0.0 {
+                if delay_days(tz, *due_at, *at, *all_day != 0) <= 0.0 {
                     on_time += 1;
                 }
             }
@@ -892,5 +867,25 @@ mod tests {
             .unwrap();
         assert_eq!(utc.days.last().unwrap().done, 0);
         assert_eq!(utc.days[utc.days.len() - 2].done, 1);
+    }
+
+    #[tokio::test]
+    async fn open_and_overdue_count_the_categories_that_are_not_listed() {
+        let pool = pool().await;
+        // Twelve categories, ten are listed. The last task is snoozed until tomorrow.
+        for n in 0..12 {
+            sqlx::query(
+                "INSERT INTO tasks (title, status, due_at, remind_at, category) VALUES ('t', 'open', $1, $2, $3)",
+            )
+            .bind(at(2026, 12, 8, 9, 0))
+            .bind((n == 11).then(|| at(2026, 12, 10, 9, 0)))
+            .bind(format!("c{n:02}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let tasks = stats_of(&pool).await.tasks;
+        assert_eq!(tasks.by_category.len(), CATEGORY_LIMIT);
+        assert_eq!((tasks.open, tasks.overdue), (12, 11));
     }
 }

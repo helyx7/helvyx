@@ -2796,3 +2796,131 @@ async fn like_wildcards_are_plain_text_in_the_task_search() {
         assert_eq!(titles, found, "{typed}");
     }
 }
+
+#[tokio::test]
+async fn search_puts_the_best_match_first() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    let titles = async |path: &str| -> Vec<String> {
+        let body = app.ok("GET", path, None).await;
+        let rows = body["notes"].as_array().or(body.as_array()).unwrap();
+        rows.iter()
+            .map(|row| row["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    // The newest note only repeats the word in its text.
+    sqlx::raw_sql(
+        r#"INSERT INTO notes (title, tags, body_md, updated_at) VALUES
+               ('Réseaux', '[]', 'cours', '2026-12-01T00:00Z'),
+               ('Étiquette', '["réseau"]', '', '2026-12-02T00:00Z'),
+               ('Texte', '[]', repeat('le réseau et la suite ', 60), '2026-12-03T00:00Z'),
+               ('Autre', '[]', 'rien', '2026-12-04T00:00Z');"#,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let ranked = ["Réseaux", "Étiquette", "Texte"];
+    assert_eq!(titles("/api/notes?q=reseau").await, ranked);
+    // A sort asked for wins over the rank.
+    assert_eq!(
+        titles("/api/notes?q=reseau&sort=updated").await,
+        ["Texte", "Étiquette", "Réseaux"]
+    );
+    assert_eq!(
+        titles("/api/notes?q=reseau&sort=title").await,
+        ["Étiquette", "Réseaux", "Texte"]
+    );
+    // The default sort of the settings is for the list, not for a search.
+    app.ok(
+        "PUT",
+        "/api/notes/settings",
+        Some(json!({"sort": "title", "template": ""})),
+    )
+    .await;
+    assert_eq!(titles("/api/notes?q=reseau").await, ranked);
+    sqlx::query("UPDATE notes SET pinned = true WHERE title = 'Texte'")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(titles("/api/notes?q=reseau").await[0], "Texte");
+
+    // Tasks: title, then text, then a part of a word. Words in any order.
+    sqlx::raw_sql(
+        "INSERT INTO tasks (title, description, due_at) VALUES
+             ('Rééchéancier', NULL, '2026-12-01T00:00Z'),
+             ('Dossier', 'avant l''échéance', '2026-12-02T00:00Z'),
+             ('Échéance du projet', NULL, '2026-12-03T00:00Z'),
+             ('Courses', 'pain', '2026-12-04T00:00Z');",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    for q in ["echeanc", "ech"] {
+        assert_eq!(
+            titles(&format!("/api/tasks?q={q}")).await,
+            ["Échéance du projet", "Dossier", "Rééchéancier"],
+            "{q}"
+        );
+    }
+    assert_eq!(
+        titles("/api/tasks?q=projets%20echeance").await,
+        ["Échéance du projet"]
+    );
+    assert_eq!(
+        titles("/api/tasks?q=ech&sort=due").await,
+        ["Rééchéancier", "Dossier", "Échéance du projet"]
+    );
+
+    // Documents: a whole word before a part of one, then the newest.
+    sqlx::raw_sql(
+        "INSERT INTO documents (title, path, sha256, created_at) VALUES
+             ('Échéances_2025.pdf', 'p', 'a', '2026-12-01T00:00Z'),
+             ('Échéances_2026.pdf', 'p', 'b', '2026-12-02T00:00Z'),
+             ('Rééchéancier.pdf', 'p', 'c', '2026-12-03T00:00Z');",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        titles("/api/documents?q=ech").await,
+        [
+            "Échéances_2026.pdf",
+            "Échéances_2025.pdf",
+            "Rééchéancier.pdf"
+        ]
+    );
+    assert_eq!(
+        titles("/api/documents?q=2025%20echeance").await,
+        ["Échéances_2025.pdf"]
+    );
+    // With a sign, the text is searched as written.
+    assert_eq!(
+        titles("/api/documents?q=ech%C3%A9ances_2025").await,
+        ["Échéances_2025.pdf"]
+    );
+    assert!(titles("/api/documents?q=2025_ech").await.is_empty());
+    // Such a search has no rank: the usual order stays, even when a row also has the whole words.
+    sqlx::raw_sql(
+        "INSERT INTO documents (title, path, sha256, created_at) VALUES
+             ('Bilan2026.pdf', 'p', 'd', '2026-12-04T00:00Z');
+         INSERT INTO tasks (title, due_at) VALUES
+             ('Remise2100%', '2026-12-05T00:00Z'), ('100% fini', '2026-12-06T00:00Z');",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        titles("/api/documents?q=2026.pdf").await,
+        ["Bilan2026.pdf", "Échéances_2026.pdf"]
+    );
+    assert_eq!(
+        titles("/api/tasks?q=100%25").await,
+        ["Remise2100%", "100% fini"]
+    );
+    // The stored vector stays in the database.
+    for path in ["/api/documents", "/api/tasks"] {
+        assert!(app.ok("GET", path, None).await[0].get("search").is_none());
+    }
+}

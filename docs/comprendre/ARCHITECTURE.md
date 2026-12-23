@@ -91,8 +91,9 @@ Propriétés importantes :
 | `user_time_zone` | fuseau de `config.toml`, copié au démarrage pour les dates civiles (ADR-018) |
 
 Instants en `timestamptz` (UTC) ; une journée entière a aussi sa date civile (`tasks.due_date`,
-`events.start_date`, `events.end_date`), remplie par un déclencheur. Recherche : index GIN sur
-`search_vector(…)`, sans accents, mot exact ou racine française.
+`events.start_date`, `events.end_date`), remplie par un déclencheur. Recherche : sans
+accents, début de mot ou racine française ; colonne `search` calculée par PostgreSQL pour `notes`, `tasks` et `documents`,
+index GIN sur `search_vector(…)` pour `items` (ADR-021).
 
 Migrations : `crates/core/migrations-pg/*.sql`, appliquées par sqlx au démarrage. Ne jamais modifier une
 migration déjà livrée. `crates/core/migrations/` est l'ancien schéma SQLite : il ne change plus et sert à
@@ -140,7 +141,7 @@ Authentifiées (cookie) :
 | `POST /api/tasks` | créer une tâche manuelle ou liée à un élément (`description` acceptée) |
 | `PATCH /api/tasks/{id}` | modifier une tâche active (`description` : `null` efface, 4000 caractères max) |
 | `POST /api/tasks/{id}/action` | `complete`, `reopen`, `keep_overdue`, `reschedule`, `snooze`, `cancel_reminder`, `dismiss` ([effets](../domain/tasks.md#actions-post-apitasksidaction)) |
-| `GET /api/documents?limit=&offset=&q=&source=` | liste des documents (1000 par défaut) ; `q` : partie du titre, sans tenir compte des accents ni de la casse |
+| `GET /api/documents?limit=&offset=&q=&source=` | liste des documents (1000 par défaut) ; `q` : mots ou partie du titre, sans tenir compte des accents ni de la casse, meilleur résultat d'abord |
 | `GET /api/documents/{id}/file` | téléchargement/affichage du blob |
 | `GET|POST /api/notes`, `PATCH|DELETE /api/notes/{id}` | notes (`GET` : `q`, `tag`, `sort`=updated\|title ; titres triés sans accents). Chaque note porte `version` (texte opaque, change avec le contenu) ; `PATCH` avec `base_version` périmée : 409, rien n’est écrit, `{error, note}` donne la note actuelle ; sans `base_version`, écrit toujours |
 | `POST /api/notes/render` | aperçu Markdown d’un brouillon (même rendu que la liste de documents) |
