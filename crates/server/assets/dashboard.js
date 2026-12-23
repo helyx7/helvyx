@@ -747,9 +747,12 @@
         freshenNotes();
       });
       document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "hidden") { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); }
+        if (document.visibilityState === "hidden") { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); state.stream?.close(); }
         else if (state.user) {
           sendStoredDecisions();
+          // What changed while hidden was not announced to this tab.
+          if (state.serverOnline) openStream();
+          refresh({ quiet: true });
           freshenNotes();
         }
       });
@@ -782,6 +785,10 @@
 
   function openStream() {
     if (state.stream) state.stream.close();
+    state.stream = null;
+    // Over plain HTTP a browser keeps six connections per server: only a visible tab holds one (#113).
+    // The server sends the reminders itself (ntfy, desktop), so none waits on this stream.
+    if (document.visibilityState === "hidden") return;
     state.stream = new EventSource("/api/stream");
     state.stream.addEventListener("error", () => setServerOnline(false));
     state.stream.addEventListener("refresh", () => {
