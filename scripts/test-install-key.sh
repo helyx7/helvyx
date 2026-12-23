@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Une première installation système écrit le jeton ICS dans secrets/, une installation existante garde le sien (#106).
+#   bash scripts/test-install-key.sh          # sans root : install.sh tourne dans un dossier temporaire, commandes factices
+#   HELVYX_BIN=target/debug/helvyx bash scripts/test-install-key.sh   # avec le vrai binaire
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/bin" "$T/repo"
+cp -r "$repo/scripts" "$repo/deploy" "$T/repo/"
+# Les chemins du système deviennent ceux du dossier temporaire.
+sed -i -E "s#(/srv/helvyx|/usr/local|/etc/|/var/lib)#$T/fs\1#g" "$T/repo/scripts/install.sh" "$T/repo/scripts/calendar-token.sh"
+mkdir -p "$T/fs/etc/systemd/system"
+
+stub() { # $1 = nom, $2 = corps ; chaque appel est noté, pour vérifier que le jeton n'est dans aucune ligne de commande
+  printf '#!/usr/bin/env bash\necho "%s $*" >> "%s/calls"\n%s\n' "$1" "$T" "$2" > "$T/bin/$1"; chmod +x "$T/bin/$1"
+}
+stub sudo '[ "$1" = -u ] && shift 2; exec "$@"'
+stub runuser 'shift 3; exec "$@"'
+stub install 'a=(); while [ $# -gt 0 ]; do case $1 in -o|-g) shift 2;; *) a+=("$1"); shift;; esac; done; exec /usr/bin/install "${a[@]}"'
+for c in chown id useradd systemctl; do stub $c 'exit 0'; done
+# Comme Config::load : sans jeton ailleurs, le premier lancement en écrit un dans config.toml.
+stub helvyx 'd=$(dirname "$HELVYX_CONFIG"); grep -qs "^HELVYX_CALENDAR_TOKEN=." "$d/secrets/calendar.env" || grep -q "^token = \"." "$HELVYX_CONFIG" || printf "[calendar]\ntoken = \"generated\"\n" >> "$HELVYX_CONFIG"'
+bin=${HELVYX_BIN:-$T/bin/helvyx}; [[ $bin = /* ]] || bin=$PWD/$bin
+
+fails=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=1; fi; }
+conf=$T/fs/srv/helvyx/config.toml
+env_file=$T/fs/srv/helvyx/secrets/calendar.env
+fresh() { rm -rf "$T/fs/srv" "$T/calls" "$T/out"; mkdir -p "$T/fs/srv"; }
+seed() { mkdir -p "$(dirname "$1")"; printf '%s\n' "$2" > "$1"; }
+run() { (cd "$T" && env -u HELVYX_CALENDAR_TOKEN -u HELVYX_SECRETS_DIR PATH="$T/bin:$PATH" HELVYX_PREBUILT_BIN="$bin" bash "$T/repo/scripts/install.sh" system) >> "$T/out" 2>&1 || { echo "FAIL install.sh"; cat "$T/out"; exit 1; }; }
+value() { sed -n 's/^HELVYX_CALENDAR_TOKEN=//p' "$env_file" 2>/dev/null || true; }
+config_token() { grep -Eq '^[[:space:]]*token[[:space:]]*=[[:space:]]*"[^"]+"' "$conf"; }
+
+echo "== installation neuve"
+fresh; run; tok=$(value)
+check "jeton de 48 caractères dans secrets/calendar.env" '[[ $tok =~ ^[0-9a-f]{48}$ ]]'
+check "droits 640" '[ "$(stat -c %a "$env_file" 2>/dev/null)" = 640 ]'
+check "aucun jeton dans config.toml" '! config_token'
+check "jeton jamais affiché ni passé en argument" '[ -z "$tok" ] || ! grep -q "$tok" "$T/out" "$T/calls"'
+run
+check "second passage : même jeton" '[ -n "$tok" ] && [ "$(value)" = "$tok" ]'
+
+echo "== installations existantes"
+for quote in '"' "'"; do
+  fresh; seed "$conf" "[calendar]
+token = ${quote}ancien${quote}"; run
+  check "jeton $quote dans config.toml : gardé, rien dans secrets/" '[ ! -e "$env_file" ] && grep -q "ancien" "$conf"'
+done
+fresh; seed "$env_file" 'HELVYX_CALENDAR_TOKEN="ancien"'; run
+check "calendar.env existant : inchangé" '[ "$(cat "$env_file")" = "HELVYX_CALENDAR_TOKEN=\"ancien\"" ]'
+fresh; seed "$(dirname "$env_file")/ntfy.env" $'HELVYX_NTFY_TOKEN=n\nHELVYX_CALENDAR_TOKEN=ancien'; run
+check "jeton dans un autre fichier de secrets/ : pas de second jeton" '[ ! -e "$env_file" ]'
+fresh; seed "$env_file" '# à compléter'; run
+check "calendar.env rempli d'autre chose : jamais écrasé" '[ "$(cat "$env_file")" = "# à compléter" ]'
+exit $fails

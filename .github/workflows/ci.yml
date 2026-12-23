@@ -14,6 +14,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       - run: bash scripts/test-self-update.sh
+      - run: bash scripts/test-install-key.sh
 
   # The web page without a browser: compiled CSS up to date, searches, quick add dates. Uses the Node of the runner.
   web:
