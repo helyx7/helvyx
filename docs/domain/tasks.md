@@ -9,9 +9,9 @@ Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/core/s
 | `tasks.status` | Sens | Où on la voit |
 |---|---|---|
 | `open` | active | listes ; dans « À décider » si l'échéance est passée |
-| `late` | l'utilisateur a choisi « Garder en retard » (ou a reporté le rappel d'une tâche déjà en retard) | « En retard · conservées », sans nouvelle question |
+| `late` | l'utilisateur a choisi « Garder en retard » (ou a reporté le rappel d'une tâche déjà en retard) | « Gardées en retard », sans nouvelle question |
 | `done` | terminée, datée par `done_at` | barrée dans les listes pendant `done_task_days`, puis Corbeille › Terminées |
-| `dismissed` | retirée de Helvyx, source intacte | masquée des listes ; voir [trash.md](trash.md) |
+| `dismissed` | retirée de Helvyx, source intacte | masquée par défaut ; visible sous le filtre « Retirées » de Tâches pendant `retired_task_days` (3 jours par défaut) ; voir [trash.md](trash.md) |
 
 La corbeille n'est pas un statut : c'est `trashed_at`, à côté du statut.
 
@@ -24,7 +24,7 @@ Tout changement de statut passe par elle ; une tâche est toujours créée `open
 stateDiagram-v2
     [*] --> open : création
     open --> late : keep_overdue ou snooze, si l'échéance est passée
-    late --> open : reschedule, « Reporter d'un jour » (ntfy), PATCH de l'échéance
+    late --> open : reschedule, « Reporter d'un jour » (ntfy), PATCH de l'échéance, date repoussée par la source
     open --> done : complete, case cochée dans la source
     late --> done : complete, case cochée dans la source
     open --> dismissed : dismiss, suppression définitive (tâche de source)
