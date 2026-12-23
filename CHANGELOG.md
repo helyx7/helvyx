@@ -9,7 +9,8 @@ sont en haut.
 - **Note modifiée sur deux appareils** : Helvyx le dit et te laisse choisir, garder les deux textes ou prendre l’autre version. Une note sans titre ne s’appelle plus « Sans titre » pour de vrai.
 - **« Annuler » avec deux fenêtres** : le message dit toujours si l’action est déjà partie.
 - **Synchronisation** : un événement retiré de son agenda reste dans Helvyx si une note ou un document y est lié.
-- **Widget** : plugin pour la barre Noctalia. Guide : `docs/guides/WIDGET.md`.
+- **Ajout rapide** : « 3 mars 14 h » est lu comme 14 h, plus comme l’année 2014, et « 8h 12 mars » comme le 12 mars à 8 h.
+- **Widget** : plugin pour la barre Noctalia, avec un aperçu au survol et un panneau au clic. Guide : `docs/guides/WIDGET.md`.
 - **Serveur** : guide de première installation, étape par étape (`docs/exploitation/SERVER.md`).
 
 ## [0.3.1.7] - 2026-12-23
