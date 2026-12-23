@@ -2923,8 +2923,8 @@
     // "N du mois" repeats only after "le", after an hour, or as "1er"; never "du mois dernier", "prochain", "de mars".
     const afterHour = "(?<=[\\s–-](?:[01]?\\d|2[0-3])(?:\\s*h(?:\\s*[0-5]\\d)?|:[0-5]\\d)\\s+)";
     const otherMonth = `(?!\\s+(?:dernier|prochain|de\\s+(?:${MONTHS.join("|")})|d['’](?:${MONTHS.join("|")}))(?=\\s))`;
-    takeFolded(new RegExp(`\\s(?:le\\s+(\\d{1,2})(?:er|e|eme)?|(1)er|${afterHour}(\\d{1,2})(?:e|eme)?)\\s+(?:de\\s+chaque|du|de\\s+ce)\\s+mois${otherMonth}(?=\\s)`), (m) => {
-      const monthDay = Number(m[1] || m[2] || m[3]);
+    takeFolded(new RegExp(`\\s(?:(?:le\\s+)?(\\d{1,2})(?:er|e|eme)?\\s+de\\s+chaque|(?:le\\s+(\\d{1,2})(?:er|e|eme)?|(1)er|${afterHour}(\\d{1,2})(?:e|eme)?)\\s+du)\\s+mois${otherMonth}(?=\\s)`), (m) => {
+      const monthDay = Number(m[1] || m[2] || m[3] || m[4]);
       if (monthDay < 1 || monthDay > 31) return;
       repeatMonthDay = monthDay;
       result.recurrence = { freq: "monthly", interval: 1, month_day: monthDay };
@@ -2967,6 +2967,15 @@
     takeFolded(/\sapres[-\s]demain(?=\s)/, () => { day = startOfDay(2); });
     takeFolded(/\sdemain(?=\s)/, () => { day = startOfDay(1); });
     takeFolded(/\sdans\s+(\d{1,2})\s+(jours?|semaines?)(?=\s)/, (m) => { day = startOfDay(Number(m[1]) * (m[2].startsWith("semaine") ? 7 : 1)); });
+    // "le 5 de ce mois" is one date: the next month that has that day, today included.
+    takeFolded(/\sle\s+(\d{1,2})(?:er|e|eme)?\s+de\s+ce\s+mois(?=\s)/, (m) => {
+      const wanted = Number(m[1]);
+      const today = startOfLocalDay(now);
+      for (let k = 0; k <= 12 && wanted >= 1 && wanted <= 31; k += 1) {
+        const date = new Date(today.getFullYear(), today.getMonth() + k, wanted);
+        if (date.getDate() === wanted && date >= today) { day = date; return; }
+      }
+    });
     takeFolded(numericDate, (m) => { day = dateOf(m); });
     takeFolded(writtenDate, (m) => { day = dateOf(m); });
     takeFolded(new RegExp(`\\s(${WEEKDAYS.join("|")})(\\s+prochain)?(?=\\s)`), (m) => {
@@ -2994,7 +3003,7 @@
       result.hasTime = hours !== null;
     }
     result.title = text.replace(/\s+/g, " ").trim()
-      .replace(/(?:\s+(?:à|a|le|pour|avant|pour le|d'ici))+$/i, "")
+      .replace(/(?:\s+(?:à|a|le|pour|avant|d'ici))+$/i, "")
       .replace(/^(?:(?:à|a|le|pour)\s+)+/i, "")
       .trim();
     if (until && result.title) result.title += ` (jusqu’à ${until})`;
