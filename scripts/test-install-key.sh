@@ -55,6 +55,16 @@ fresh; seed "$(dirname "$env_file")/ntfy.env" $'HELVYX_NTFY_TOKEN=n\nHELVYX_CALE
 check "jeton dans un autre fichier de secrets/ : pas de second jeton" '[ ! -e "$env_file" ]'
 fresh; seed "$env_file" '# à compléter'; run
 check "calendar.env rempli d'autre chose : jamais écrasé" '[ "$(cat "$env_file")" = "# à compléter" ]'
+echo "== au moindre doute, rien n'est écrit"
+for c in 'calendar.token = "ancien"' 'calendar = { token = "ancien" }' $'[calendar]\n"token" = "ancien"' $'[Calendar]\ntoken = """ancien"""' $'["calendar"]\ntoken="ancien"'; do
+  fresh; seed "$conf" "$c"; run; check "config.toml : ${c//$'\n'/ / }" '[ ! -e "$env_file" ]'
+done
+fresh; seed "$conf" $'# [calendar]\nport = 8787'; run; check "config.toml sans calendar : le jeton est écrit" '[[ $(value) =~ ^[0-9a-f]{48}$ ]]'
+for name in HELVYX_SECRETS_DIR HELVYX_CONFIG; do
+  fresh; echo "Environment=$name=$T/ailleurs RUST_LOG=info" > "$T/show"; run; check "$name ailleurs dans l'unité" '[ ! -e "$env_file" ]'
+done
+fresh; echo "Environment=HELVYX_CONFIG=$conf HELVYX_SECRETS_DIR=$(dirname "$env_file")" > "$T/show"; run; check "les mêmes dossiers que d'habitude : le jeton est écrit" '[[ $(value) =~ ^[0-9a-f]{48}$ ]]'
+
 echo "== jeton mis par un réglage de systemd"
 std="EnvironmentFiles=$T/fs/srv/helvyx/secrets/ntfy.env (ignore_errors=yes)
 EnvironmentFiles=$T/fs/srv/helvyx/secrets/calendar.env (ignore_errors=yes)"

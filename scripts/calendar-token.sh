@@ -41,20 +41,25 @@ blank_config_token() {
 
 new_token() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
-# Un jeton posé par un réglage de systemd (Environment= ou un autre EnvironmentFile=) compte aussi. Les valeurs lues
-# restent dans le shell : rien n'est affiché. Vrai aussi quand la lecture échoue : dans le doute, on n'écrit pas.
+# Un réglage de systemd peut aussi porter le jeton (Environment= ou un autre EnvironmentFile=), ou envoyer Helvyx lire
+# ailleurs (HELVYX_CONFIG, HELVYX_SECRETS_DIR). Les valeurs lues restent dans le shell : rien n'est affiché. Vrai aussi
+# quand la lecture échoue : dans le doute, on n'écrit pas.
 in_unit() {
   local shown line path f found
   shown=$(systemctl show helvyx -p Environment -p EnvironmentFiles 2>/dev/null) || return 0
   while IFS= read -r line; do
     case $line in
       Environment=*)
-        [[ ${line#Environment=} =~ (^|[[:space:]])\"?HELVYX_CALENDAR_TOKEN=[^[:space:]\"] ]] && return 0 ;;
+        line=" ${line#Environment=} "
+        [[ $line =~ [[:space:]]\"?HELVYX_CALENDAR_TOKEN=[^[:space:]\"] ]] && return 0
+        # Les réglages de l'unité livrée ne comptent pas ; tout autre dossier ou fichier met en doute.
+        line=${line//" HELVYX_CONFIG=$cfg "/ }; line=${line//" HELVYX_SECRETS_DIR=$dir "/ }
+        [[ $line != *HELVYX_CONFIG=* && $line != *HELVYX_SECRETS_DIR=* ]] || return 0 ;;
       EnvironmentFiles=*)
         path=${line#EnvironmentFiles=}; path=${path% (ignore_errors=*}
         while IFS= read -r f; do
           found=0
-          grep -Eqs "HELVYX_CALENDAR_TOKEN[[:space:]]*=[[:space:]]*[\"']*[^\"'[:space:]]" "$f" || found=$?
+          grep -Eqs "^[^#;]*(HELVYX_CALENDAR_TOKEN[[:space:]]*=[[:space:]]*[\"']*[^\"'[:space:]]|HELVYX_CONFIG|HELVYX_SECRETS_DIR)" "$f" || found=$?
           [ "$found" = 1 ] || return 0
         done < <(compgen -G "$path") ;;
     esac
@@ -79,8 +84,11 @@ case "${1:-status}" in
     # Une installation existante garde son jeton, et un calendar.env déjà rempli n'est jamais écrasé.
     [ ! -s "$file" ] || exit 0
     install -d -m 750 -o root -g helvyx "$dir"
-    found=0 # grep : 0 = un jeton existe, 1 = aucun, autre = lecture impossible ; on n'écrit que sur « aucun »
-    grep -Eqs "^[[:space:]]*token[[:space:]]*=[[:space:]]*[\"'][^\"']" "$cfg" || found=$?
+    # config.toml : TOML a trop de formes pour être lu ici. Seule une installation sûrement neuve reçoit un jeton :
+    # pas de config.toml, ou aucune ligne hors commentaire qui parle de « calendar ».
+    # grep : 0 = trouvé, 1 = absent, autre = lecture impossible ; on n'écrit que sur « absent ».
+    found=0
+    if [ -e "$cfg" ]; then grep -Eiqs '^[[:space:]]*([^#[:space:]].*)?calendar' "$cfg" || found=$?; else found=1; fi
     [ "$found" = 1 ] || exit 0
     found=0
     grep -ERqs "HELVYX_CALENDAR_TOKEN[[:space:]]*=[[:space:]]*[\"']*[^\"'[:space:]]" "$dir" || found=$?
