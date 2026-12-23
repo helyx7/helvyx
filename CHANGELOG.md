@@ -3,6 +3,12 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.3.3.1] - 2026-12-23
+
+- **Ajout rapide** : « pas urgent », « non urgent » et « peu urgent » gardent leurs mots et ne donnent plus de priorité.
+- **Ajout rapide** : « !1 », « !2 », « !3 » et « urgent » donnent la même priorité depuis la page et depuis un raccourci ; un jour de la semaine vise toujours le prochain, jamais aujourd’hui ; « le 32 du mois » garde ses mots.
+- **README** : vues de l’Agenda, widget Noctalia, nouvelle image ; le numéro de version suit la dernière publication.
+
 ## [0.3.3.0] - 2026-12-23
 
 - **Agenda, nouvelle présentation** : blocs doux et arrondis, une couleur et un point par agenda, toute la largeur de l’écran, dans les vues Jour, Semaine, Mois et Liste.
