@@ -117,6 +117,40 @@ async fn events_say_which_source_they_come_from() {
     assert_eq!(synced["source_id"], 1);
     assert_eq!(synced["source_name"], "Moodle");
     assert_eq!(synced["source_color"], 205);
+
+    // Every colour the page offers in Réglages is taken and comes back; a 350 stored before stays readable.
+    let page = include_str!("../assets/dashboard.js");
+    let offered = page.split("const CALENDAR_HUES = [").nth(1).unwrap();
+    let offered: Vec<i64> = offered[..offered.find(']').unwrap()]
+        .split(',')
+        .map(|hue| hue.trim().parse().unwrap())
+        .collect();
+    let colour_of = |list: &serde_json::Value| {
+        let events = list.as_array().unwrap();
+        events.iter().find(|e| e["id"] == 1).unwrap()["source_color"].clone()
+    };
+    let events = "/api/events?from=2099-01-01&to=2099-02-01";
+    for hue in offered {
+        let (status, body) = call(
+            &app,
+            &cookie,
+            "PATCH",
+            "/api/sources/1",
+            Some(json!({ "color": hue })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{hue}: {body}");
+        let (_, list) = call(&app, &cookie, "GET", events, None).await;
+        assert_eq!(colour_of(&list), hue);
+        let (_, one) = call(&app, &cookie, "GET", "/api/events/1", None).await;
+        assert_eq!(one["source_color"], hue);
+    }
+    sqlx::query("UPDATE sources SET color = '350' WHERE id = 1")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let (_, list) = call(&app, &cookie, "GET", events, None).await;
+    assert_eq!(colour_of(&list), 350);
     let manual = list
         .as_array()
         .unwrap()
