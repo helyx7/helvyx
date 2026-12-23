@@ -21,7 +21,7 @@ Seul un flux ICS lu en entier peut retirer des événements, et seulement des é
 Une réponse CalDAV lue en entier le peut aussi, avec les mêmes protections. Si le serveur CalDAV
 n'a pas pu donner une entrée (erreur 404 ou 500), rien n'est retiré.
 Helvyx garde ceux qui sont à la corbeille, archivés, masqués, annotés, ou liés à une
-tâche ou à une note. Un flux vide, inchangé (304) ou avec un bloc illisible sans UID ne retire
+tâche, à une note ou à un document. Un flux vide, inchangé (304) ou avec un bloc illisible sans UID ne retire
 rien. Un bloc illisible dont l'UID est connu protège seulement son propre événement.
 
 Si une échéance disparaît de l'élément source, la tâche `open` qui le suit perd la sienne.

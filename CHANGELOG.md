@@ -15,6 +15,8 @@ sont en haut.
 - **API des notes** : `base_version` permet de refuser l’écrasement d’une note modifiée ailleurs (réponse 409 avec la note actuelle). La page ne s’en sert pas encore.
 - **Code** : les nouveaux blocs de la page utilisent Tailwind, sans rien à installer pour compiler Helvyx (ADR-019).
 
+- **Synchronisation** : un événement retiré de son agenda reste dans Helvyx si une note y est liée depuis sa fiche.
+
 ## [0.3.1.6] - 2026-12-22
 
 - **Interface téléphone** : sur petit écran, les rubriques d’Aujourd’hui « Rappels », « Synchronisation », « Sept derniers jours » et « Récemment reçu » deviennent une ligne qui s’ouvre d’un tap ; l’état ouvert ou fermé est gardé sur l’appareil.
