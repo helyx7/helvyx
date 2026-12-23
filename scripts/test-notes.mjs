@@ -252,6 +252,20 @@ try {
       await page.js(`localStorage.setItem("helvyx-note-draft:gone:${taken.id}", JSON.stringify(${JSON.stringify({ id: taken.id, patch: { body_md: "TEXTE ABANDONNE" }, base: { version: base.version, title: base.title, body_md: base.body_md }, sent: [], at: 0 })}))`);
       await elsewhere(taken.id, { body_md: "ailleurs" });
       await sleep(2500);
+      // #108: the open note says that another text waits, and shows it on demand.
+      const waits = () => page.js(`document.getElementById("noteWaiting")?.innerText ?? ""`);
+      check("abandoned draft, note open: one line says that a text waits", /Un autre texte non enregistré/.test(await waits()) && !(await waits()).includes("TEXTE ABANDONNE"), await waits());
+      await page.js(`document.querySelector("#noteWaiting summary")?.click()`);
+      check("abandoned draft, note open: the button shows it, the editor keeps its own", (await waits()).includes("TEXTE ABANDONNE") && await typed(page) === "ailleurs", [await waits(), await typed(page)]);
+      if (process.env.SHOTS) {
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        for (const theme of ["noir", "blanc"]) {
+          await page.js(`document.documentElement.dataset.theme = "${theme}"`);
+          writeFileSync(join(process.env.SHOTS, `draft-${theme}.png`), Buffer.from((await page.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+        }
+        check("390 px: nothing wider than the screen", await page.js("document.documentElement.scrollWidth <= 390"));
+        await page.send("Emulation.clearDeviceMetricsOverride");
+      }
       await type(page, " puis ici");
       await sleep(1500);
       const kept = async () => await page.js(`Object.keys(localStorage).some((key) => key.startsWith("helvyx-note-draft") && JSON.parse(localStorage.getItem(key)).patch.body_md === "TEXTE ABANDONNE")`) || (await all()).some((entry) => entry.body_md.includes("TEXTE ABANDONNE"));
