@@ -14,6 +14,7 @@ sont en haut.
 - **Serveur** : guide de première installation, étape par étape (`docs/exploitation/SERVER.md`).
 - **Agenda : vues Mois et Jour (#107)** : le mois en grille, le jour heure par heure ; un événement se voit sur chaque jour qu’il couvre.
 - **Ajout rapide (#105)** : « 3 mars 14 personnes » garde ses mots, et une longue ligne ne fige plus la page.
+- **Changements d’heure (#109, #110)** : dans une application abonnée au calendrier, un événement répété garde son heure ; une journée entière ne déborde plus sur le lendemain.
 
 ## [0.3.1.8] - 2026-12-23
 
