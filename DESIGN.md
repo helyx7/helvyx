@@ -118,6 +118,15 @@ Nothing scrolls sideways from 320 to 3840 px, except the board, the filters and 
 ## 5. Components
 
 - **Index line** (`nav.index`): under the header, from edge to edge; Corbeille and Réglages at the far end. The current page has more ink weight and the red rule, with `aria-current="page"`. There are no side tabs.
+- **One control system:** every button, chip and choice strip is at least 44 px high (`--tap`) on every screen.
+  Buttons and chips have corners of 8, a choice strip 12.
+  Primary: red fill. Secondary: outlined, the default. Quiet: underlined text, also for what goes to the Corbeille.
+  Destructive (`.btn-danger`, red edge): only what cannot be undone. No screen restyles a button.
+  Hover and choice change over `--t-touch`; reduced motion removes it.
+- **Badge** (`.badge`): a short fact in a small frame with rounded corners (8), words first.
+- **Overlap** (`.conflict-mark`): two timed events that share time get the badge « Chevauchement » and a red edge, in Jour,
+  Semaine and Liste. A low block of Jour keeps the sign and the edge; its label and tooltip say the word.
+- **Page titles** carry no explaining sentence. A subtitle is for a fact (the counts of the Boîte), else it is empty.
 - **Buttons** (`.btn`): outlined by default. `.btn-primary` is red: "Nouveau" in the header, the first decision of Aujourd'hui, and the main action of a dialog. Buttons in page titles are outlined. `.btn-quiet` is underlined text.
 - **Red mark**: late, passed, error. Always with words. Never for a category or for a number that is fine.
 - **Choice strip** (`.segmented`): two to four exclusive choices. The chosen one is inked.
@@ -135,6 +144,7 @@ Nothing scrolls sideways from 320 to 3840 px, except the board, the filters and 
   A task has a dashed outline, no fill, and a circle to tick (22 px, 44 px to touch). With an hour, it ends at that hour in Jour. Late is the red text **and** the words « à décider » (¶ in Mois, ! on the phone).
 - **Calendar colour**: one hue per calendar, manual events are one calendar. The filter is the legend. Automatic hues keep
   30 degrees apart while there is room; a chosen colour never moves. Text reaches 4.5:1 on every tint, a dot 3:1.
+- **Mois below 1200 px** shows no hour for tasks, as for events.
 - **Agenda widths**: Semaine is 7 cards in a row from 1200 px, 4 + 3 from 768 px, one per line below. Liste fills columns of 380 px
   or more. Beside the hours of Jour, 300 to 360 px hold whole days, tasks due without an hour and what comes next; on the phone they are above.
 - **Dialogs and sheets**: native `<dialog>`. Focus stays in, Escape and the phone Back close it, focus goes back.

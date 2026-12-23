@@ -179,6 +179,10 @@
     return `${timeLabel(start)}${end ? `–${timeLabel(end)}` : ""}`;
   }
 
+  // Two timed events that share some time (`conflict`, from the server): words and a red edge, never the colour alone.
+  const OVERLAP_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 2h8v8H2zM6 6h8v8H6z"/></svg>';
+  const conflictMark = () => `<span class="badge conflict-mark">${OVERLAP_ICON}<span class="min-w-0 overflow-hidden text-ellipsis">${t("Chevauchement")}</span></span>`;
+
   function eventCard(event, linkedItems, day) {
     const linked = event.item_id && linkedItems.has(event.item_id);
     const undecided = state.pastEventIds.has(Number(event.id));
@@ -186,14 +190,15 @@
     const soft = past || event.hidden;
     const about = [event.location, event.source_name || event.category].filter(Boolean).join(" · "); // a manual event says so in its origin
     const flags = `${undecided ? `<span class="font-semibold text-rub">${t("À décider")}</span>` : ""}${originChip(event, "event")}${event.hidden ? `<span>${t("Masqué")}</span>` : ""}${linked ? `<span>${t("Tâche liée")}</span>` : ""}`;
-    return `<article data-pattern="${categoryPattern("meeting", event.category)}" class="event-card m-0 min-w-0 rounded-event p-0 ${soft ? "is-past tint-past" : "tint"}" style="--hue:${eventHue(event)}" data-event-id="${Number(event.id)}">
+    return `<article data-pattern="${categoryPattern("meeting", event.category)}" class="event-card m-0 min-w-0 rounded-event p-0 ${soft ? "is-past tint-past" : "tint"}${event.conflict ? " is-conflict" : ""}" style="--hue:${eventHue(event)}" data-event-id="${Number(event.id)}">
       <button class="event-card-main block min-h-11 w-full rounded-event border-0 bg-transparent px-2 pt-2 pb-1 text-start text-ink" type="button" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
         <span class="event-card-time flex items-start gap-1.5 type-meta text-ink2 [&_svg]:mt-0.5 [&_svg]:size-3.5 [&_svg]:flex-none"><span class="dot mt-[5px]"></span><time datetime="${esc(occStart(event))}">${eventTime(event, day)}</time>${event.recurring ? `<span class="visually-hidden"> ${t("(répété)")}</span>${icons.sync}` : ""}${event.reminders?.length ? `<span class="visually-hidden"> ${t("(rappel)")}</span>${icons.bell}` : ""}</span>
+        ${event.conflict ? conflictMark() : ""}
         <span class="event-card-title block type-title leading-5 wrap-anywhere ${soft ? "text-ink2" : "font-semibold"}">${esc(event.title)}</span>
         ${about ? `<span class="event-card-meta block type-meta text-ink2 wrap-anywhere">${esc(about)}</span>` : ""}
         ${event.note ? `<span class="event-card-note block type-meta text-ink2 wrap-anywhere">${esc(event.note)}</span>` : ""}
       </button>
-      <span class="event-card-flags flex flex-wrap items-center gap-x-2.5 px-2 pb-2 type-meta text-ink2">${flags}</span>
+      ${flags ? `<span class="event-card-flags flex flex-wrap items-center gap-x-2.5 px-2 pb-2 type-meta text-ink2">${flags}</span>` : ""}
     </article>`;
   }
 
@@ -307,11 +312,10 @@
     const fmt = (date, options) => dateText(date, options);
     const title = inDay ? `${capitalize(formatDay(chosen))} ${chosen.getFullYear()}` : inMonth ? capitalize(fmt(chosen, { month: "long", year: "numeric" })) : t("Semaine du {0} au {1}", [fmt(weekStart, { day: "numeric", month: "short" }), fmt(addDays(weekStart, 6), { day: "numeric", month: "short" })]);
     const views = [["day", t("Jour"), "calendar"], ["week", t("Semaine"), "calendar"], ["month", t("Mois"), "calendar"], ["list", t("Liste"), "tasks"]];
-    const soft = "rounded-ctl border-0 bg-card hover:bg-up";
-    const actions = `<div class="segmented agenda-views gap-1 rounded-card border-0 bg-card p-1" role="group" aria-label="${t("Affichage")}">${views.map(([key, label, icon]) => `
-        <button class="rounded-ctl text-ink2 hover:text-ink aria-pressed:bg-up aria-pressed:font-semibold aria-pressed:text-ink" type="button" aria-pressed="${mode === key}" onclick="HelvyxUI.setAgendaMode('${key}')">${icons[icon]}<span>${label}</span></button>`).join("")}
+    const actions = `<div class="segmented agenda-views" role="group" aria-label="${t("Affichage")}">${views.map(([key, label, icon]) => `
+        <button type="button" aria-pressed="${mode === key}" onclick="HelvyxUI.setAgendaMode('${key}')">${icons[icon]}<span>${label}</span></button>`).join("")}
       </div>
-      ${caps.write ? `<button class="btn new-task-action ${soft}" type="button" onclick="HelvyxUI.openEventDialog()">${icons.add}<span>${t("Nouvel événement")}</span></button>` : ""}`;
+      ${caps.write ? `<button class="btn new-task-action" type="button" onclick="HelvyxUI.openEventDialog()">${icons.add}<span>${t("Nouvel événement")}</span></button>` : ""}`;
     // Phone: this week starts at today, the days before are one tap away.
     const past = PHONE.matches ? days.filter((day) => day.getTime() < today && days.at(-1).getTime() >= today) : [];
     const pastDays = past.map(dayHtml).join("");
@@ -319,20 +323,20 @@
     const chips = `<nav class="agenda-chips mb-3 grid grid-cols-[repeat(7,minmax(44px,1fr))] gap-1 overflow-x-auto tablet:hidden" aria-label="${t("Jours de la semaine")}">${days.map((day, index) => {
       const isToday = day.getTime() === today;
       const name = dateText(day, { weekday: "short" }).replace(".", "");
-      return `<button type="button" class="agenda-chip grid min-h-11 min-w-0 focus-visible:-outline-offset-3 justify-items-center gap-0.5 rounded-ctl border-0 bg-card px-0.5 py-1.5 text-ink2" aria-label="${esc(capitalize(name))} ${day.getDate()}" onclick="const day = document.getElementById('agenda-day-${day.getDay() || 7}'); day?.closest('details')?.setAttribute('open', ''); day?.scrollIntoView({ block: 'start', behavior: 'smooth' })"><span class="type-meta">${esc(name)}</span><strong class="font-display text-[18px]/6 font-medium ${isToday ? "rounded-small bg-fill px-1.5 text-fill-ink" : "text-ink"}">${day.getDate()}</strong></button>`;
+      return `<button type="button" class="agenda-chip grid min-h-11 min-w-0 focus-visible:-outline-offset-3 justify-items-center gap-0.5 rounded-ctl border-0 bg-card px-0.5 py-1.5 text-ink2" aria-label="${esc(capitalize(name))} ${day.getDate()}" onclick="const day = document.getElementById('agenda-day-${day.getDay() || 7}'); day?.closest('details')?.setAttribute('open', ''); day?.scrollIntoView({ block: 'start', behavior: document.documentElement.classList.contains('reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })"><span class="type-meta">${esc(name)}</span><strong class="font-display text-[18px]/6 font-medium ${isToday ? "rounded-small bg-fill px-1.5 text-fill-ink" : "text-ink"}">${day.getDate()}</strong></button>`;
     }).join("")}</nav>`;
     const weekInRange = events.filter((event) => inWeek(occStart(event)));
     const allCalendarsHidden = hiddenCalendars().size > 0 && weekInRange.length > 0 && !visibleEvents(weekInRange).length && !weekTasks.length;
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     const [before, now, after] = inDay ? [t("Jour précédent"), t("Aujourd’hui"), t("Jour suivant")] : inMonth ? [t("Mois précédent"), t("Ce mois"), t("Mois suivant")] : [t("Semaine précédente"), t("Cette semaine"), t("Semaine suivante")];
     const shown = inMonth ? monthGrid(days, chosen, weekEvents, weekTasks) : inDay ? dayGrid(chosen, weekEvents, weekTasks, linkedItems) : body;
-    page.innerHTML = `${pageHeader(t("Agenda"), t("Rendez-vous et échéances {0}. Transforme un événement en tâche quand une action est nécessaire.", [inDay ? t("du jour") : inMonth ? t("du mois") : t("de la semaine")]), actions)}
+    page.innerHTML = `${pageHeader(t("Agenda"), "", actions)}
       <div class="agenda-bars"><div class="agenda-toolbar flex flex-wrap items-center gap-x-5 gap-y-2">
-        ${inDay && state.agendaFrom ? `<button class="btn agenda-back ${soft}" type="button" onclick="HelvyxUI.backToMonth()">${icons.chevronLeft}<span>${t("Retour au mois")}</span></button>` : ""}
+        ${inDay && state.agendaFrom ? `<button class="btn agenda-back" type="button" onclick="HelvyxUI.backToMonth()">${icons.chevronLeft}<span>${t("Retour au mois")}</span></button>` : ""}
         <div class="agenda-nav flex items-center gap-2">
-          <button class="btn btn-icon ${soft}" type="button" onclick="HelvyxUI.shiftAgenda(-1)" aria-label="${before}">${icons.chevronLeft}<span>${before}</span></button>
-          <button class="btn ${soft}" type="button" onclick="HelvyxUI.shiftAgenda(0)">${now}</button>
-          <button class="btn btn-icon ${soft}" type="button" onclick="HelvyxUI.shiftAgenda(1)" aria-label="${after}">${icons.chevronRight}<span>${after}</span></button>
+          <button class="btn btn-icon" type="button" onclick="HelvyxUI.shiftAgenda(-1)" aria-label="${before}">${icons.chevronLeft}<span>${before}</span></button>
+          <button class="btn" type="button" onclick="HelvyxUI.shiftAgenda(0)">${now}</button>
+          <button class="btn btn-icon" type="button" onclick="HelvyxUI.shiftAgenda(1)" aria-label="${after}">${icons.chevronRight}<span>${after}</span></button>
         </div>
         <h2 class="agenda-title m-0 type-h3" tabindex="-1">${esc(title)}</h2>
         ${hiddenCount ? `<label class="switch"><input type="checkbox" role="switch" ${showHidden ? "checked" : ""} onchange="HelvyxUI.toggleHiddenEvents(this.checked)"><span>${t("Montrer {0}", [plural(hiddenCount, "événement masqué", "événements masqués")])}</span></label>` : ""}

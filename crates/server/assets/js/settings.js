@@ -213,7 +213,7 @@
       : settingsRow(t("Aucune source"), t("Ajoute un calendrier ou un dossier dans Sources."), "");
     const disk = f.disk_free_gb === null || f.disk_free_gb === undefined ? t("inconnu") : t("{0} Go libres", [f.disk_free_gb]);
     const backup = f.backup_age_days === null || f.backup_age_days === undefined ? t("aucune") : t("il y a {0} j", [Math.floor(f.backup_age_days)]);
-    const update = f.update ? `${esc(f.update.result)} · ${esc(formatDate(f.update.at))}` : t("aucune trace");
+    const update = f.update ? `${esc(UPDATE_RESULTS[f.update.result] || f.update.result)} · ${esc(formatDate(f.update.at))}` : t("aucune trace");
     const dbSize = f.db_bytes ? formatBytes(f.db_bytes) : t("inconnue");
     return `<div class="health-state ${ok ? "is-ok" : hasError ? "is-error" : "is-warning"}">
         <span class="health-state-mark" aria-hidden="true">${ok ? icons.check : icons.alert}</span>
@@ -298,7 +298,7 @@
     const shown = state.settingsSection || "general";
     // A save triggers a background re-render: carry the "Enregistré" lines over it.
     const saveLines = state.quietRefresh ? ["notifySaveStatus", "syncScheduleStatus", "cleanupSaveStatus", "appearanceSaveStatus"].map((id) => [id, document.getElementById(id)?.textContent]) : [];
-    page.innerHTML = `<div class="settings-view">${pageHeader(t("Réglages"), t("Notifications, sources, rangement, apparence et compte."), versionPill())}
+    page.innerHTML = `<div class="settings-view">${pageHeader(t("Réglages"), "", versionPill())}
       <div class="settings-layout${state.settingsSection ? " is-open" : ""}">
         <nav class="settings-nav" aria-label="${t("Sections des réglages")}">${SETTINGS_SECTIONS.map(([id, label]) => {
           const [summary, alert] = summaries[id];
@@ -350,12 +350,18 @@
     const form = document.getElementById("syncSchedule");
     if (!form) return;
     form.addEventListener("submit", (event) => event.preventDefault());
+    const names = ["mode", "interval_minutes", "daily_time"];
+    const read = () => names.map((name) => form.elements[name].value);
+    const rows = (mode) => {
+      form.querySelector('[name="interval_minutes"]').closest(".settings-row").hidden = mode === "daily";
+      form.querySelector('[name="daily_time"]').closest(".settings-row").hidden = mode !== "daily";
+    };
+    let saved = read(); // what the server holds: a refused change goes back to it
     form.addEventListener("change", async (event) => {
       const field = event.target;
       const body = field.name === "interval_minutes" ? { interval_minutes: Number(field.value) } : { [field.name]: field.value };
       if (field.name === "mode") {
-        form.querySelector('[name="interval_minutes"]').closest(".settings-row").hidden = field.value === "daily";
-        form.querySelector('[name="daily_time"]').closest(".settings-row").hidden = field.value !== "daily";
+        rows(field.value);
         if (field.value === "daily") body.daily_time = form.elements.daily_time.value || "06:00";
       }
       const status = document.getElementById("syncScheduleStatus");
@@ -364,9 +370,12 @@
       status.textContent = t("Enregistrement…");
       try {
         const result = await api("/api/sync/settings", { method: "PUT", body: JSON.stringify(body) });
+        saved = read();
         const next = result?.status?.next_sync_at;
         document.getElementById("syncScheduleStatus").textContent = next ? t("Enregistré. Prochaine synchro : {0}.", [formatDate(next, { weekday: "short" })]) : t("Enregistré.");
       } catch (failure) {
+        names.forEach((name, index) => { form.elements[name].value = saved[index]; });
+        rows(saved[0]);
         document.getElementById("syncScheduleStatus").textContent = "";
         document.getElementById("syncScheduleError").textContent = failure.message;
       }

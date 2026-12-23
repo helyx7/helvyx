@@ -746,6 +746,41 @@ try {
       INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Réserver le train', ${sept(13, 16)}, 0, 'manual');
       INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Payer le loyer', '${new Date(new Date().setHours(0, 1, 0, 0)).toISOString()}', 0, 'manual');`);
     const view = async (mode, value) => { await evaluate(`localStorage.setItem("helvyx-agenda-mode", "${mode}")`); await go(`${BASE}/?view=calendar`); if (value) { await evaluate(`HelvyxUI.openAgendaDay("${value}").then(() => HelvyxUI.setAgendaMode("${mode}"))`); await until(`document.querySelector(".agenda-${mode}") && document.querySelector("#pageView").innerText.includes("Mathématiques")`); } await sleep(300); };
+    // Overlapping timed events say so, in words, in Jour, Semaine and Liste; the others stay quiet. Mois under 1200 px drops task times.
+    if (!only || only === "day" || only === "month" || only === "agenda-look") await step("agenda-conflicts", async () => {
+      const oct = (day, hour, minute = 0) => `'${new Date(2030, 9, day, hour, minute).toISOString()}'`;
+      sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('x1', 'Examen de réseau', ${oct(7, 9)}, ${oct(7, 11)}, 0, 1),
+        ('x2', 'Entretien de stage', ${oct(7, 10)}, ${oct(7, 12)}, 0, 1), ('x3', 'Repas', ${oct(7, 12)}, ${oct(7, 13)}, 0, 1),
+        ('x4', 'Appel', ${oct(8, 14)}, ${oct(8, 14, 30)}, 0, 1), ('x5', 'Point rapide', ${oct(8, 14, 15)}, ${oct(8, 14, 45)}, 0, 1);
+        INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Rendre la maquette', ${oct(9, 18)}, 0, 'manual');`);
+      const faults = [];
+      const show = async (mode) => { await evaluate(`localStorage.setItem("helvyx-agenda-mode", "${mode}")`); await go(`${BASE}/?view=calendar`); await evaluate(`HelvyxUI.openAgendaDay("2030-10-07").then(() => HelvyxUI.setAgendaMode("${mode}"))`); await until(`document.querySelector("#pageView").innerText.includes("Examen")`); await sleep(400); };
+      for (const lang of ["fr", "en"]) for (const theme of ["noir", "blanc"]) for (const width of [390, 820, 1280, 1920]) {
+        const at = `${width}-${theme}-${lang}`, word = lang === "fr" ? "Chevauchement" : "Overlap";
+        await size(width, height(width)); await evaluate(`localStorage.setItem("helvyx-lang", "${lang}"); localStorage.setItem("helvyx-theme", "${theme}")`);
+        for (const mode of ["day", "week", "list"]) {
+          await show(mode);
+          const seen = await evaluate(`[...document.querySelectorAll("#pageView [data-event-id]")].map((e) => ({ title: (e.querySelector(".event-card-title, .truncate") || e).textContent.trim(), marked: e.classList.contains("is-conflict"), mark: Boolean(e.querySelector(".conflict-mark")?.getClientRects().length), says: (e.getAttribute("aria-label") || e.innerText).toLowerCase().includes("${word}".toLowerCase()) }))`);
+          const expected = mode === "day" ? 2 : 4; // Jour holds Monday only
+          if (seen.filter((e) => e.marked).length !== expected) faults.push(`${mode} ${at}: ${seen.filter((e) => e.marked).length} marked`);
+          for (const e of seen) if (e.marked !== ["Examen de réseau", "Entretien de stage", "Appel", "Point rapide"].includes(e.title) || e.marked !== e.mark || e.marked !== e.says) faults.push(`${mode} ${at}: ${e.title} ${e.marked}/${e.mark}/${e.says}`);
+          // The badge stays whole in its block, and on the phone the header keeps no key cap.
+          faults.push(...await evaluate(`[...document.querySelectorAll("#pageView .conflict-mark:not(.is-icon)")].filter((m) => { const r = m.getBoundingClientRect(), box = m.closest("[data-event-id]").getBoundingClientRect(); return m.scrollWidth > m.clientWidth || r.right > box.right + 1; }).map(() => "badge clipped")`).then((list) => list.map((f) => `${mode} ${at}: ${f}`)));
+          if (width < 768 && await evaluate(`[...document.querySelectorAll(".topbar kbd")].some((k) => k.getClientRects().length)`)) faults.push(`${mode} ${at}: key cap in the phone header`);
+          const wide = await overflow();
+          faults.push(...await evaluate(CONTRAST).then((list) => list.map((f) => `${mode} ${at}: ${f}`)), ...(wide.ok ? [] : [`${mode} ${at}: overflow`]));
+          await shot(`conflict-${mode}-${at}`);
+        }
+        await show("month");
+        const task = await evaluate(`(() => { const t = [...document.querySelectorAll("#pageView .agenda-task")].find((e) => e.textContent.includes("Rendre la maquette")); const seen = (s) => Boolean(t?.querySelector(s)?.getClientRects().length); return { line: Boolean(t?.getClientRects().length), time: seen("time") }; })()`);
+        if (width >= 768 && (!task.line || task.time !== (width >= 1200))) faults.push(`month ${at}: ${JSON.stringify(task)}`);
+        await shot(`conflict-month-${at}`);
+      }
+      await evaluate(`["helvyx-lang", "helvyx-theme", "helvyx-agenda-mode"].forEach((key) => localStorage.removeItem(key))`);
+      await desk();
+      sql("DELETE FROM events WHERE uid LIKE 'x_'; DELETE FROM tasks WHERE title = 'Rendre la maquette'");
+      record("agenda-conflicts", { ok: !faults.length, count: faults.length, faults: faults.slice(0, 12) });
+    });
     if (!only || only === "agenda-cards") {
     await step("agenda-cards-colours", async () => {
       await view("week", "2030-09-09");
@@ -1213,6 +1248,27 @@ try {
     const eventually = async (check) => { for (let i = 0; i < 40; i++) { const value = await check(); if (value) return value; await sleep(300); } return null; };
     const sheet = async (id) => { await evaluate(`HelvyxUI.openTaskDetail(${id})`); await until('document.querySelector("dialog[open]")'); await sleep(500); };
     const shut = async () => { await evaluate(`document.querySelectorAll("dialog[open]").forEach((d) => d.close())`); await sleep(600); };
+    // Filters after a phone → desktop resize, counts while searching, an event begun yesterday, a refused sync setting.
+    await step("w4-findings", async () => {
+      await size(390, 844); await go(`${BASE}/?view=tasks`);
+      const phone = await evaluate(`document.querySelector('[data-task-filter="priority"] option').textContent`);
+      await size(1280, 800); await sleep(900);
+      const desktop = await evaluate(`({ reach: Boolean(document.querySelector('[data-task-filter="priority"]').getClientRects().length), first: document.querySelector('[data-task-filter="priority"] option').textContent })`);
+      await evaluate(`(() => { const field = document.getElementById("taskSearch"); field.value = "zzz-rien"; field.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const counts = await evaluate(`[...document.querySelectorAll(".task-filters .filter-tab span")].map((s) => s.textContent.trim()).join("")`);
+      sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('y1', 'Depuis hier', now() - interval '1 day', now() + interval '1 hour', 0, 1)`);
+      await go(`${BASE}/?view=today`);
+      const today = await evaluate(`/jusqu’à \\d\\d:\\d\\d\\s+Depuis hier/.test(document.querySelector("#pageView").innerText)`);
+      sql("DELETE FROM events WHERE uid = 'y1'");
+      await go(`${BASE}/?view=settings`);
+      await evaluate(`HelvyxUI.showSettingsSection("sources")`); await until(`document.querySelector('#syncSchedule [name="mode"]')`);
+      const before = await evaluate(`document.querySelector("#syncSchedule").elements.mode.value`);
+      await evaluate(`window.realFetch = fetch; window.fetch = (url, options) => options?.method === "PUT" ? Promise.resolve(new Response('{"error":"refusé"}', { status: 500, headers: { "Content-Type": "application/json" } })) : realFetch(url, options)`);
+      await evaluate(`[...document.querySelectorAll('#syncSchedule [name="mode"]')].find((r) => r.value !== "${before}").click()`); await sleep(600);
+      const after = await evaluate(`(() => { const f = document.querySelector("#syncSchedule"); return { mode: f.elements.mode.value, daily: !f.querySelector('[name="daily_time"]').closest(".settings-row").hidden }; })()`);
+      await evaluate("window.fetch = realFetch");
+      record("w4-findings", { ok: phone === "Toutes" && desktop.reach && desktop.first === "Priorité" && /^0+$/.test(counts) && today && after.mode === before && after.daily === (before === "daily"), phone, desktop, counts, today, before, after });
+    });
     for (const width of picked("UX_WIDTHS", ["1280", "390"]).map(Number)) {
       const at = `actions-${width}`;
       const title = `Action ${width}`;

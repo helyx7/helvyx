@@ -11,7 +11,7 @@
   // Recurring events come expanded: each occurrence carries its own occurrence_start.
   function dayOf(events, now) {
     return {
-      todayEvents: events.filter((event) => !event.hidden && (event.all_day ? eventOnDay(event, now) : sameDay(occStart(event), now))),
+      todayEvents: events.filter((event) => !event.hidden && eventOnDay(event, now)),
       nextEvent: events
         .filter((event) => !event.hidden && new Date(occEnd(event) || occStart(event)).getTime() >= now.getTime())
         .sort((a, b) => String(occStart(a)).localeCompare(String(occStart(b))))[0],
@@ -363,9 +363,10 @@
     const nowRow = `<li class="grid grid-cols-[64px_minmax(0,1fr)] items-center gap-3 border-b border-line py-1"><time class="rub" data-now-time>${timeLabel(now)}</time><i class="h-0.5 bg-rub" role="img" aria-label="${t("Maintenant")}"></i></li>`;
     const row = (event, day = "") => {
       const past = !event.all_day && new Date(occEnd(event) || occStart(event)) < now;
-      const facts = [event.location, event.all_day ? t("toute la journée") : past ? t("terminé") : occEnd(event) ? t("jusqu’à {0}", [timeLabel(occEnd(event))]) : ""].filter(Boolean).map(esc).join(" · ");
+      const begun = !event.all_day && new Date(occStart(event)) < startOfLocalDay(now); // its column says when it ends
+      const facts = [event.location, event.all_day ? t("toute la journée") : past ? t("terminé") : occEnd(event) && !begun ? t("jusqu’à {0}", [timeLabel(occEnd(event))]) : ""].filter(Boolean).map(esc).join(" · ");
       const soon = event === next && !event.all_day ? `<span class="rub p" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}">${esc(countdownText(event, now))}</span>` : "";
-      return `<li class="border-b border-line"><button class="group grid min-h-14 w-full grid-cols-[64px_minmax(0,1fr)] gap-3 border-0 bg-transparent px-0 py-2 text-start max-tablet:min-h-11" type="button" onclick="HelvyxUI.openEventDialog(${Number(event.id)})"><time datetime="${esc(occStart(event))}">${event.all_day ? t("Journée") : timeLabel(occStart(event))}</time><span><b class="block wrap-anywhere decoration-1 underline-offset-3 group-hover:underline ${past ? "font-normal text-ink2" : "font-medium"}">${esc(event.title)}</b><span class="block type-meta text-ink2">${day}${facts}</span>${soon}</span></button></li>`;
+      return `<li class="border-b border-line"><button class="group grid min-h-14 w-full grid-cols-[64px_minmax(0,1fr)] gap-3 border-0 bg-transparent px-0 py-2 text-start max-tablet:min-h-11" type="button" onclick="HelvyxUI.openEventDialog(${Number(event.id)})"><time datetime="${esc(occStart(event))}">${event.all_day ? t("Journée") : begun ? esc(eventTime(event, now)) : timeLabel(occStart(event))}</time><span><b class="block wrap-anywhere decoration-1 underline-offset-3 group-hover:underline ${past ? "font-normal text-ink2" : "font-medium"}">${esc(event.title)}</b><span class="block type-meta text-ink2">${day}${facts}</span>${soon}</span></button></li>`;
     };
     let placed = false;
     const rows = list.map((event) => {
