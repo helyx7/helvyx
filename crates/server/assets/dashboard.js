@@ -738,6 +738,14 @@
       document.addEventListener("close", flushPendingRefresh, true); // <dialog> close does not bubble
       // Never lose a decision that is still inside its "Annuler" window.
       window.addEventListener("pagehide", () => { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); releaseNoteDrafts(); });
+      // A page the browser keeps for Back holds its stream open. After six of them no request leaves for a minute.
+      window.addEventListener("pagehide", () => state.stream?.close());
+      window.addEventListener("pageshow", (event) => {
+        if (!event.persisted || !state.user) return;
+        openStream();
+        refresh({ quiet: true });
+        freshenNotes();
+      });
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "hidden") { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); }
         else if (state.user) {
@@ -769,6 +777,10 @@
         }
       }
     }, 60000);
+    openStream();
+  }
+
+  function openStream() {
     if (state.stream) state.stream.close();
     state.stream = new EventSource("/api/stream");
     state.stream.addEventListener("error", () => setServerOnline(false));

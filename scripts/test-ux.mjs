@@ -261,6 +261,14 @@ try {
     record("390-no-side-swipe", { ok: before === (await evaluate(state)) });
   });
   }
+  // A page that is left closes its live stream. Six left open used up the browser's connections: the seventh page took a minute.
+  if (!only || only === "history") {
+    await step("many-pages", async () => {
+      const took = [];
+      for (const view of ["today", "tasks", "calendar", "inbox", "today", "tasks", "calendar", "inbox", "today"]) { const from = Date.now(); await send("Page.navigate", { url: `${BASE}/?view=${view}` }); await sleep(400); for (let i = 0; i < 350 && !await evaluate(`Boolean(${loaded})`).catch(() => false); i++) await sleep(200); took.push(Date.now() - from); }
+      record("many-pages", { ok: Math.max(...took) < 5000, took });
+    });
+  }
   if (!only || ["history", "phone", "theme"].includes(only)) {
   // Theme set by the page itself before first paint: noir unless blanc, or auto on a light system.
   await step("theme", async () => {
