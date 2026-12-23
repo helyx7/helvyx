@@ -378,4 +378,59 @@ mod tests {
             assert_eq!(text(index).await.len(), if trigrams { 2 } else { 0 });
         }
     }
+
+    /// 0007 on a database in use: same rows, and the stored span follows each change.
+    #[tokio::test]
+    async fn event_span_migration_keeps_old_data() {
+        let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
+        for migration in MIGRATOR.iter().filter(|m| m.version < 7) {
+            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        }
+        sqlx::raw_sql(
+            "INSERT INTO events (uid, title, start_at, end_at) VALUES
+                 ('meeting', 'Réunion', '2026-10-25T09:00Z', '2026-10-25T10:00Z'),
+                 ('overlap', 'En même temps', '2026-10-25T09:30Z', '2026-10-25T11:00Z'),
+                 ('open', 'Sans fin', '2026-10-25T09:00Z', NULL),
+                 ('backwards', 'À l''envers', '2026-10-25T09:00Z', '2026-10-25T08:00Z');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let text = async |sql: &str| -> Vec<String> {
+            sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap()
+        };
+        let all = "SELECT (to_jsonb(e) - 'span')::text FROM events e ORDER BY id";
+        let before = text(all).await;
+        assert_eq!(before.len(), 4);
+        let migration = MIGRATOR
+            .iter()
+            .find(|m| m.version == 7)
+            .expect("migration 0007");
+        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        assert_eq!(text(all).await, before);
+
+        let at = async |from: &str, to: &str| {
+            text(&format!(
+                "SELECT uid FROM events WHERE span && tstzrange('{from}', '{to}', '[)') ORDER BY uid"
+            ))
+            .await
+        };
+        assert_eq!(
+            at("2026-10-25T09:00Z", "2026-10-25T09:30Z").await,
+            ["backwards", "meeting", "open"]
+        );
+        // The end is not part of the span.
+        assert_eq!(
+            at("2026-10-25T10:00Z", "2026-10-25T10:30Z").await,
+            ["overlap"]
+        );
+        sqlx::raw_sql("UPDATE events SET end_at = '2026-10-25T10:15Z' WHERE uid = 'meeting'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            at("2026-10-25T10:00Z", "2026-10-25T10:30Z").await,
+            ["meeting", "overlap"]
+        );
+    }
 }

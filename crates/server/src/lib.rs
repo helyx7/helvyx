@@ -1021,11 +1021,13 @@ async fn get_item(
     .fetch_all(&state.pool)
     .await?;
     let notes: Vec<Note> = notes.into_iter().map(Note::versioned).collect();
-    let events: Vec<Event> =
-        sqlx::query_as("SELECT * FROM events WHERE item_id = $1 ORDER BY start_at, id")
-            .bind(id)
-            .fetch_all(&state.pool)
-            .await?;
+    let events: Vec<Event> = sqlx::query_as(&format!(
+        "SELECT {} FROM events WHERE item_id = $1 ORDER BY start_at, id",
+        events::EVENT_COLUMNS
+    ))
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
     let tasks: Vec<Task> = sqlx::query_as(&format!(
         "{} WHERE item_id = $1 ORDER BY id",
         tasks::TASK_SELECT
@@ -2154,7 +2156,7 @@ async fn calendar_feed(
         return Err(AppError::not_found());
     }
     // Manual and synced events, except the ones hidden locally.
-    let rows: Vec<Event> = sqlx::query_as("SELECT * FROM events WHERE hidden = 0 AND trashed_at IS NULL AND purged = 0 ORDER BY start_at, id")
+    let rows: Vec<Event> = sqlx::query_as(&format!("SELECT {} FROM events WHERE hidden = 0 AND trashed_at IS NULL AND purged = 0 ORDER BY start_at, id", events::EVENT_COLUMNS))
         .fetch_all(&state.pool)
         .await?;
     // A moved occurrence (`<master>#<stamp>`) is exported only while its master is live.

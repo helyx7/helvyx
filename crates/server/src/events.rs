@@ -265,6 +265,12 @@ pub(crate) fn enrich(state: &AppState, out: &mut [EventView]) {
     }
 }
 
+/// The stored columns of [`Event`]. Not `*`: `span` is for the database only.
+pub(crate) const EVENT_COLUMNS: &str =
+    "id, item_id, uid, title, start_at, end_at, all_day, location, rrule,
+        category, labels, created_at, description, color, reminder_minutes, hidden, note, manual,
+        updated_at, trashed_at, archived, exdates, reminders, url";
+
 /// Event columns; a synced event without its own description shows its item's body.
 pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at, end_at, all_day, location, rrule,
         category, labels, created_at, color, reminder_minutes, hidden, note, manual, updated_at,
@@ -298,6 +304,20 @@ fn mark_conflicts(out: &mut [EventView]) {
     }
 }
 
+/// Events of a period. $1, $2: hidden and archived ones too; $3: its end; $4: its start.
+fn in_range_sql() -> String {
+    format!(
+        "{EVENT_SELECT}
+         WHERE purged = 0 AND ($1 OR hidden = 0)
+           AND trashed_at IS NULL AND ($2 OR archived = 0)
+           AND ((rrule IS NOT NULL AND start_at < $3)
+                OR span && tstzrange($4, $3, '[)')
+                -- A whole day without an end is one instant here: `expand` knows its midnight.
+                OR (all_day <> 0 AND end_at IS NULL AND start_at < $3 AND start_at > $4 - interval '2 days'))
+         ORDER BY start_at, id"
+    )
+}
+
 pub async fn list(
     State(state): State<AppState>,
     Query(q): Query<EventQuery>,
@@ -311,22 +331,13 @@ pub async fn list(
     if to - from > Duration::days(800) {
         return Err(AppError::bad("période trop longue (800 jours max)"));
     }
-    let rows: Vec<Event> = sqlx::query_as(&format!(
-        "{EVENT_SELECT}
-         WHERE purged = 0 AND ($1 OR hidden = 0)
-           AND trashed_at IS NULL AND ($2 OR archived = 0)
-           AND ((rrule IS NOT NULL AND start_at < $3)
-                OR event_span(start_at, end_at) && tstzrange($4, $3, '[)')
-                -- A whole day without an end is one instant here: `expand` knows its midnight.
-                OR (all_day <> 0 AND end_at IS NULL AND start_at < $3 AND start_at > $4 - interval '2 days'))
-         ORDER BY start_at, id"
-    ))
-    .bind(q.include_hidden)
-    .bind(q.include_hidden)
-    .bind(to)
-    .bind(from)
-    .fetch_all(&state.pool)
-    .await?;
+    let rows: Vec<Event> = sqlx::query_as(&in_range_sql())
+        .bind(q.include_hidden)
+        .bind(q.include_hidden)
+        .bind(to)
+        .bind(from)
+        .fetch_all(&state.pool)
+        .await?;
     let mut out: Vec<EventView> = Vec::new();
     for e in &rows {
         out.extend(expand(e, tz, from, to, 500));
@@ -373,13 +384,13 @@ async fn with_origin(pool: &PgPool, events: &mut [EventView]) -> Result<(), sqlx
 }
 
 async fn fetch(pool: &PgPool, id: i64) -> Result<Event, AppError> {
-    sqlx::query_as(
-        "SELECT *,
+    sqlx::query_as(&format!(
+        "SELECT {EVENT_COLUMNS},
          (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
          (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name,
          (SELECT CASE WHEN s.color IN ('185','350','22','42','285','205','150') THEN CAST(s.color AS bigint) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
-         FROM events WHERE id = $1",
-    )
+         FROM events WHERE id = $1"
+    ))
         .bind(id)
         .fetch_optional(pool)
         .await?
@@ -1125,6 +1136,33 @@ mod tests {
     use super::*;
 
     const TZ: Tz = chrono_tz::Europe::Zurich;
+
+    #[tokio::test]
+    async fn a_period_is_read_through_the_index_of_the_stored_span() {
+        let pool = helvyx_core::testdb::pool().await;
+        sqlx::raw_sql(
+            "INSERT INTO events (uid, title, start_at, end_at)
+             SELECT 'e' || i, 'E', at, at + interval '1 hour'
+             FROM generate_series(1, 5000) i, LATERAL (SELECT '2020-01-01T08:00Z'::timestamptz + i * interval '12 hours' AS at);
+             ANALYZE events;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let from = utc("2026-05-01T00:00:00Z").unwrap();
+        let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {}", in_range_sql()))
+            .bind(false)
+            .bind(false)
+            .bind(from + Duration::days(7))
+            .bind(from)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(plan.contains("Bitmap Index Scan on events_span"), "{plan}");
+        assert!(plan.contains("Index Cond: (span && "), "{plan}");
+        assert!(!plan.contains("Seq Scan on events"), "{plan}");
+    }
 
     #[test]
     fn all_day_end_is_inclusive_in_api_and_exclusive_in_storage() {

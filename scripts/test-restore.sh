@@ -19,7 +19,7 @@ export HELVYX_DATABASE_URL="postgres://$name:p%40ss%2Fw@127.0.0.1:55432/$name"
 export PATH="$t/bin:$PATH" HELVYX_DATA_DIR="$t/data" HELVYX_CONFIG="$t/config.toml"
 
 (. "$src/pg-env.sh"; pg_env_load; cat "$src"/../crates/core/migrations-pg/*.sql | psql -X -q -v ON_ERROR_STOP=1 --single-transaction)
-echo "INSERT INTO notes (title, body_md) VALUES ('Étude', 'Les réseaux'); INSERT INTO tasks (title, due_at, due_all_day) VALUES ('t', '2026-12-24T22:59:00Z', 1);" | root "$name"
+echo "INSERT INTO notes (title, body_md) VALUES ('Étude', 'Les réseaux'); INSERT INTO tasks (title, due_at, due_all_day) VALUES ('t', '2026-12-24T22:59:00Z', 1); INSERT INTO events (uid, title, start_at, end_at) VALUES ('e', 'e', '2026-12-24T09:00Z', '2026-12-24T10:00Z');" | root "$name"
 bash "$src/backup.sh" > /dev/null
 dump=$(ls "$t"/data/backups/helvyx-*.dump)
 
@@ -28,9 +28,11 @@ echo "UPDATE notes SET title = 'abîmée'; DELETE FROM tasks; CREATE TABLE added
 for pass in 1 2; do   # twice: a restored database can be restored again
   bash "$src/restore-db.sh" "$dump" > /dev/null
   got=$(echo "SELECT title FROM notes WHERE search @@ search_query('reseau etude');
-    SELECT due_date FROM tasks; SELECT to_regclass('added_later') IS NULL;
+    SELECT due_date FROM tasks;
+    SELECT uid FROM events WHERE span && tstzrange('2026-12-24T09:59Z', '2026-12-24T12:00Z');
+    SELECT to_regclass('added_later') IS NULL;
     INSERT INTO tasks (title) VALUES ('suivante') RETURNING id;" | root "$name" | tr '\n' ' ')
-  [ "$got" = "Étude 2026-12-24 t 2 " ] || { echo "FAIL restore $pass: $got"; exit 1; }
+  [ "$got" = "Étude 2026-12-24 e t 2 " ] || { echo "FAIL restore $pass: $got"; exit 1; }
 done
 echo "ok  backup.sh then restore-db.sh, twice"
 

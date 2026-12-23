@@ -93,7 +93,8 @@ Propriétés importantes :
 Instants en `timestamptz` (UTC) ; une journée entière a aussi sa date civile (`tasks.due_date`,
 `events.start_date`, `events.end_date`), remplie par un déclencheur. Recherche : sans
 accents, début de mot ou racine française ; colonne `search` calculée par PostgreSQL pour `notes`, `tasks` et `documents`,
-index GIN sur `search_vector(…)` pour `items` (ADR-021).
+index GIN sur `search_vector(…)` pour `items` (ADR-021). Durée d'un événement : colonne `events.span` calculée par
+PostgreSQL, index GiST (ADR-022).
 
 Migrations : `crates/core/migrations-pg/*.sql`, appliquées par sqlx au démarrage. Ne jamais modifier une
 migration déjà livrée. `crates/core/migrations/` est l'ancien schéma SQLite : il ne change plus et sert à
