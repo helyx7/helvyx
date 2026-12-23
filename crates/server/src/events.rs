@@ -175,14 +175,25 @@ pub fn expand(
         Some(Ok(rule)) => rule
             // An occurrence may last an hour or two longer than the first (clock change): search a little further
             // back, then keep those whose own end is after `from`.
-            .occurrences(start, duration, tz, from - Duration::hours(2), to, max)
+            // No limit here: `max` counts only what passes the filters below.
+            .occurrences(
+                start,
+                duration,
+                tz,
+                from - Duration::hours(2),
+                to,
+                usize::MAX,
+            )
             .into_iter()
             .filter(|s| !deleted(*s))
             .map(|s| view(e, s, end.map(|end| end_of(start, end, s, tz)), true, tz))
             .filter(|v| {
-                let last = v.occurrence_end.as_deref().and_then(utc);
-                last.or_else(|| utc(&v.occurrence_start)) > Some(from)
+                // As `in_range`: an occurrence lasts at least one second.
+                let end = v.occurrence_end.as_deref().and_then(utc);
+                utc(&v.occurrence_start)
+                    .is_some_and(|s| end.unwrap_or(s).max(s + Duration::seconds(1)) > from)
             })
+            .take(max)
             .collect(),
         // Unsupported synced rule: show the first instance only, flagged.
         Some(Err(err)) => {
@@ -1086,6 +1097,27 @@ mod tests {
         // 03:00 in Zurich: still running. 03:30: over.
         assert_eq!(ends("2027-10-31T02:00:00Z"), ["2027-10-31T02:30:00Z"]);
         assert!(ends("2027-10-31T02:30:00Z").is_empty());
+    }
+
+    #[test]
+    fn an_occurrence_already_over_does_not_use_up_the_limit() {
+        // Daily 08:00 to 09:00 in Zurich, asked from 10:00 on the second day.
+        let mut e = series("FREQ=DAILY;COUNT=3", "2027-05-01T06:00:00Z", "[]");
+        e.end_at = Some("2027-05-01T07:00:00Z".into());
+        let from = utc("2027-05-02T08:00:00Z").unwrap();
+        let out = expand(&e, TZ, from, from + Duration::days(9), 1);
+        let starts: Vec<_> = out.iter().map(|v| v.occurrence_start.as_str()).collect();
+        assert_eq!(starts, ["2027-05-03T06:00:00Z"]);
+    }
+
+    #[test]
+    fn a_repeated_event_without_an_end_is_listed_from_its_own_start() {
+        // Daily at midnight in Zurich, asked from midnight.
+        let e = series("FREQ=DAILY;COUNT=3", "2027-04-30T22:00:00Z", "[]");
+        let from = utc("2027-05-01T22:00:00Z").unwrap();
+        let out = expand(&e, TZ, from, from + Duration::days(1), 100);
+        let starts: Vec<_> = out.iter().map(|v| v.occurrence_start.as_str()).collect();
+        assert_eq!(starts, ["2027-05-01T22:00:00Z"]);
     }
 
     #[test]
