@@ -63,6 +63,31 @@ const cases = [
   ["Appel 14 h 30 mars", "Appel | 2027-03-30 14:00"],
   ["Appel 8h12 mars", "Appel mars | 2026-12-15 08:12"], // glued: minutes
   ["Appel 8h 12", "Appel | 2026-12-15 08:12"],
+  // The hour may be spaced, and a comma may follow the date.
+  ["Réunion 3 mars 14 h", "Réunion | 2027-03-03 14:00"],
+  ["Réunion 3 mars à 14 h 30", "Réunion | 2027-03-03 14:30"],
+  ["Réunion 3 mars 14 h30", "Réunion | 2027-03-03 14:30"],
+  ["Réunion 3 mars 14h 30", "Réunion | 2027-03-03 14:30"],
+  ["Dossier 3 mars, 14h", "Dossier | 2027-03-03 14:00"],
+  ["Dossier 31 février.", "Dossier 31 février. | - | impossible: 31 février"],
+  ["Appeler maman ?", "Appeler maman ? | -"],
+  ["Réunion 3 mars 2027 14 h", "Réunion | 2027-03-03 14:00"],
+  ["Réunion 3 mars 27", "Réunion | 2027-03-03"],
+  ["Révision 24 h du Mans", "Révision 24 h du Mans | -"],
+  // From one hour to another: the task is due at the first, and the title tells the second.
+  ["Cours 3 mars 14 h - 16 h", "Cours (jusqu’à 16 h) | 2027-03-03 14:00"],
+  ["Cours 3 mars 14h-16h", "Cours (jusqu’à 16 h) | 2027-03-03 14:00"],
+  ["Cours 3 mars 14:00 – 16:30", "Cours (jusqu’à 16 h 30) | 2027-03-03 14:00"],
+  ["Labo de 14h à 16h", "Labo (jusqu’à 16 h) | 2026-12-14 14:00"],
+  ["Appel 8h - 9h 12 mars", "Appel (jusqu’à 9 h) | 2027-03-12 08:00"],
+  ["Appel 8 h à 9 h 12 mars", "Appel (jusqu’à 9 h) | 2027-03-12 08:00"],
+  ["Cours 31 février 14h-16h", "Cours 31 février 14h-16h | - | impossible: 31 février"],
+  ["Cours 14 h à 16 h", "Cours (jusqu’à 16 h) | 2026-12-14 14:00"],
+  ["Réunion 3 mars 14 h.", "Réunion | 2027-03-03 14:00"],
+  ["Réunion 14 h, salle 30", "Réunion salle 30 | 2026-12-14 14:00"],
+  // Only a date or an hour: no title, and the form refuses it.
+  ["14 h", " | 2026-12-14 14:00"],
+  ["14 h - 16 h.", " | 2026-12-14 14:00"],
   // Unchanged.
   ["Facture 18/12/2027", "Facture | 2027-12-18"],
   ["Déclaration 18.12", "Déclaration | 2026-12-18"],
