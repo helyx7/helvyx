@@ -142,6 +142,16 @@ pub(crate) fn series_view(e: &Event, tz: Tz) -> EventView {
     )
 }
 
+/// End of the occurrence starting at `at`: the series' end keeps its local time, so a night with a clock change does
+/// not move it. The exact duration when that would end before it starts.
+fn end_of(start: DateTime<Utc>, end: DateTime<Utc>, at: DateTime<Utc>, tz: Tz) -> DateTime<Utc> {
+    let local = |t: DateTime<Utc>| t.with_timezone(&tz).naive_local();
+    let days = local(end).date() - local(start).date();
+    to_utc(tz, (local(at).date() + days).and_time(local(end).time()))
+        .filter(|kept| *kept > at)
+        .unwrap_or(at + (end - start))
+}
+
 /// Occurrences of `e` overlapping `[from, to)`.
 pub fn expand(
     e: &Event,
@@ -166,7 +176,7 @@ pub fn expand(
             .occurrences(start, duration, tz, from, to, max)
             .into_iter()
             .filter(|s| !deleted(*s))
-            .map(|s| view(e, s, end.map(|_| s + duration), true, tz))
+            .map(|s| view(e, s, end.map(|end| end_of(start, end, s, tz)), true, tz))
             .collect(),
         // Unsupported synced rule: show the first instance only, flagged.
         Some(Err(err)) => {
@@ -1020,6 +1030,38 @@ mod tests {
                 .map(|v| v.occurrence_end.clone().unwrap())
                 .collect();
             assert_eq!(seen, ends, "{start}");
+        }
+    }
+
+    #[test]
+    fn a_repeated_event_ends_at_the_same_clock_time_on_both_dst_nights() {
+        // Saturdays 23:30 to 03:30, Zurich.
+        for (first, first_end, ends) in [
+            (
+                "2027-03-20T22:30:00Z",
+                "2027-03-21T02:30:00Z",
+                ["2027-03-21T02:30:00Z", "2027-03-28T01:30:00Z"],
+            ),
+            (
+                "2027-10-23T21:30:00Z",
+                "2027-10-24T01:30:00Z",
+                ["2027-10-24T01:30:00Z", "2027-10-31T02:30:00Z"],
+            ),
+        ] {
+            let mut e = series("FREQ=WEEKLY;COUNT=2", first, "[]");
+            e.end_at = Some(first_end.into());
+            let out = expand(
+                &e,
+                TZ,
+                utc("2027-01-01T00:00:00Z").unwrap(),
+                utc("2028-01-01T00:00:00Z").unwrap(),
+                100,
+            );
+            let seen: Vec<_> = out
+                .iter()
+                .map(|v| v.occurrence_end.clone().unwrap())
+                .collect();
+            assert_eq!(seen, ends, "{first}");
         }
     }
 
