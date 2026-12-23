@@ -17,14 +17,22 @@
   --spacing: 4px;
   --breakpoint-narrow: 360px; --breakpoint-tablet: 801px; --breakpoint-wide: 1241px;
   --color-ink: var(--ink); --color-ink2: var(--ink2); --color-line: var(--line); --color-rub: var(--rub); --color-leaf: var(--leaf); --color-transparent: transparent;
+  --color-card: var(--card); --color-up: var(--up); --color-soft: var(--soft); --color-fill: var(--fill); --color-fill-ink: var(--fill-ink);
+  --radius-card: var(--r-card); --radius-ctl: var(--r-ctl); --radius-event: var(--r-event); --radius-small: var(--r-small);
   --font-display: var(--font-display);
   --font-weight-normal: 400; --font-weight-medium: 500; --font-weight-semibold: 600;
 }
 
+/* An event: the soft tint and the dot of its calendar, from --hue. A task has a ring. Both sit beside words that say the same. */
+@utility tint { background-color: color-mix(in oklab, hsl(var(--hue) 62% 52%) var(--tint), var(--card)); &:hover { background-color: color-mix(in oklab, hsl(var(--hue) 62% 52%) calc(var(--tint) + 6%), var(--card)); } }
+@utility tint-past { background-color: color-mix(in oklab, hsl(var(--hue) 62% 52%) calc(var(--tint) / 2), var(--card)); &:hover { background-color: color-mix(in oklab, hsl(var(--hue) 62% 52%) var(--tint), var(--card)); } }
+@utility dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background-color: hsl(var(--hue) 62% var(--dot)); }
+@utility ring-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ink2); }
+
 /* Type roles of DESIGN.md, section 3. One shorthand each, as in almanach.css: it also resets the figures to those of the font.
-   A leading-* utility beside a role changes its line height. */
-@utility type-h3 { font: 500 20px/var(--tw-leading, 24px) var(--font-display); }
-@utility type-title { font: 500 16px/var(--tw-leading, 24px) var(--font); }
-@utility type-body { font: 16px/var(--tw-leading, 24px) var(--font); }
-@utility type-small { font: 14px/var(--tw-leading, 20px) var(--font); }
-@utility type-meta { font: 13px/var(--tw-leading, 18px) var(--font); }
+   A leading-* or font-* weight utility beside a role changes its line height or weight. */
+@utility type-h3 { font: var(--tw-font-weight, 500) 20px/var(--tw-leading, 24px) var(--font-display); }
+@utility type-title { font: var(--tw-font-weight, 500) 16px/var(--tw-leading, 24px) var(--font); }
+@utility type-body { font: var(--tw-font-weight, 400) 16px/var(--tw-leading, 24px) var(--font); }
+@utility type-small { font: var(--tw-font-weight, 400) 14px/var(--tw-leading, 20px) var(--font); }
+@utility type-meta { font: var(--tw-font-weight, 400) 13px/var(--tw-leading, 18px) var(--font); }
