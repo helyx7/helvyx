@@ -82,6 +82,12 @@ const cases = [
   ["Appel 8h - 9h 12 mars", "Appel | 2027-03-12 08:00"],
   ["Appel 8 h à 9 h 12 mars", "Appel | 2027-03-12 08:00"],
   ["Cours 31 février 14h-16h", "Cours 31 février 14h-16h | - | impossible: 31 février"],
+  ["Cours 14 h à 16 h", "Cours | 2026-12-14 14:00"],
+  ["Réunion 3 mars 14 h.", "Réunion | 2027-03-03 14:00"],
+  ["Réunion 14 h, salle 30", "Réunion salle 30 | 2026-12-14 14:00"],
+  // Only a date or an hour: no title, and the form refuses it.
+  ["14 h", " | 2026-12-14 14:00"],
+  ["14 h - 16 h.", " | 2026-12-14 14:00"],
   // Unchanged.
   ["Facture 18/12/2027", "Facture | 2027-12-18"],
   ["Déclaration 18.12", "Déclaration | 2026-12-18"],
