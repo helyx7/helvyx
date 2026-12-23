@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License AGPL-3.0-or-later" src="https://img.shields.io/badge/licence-AGPL--3.0--or--later-ff5268"></a>
+  <a href="LICENSE"><img alt="License AGPL-3.0-or-later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-ff5268"></a>
   <a href="https://github.com/helyx7/helvyx/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/helyx7/helvyx?label=version&color=ff5268"></a>
   <a href="https://github.com/helyx7/helvyx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/helyx7/helvyx/actions/workflows/ci.yml/badge.svg"></a>
 </p>
@@ -40,6 +40,7 @@ Student deadlines are scattered across portals, calendars, meeting apps, and not
 **Read and write**
 - **Notes & Docs**: unified workspace with clean human-readable document titles (raw filenames kept quietly underneath), raised reader header panels, type/size/date/folder metadata, and previews/annotations for PDF, images, CSV/XLSX, text, Markdown, and Office files
 - **Notes**: Markdown, `[[wikilinks]]` to notes and documents (including frontmatter links), backlinks, pinning, tags, and local draft recovery with conflict resolution across devices
+- **Clean titles everywhere**: the `Ctrl K` palette and dialogs show the same readable document titles, with the file type beside them
 - **Full-text search**: PostgreSQL GIN indexes, accent-insensitive prefix matching and French stemming. Notes, tasks, and documents can be ordered by relevance, title matches first (the Notes page keeps its usual order)
 - **Inbox**: triage imported items — read, turn into a task, schedule, or archive
 
@@ -57,6 +58,7 @@ Student deadlines are scattered across portals, calendars, meeting apps, and not
 
 **Stay in control**
 - **Backups & Trash**: local `pg_dump` backup script plus encrypted off-site copy; restore, permanent delete, and configurable auto-cleanup
+- **Self-maintaining database**: a sync of all sources deletes sync history older than 90 days (keeping the last success and last error of each source); event time spans are stored and indexed for Agenda queries
 - **Signed updates**: installs only four-digit signed release tags
 - **Statistics**: completed tasks, overdue counts, average delay, regularity heatmap, and breakdown by course
 - **Agent tokens**: read-only token for local AI assistants
