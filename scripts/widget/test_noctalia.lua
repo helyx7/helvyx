@@ -134,7 +134,7 @@ checkProps(bar.tree)
 panel.render = function(t) checkProps(t) tree = t end
 
 assert(loadfile(dir .. "panel.luau"))()
-assert(fonts["fonts/playfair.woff2"] and fonts["fonts/franklin.woff2"])
+assert(fonts["fonts/playfair.ttf"] and fonts["fonts/franklin.ttf"])
 state["helvyx.data"] = nil
 onOpen()
 assert(says("Chargement…") and ran[#ran]:match("%-%-panel$"))

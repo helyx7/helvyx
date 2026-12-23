@@ -15,9 +15,9 @@ local DOCK = {
 }
 local PARAMS = { task = "task", event = "event" }
 
--- The app's fonts, shipped with their licences. nil keeps the shell's font.
-local serif = noctalia.loadFont("fonts/playfair.woff2")
-local sans = noctalia.loadFont("fonts/franklin.woff2")
+-- The app's fonts as TTF, with their licences: Noctalia 5.8 accepts a WOFF2 without an error but does not draw it.
+local serif = noctalia.loadFont("fonts/playfair.ttf")
+local sans = noctalia.loadFont("fonts/franklin.ttf")
 
 local data = nil
 local loading = false
