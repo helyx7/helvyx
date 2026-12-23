@@ -279,6 +279,30 @@ try {
       check("abandoned draft: kept in a new note", await until(async () => (await all()).some((entry) => entry.body_md === "TEXTE ABANDONNE")) && (await note(taken.id)).body_md === "ailleurs puis ici", (await note(taken.id)).body_md);
     }
 
+    // A gone page's draft taken after the list was read: the note reopened from that list must show it.
+    if (!only || only === "abandoned") {
+      const taken = await add("reopened", "début", { tags: ["avant"] });
+      const base = await note(taken.id);
+      await show(page, taken.id);
+      await page.js(`localStorage.setItem("helvyx-note-draft:gone:${taken.id}", JSON.stringify(${JSON.stringify({ id: taken.id, patch: { title: "TITRE GARDE", body_md: "TEXTE GARDE", tags: ["garde"], category: "Cours" }, base: { version: base.version, title: base.title, body_md: base.body_md }, sent: [], at: 0 })}))`);
+      await elsewhere(taken.id, { body_md: "ailleurs" });
+      await sleep(1500);
+      await page.js(`document.getElementById("noteBack").click()`);
+      await sleep(3000); // the page takes the draft, and no list is read after that
+      await page.js(`document.querySelector('.note-row[data-id="${taken.id}"][data-type="note"]').click()`);
+      await until(() => page.js(`document.querySelector(".note-editor")?.dataset.id === "${taken.id}"`));
+      const shown = () => page.js(`["noteTitle", "noteBody", "noteTags", "noteCategory"].map((id) => document.getElementById(id).value).join(" | ")`);
+      check("reopened before any list: the taken draft is shown, every field", await shown() === "TITRE GARDE | TEXTE GARDE | garde | Cours", await shown());
+      await page.js(`document.getElementById("noteTabWrite").click()`);
+      await type(page, " puis");
+      await type(page, " !", "noteTitle");
+      await sleep(1500);
+      const held = () => page.js(`Object.keys(localStorage).filter((key) => key.startsWith("helvyx-note-draft")).map((key) => JSON.parse(localStorage.getItem(key))).filter((draft) => draft.id === ${taken.id}).map((draft) => [draft.patch.title, draft.patch.body_md, String(draft.patch.tags), draft.patch.category].join(" | ")).join(" / ")`);
+      check("reopened before any list: a key press adds to the kept text", await held() === "TITRE GARDE ! | TEXTE GARDE puis | garde | Cours", await held());
+      if (await asks(page)) await page.js(`document.querySelector("#noteConflict [data-keep-both]").click()`);
+      await sleep(1500);
+    }
+
     // Typing goes on while the new note is being created, then while the list is read again.
     if (!only || only === "create") for (const how of ["keep both", "deleted elsewhere"]) {
       const old = await add(`typing on, ${how}`);

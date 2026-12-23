@@ -16,9 +16,9 @@
   --*: initial;
   --spacing: 4px;
   --breakpoint-narrow: 360px; --breakpoint-tablet: 801px; --breakpoint-wide: 1241px;
-  --color-ink: var(--ink); --color-ink2: var(--ink2); --color-line: var(--line); --color-rub: var(--rub); --color-transparent: transparent;
+  --color-ink: var(--ink); --color-ink2: var(--ink2); --color-line: var(--line); --color-rub: var(--rub); --color-leaf: var(--leaf); --color-transparent: transparent;
   --font-display: var(--font-display);
-  --font-weight-normal: 400; --font-weight-medium: 500;
+  --font-weight-normal: 400; --font-weight-medium: 500; --font-weight-semibold: 600;
 }
 
 /* Type roles of DESIGN.md, section 3. One shorthand each, as in almanach.css: it also resets the figures to those of the font.

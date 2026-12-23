@@ -224,7 +224,7 @@ def panel(tasks, events, past, now):
     if len(tooltip) == 1:
         tooltip += [["Aujourd’hui", plural(len(agenda), "événement") if agenda else "Rien de prévu"]]
     sides = (
-        plural(len(decide), "date passée").replace("date passées", "dates passées"),
+        plural(len(decide), "date passée").replace("date passées", "dates passées") if decide else "",  # no count at 0, like the page
         str(len(late)),
         plural(len(todo), "restante"),
         plural(len(agenda), "événement") if agenda else "Rien de prévu",
@@ -329,7 +329,7 @@ def check_panel(now):
     event = lambda n, title, begin, finish=None, **more: {"id": n, "title": title, "occurrence_start": begin, "occurrence_end": finish, "all_day": False, **more}
     empty = panel([], [], [], now)
     assert (empty["state"], empty["waiting"], empty["tooltip"]) == ("empty", 0, [["Helvyx", "Mardi 22 décembre 2026"], ["Aujourd’hui", "Rien de prévu"]])
-    assert [(part["title"], part["side"], part["rows"]) for part in empty["sections"]] == [("À décider", "0 date passée", []), ("À faire", "0 restante", []), ("Agenda", "Rien de prévu", [])]
+    assert [(part["title"], part["side"], part["rows"]) for part in empty["sections"]] == [("À décider", "", []), ("À faire", "0 restante", []), ("Agenda", "Rien de prévu", [])]
     assert (empty["day"], empty["weekday"], empty["month"], empty["week"]) == ("22", "Mardi", "décembre 2026", "Semaine 52, jour 356 de l’année")
     nasty = "<b>x</b>\n$(reboot) `id` \u202e"
     tasks = [task(1, "vieux", "2026-12-20T09:00:00Z"), task(2, "gardé", "2026-12-19T09:00:00Z", "late"), task(3, nasty, "2026-12-22T16:00:00Z"), task(4, "fait", "2026-12-20T09:00:00Z", "done"), task(5, "sans date", None)]
