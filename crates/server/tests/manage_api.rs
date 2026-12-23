@@ -2746,7 +2746,9 @@ async fn event_past_midnight_is_kept_listed_on_both_days_and_exported() {
         "{ics}"
     );
     assert!(
-        ics.contains("DTSTART:20261220T223000Z\nDTEND:20261221T010000Z"),
+        ics.contains(
+            "DTSTART;TZID=Europe/Zurich:20261220T233000\nDTEND;TZID=Europe/Zurich:20261221T020000"
+        ),
         "{ics}"
     );
 }
