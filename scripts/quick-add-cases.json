@@ -138,5 +138,9 @@
   {"text": "Payer !3", "title": "Payer", "date": null, "time": null, "repeat": null, "priority": 1},
   {"text": "Payer urgent!", "title": "Payer", "date": null, "time": null, "repeat": null, "priority": 3},
   {"text": "Payer !! !3", "title": "Payer", "date": null, "time": null, "repeat": null, "priority": 3},
-  {"text": "Payer !4", "title": "Payer !4", "date": null, "time": null, "repeat": null, "priority": 0}
+  {"text": "Payer !4", "title": "Payer !4", "date": null, "time": null, "repeat": null, "priority": 0},
+  {"text": "Cours lundi", "title": "Cours", "date": "2026-12-21", "time": null, "repeat": null},
+  {"text": "Cours lundi 14h", "title": "Cours", "date": "2026-12-21", "time": "14:00", "repeat": null},
+  {"text": "Cours lundi à 9h", "title": "Cours", "date": "2026-12-21", "time": "09:00", "repeat": null},
+  {"text": "Cours aujourd'hui", "title": "Cours", "date": "2026-12-14", "time": null, "repeat": null}
 ]

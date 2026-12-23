@@ -315,20 +315,19 @@ fn piece_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> 
         _ => {}
     }
     if let Some(wd) = weekday_of(n) {
-        // Bare weekday: the next one, today included. "... prochain": never today.
-        let mut days = (wd.num_days_from_monday() as i64
+        // A weekday name is the next such day, never today ("aujourd'hui" says today). Same as the page.
+        let days = match (wd.num_days_from_monday() as i64
             - today.weekday().num_days_from_monday() as i64)
-            .rem_euclid(7);
+            .rem_euclid(7)
+        {
+            0 => 7,
+            days => days,
+        };
         let next = toks
             .get(i + 1)
             .is_some_and(|x| matches!(x.n.as_str(), "prochain" | "prochaine"));
-        if next {
-            if days == 0 {
-                days = 7;
-            }
-            return Some((2, Piece::Day(today + Duration::days(days))));
-        }
-        return Some((1, Piece::Day(today + Duration::days(days))));
+        let used = if next { 2 } else { 1 };
+        return Some((used, Piece::Day(today + Duration::days(days))));
     }
     let (used, date) = date_at(toks, i, today)?;
     date.map(|d| (used, Piece::Day(d)))
@@ -890,7 +889,7 @@ mod tests {
                 "Mail au prof aujourd'hui",
                 "task | Mail au prof | 2026-12-14",
             ),
-            ("Dentiste lundi", "task | Dentiste | 2026-12-14"),
+            ("Dentiste lundi", "task | Dentiste | 2026-12-21"),
             ("Dentiste mardi", "task | Dentiste | 2026-12-15"),
             ("Dentiste lundi prochain", "task | Dentiste | 2026-12-21"),
             ("Revue vendredi prochain", "task | Revue | 2026-12-18"),
