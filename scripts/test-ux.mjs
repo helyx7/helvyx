@@ -117,10 +117,13 @@ const evaluate = async (expression) => {
   return r.result.value;
 };
 // Wait until `expression` is true (10 s at most): a busy machine renders late.
+// Fails with its expression when it never becomes true: a wait that gives up in silence hides a fault and costs 10 s.
 const until = async (expression) => {
-  for (let i = 0; i < 50; i++) { if (await evaluate(`Boolean(${expression})`).catch(() => false)) return; await sleep(200); }
+  let cause = "";
+  for (let i = 0; i < 50; i++) { try { if (await evaluate(`Boolean(${expression})`)) return; cause = ""; } catch (error) { cause = ` (${error.message || error})`; } await sleep(200); }
+  throw new Error(`never true in 10 s: ${expression}${cause}`);
 };
-const loaded = '!document.querySelector("#pageView .skeleton, #pageView [aria-busy=\\"true\\"]") && document.querySelector("#pageView h1")';
+const loaded = '!document.querySelector("#pageView .skeleton, #pageView [aria-busy=\\"true\\"]") && document.querySelector("#pageView h1, #loginForm")';
 const go = async (url) => { await send("Page.navigate", { url }); await sleep(400); await until(loaded); await sleep(300); };
 const shot = async (name) => {
   const { data } = await send("Page.captureScreenshot", { format: "png" });
