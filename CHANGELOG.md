@@ -3,7 +3,7 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
-## [Non publié]
+## [0.4.0.0] - 2026-12-23
 
 - **Français et anglais** : la page existe dans les deux langues, au choix dans Réglages › Apparence. Les messages du serveur et la saisie de l’ajout rapide restent en français.
 - **Toute la largeur** : la page va d’un bord à l’autre ; les réglages utilisent toute la place.
