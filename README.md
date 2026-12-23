@@ -12,9 +12,9 @@
 
 ## What this is / TL;DR
 
-- Self-hosted personal hub (single Rust binary + PostgreSQL, tested on 17 and 18 + build-free PWA) with a French or English interface.
+- Self-hosted personal hub (single Rust binary + PostgreSQL, tested on 17 and 18 + PWA with no front-end build to run) with a French or English interface.
 - Pulls calendars, tasks, files, feeds, and issues from ICS, CalDAV, WebDAV, RSS, GitHub, GitLab, and local folders (e.g., Obsidian vaults). Sources are read, never written back to.
-- Keeps your notes linked to events and documents, with accent-insensitive full-text search, overlap badges in Agenda, and phone reminders via ntfy.
+- Keeps your notes linked to events and documents, with accent-insensitive search (note and task text, document names), overlap badges in Agenda, and phone reminders via ntfy.
 - Runs privately on your own server under AGPL-3.0-or-later — inspectable and customizable.
 
 ## Why Helvyx?
@@ -38,19 +38,19 @@ Student deadlines are scattered across portals, calendars, meeting apps, and not
 - **Agenda**: Day, Week, Month, and List views, per-calendar colors, imported (ICS, CalDAV) or manual events including multi-day spans, recurrences, reminders, and **Overlap** badges on timed events that share time
 
 **Read and write**
-- **Notes & Docs**: unified workspace with clean human-readable document titles (raw filenames kept quietly underneath), raised reader header panels, type/size/date/folder metadata, and previews/annotations for PDF, images, CSV/XLSX, text, Markdown, and Office files
+- **Notes & Docs**: unified workspace with clean human-readable document titles (raw filenames kept quietly underneath), raised reader header panels, type/size/date/folder metadata, and previews for PDF, images, CSV, spreadsheets (XLSX, XLS, ODS), Word (DOCX), text, and Markdown
 - **Notes**: Markdown, `[[wikilinks]]` to notes and documents (including frontmatter links), backlinks, pinning, tags, and local draft recovery with conflict resolution across devices
 - **Clean titles everywhere**: the `Ctrl K` palette and dialogs show the same readable document titles, with the file type beside them
-- **Full-text search**: PostgreSQL GIN indexes, accent-insensitive prefix matching and French stemming. Notes, tasks, and documents can be ordered by relevance, title matches first (the Notes page keeps its usual order)
+- **Full-text search**: PostgreSQL GIN indexes, accent-insensitive prefix matching and French stemming. Documents are searched by name, not by content. Notes, tasks, and documents can be ordered by relevance, title matches first (the Notes page keeps its usual order)
 - **Inbox**: triage imported items — read, turn into a task, schedule, or archive
 
 **Stay notified**
-- **ntfy**: phone push reminders with action buttons (**Done**, **+1 h**, **Tomorrow 8:00**)
+- **ntfy**: phone push reminders with action buttons in French (**Terminer**, **+1 h**, **Demain 8h**)
 - **Desktop**: local desktop notifications
 - **Digest & quiet hours**: daily morning summary with silence during chosen hours
 
 **Everywhere**
-- **PWA & Android APK**: installable on Chrome, Android, Safari, and iOS with offline view; signed TWA APK sharing the same data as the PWA
+- **PWA & Android APK**: installable on Chrome, Android, Safari, and iOS with offline view; you can also build your own signed TWA APK ([ANDROID.md](docs/guides/ANDROID.md)), which shares the PWA's data
 - **Desktop widget**: today's tasks and agenda in Noctalia (hover preview + click panel), Waybar, or SwiftBar (macOS) — see [docs/guides/WIDGET.md](docs/guides/WIDGET.md)
 - **Mobile-first ergonomics**: bottom navigation bar, **More** menu, dedicated search button, and a unified 44 px control system across Noir, Blanc, and Automatic themes
 - **FR / EN interface**: switch language in Settings; units, labels, and dates follow. Server messages and quick add stay French
@@ -59,7 +59,7 @@ Student deadlines are scattered across portals, calendars, meeting apps, and not
 **Stay in control**
 - **Backups & Trash**: local `pg_dump` backup script plus encrypted off-site copy; restore, permanent delete, and configurable auto-cleanup
 - **Self-maintaining database**: a sync of all sources deletes sync history older than 90 days (keeping the last success and last error of each source); event time spans are stored and indexed for Agenda queries
-- **Signed updates**: installs only four-digit signed release tags
+- **Signed updates**: the server's automatic update installs only four-digit signed release tags (the desktop `update.sh` pulls and builds without a signature check)
 - **Statistics**: completed tasks, overdue counts, average delay, regularity heatmap, and breakdown by course
 - **Agent tokens**: read-only token for local AI assistants
 
@@ -69,7 +69,7 @@ Student deadlines are scattered across portals, calendars, meeting apps, and not
 - **Core & sources**: config, PostgreSQL database (16 or later; 17 and 18 tested in CI) with relevance-ranked search, argon2 auth, ICS, CalDAV (with calendar discovery), WebDAV, RSS, GitHub and GitLab (assigned issues and pull/merge requests, read-only), and local folders; manual or scheduled sync; exported ICS calendar feed
 - **Server**: login, dashboard, tasks, notes, documents, calendar, stats, inbox, trash; create, filter, remind, reschedule, complete, keep overdue, flag overlapping events
 - **Notifications**: ntfy and desktop with action buttons, daily digest, quiet hours
-- **Interface & Android**: responsive PWA with unified 44 px control system, FR/EN UI, Noir (default) / Blanc / Automatic themes, clean document reader panels, Agenda overlap badges, offline screen, and signed TWA APK (since v0.3.1.0)
+- **Interface & Android**: responsive PWA with unified 44 px control system, FR/EN UI, Noir (default) / Blanc / Automatic themes, clean document reader panels, Agenda overlap badges, offline screen, and a guide to build a signed TWA APK (since v0.3.1.0)
 
 **Not yet**
 - Microsoft Graph (Outlook, Teams, SharePoint) — ICS fallback is already supported
@@ -158,8 +158,10 @@ helvyx notify history         # last 20 notifications
 <summary>Tests</summary>
 
 ```bash
+./scripts/test-db.sh start         # throwaway PostgreSQL (Docker), needed by cargo test
 cargo test --workspace            # Rust unit & integration tests (PG 17/18)
 node scripts/test-quick-add.mjs   # quick add, no browser
+cargo build -p helvyx-cli         # needed by test-ux.mjs, with Chromium installed
 node scripts/test-ux.mjs          # pages in Chromium, throwaway server
 ```
 
