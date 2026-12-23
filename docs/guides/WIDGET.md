@@ -91,7 +91,8 @@ Pas encore essayé sur un Mac : seule la sortie du script a été vérifiée.
 
 ## 4. Noctalia
 
-Le dossier `scripts/widget/noctalia/` est un plugin pour la barre Noctalia. Il affiche la même chose que dans Waybar.
+Le dossier `scripts/widget/noctalia/` est un plugin pour la barre Noctalia. Il affiche la journée dans la barre, avec un aperçu au survol
+et un petit panneau au clic.
 Fais d'abord l'étape 1, puis depuis le dossier du dépôt :
 
 ```bash
@@ -101,8 +102,19 @@ cp -r scripts/widget/noctalia/. ~/.local/share/noctalia/plugins/helvyx/
 noctalia msg plugins enable local/helvyx
 ```
 
-Ajoute ensuite le widget « Helvyx » à ta barre. Dans ses réglages, mets l'adresse de ton Helvyx (elle commence par `https://` ou `http://`) : un clic l'ouvre et
-relit la journée. Sans adresse, le clic relit seulement.
+Ajoute ensuite le widget « Helvyx » à ta barre. Dans les réglages du **plugin**, mets l'adresse de ton Helvyx (elle
+commence par `https://` ou `http://`). Sans adresse, le panneau s'affiche mais ses liens sont désactivés.
+
+- **Au survol** : le prochain événement, ce qui est « À décider » ou « Gardées en retard », et les tâches « À faire ».
+  Trois lignes par rubrique, puis « et N autres ».
+- **Au clic** : le panneau s'ouvre sous la barre ; un second clic le ferme. Il montre la date, « À décider »,
+  « Gardées en retard », « À faire » et « Agenda » du jour. Une ligne ouvre l'élément dans Helvyx. En bas :
+  Aujourd'hui, Tâches, Agenda, Boîte de réception. Le bouton en haut actualise.
+- Le panneau montre d'abord les données déjà lues, puis les relit. La barre relit toutes les 5 minutes.
+- Il ne modifie rien : on ne peut pas cocher une tâche.
+
+Pour mettre à jour, recopie le script **et** le dossier avec les commandes ci-dessus.
+Vérifier le plugin sans Noctalia : `lua scripts/widget/test_noctalia.lua`.
 
 ## Limites
 

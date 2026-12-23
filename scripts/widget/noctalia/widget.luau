@@ -1,4 +1,4 @@
--- The bar: today in one line, a preview on hover. Click: refresh and open Helvyx.
+-- The bar: today in one line, a preview on hover. Click: open or close the panel.
 local common = require("./common.luau")
 local COLORS = { late = "error", offline = "outline", auth = "outline", config = "outline", empty = "outline" }
 
@@ -24,9 +24,5 @@ function update()
 end
 
 function onClick()
-  local url = common.url("/?view=today")
-  if url then
-    noctalia.runAsync({ "xdg-open", url })
-  end
-  update()
+  noctalia.togglePanel("local/helvyx:panel")
 end
