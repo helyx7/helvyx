@@ -3,6 +3,10 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.3.1.8] - 2026-12-23
+
+- **Ajout rapide par l’API** : un texte qui finit par « à », « a », « le », « de » ou « vers », comme « Vitamine A », arrêtait tout le serveur et la tâche était perdue. Il est maintenant enregistré en entier. L’ajout depuis la page n’était pas touché.
+
 ## [0.3.1.7] - 2026-12-23
 
 - **Tâche cochée** : elle reste cochée même si tu recharges ou fermes la page juste après ; « Annuler » marche toujours.
