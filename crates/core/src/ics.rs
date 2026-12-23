@@ -667,13 +667,20 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
     if events.iter().any(|e| zone_of(e).is_some()) {
         s.push_str(&vtimezone(tz, Utc::now().year()));
     }
-    // Days whose occurrence is written as a moved row. Excluding them too would hide the row in some readers.
-    let moved_days: std::collections::HashSet<(&str, NaiveDate)> = events
+    // Slots written as a moved row. Excluding them too would hide the row in some readers. A slot is the instant;
+    // the day is kept as well, for all-day series and for exclusions given by date.
+    let moved_slots: Vec<(&str, DateTime<Utc>, NaiveDate)> = events
         .iter()
         .filter_map(|e| {
             let (master, moved_from) = split_moved_uid(&e.uid);
             let original = e.recurrence_id.or(moved_from)?;
-            Some((master, original.with_timezone(&tz).date_naive()))
+            let day = original.with_timezone(&tz).date_naive();
+            // A move given by date sits at the series' start time (see RECURRENCE-ID below).
+            let series_time = events
+                .iter()
+                .find(|m| m.uid == master && !m.all_day && m.exdate_days.contains(&day))
+                .and_then(|m| local_start_on(m.start, day, tz));
+            Some((master, series_time.unwrap_or(original), day))
         })
         .collect();
     for e in events {
@@ -749,9 +756,19 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
             }
         }
         let is_series = e.recurrence_id.or(moved_from).is_none();
-        let moved = |day: NaiveDate| is_series && moved_days.contains(&(master, day));
+        let moved = |at: Option<DateTime<Utc>>, day: NaiveDate| {
+            is_series
+                && moved_slots.iter().any(|(m, slot, on)| {
+                    *m == master
+                        && if e.all_day {
+                            *on == day
+                        } else {
+                            at == Some(*slot)
+                        }
+                })
+        };
         for x in &e.exdates {
-            if moved(x.with_timezone(&tz).date_naive()) {
+            if moved(Some(*x), x.with_timezone(&tz).date_naive()) {
                 continue;
             }
             if e.all_day {
@@ -764,7 +781,7 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
             }
         }
         for d in &e.exdate_days {
-            if moved(*d) {
+            if moved(local_start_on(e.start, *d, tz), *d) {
                 continue;
             }
             if e.all_day {
@@ -933,6 +950,22 @@ BEGIN:VEVENT\r\nUID:p\r\nRECURRENCE-ID;VALUE=DATE:20270405\r\nDTSTART:20270406T1
         assert!(
             master.contains("EXDATE;TZID=Europe/Zurich:20270211T190000"),
             "{master}"
+        );
+    }
+
+    #[test]
+    fn only_the_moved_time_loses_its_exclusion_on_a_day_with_two() {
+        let tz = chrono_tz::Europe::Zurich;
+        // Two times a day: 09:00 is moved, 17:00 is deleted.
+        let input = "BEGIN:VCALENDAR\r\n\
+BEGIN:VEVENT\r\nUID:h\r\nRRULE:FREQ=DAILY;BYHOUR=9,17\r\nDTSTART:20270201T080000Z\r\nEXDATE:20270202T160000Z\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:h\r\nRECURRENCE-ID:20270202T080000Z\r\nDTSTART:20270202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let out = calendar("Test", &parse(input, tz).events, tz);
+        let excluded: Vec<&str> = out.lines().filter(|l| l.starts_with("EXDATE")).collect();
+        assert_eq!(
+            excluded,
+            ["EXDATE;TZID=Europe/Zurich:20270202T170000"],
+            "{out}"
         );
     }
 
