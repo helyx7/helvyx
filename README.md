@@ -24,10 +24,10 @@ Student deadlines are scattered across portals, calendars, meeting apps, and not
 <p align="center"><img src="docs/screenshots/today-desktop.png" alt="Today view in Noir theme: overdue decisions, large date with engraved mountain-and-sun illustration, and today's tasks" width="100%"></p>
 
 <table><tr><td width="40%"><img src="docs/screenshots/today-desktop-blanc.png" alt="The same Today view in Blanc theme" width="100%"></td>
-<td width="40%"><img src="docs/screenshots/agenda-desktop.png" alt="Weekly Agenda in Noir theme: one card per day, per-calendar color and dot, tasks below events" width="100%"></td>
+<td width="40%"><img src="docs/screenshots/agenda-desktop.png" alt="Weekly Agenda in Noir theme: a color and dot per calendar, an Overlap badge on two events at the same time, tasks below events" width="100%"></td>
 <td width="20%"><img src="docs/screenshots/today-phone.png" alt="Today view on mobile with bottom navigation bar" width="100%"></td></tr></table>
 
-<p align="center"><img src="docs/screenshots/notes-desktop.png" alt="Notes page in Noir theme: note list on the left, talk outline open on the right" width="100%"></p>
+<p align="center"><img src="docs/screenshots/notes-desktop.png" alt="Notes & Docs in Noir theme: notes and documents with clean titles on the left, a Markdown document open on the right" width="100%"></p>
 
 ## Features
 
