@@ -82,9 +82,9 @@
       body.innerHTML = `<iframe class="doc-frame" src="${fileUrl}#view=FitH" title="${t("Aperçu de {0}", [esc(docTitle(doc.title))])}"></iframe><p class="panel-description">${t("Le PDF ne s’affiche pas ?")} <a href="${fileUrl}" target="_blank" rel="noopener noreferrer">${t("Ouvrir le fichier")}</a></p>`;
     } else if (kind === "image") {
       // The button is not the area that scrolls: a scrolling button traps the keyboard in Firefox.
-      body.innerHTML = `<button class="btn btn-small" type="button" aria-pressed="false">${t("Agrandir l’image")}</button><div class="doc-zoom"><img class="doc-image" src="${fileUrl}" alt="${t("Aperçu de {0}", [esc(docTitle(doc.title))])}"></div>`;
+      body.innerHTML = `<button class="btn btn-small" type="button">${t("Agrandir l’image")}</button><div class="doc-zoom"><img class="doc-image" src="${fileUrl}" alt="${t("Aperçu de {0}", [esc(docTitle(doc.title))])}"></div>`;
       const [button, zoom] = body.children;
-      const toggle = () => button.setAttribute("aria-pressed", String(zoom.classList.toggle("is-zoomed")));
+      const toggle = () => { button.textContent = zoom.classList.toggle("is-zoomed") ? t("Réduire l’image") : t("Agrandir l’image"); };
       button.addEventListener("click", toggle);
       zoom.addEventListener("click", toggle);
     } else if (kind === "markdown" || kind === "docx") {

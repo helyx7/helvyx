@@ -539,6 +539,7 @@
     "Aperçu indisponible pour ce format. Télécharge le fichier pour le lire.": "No preview for this format. Download the file to read it.",
     "Aperçu de {0}": "Preview of {0}",
     "Agrandir l’image": "Enlarge the image",
+    "Réduire l’image": "Shrink the image",
     "Le PDF ne s’affiche pas ?": "The PDF does not show?",
     "Feuilles": "Sheets",
     "Document coupé : seule la première partie est affichée.": "Document cut: only the first part is shown.",

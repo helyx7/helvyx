@@ -1706,6 +1706,7 @@ input[type="checkbox"]:not([role="switch"], .switch input) { appearance: none; f
 .doc-kind { min-height: 20px; padding: 0 6px; border-color: var(--ctl); color: var(--ink); font: 500 13px/18px var(--font); }
 .note-row-title { overflow: visible; overflow-wrap: anywhere; } .note-row-meta { margin-top: 4px; font-variant-numeric: lining-nums tabular-nums; } .note-row-folder { overflow-wrap: anywhere; }
 .notes-side .search-bar { margin: 0; } .notes-side .docs-filters:empty { display: none; } .notes-side .notes-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+@media (min-width: 1800px) { .notes-side .knowledge-categories { flex-basis: 100%; } } /* the sort takes its own row, there is room */
 .note-list { grid-auto-rows: max-content; } /* else a list taller than the screen squeezes its rows to their min-height */
 .note-list .note-row { transition: background-color var(--t-touch) var(--e-in), box-shadow var(--t-in) var(--e-in); }
 .doc-sheet-tab { transition: background-color var(--t-touch), color var(--t-touch), scale var(--t-touch) var(--e-in); } .doc-sheet-tab:hover:not([aria-pressed="true"]) { background: var(--hover); } .doc-sheet-tab:active { scale: .97; }
