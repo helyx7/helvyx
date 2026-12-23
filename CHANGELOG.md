@@ -3,6 +3,14 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.4.0.1] - 2026-12-24
+
+- **Notes & Docs**: documents show a clean title instead of the raw file name, with type, size, date and folder on one line; search, the event and task panels and the item dialog do the same.
+- **Documents**: CSV files split into the right columns even with `;` or `,` inside quotes; tables scroll without cutting words; images have an Enlarge button.
+- **Agenda**: events that overlap have a red edge and an « Overlap » / « Chevauchement » badge in Day, Week and List.
+- **Controls**: buttons look the same on every screen and are at least 44 px high.
+- **Fixes**: saving a note no longer changes the row of a document with the same number; task filters stay after a resize; multi-day events show in Today; a refused sync setting no longer looks switched on.
+
 ## [0.4.0.0] - 2026-12-23
 
 - **Français et anglais** : la page existe dans les deux langues, au choix dans Réglages › Apparence. Les messages du serveur et la saisie de l’ajout rapide restent en français.
