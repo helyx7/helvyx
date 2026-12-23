@@ -1,0 +1,8 @@
+{
+  "settings": {
+    "url": {
+      "label": "Helvyx address",
+      "description": "Opened on click, for example https://helvyx.example.org"
+    }
+  }
+}
