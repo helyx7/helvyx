@@ -284,7 +284,9 @@ fn piece_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> 
         return Some((1, Piece::Priority(level as i64 + 1)));
     }
     // "!" and "urgent" (also "urgent!", "!!").
-    if n.trim_end_matches('!') == "urgent" || (!n.is_empty() && n.chars().all(|c| c == '!')) {
+    if (n.trim_end_matches('!') == "urgent" && !negated(toks, i))
+        || (!n.is_empty() && n.chars().all(|c| c == '!'))
+    {
         return Some((1, Piece::Priority(3)));
     }
     if let Some(tag) = tag_of(t.orig) {
@@ -350,6 +352,13 @@ fn date_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Option<Na
         .and_then(|y| year_of(&y.n));
     let used = if year.is_some() { 3 } else { 2 };
     Some((used, full_date(day_no, month, year, today)))
+}
+
+/// "pas urgent", "non urgent", "peu urgent", "pas très urgent": token `i` keeps its words and gives no priority.
+fn negated(toks: &[Tok], i: usize) -> bool {
+    let before = |k: usize| i.checked_sub(k).map_or("", |j| toks[j].n.as_str());
+    let no = |word: &str| matches!(word, "pas" | "non" | "peu");
+    no(before(1)) || (matches!(before(1), "tres" | "trop" | "si" | "vraiment") && no(before(2)))
 }
 
 /// Whether from token `i` on there are only times (with their filler words), tags and priority.

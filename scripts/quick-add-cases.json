@@ -142,5 +142,11 @@
   {"text": "Cours lundi", "title": "Cours", "date": "2026-12-21", "time": null, "repeat": null},
   {"text": "Cours lundi 14h", "title": "Cours", "date": "2026-12-21", "time": "14:00", "repeat": null},
   {"text": "Cours lundi à 9h", "title": "Cours", "date": "2026-12-21", "time": "09:00", "repeat": null},
-  {"text": "Cours aujourd'hui", "title": "Cours", "date": "2026-12-14", "time": null, "repeat": null}
+  {"text": "Cours aujourd'hui", "title": "Cours", "date": "2026-12-14", "time": null, "repeat": null},
+  {"text": "Pas urgent", "title": "Pas urgent", "date": null, "time": null, "repeat": null, "priority": 0},
+  {"text": "Non urgent demain", "title": "Non urgent", "date": "2026-12-15", "time": null, "repeat": null, "priority": 0},
+  {"text": "Ranger la cave, peu urgent", "title": "Ranger la cave, peu urgent", "date": null, "time": null, "repeat": null, "priority": 0},
+  {"text": "Ranger pas très urgent", "title": "Ranger pas très urgent", "date": null, "time": null, "repeat": null, "priority": 0},
+  {"text": "Rapport très urgent", "title": "Rapport très", "date": null, "time": null, "repeat": null, "priority": 3},
+  {"text": "Bravo ! dossier rendu", "title": "Bravo ! dossier rendu", "date": null, "time": null, "repeat": null, "priority": 0, "server": {"title": "Bravo dossier rendu", "priority": 3}, "why": "Le serveur lit « ! » seul comme une priorité depuis toujours ; à l'écran c'est de la ponctuation."}
 ]

@@ -2904,7 +2904,8 @@
     };
     const urge = (level) => { result.priority = Math.max(result.priority ?? 0, level); };
     take(/\s!([1-3])[,;:?.]*(?=\s)/g, (m) => urge({ 1: 3, 2: 2, 3: 1 }[m[1]]));
-    take(/\s(?:urgent!*|!+)[,;:?.]*(?=\s)/gi, () => urge(3));
+    // "pas urgent", "non urgent", "pas très urgent" keep their words. One "!" alone is French punctuation: it stays too.
+    take(/(?<!\s(?:pas|non|peu)(?:\s+(?:très|trop|si|vraiment))?\s*)\s(?:urgent!*|!{2,})[,;:?.]*(?=\s)/gi, () => urge(3));
     take(/\s#([\p{L}\p{N}_-]+)/gu, (m) => { result.tags.push(m[1]); });
     const startOfDay = (offsetDays) => {
       const date = startOfLocalDay(now);
