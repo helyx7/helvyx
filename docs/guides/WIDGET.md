@@ -1,6 +1,6 @@
 # Widget : tâches et agenda du jour dans la barre
 
-Un script affiche ta journée dans Waybar (Linux, NixOS) ou dans la barre de menus de macOS avec SwiftBar. Il lit Helvyx
+Un script affiche ta journée dans Waybar (Linux, NixOS), dans Noctalia ou dans la barre de menus de macOS avec SwiftBar. Il lit Helvyx
 et ne modifie rien. Il lui faut Python 3.9 ou plus, sans rien d'autre à installer.
 
 | Ce que tu vois | Classe CSS | Quand |
@@ -88,6 +88,21 @@ Copie le script dans le dossier des plugins de SwiftBar sous le nom `helvyx.5m.p
 rends-le exécutable. SwiftBar est reconnu tout seul. Le fichier de réglage est le même.
 
 Pas encore essayé sur un Mac : seule la sortie du script a été vérifiée.
+
+## 4. Noctalia
+
+Le dossier `scripts/widget/noctalia/` est un plugin pour la barre Noctalia. Il affiche la même chose que dans Waybar.
+Fais d'abord l'étape 1, puis depuis le dossier du dépôt :
+
+```bash
+install -Dm 755 scripts/widget/helvyx_widget.py ~/.local/bin/helvyx-widget
+mkdir -p ~/.local/share/noctalia/plugins/helvyx
+cp -r scripts/widget/noctalia/. ~/.local/share/noctalia/plugins/helvyx/
+noctalia msg plugins enable local/helvyx
+```
+
+Ajoute ensuite le widget « Helvyx » à ta barre. Dans ses réglages, mets l'adresse de ton Helvyx (elle commence par `https://` ou `http://`) : un clic l'ouvre et
+relit la journée. Sans adresse, le clic relit seulement.
 
 ## Limites
 
