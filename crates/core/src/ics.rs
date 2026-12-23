@@ -145,8 +145,16 @@ fn local_start_on(start: DateTime<Utc>, day: NaiveDate, tz: Tz) -> Option<DateTi
     crate::recurrence::to_utc(tz, day.and_time(time))
 }
 
+/// End of the all-day span `start..end`: the local midnight nearest to `end`, so a 23 h or 25 h day stays one day.
+/// Also puts right the ends stored as "start + n x 24 h".
+pub fn whole_days_end(start: DateTime<Utc>, end: DateTime<Utc>, tz: Tz) -> DateTime<Utc> {
+    let first = start.with_timezone(&tz).date_naive();
+    let last = (end + Duration::hours(12)).with_timezone(&tz).date_naive();
+    all_day_end(start, (last - first).num_days(), tz).unwrap_or(end)
+}
+
 /// End of an all-day event lasting `days` local days: local midnight of the day after, in UTC.
-fn all_day_end(start: DateTime<Utc>, days: i64, tz: Tz) -> Option<DateTime<Utc>> {
+pub fn all_day_end(start: DateTime<Utc>, days: i64, tz: Tz) -> Option<DateTime<Utc>> {
     let first = start.with_timezone(&tz).date_naive();
     let last = first.checked_add_signed(Duration::try_days(days)?)?;
     match tz
@@ -605,7 +613,7 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
             )));
             let end = e
                 .end
-                .map(|d| d.with_timezone(&tz))
+                .map(|d| whole_days_end(e.start, d, tz).with_timezone(&tz))
                 .unwrap_or(start + chrono::Duration::days(1));
             s.push_str(&fold(&format!("DTEND;VALUE=DATE:{}", end.format("%Y%m%d"))));
         } else {
@@ -717,6 +725,41 @@ mod tests {
         assert!(out.contains("DTEND;VALUE=DATE:20261225"));
         assert!(out.contains("UID:xATTENDEEevil@xy"), "{out}");
         assert!(out.contains("RRULE:FREQ=DAILYATTENDEEx"));
+    }
+
+    #[test]
+    fn all_day_export_keeps_its_days_when_the_stored_end_is_off_by_an_hour() {
+        let tz = chrono_tz::Europe::Zurich;
+        for (start, end, days) in [
+            (
+                "2027-03-27T23:00:00Z",
+                "2027-03-28T23:00:00Z",
+                ["20270328", "20270329"],
+            ),
+            (
+                "2027-10-30T22:00:00Z",
+                "2027-10-31T22:00:00Z",
+                ["20271031", "20271101"],
+            ),
+        ] {
+            let input = format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART:{}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+                "20270101T000000Z"
+            );
+            let mut ev = parse(&input, tz).events.remove(0);
+            ev.all_day = true;
+            ev.start = DateTime::parse_from_rfc3339(start).unwrap().to_utc();
+            ev.end = Some(DateTime::parse_from_rfc3339(end).unwrap().to_utc());
+            let out = calendar("Test", &[ev], tz);
+            assert!(
+                out.contains(&format!("DTSTART;VALUE=DATE:{}", days[0])),
+                "{out}"
+            );
+            assert!(
+                out.contains(&format!("DTEND;VALUE=DATE:{}", days[1])),
+                "{out}"
+            );
+        }
     }
 
     #[test]
