@@ -3,7 +3,7 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
-## [Non publié]
+## [0.3.3.0] - 2026-12-23
 
 - **Agenda, nouvelle présentation** : blocs doux et arrondis, une couleur et un point par agenda, toute la largeur de l’écran, dans les vues Jour, Semaine, Mois et Liste.
 - **Vue Jour** : à côté des heures, les journées entières, ce qui est à rendre et la suite.
