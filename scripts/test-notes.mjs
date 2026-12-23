@@ -235,6 +235,27 @@ try {
       await elsewhere(id, { body_md: "ailleurs" });
       check(`list ${wait} ms late: a real change elsewhere is still shown`, await until(async () => await typed(page) === "ailleurs", 4000), await typed(page));
     }
+
+    // The draft of a page that died, its note open here.
+    if (!only || only === "abandoned") {
+      const taken = await add("abandoned draft");
+      const base = await note(taken.id);
+      await show(page, taken.id);
+      await page.js(`localStorage.setItem("helvyx-note-draft:gone:${taken.id}", JSON.stringify(${JSON.stringify({ id: taken.id, patch: { body_md: "TEXTE ABANDONNE" }, base: { version: base.version, title: base.title, body_md: base.body_md }, sent: [], at: 0 })}))`);
+      await elsewhere(taken.id, { body_md: "ailleurs" });
+      await sleep(2500);
+      await type(page, " puis ici");
+      await sleep(1500);
+      const kept = async () => await page.js(`Object.keys(localStorage).some((key) => key.startsWith("helvyx-note-draft") && JSON.parse(localStorage.getItem(key)).patch.body_md === "TEXTE ABANDONNE")`) || (await all()).some((entry) => entry.body_md.includes("TEXTE ABANDONNE"));
+      check("abandoned draft, note open: typing does not erase it", await kept(), await page.js("JSON.stringify(localStorage)"));
+      check("abandoned draft, note open: what is typed is saved", (await all()).some((entry) => entry.body_md === "ailleurs puis ici"), (await note(taken.id)).body_md);
+      await page.js(`document.getElementById("noteBack").click()`);
+      await sleep(2500);
+      await show(page, taken.id);
+      check("abandoned draft, note closed then opened: shown, the page asks", await until(() => asks(page), 4000) && await typed(page) === "TEXTE ABANDONNE", await typed(page));
+      await page.js(`document.querySelector("#noteConflict [data-keep-both]").click()`);
+      check("abandoned draft: kept in a new note", await until(async () => (await all()).some((entry) => entry.body_md === "TEXTE ABANDONNE")) && (await note(taken.id)).body_md === "ailleurs puis ici", (await note(taken.id)).body_md);
+    }
   }
 } catch (failure) {
   console.log(failure);

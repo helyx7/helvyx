@@ -4334,13 +4334,15 @@
   // The page is going away: any page may take its drafts at once.
   const releaseNoteDrafts = () => notesUI.drafts.forEach((draft) => storeDraft(draft, 0));
 
-  // Takes the drafts of pages that are gone. One draft per note at a time; the others wait their turn.
+  // Takes the drafts of pages that are gone. One draft per note at a time; the others wait their turn. The draft of the
+  // open note waits until it is closed: the editor shows another text, and the next key would replace the draft.
   function adoptNoteDrafts() {
     let taken = 0;
+    const opened = document.getElementById("knowledgeView") ? notesUI.active : null;
     try {
       for (const key of Object.keys(localStorage).filter((name) => name.startsWith(DRAFT_KEY) && !name.startsWith(`${DRAFT_KEY}${PAGE_ID}:`))) {
         const { at, ...draft } = JSON.parse(localStorage.getItem(key));
-        if (notesUI.drafts.has(draft.id) || Math.abs(Date.now() - at) < DRAFT_ABANDONED_MS) continue;
+        if (draft.id === opened || notesUI.drafts.has(draft.id) || Math.abs(Date.now() - at) < DRAFT_ABANDONED_MS) continue;
         notesUI.drafts.set(draft.id, { ...draft, adopted: true });
         storeDraft(draft);
         localStorage.removeItem(key);
