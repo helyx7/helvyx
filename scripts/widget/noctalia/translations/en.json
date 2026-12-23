@@ -1,5 +1,12 @@
 {
   "settings": {
+    "theme": {
+      "label": "Theme",
+      "description": "The app's two themes. Automatic follows the light or dark mode of Noctalia.",
+      "auto": "Automatic",
+      "noir": "Noir",
+      "blanc": "Blanc"
+    },
     "url": {
       "label": "Helvyx address",
       "description": "Address of the links in the panel. Must start with https:// or http://, for example https://helvyx.example.org"

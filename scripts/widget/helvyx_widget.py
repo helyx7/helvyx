@@ -144,12 +144,28 @@ def summary(tasks, events, now):
 
 WEEKDAYS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
 MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
+SHORT_MONTHS = ("janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc.")
 MAX_PANEL_ROWS = 30
 PREVIEW_ROWS = 3
 
 
 def french_date(day):
     return f"{WEEKDAYS[day.weekday()].capitalize()} {'1er' if day.day == 1 else day.day} {MONTHS[day.month - 1]} {day.year}"
+
+
+def short_date(date):
+    return f"{date.day} {SHORT_MONTHS[date.month - 1]}"
+
+
+def masthead(now):
+    """The date block of the page Aujourd'hui."""
+    return {
+        "date": french_date(now),
+        "day": str(now.day),
+        "weekday": WEEKDAYS[now.weekday()].capitalize(),
+        "month": f"{MONTHS[now.month - 1]} {now.year}",
+        "week": f"Semaine {now.isocalendar()[1]}, jour {now.timetuple().tm_yday} de l’année",
+    }
 
 
 def panel(tasks, events, past, now):
@@ -160,24 +176,26 @@ def panel(tasks, events, past, now):
     now = now.astimezone()
     start, end = midnight(now), midnight(now + timedelta(days=1))
 
-    def row(source, kind, time, note=""):
-        return {"kind": kind, "id": int(source["id"]), "time": time, "title": clean(source["title"]), "note": note}
+    def row(source, kind, time, meta=(), alert=False, warn=""):
+        meta = " · ".join(clean(part) for part in meta if part)
+        return {"kind": kind, "id": int(source["id"]), "time": time, "title": clean(source["title"]), "meta": meta, "alert": alert, "warn": warn}
 
     decide, late, todo, agenda, following = [], [], [], [], None
     for task in tasks:
         due = local(task["due_at"]) if task.get("due_at") else None
-        day = f"{due:%d.%m}" if due else ""
+        day = short_date(due) if due else ""
+        about = (task.get("category"),)
         if task["status"] == "late":
-            late.append((due or end, row(task, "task", day)))
+            late.append((due or end, row(task, "task", day, about, warn="Gardée en retard")))
         elif task["status"] != "open" or due is None:
             continue
         elif due < now:
-            decide.append((due, row(task, "task", day)))
+            decide.append((due, row(task, "task", day, about, alert=True)))
         elif due < end:
-            todo.append((due, row(task, "task", "journée" if task.get("due_all_day") else f"{due:%H:%M}")))
+            todo.append((due, row(task, "task", "Journée" if task.get("due_all_day") else f"{due:%H:%M}", about)))
     for event in past:
         begin = local(event["occurrence_start"])
-        decide.append((begin, row(event, "event", f"{begin:%d.%m}")))
+        decide.append((begin, row(event, "event", short_date(begin), (event.get("location"), event.get("source_name")))))
     for event in events:
         if event.get("hidden"):
             continue
@@ -185,10 +203,11 @@ def panel(tasks, events, past, now):
         finish = local(event["occurrence_end"]) if event.get("occurrence_end") else None
         if event["all_day"]:
             if begin < end and (finish or begin + timedelta(days=1)) > start:
-                agenda.append(((0, start), row(event, "event", "journée")))
+                agenda.append(((0, start), row(event, "event", "Journée", (event.get("location"), "toute la journée"))))
         elif begin < end and (begin >= start or (finish or begin) >= now):
-            time = f"{begin:%H:%M}" if begin >= start else f"{begin:%d.%m %H:%M}"
-            entry = row(event, "event", time, "terminé" if (finish or begin) < now else "")
+            time = f"{begin:%H:%M}" if begin >= start else short_date(begin)
+            ending = "terminé" if (finish or begin) < now else f"jusqu’à {finish:%H:%M}" if finish else ""
+            entry = row(event, "event", time, (event.get("location"), ending))
             agenda.append(((1, begin), entry))
             if (finish or begin) >= now and (following is None or (begin < start, begin) < following[0]):
                 following = (begin < start, begin), entry
@@ -204,15 +223,27 @@ def panel(tasks, events, past, now):
         tooltip += [[title if index == 0 else "", line] for index, line in enumerate(lines)]
     if len(tooltip) == 1:
         tooltip += [["Aujourd’hui", plural(len(agenda), "événement") if agenda else "Rien de prévu"]]
+    sides = (
+        plural(len(decide), "date passée").replace("date passées", "dates passées"),
+        str(len(late)),
+        plural(len(todo), "restante"),
+        plural(len(agenda), "événement") if agenda else "Rien de prévu",
+    )
+    empties = (
+        ("Rien à rattraper", "Toutes tes échéances passées ont une suite."),
+        None,  # « Gardées en retard » only shows when it has something, like the page
+        ("Rien de prévu aujourd’hui", ""),
+        ("Journée libre", ""),
+    )
     sections = [
-        {"title": title, "count": len(rows), "rows": rows[:MAX_PANEL_ROWS], "more": max(0, len(rows) - MAX_PANEL_ROWS)}
-        for title, rows in groups if rows
+        {"title": title, "side": side, "empty": empty, "rows": rows[:MAX_PANEL_ROWS], "more": max(0, len(rows) - MAX_PANEL_ROWS)}
+        for (title, rows), side, empty in zip(groups, sides, empties) if rows or empty
     ]
-    return {"state": state, "bar": bar, "date": french_date(now), "message": "", "tooltip": tooltip, "waiting": len(decide) + len(late), "sections": sections}
+    return {"state": state, "bar": bar, **masthead(now), "message": "", "tooltip": tooltip, "waiting": len(decide) + len(late), "sections": sections}
 
 
 def panel_problem(state, text, hint, now):
-    return {"state": state, "bar": text, "date": french_date(now.astimezone()), "message": hint, "tooltip": [["Helvyx", hint]], "sections": []}
+    return {"state": state, "bar": text, **masthead(now.astimezone()), "message": hint, "tooltip": [["Helvyx", hint]], "waiting": 0, "sections": []}
 
 
 def waybar(state, text, sections):
@@ -297,8 +328,9 @@ def check_panel(now):
     task = lambda n, title, due, status="open", all_day=False: {"id": n, "title": title, "due_at": due, "status": status, "due_all_day": all_day}
     event = lambda n, title, begin, finish=None, **more: {"id": n, "title": title, "occurrence_start": begin, "occurrence_end": finish, "all_day": False, **more}
     empty = panel([], [], [], now)
-    assert (empty["state"], empty["sections"], empty["tooltip"]) == ("empty", [], [["Helvyx", "Mardi 22 décembre 2026"], ["Aujourd’hui", "Rien de prévu"]])
-    assert empty["date"] == "Mardi 22 décembre 2026"
+    assert (empty["state"], empty["waiting"], empty["tooltip"]) == ("empty", 0, [["Helvyx", "Mardi 22 décembre 2026"], ["Aujourd’hui", "Rien de prévu"]])
+    assert [(part["title"], part["side"], part["rows"]) for part in empty["sections"]] == [("À décider", "0 date passée", []), ("À faire", "0 restante", []), ("Agenda", "Rien de prévu", [])]
+    assert (empty["day"], empty["weekday"], empty["month"], empty["week"]) == ("22", "Mardi", "décembre 2026", "Semaine 52, jour 356 de l’année")
     nasty = "<b>x</b>\n$(reboot) `id` \u202e"
     tasks = [task(1, "vieux", "2026-12-20T09:00:00Z"), task(2, "gardé", "2026-12-19T09:00:00Z", "late"), task(3, nasty, "2026-12-22T16:00:00Z"), task(4, "fait", "2026-12-20T09:00:00Z", "done"), task(5, "sans date", None)]
     events = [event(10, "cours", "2026-12-22T14:00:00Z", "2026-12-22T15:00:00Z"), event(11, "fini", "2026-12-22T07:00:00Z", "2026-12-22T08:00:00Z"), event(12, "masqué", "2026-12-22T17:00:00Z", hidden=True), {**event(13, "férié", "2026-12-21T23:00:00Z"), "all_day": True}]
@@ -308,11 +340,13 @@ def check_panel(now):
     assert titles["À décider"] == ["vieux", "passé"] and titles["Gardées en retard"] == ["gardé"], titles
     assert titles["À faire"] == ["<b>x</b> $(reboot) `id`"], titles  # text as it is, one line, no direction mark
     assert titles["Agenda"] == ["férié", "fini", "cours"], titles
-    assert data["sections"][3]["rows"][1]["note"] == "terminé"
+    assert data["sections"][3]["rows"][1]["meta"] == "terminé" and data["sections"][3]["rows"][2]["meta"] == "jusqu’à 16:00"
+    assert data["sections"][0]["side"] == "2 dates passées" and data["sections"][0]["rows"][0]["alert"]
+    assert data["sections"][0]["rows"][0]["time"] == "20 déc." and data["sections"][1]["rows"][0]["warn"] == "Gardée en retard"
     assert data["state"] == "late" and data["tooltip"][1] == ["Prochain", "15:00 cours"] and data["waiting"] == 3, data["tooltip"]
     many = panel([task(n, str(n), "2026-12-22T16:00:00Z") for n in range(40)], [], [], now)
     assert many["tooltip"][-1] == ["", "et 37 autres"] and len(many["tooltip"]) == 5, many["tooltip"]
-    assert (many["sections"][0]["count"], len(many["sections"][0]["rows"]), many["sections"][0]["more"]) == (40, 30, 10)
+    assert (many["sections"][1]["side"], len(many["sections"][1]["rows"]), many["sections"][1]["more"]) == ("40 restantes", 30, 10)
     try:
         panel([], [], {"error": "x"}, now)
         raise AssertionError("past")
