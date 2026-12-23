@@ -52,6 +52,17 @@ const cases = [
   ["Appel 14h75", "Appel 14h75 | -"],
   ["Appel 25:00", "Appel 25:00 | -"],
   ["Appel 23h59", "Appel | 2026-12-14 23:59"],
+  // After an hour, a number followed by a month is the day, not the minutes.
+  ["Appel 8h 12 mars", "Appel | 2027-03-12 08:00"],
+  ["Appel 8 h 12 mars", "Appel | 2027-03-12 08:00"],
+  ["Appel à 8h 12 août 2028", "Appel | 2028-08-12 08:00"],
+  ["Appel 8h 31 février", "Appel 8h 31 février | - | impossible: 31 février"],
+  ["Appel 8h30 12 mars", "Appel | 2027-03-12 08:30"],
+  ["Appel 8h 30 12 mars", "Appel | 2027-03-12 08:30"],
+  ["Appel 12 mars 8h 30", "Appel | 2027-03-12 08:30"],
+  ["Appel 14 h 30 mars", "Appel | 2027-03-30 14:00"],
+  ["Appel 8h12 mars", "Appel mars | 2026-12-15 08:12"], // glued: minutes
+  ["Appel 8h 12", "Appel | 2026-12-15 08:12"],
   // Unchanged.
   ["Facture 18/12/2027", "Facture | 2027-12-18"],
   ["Déclaration 18.12", "Déclaration | 2026-12-18"],
