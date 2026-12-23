@@ -195,19 +195,20 @@ def panel(tasks, events, past, now):
 
     ordered = lambda pairs: [entry for _, entry in sorted(pairs, key=lambda pair: pair[0])]
     groups = [("À décider", ordered(decide)), ("Gardées en retard", ordered(late)), ("À faire", ordered(todo)), ("Agenda", ordered(agenda))]
-    tooltip = [["Prochain", f"{following[1]['time']} {following[1]['title']}"]] if following else []
+    tooltip = [["Helvyx", french_date(now)]]
+    tooltip += [["Prochain", f"{following[1]['time']} {following[1]['title']}"]] if following else []
     for title, rows in groups[:3]:
         more = len(rows) - PREVIEW_ROWS
         lines = [f"{entry['time']} {entry['title']}".strip() for entry in rows[:PREVIEW_ROWS]]
         lines += [f"et {plural(more, 'autre')}"] if more > 0 else []
         tooltip += [[title if index == 0 else "", line] for index, line in enumerate(lines)]
-    if not tooltip:
-        tooltip = [["Aujourd’hui", plural(len(agenda), "événement") if agenda else "Rien de prévu"]]
+    if len(tooltip) == 1:
+        tooltip += [["Aujourd’hui", plural(len(agenda), "événement") if agenda else "Rien de prévu"]]
     sections = [
         {"title": title, "count": len(rows), "rows": rows[:MAX_PANEL_ROWS], "more": max(0, len(rows) - MAX_PANEL_ROWS)}
         for title, rows in groups if rows
     ]
-    return {"state": state, "bar": bar, "date": french_date(now), "message": "", "tooltip": tooltip, "sections": sections}
+    return {"state": state, "bar": bar, "date": french_date(now), "message": "", "tooltip": tooltip, "waiting": len(decide) + len(late), "sections": sections}
 
 
 def panel_problem(state, text, hint, now):
@@ -296,7 +297,7 @@ def check_panel(now):
     task = lambda n, title, due, status="open", all_day=False: {"id": n, "title": title, "due_at": due, "status": status, "due_all_day": all_day}
     event = lambda n, title, begin, finish=None, **more: {"id": n, "title": title, "occurrence_start": begin, "occurrence_end": finish, "all_day": False, **more}
     empty = panel([], [], [], now)
-    assert (empty["state"], empty["sections"], empty["tooltip"]) == ("empty", [], [["Aujourd’hui", "Rien de prévu"]])
+    assert (empty["state"], empty["sections"], empty["tooltip"]) == ("empty", [], [["Helvyx", "Mardi 22 décembre 2026"], ["Aujourd’hui", "Rien de prévu"]])
     assert empty["date"] == "Mardi 22 décembre 2026"
     nasty = "<b>x</b>\n$(reboot) `id` \u202e"
     tasks = [task(1, "vieux", "2026-12-20T09:00:00Z"), task(2, "gardé", "2026-12-19T09:00:00Z", "late"), task(3, nasty, "2026-12-22T16:00:00Z"), task(4, "fait", "2026-12-20T09:00:00Z", "done"), task(5, "sans date", None)]
@@ -308,9 +309,9 @@ def check_panel(now):
     assert titles["À faire"] == ["<b>x</b> $(reboot) `id`"], titles  # text as it is, one line, no direction mark
     assert titles["Agenda"] == ["férié", "fini", "cours"], titles
     assert data["sections"][3]["rows"][1]["note"] == "terminé"
-    assert data["state"] == "late" and data["tooltip"][0] == ["Prochain", "15:00 cours"], data["tooltip"]
+    assert data["state"] == "late" and data["tooltip"][1] == ["Prochain", "15:00 cours"] and data["waiting"] == 3, data["tooltip"]
     many = panel([task(n, str(n), "2026-12-22T16:00:00Z") for n in range(40)], [], [], now)
-    assert many["tooltip"][-1] == ["", "et 37 autres"] and len(many["tooltip"]) == 4, many["tooltip"]
+    assert many["tooltip"][-1] == ["", "et 37 autres"] and len(many["tooltip"]) == 5, many["tooltip"]
     assert (many["sections"][0]["count"], len(many["sections"][0]["rows"]), many["sections"][0]["more"]) == (40, 30, 10)
     try:
         panel([], [], {"error": "x"}, now)

@@ -21,8 +21,22 @@ barWidget = {
   setText = function(v) bar.text = v end,
   setColor = function(v) bar.color = v end,
   setTooltip = function(v) bar.tooltip = v end,
+  render = function(v) bar.tree = v end,
+  isVertical = function() return false end,
   setGlyph = function() end,
 }
+
+ui = setmetatable({}, { __index = function(_, kind)
+  return function(props, children) return { type = kind, props = props or {}, children = children or {} } end
+end })
+local function barText()
+  local out = {}
+  for _, node in ipairs(bar.tree.children) do
+    if node.type == "label" then table.insert(out, node.props.text .. "/" .. tostring(node.props.color)) end
+  end
+  assert(bar.tree.children[1].type == "image" and bar.tree.children[1].props.path == "logo.png")
+  return table.concat(out, " ")
+end
 
 local loaded = {}
 function require(path)
@@ -39,7 +53,7 @@ local function answer(name, data)
 end
 
 local day = {
-  state = "late", bar = "1 en retard", date = "Mardi 22 décembre 2026", message = "",
+  state = "late", bar = "1 en retard", waiting = 1, date = "Mardi 22 décembre 2026", message = "",
   tooltip = { { "Prochain", "15:00 cours" }, { "À décider", "20.12 <b>x</b>" } },
   sections = {
     { title = "À décider", count = 1, more = 0, rows = { { kind = "task", id = 7, time = "20.12", title = "<b>x</b>", note = "" } } },
@@ -52,11 +66,14 @@ assert(loadfile(dir .. "widget.luau"))()
 update()
 assert(ran[#ran]:match("%-%-panel$"))
 answer("day", day)
-assert(bar.text == "1 en retard" and bar.color == "error")
+assert(barText() == "Helvyx/error · 1/error", barText())
 assert(#bar.tooltip == 2 and bar.tooltip[2].value == "20.12 <b>x</b>")
 update()
+answer("quiet", { state = "normal", waiting = 0, message = "", tooltip = {}, sections = {} })
+assert(barText() == "Helvyx/nil", barText())
+update()
 answer("garbage", nil)
-assert(bar.text == "Helvyx : erreur" and bar.color == "outline" and bar.tooltip[1].value:match("ancien"))
+assert(barText() == "Helvyx/outline" and bar.tooltip[1].value:match("ancien"), barText())
 -- Click: opens and closes the panel, runs nothing else.
 local before = #ran
 onClick()
@@ -66,9 +83,6 @@ assert(#ran == before + 2 and ran[#ran] == "toggle local/helvyx:panel")
 -- Panel.
 local tree, closed = nil, 0
 panel = { render = function(t) tree = t end, close = function() closed = closed + 1 end }
-ui = setmetatable({}, { __index = function(_, kind)
-  return function(props, children) return { type = kind, props = props or {}, children = children or {} } end
-end })
 local function find(node, match, found)
   found = found or {}
   if match(node) then table.insert(found, node) end
