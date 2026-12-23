@@ -44,7 +44,7 @@
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helvyx-shell-v29";
+  const PWA_CACHE_VERSION = "helvyx-shell-v30";
 
   const icons = {
     helvyx: '<svg viewBox="0 0 40 40" aria-hidden="true"><path fill="var(--ink)" d="M0 0h40v40H0z"/><path fill="var(--leaf)" d="M6 7h12v1.500h-2.500V19h9V8.500H22V7h12v1.500h-2.500v23H34V33H22v-1.500h2.500V20.500h-9v11H18V33H6v-1.500h2.500v-23H6z"/><circle cx="20" cy="19.700" r="4" fill="var(--sun)"/></svg>',
@@ -4299,7 +4299,7 @@
 
   // ---------- Notes: Markdown editor, preview, tags, pin, search (#26) ----------
   // The list is on the left; the open note on the right (phone: one or the other). Edits save by themselves.
-  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, drafts: new Map(), server: new Map(), base: null, retries: 0, tagError: "", tab: "preview", filter: "all", category: "", doc: null, docs: [], events: [] };
+  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, drafts: new Map(), server: new Map(), saves: new Map(), clock: 0, listed: 0, base: null, retries: 0, tagError: "", tab: "preview", filter: "all", category: "", doc: null, docs: [], events: [] };
 
   const noteTags = (note) => { try { return JSON.parse(note.tags || "[]"); } catch { return []; } };
 
@@ -4463,6 +4463,7 @@
         // A field typed again while the request ran keeps its newer value.
         for (const key of keys) if (key in patch && draft.patch[key] === patch[key]) delete draft.patch[key];
         notesUI.server.set(id, draft.base);
+        notesUI.saves.set(id, { at: ++notesUI.clock, note: saved });
         if (notesUI.active === id && !draft.stale) notesUI.base = draft.base;
         applySavedNote(id, saved, patch);
         if (Object.keys(draft.patch).length) storeDraft(draft);
@@ -4642,11 +4643,20 @@
     if (notesUI.q.trim()) params.set("q", notesUI.q.trim());
     if (notesUI.tag) params.set("tag", notesUI.tag);
     params.set("sort", notesUI.sort);
+    const asked = ++notesUI.clock;
     const data = await api(`/api/notes?${params}`);
+    if (asked < notesUI.listed) return; // a list asked later is already here
+    notesUI.listed = asked;
+    // A version does not say which of two is newer: a save answered after this list was asked for wins over the list.
+    data.notes = data.notes.map((note) => {
+      const save = notesUI.saves.get(note.id);
+      if (!(save?.at > asked)) return note;
+      if (save.note.version !== note.version) freshenNotes(); // the list may be the newer one: ask again
+      return { ...note, ...save.note };
+    });
     notesUI.server = new Map(data.notes.map((note) => [note.id, noteBase(note)]));
     notesUI.notes = data.notes.map(withDraft);
     notesUI.tags = data.tags;
-    return data;
   }
 
   // ---------- Knowledge workspace: notes and documents in one list, one reader ----------

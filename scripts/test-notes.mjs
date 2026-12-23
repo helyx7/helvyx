@@ -4,8 +4,8 @@
 //   cargo build -p helvyx-cli && node scripts/test-notes.mjs
 //
 // Throwaway server and browser profile, notes created through the API. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks
-// another binary. UX_ONLY=draft|conflict runs one half, so the two can run side by side.
-// "conflict" needs a server that gives each note a "version"; on an older one it is reported as skipped.
+// another binary. UX_ONLY=draft|conflict|list|abandoned|create runs one part alone.
+// All but "draft" need a server that gives each note a "version"; on an older one they are reported as skipped.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -30,7 +30,7 @@ const stopServer = () => new Promise((done) => { server.once("exit", done); serv
 const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--remote-debugging-port=${cdp}`, "--no-first-run", "--disable-gpu", `--user-data-dir=${join(tmp, "chrome")}`, "about:blank"], { stdio: "ignore", detached: true });
 const stop = (code) => { try { process.kill(-chrome.pid, "SIGKILL"); } catch { /* gone */ } server?.kill(); setTimeout(() => { rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); process.exit(code); }, 500); };
 process.on("SIGTERM", () => stop(2));
-setTimeout(() => { console.log("FAIL timeout"); stop(2); }, 110000).unref();
+setTimeout(() => { console.log("FAIL timeout"); stop(2); }, 170000).unref();
 
 const failed = [];
 const check = (name, ok, seen = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ` ${JSON.stringify(seen)}`}`); if (!ok) failed.push(name); };
@@ -192,6 +192,48 @@ try {
       const asked = await until(async () => await asks(page) || await asks(second), 5000);
       const texts = [(await note(shared.id)).body_md, await typed(page), await typed(second)];
       check("two tabs typing at once: both texts exist, one is asked", asked && texts.includes("début A B un") && texts.includes("début A B deux"), texts);
+    }
+  }
+
+  // Answers that arrive late. hold() keeps the answers of one kind of request back; the server has already done the work.
+  if ((!only || ["list", "abandoned", "create"].includes(only)) && (await add("probe late")).version !== undefined) {
+    page = await open("about:blank");
+    // The page looks for abandoned drafts every 20 s: every second here.
+    await page.send("Page.enable");
+    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: "const every = window.setInterval; window.setInterval = (run, ms, ...rest) => every(run, ms === 20000 ? 1000 : ms, ...rest);" });
+    await page.send("Page.navigate", { url: BASE });
+    await until(() => page.js(`!!window.HelvyxUI && !!document.querySelector("[data-view]")`));
+    await page.js(`(() => {
+      const real = window.fetch;
+      window.held = {};
+      window.fetch = async (url, options = {}) => {
+        const answer = await real(url, options);
+        const path = String(url).split("?")[0];
+        const kind = path === "/api/notes" ? (options.method === "POST" ? "create" : "list") : path.startsWith("/api/notes/") && options.method === "PATCH" ? "save" : "";
+        if (window.held[kind]) await new Promise((done) => setTimeout(done, window.held[kind]));
+        return answer;
+      };
+    })()`);
+    const hold = (kinds) => page.js(`window.held = ${JSON.stringify(kinds)}`);
+
+    // A list asked before a save and answered after it.
+    if (!only || only === "list") for (const wait of [300, 900, 2500]) {
+      const { id } = await add(`late list ${wait}`);
+      await show(page, id);
+      await hold({ list: wait });
+      let expected = "début";
+      const lost = [];
+      for (let word = 1; word <= 8; word += 1) {
+        await type(page, ` mot${word}`);
+        expected += ` mot${word}`;
+        for (let look = 0; look < 6; look += 1) { await sleep(170); const seen = await typed(page); if (seen !== expected) lost.push(seen); }
+      }
+      await sleep(wait + 600);
+      check(`list ${wait} ms late: no typed word leaves the screen`, !lost.length && await typed(page) === expected, lost[0] ?? await typed(page));
+      check(`list ${wait} ms late: the server has every word, no question`, await has(id, expected) && !await asks(page), (await note(id)).body_md);
+      await hold({});
+      await elsewhere(id, { body_md: "ailleurs" });
+      check(`list ${wait} ms late: a real change elsewhere is still shown`, await until(async () => await typed(page) === "ailleurs", 4000), await typed(page));
     }
   }
 } catch (failure) {
