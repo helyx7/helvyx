@@ -4657,11 +4657,36 @@
     return taken;
   }
 
+  // #108: a draft of the open note from a page that is gone cannot be taken while the editor shows another text.
+  // One line says it waits, and shows it on demand; closing the note takes it, with the usual choice.
+  function paintNoteWaiting() {
+    const box = document.getElementById("noteWaiting");
+    if (!box) return;
+    let waiting = null;
+    try {
+      const held = notesUI.notes.find((note) => note.id === notesUI.active);
+      for (const key of Object.keys(localStorage).filter((name) => name.startsWith(DRAFT_KEY) && !name.startsWith(`${DRAFT_KEY}${PAGE_ID}:`))) {
+        const draft = JSON.parse(localStorage.getItem(key));
+        if (!held || draft.id !== held.id || !draftHasText(draft) || Math.abs(Date.now() - draft.at) < DRAFT_ABANDONED_MS) continue;
+        const text = draftText(draft);
+        if (!sameText(text, held)) { waiting = text; break; }
+      }
+    } catch { /* storage unavailable: nothing waits */ }
+    const shown = waiting ? JSON.stringify(waiting) : "";
+    if ((box.dataset.shown ?? "") === shown) return; // an opened text stays open
+    box.dataset.shown = shown;
+    box.innerHTML = waiting ? `<div class="grid gap-1 border border-solid border-line p-4" role="status">
+      <p class="m-0"><strong>Un autre texte non enregistré de cette note attend.</strong></p>
+      <details><summary class="min-h-11 content-center underline">Le voir</summary><h3 class="m-0">${esc(waiting.title)}</h3><p class="m-0 max-h-60 overflow-auto whitespace-pre-wrap" tabindex="0">${esc(waiting.body_md || "Note vide")}</p><p class="field-hint">Il sera repris quand tu fermeras cette note.</p></details>
+    </div>` : "";
+  }
+
   // Shows the other tabs that this page still holds its drafts, and looks for abandoned ones.
   function keepNoteDrafts() {
     if (!state.user) return;
     notesUI.drafts.forEach((draft) => storeDraft(draft));
     if (adoptNoteDrafts()) flushNoteSave();
+    paintNoteWaiting();
   }
 
   const withDraft = (note) => {
@@ -5055,6 +5080,7 @@
         <button class="btn btn-small btn-quiet source-remove" type="button" id="noteDelete">Supprimer</button>
       </div>
       <div id="noteConflict"></div>
+      <div id="noteWaiting"></div>
       <label class="visually-hidden" for="noteTitle">Titre</label>
       <input id="noteTitle" class="note-title-input" maxlength="160" value="${note.title === "Sans titre" ? "" : esc(note.title)}" placeholder="Sans titre">
       <label class="visually-hidden" for="noteTags">Étiquettes</label>
@@ -5179,6 +5205,7 @@
       layout.classList.add("has-active");
       markCurrent();
       wireEditor(note);
+      paintNoteWaiting();
       if (draft?.conflict) paintNoteConflict(draft);
       else if (draft) setNoteStatus(id, "Non enregistré");
     };
@@ -5226,7 +5253,7 @@
         await reload();
         await open(note.id);
       });
-      document.getElementById("noteBack").addEventListener("click", async () => { await flushNoteSave(); await reload(); close(); });
+      document.getElementById("noteBack").addEventListener("click", async () => { await flushNoteSave(); await reload(); close(); keepNoteDrafts(); });
       document.getElementById("noteDelete").addEventListener("click", async () => {
         const ok = await confirmDialog({ title: `Supprimer « ${title.value || "Sans titre"} » ?`, message: "La note sera supprimée définitivement.", confirmLabel: "Supprimer" });
         if (!ok) return;
