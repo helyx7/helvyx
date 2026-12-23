@@ -3,7 +3,7 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
-## [Non publié]
+## [0.3.2.0] - 2026-12-23
 
 - **Notes** : ce que tu écris n’est plus perdu si la page est rechargée, si le navigateur se ferme d’un coup ou si le serveur est coupé ; le texte reste sur l’appareil et part dès que possible.
 - **Note modifiée sur deux appareils** : Helvyx le dit et te laisse choisir, garder les deux textes ou prendre l’autre version. Une note sans titre ne s’appelle plus « Sans titre » pour de vrai.
