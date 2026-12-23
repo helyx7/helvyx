@@ -137,7 +137,7 @@ Authentifiées (cookie) :
 | `POST /api/tasks/{id}/action` | `complete`, `reopen`, `keep_overdue`, `reschedule`, `snooze`, `cancel_reminder`, `dismiss` ([effets](../domain/tasks.md#actions-post-apitasksidaction)) |
 | `GET /api/documents?limit=&offset=&q=&source=` | liste des documents (1000 par défaut) |
 | `GET /api/documents/{id}/file` | téléchargement/affichage du blob |
-| `GET|POST /api/notes`, `PATCH|DELETE /api/notes/{id}` | notes (`GET` : `q`, `tag`, `sort`=updated\|title ; titres triés sans accents) |
+| `GET|POST /api/notes`, `PATCH|DELETE /api/notes/{id}` | notes (`GET` : `q`, `tag`, `sort`=updated\|title ; titres triés sans accents). Chaque note porte `version` (texte opaque, change avec le contenu) ; `PATCH` avec `base_version` périmée : 409, rien n’est écrit, `{error, note}` donne la note actuelle ; sans `base_version`, écrit toujours |
 | `POST /api/notes/render` | aperçu Markdown d’un brouillon (même rendu que la liste de documents) |
 | `GET|PUT /api/notes/settings` | tri par défaut et modèle de nouvelle note |
 | `GET /api/sources`, `POST /api/sources/{id}/sync` | état et synchro |

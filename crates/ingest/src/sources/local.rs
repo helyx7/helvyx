@@ -14,6 +14,9 @@ use walkdir::WalkDir;
 
 use super::{Fetched, IncomingDoc, IncomingItem, SourceFetcher};
 
+/// A file is read whole into memory.
+const MAX_FILE_MB: u64 = 50;
+
 #[derive(Deserialize)]
 pub struct LocalCfg {
     pub path: PathBuf,
@@ -47,6 +50,7 @@ impl SourceFetcher for LocalFolder {
             bail!("local folder does not exist: {}", root.display());
         }
         let mut out = Vec::new();
+        let mut skipped = Vec::new();
         let now = Utc::now();
         for entry in WalkDir::new(root)
             .max_depth(6)
@@ -63,15 +67,17 @@ impl SourceFetcher for LocalFolder {
             {
                 continue;
             }
-            let meta = entry.metadata().ok();
-            if meta.as_ref().is_some_and(|m| m.len() > 50 * 1024 * 1024) {
-                continue;
-            }
             let rel = path
                 .strip_prefix(root)
                 .unwrap_or(path)
                 .to_string_lossy()
                 .to_string();
+            let size = entry.metadata().map_or(0, |m| m.len());
+            if size > MAX_FILE_MB << 20 {
+                let mb = size.div_ceil(1 << 20);
+                skipped.push(format!("{rel} ({mb} Mo, {MAX_FILE_MB} Mo au plus)"));
+                continue;
+            }
             let title = path
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
@@ -83,6 +89,7 @@ impl SourceFetcher for LocalFolder {
                 Ok(b) => b,
                 Err(e) => {
                     tracing::warn!("skip {}: {e}", path.display());
+                    skipped.push(format!("{rel} (illisible)"));
                     continue;
                 }
             };
@@ -127,6 +134,7 @@ impl SourceFetcher for LocalFolder {
             complete: true,
             keep: Vec::new(),
             unreadable: 0,
+            skipped,
         })
     }
 }

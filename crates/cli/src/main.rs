@@ -391,12 +391,13 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
             );
         } else {
             println!(
-                "{name}: nouveaux={} mis à jour={} inchangés={} échecs={}{}",
+                "{name}: nouveaux={} mis à jour={} inchangés={} échecs={}{}{}",
                 o.new,
                 o.updated,
                 o.skipped,
                 o.failed,
-                o.error.map(|e| format!(" erreur={e}")).unwrap_or_default()
+                o.error.map(|e| format!(" erreur={e}")).unwrap_or_default(),
+                o.warning.map(|w| format!("\n  ! {w}")).unwrap_or_default()
             );
         }
     }
