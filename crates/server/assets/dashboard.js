@@ -2947,8 +2947,13 @@
     // In "8h 12 mars" the 12 is the day, not the minutes.
     const hour = `([01]?\\d|2[0-3])(?:\\s*h(?:([0-5]\\d)|\\s+([0-5]\\d)(?!\\s+(?:${MONTHS.join("|")})\\s))?|:([0-5]\\d))`;
     const takeHour = (m) => { hours = Number(m[1]); minutes = Number(m[2] || m[3] || m[4] || 0); };
-    // "14h - 16h", "de 14h à 16h": a task has one hour, the first.
-    takeFolded(new RegExp(`\\s(?:(?:de|a)\\s+)?${hour}(?:\\s*[-–]\\s*|\\s+a\\s+)${hour}(?=\\s)`), takeHour);
+    // "14h - 16h", "de 14h à 16h": a task has one hour, the first. The title tells the other.
+    let until = "";
+    takeFolded(new RegExp(`\\s(?:(?:de|a)\\s+)?${hour}(?:\\s*[-–]\\s*|\\s+a\\s+)${hour}(?=\\s)`), (m) => {
+      takeHour(m);
+      const past = m[6] || m[7] || m[8] || "00";
+      until = `${Number(m[5])} h${past === "00" ? "" : ` ${past}`}`;
+    });
     if (hours === null) takeFolded(new RegExp(`\\s(?:a\\s+)?${hour}(?=\\s)`), takeHour);
     if (hours === null) takeFolded(/\s(?:a\s+)?midi(?=\s)/, () => { hours = 12; });
     takeFolded(/\sce\s+soir(?=\s)/, () => { day = startOfLocalDay(now); if (hours === null) hours = 19; });
@@ -2986,6 +2991,7 @@
       .replace(/(?:\s+(?:à|a|le|pour|avant|pour le|d'ici))+$/i, "")
       .replace(/^(?:(?:à|a|le|pour)\s+)+/i, "")
       .trim();
+    if (until && result.title) result.title += ` (jusqu’à ${until})`;
     return result;
   }
 
