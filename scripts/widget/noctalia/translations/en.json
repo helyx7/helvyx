@@ -2,7 +2,7 @@
   "settings": {
     "url": {
       "label": "Helvyx address",
-      "description": "Opened on click, for example https://helvyx.example.org"
+      "description": "Opened on click. Must start with https:// or http://, for example https://helvyx.example.org"
     }
   }
 }

@@ -96,12 +96,12 @@ Fais d'abord l'étape 1, puis depuis le dossier du dépôt :
 
 ```bash
 install -Dm 755 scripts/widget/helvyx_widget.py ~/.local/bin/helvyx-widget
-mkdir -p ~/.local/share/noctalia/plugins
-cp -r scripts/widget/noctalia ~/.local/share/noctalia/plugins/helvyx
+mkdir -p ~/.local/share/noctalia/plugins/helvyx
+cp -r scripts/widget/noctalia/. ~/.local/share/noctalia/plugins/helvyx/
 noctalia msg plugins enable local/helvyx
 ```
 
-Ajoute ensuite le widget « Helvyx » à ta barre. Dans ses réglages, mets l'adresse de ton Helvyx : un clic l'ouvre et
+Ajoute ensuite le widget « Helvyx » à ta barre. Dans ses réglages, mets l'adresse de ton Helvyx (elle commence par `https://` ou `http://`) : un clic l'ouvre et
 relit la journée. Sans adresse, le clic relit seulement.
 
 ## Limites

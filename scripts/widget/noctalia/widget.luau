@@ -11,6 +11,8 @@ local function show(result)
   local ok, data = pcall(noctalia.json.decode, result.stdout or "")
   if not ok or type(data) ~= "table" then
     barWidget.setText("Helvyx : erreur")
+    barWidget.setTooltip("")
+    barWidget.setColor("on_surface")
     return
   end
   barWidget.setText(plain(data.text or ""))
