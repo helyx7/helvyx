@@ -526,6 +526,8 @@ fn time_at(toks: &[Tok], i: usize) -> Option<(usize, NaiveTime)> {
     if text.ends_with('h')
         && parse_time(&text).is_some()
         && let Some(m) = next(used).filter(|m| m.len() == 2 && num(m).is_some_and(|m| m < 60))
+        // In "8h 12 mars" the 12 is a day, never minutes.
+        && next(used + 1).and_then(month_of).is_none()
     {
         text.push_str(m);
         used += 1;
@@ -1040,6 +1042,12 @@ mod tests {
                 None,
             ),
             ("Révision 24 h du Mans", "Révision 24 h du Mans", "-", None),
+            ("Appel 8h 12 mars", "Appel", "2027-03-12 08:00", None),
+            ("Appel 8 h 12 mars", "Appel", "2027-03-12 08:00", None),
+            ("Appel 14 h 30 mars", "Appel", "2027-03-30 14:00", None),
+            ("Appel 8h - 9h 12 mars", "Appel", "2027-03-12 08:00", None),
+            ("Appel 8 h à 9 h 12 mars", "Appel", "2027-03-12 08:00", None),
+            ("Appel 8h 30 12 mars", "Appel", "2027-03-12 08:30", None),
             // Accents typed as separate characters.
             ("Dossier 1er fe\u{301}vrier", "Dossier", "2027-02-01", None),
         ];
