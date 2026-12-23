@@ -8,6 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
+use helvyx_core::ics::{all_day_end, whole_days_end};
 use helvyx_core::models::Event;
 use helvyx_core::recurrence::{RRule, is_excluded, parse_exdates, to_utc};
 use serde::{Deserialize, Serialize};
@@ -74,7 +75,18 @@ fn view(
     occ_start: DateTime<Utc>,
     occ_end: Option<DateTime<Utc>>,
     recurring: bool,
+    tz: Tz,
 ) -> EventView {
+    // All-day events count in calendar days, whatever the hours stored.
+    let snap = |start: DateTime<Utc>, end: DateTime<Utc>| match e.all_day {
+        0 => end,
+        _ => whole_days_end(start, end, tz),
+    };
+    let occ_end = occ_end.map(|end| snap(occ_start, end));
+    let end_at = match (utc(&e.start_at), e.end_at.as_deref().and_then(utc)) {
+        (Some(start), Some(end)) if e.all_day != 0 => Some(fmt(snap(start, end))),
+        _ => e.end_at.clone(),
+    };
     let rrule_supported = e
         .rrule
         .as_deref()
@@ -85,7 +97,7 @@ fn view(
         item_id: e.item_id,
         title: e.title.clone(),
         start_at: e.start_at.clone(),
-        end_at: e.end_at.clone(),
+        end_at,
         all_day: e.all_day != 0,
         location: e.location.clone(),
         description: e.description.clone(),
@@ -119,14 +131,25 @@ fn view(
 }
 
 /// The series itself (no expansion).
-pub(crate) fn series_view(e: &Event) -> EventView {
+pub(crate) fn series_view(e: &Event, tz: Tz) -> EventView {
     let start = utc(&e.start_at).unwrap_or_else(Utc::now);
     view(
         e,
         start,
         e.end_at.as_deref().and_then(utc),
         e.rrule.is_some(),
+        tz,
     )
+}
+
+/// End of the occurrence starting at `at`: the series' end keeps its local time, so a night with a clock change does
+/// not move it. The exact duration when that would end before it starts.
+fn end_of(start: DateTime<Utc>, end: DateTime<Utc>, at: DateTime<Utc>, tz: Tz) -> DateTime<Utc> {
+    let local = |t: DateTime<Utc>| t.with_timezone(&tz).naive_local();
+    let days = local(end).date() - local(start).date();
+    to_utc(tz, (local(at).date() + days).and_time(local(end).time()))
+        .filter(|kept| *kept > at)
+        .unwrap_or(at + (end - start))
 }
 
 /// Occurrences of `e` overlapping `[from, to)`.
@@ -153,20 +176,20 @@ pub fn expand(
             .occurrences(start, duration, tz, from, to, max)
             .into_iter()
             .filter(|s| !deleted(*s))
-            .map(|s| view(e, s, end.map(|_| s + duration), true))
+            .map(|s| view(e, s, end.map(|end| end_of(start, end, s, tz)), true, tz))
             .collect(),
         // Unsupported synced rule: show the first instance only, flagged.
         Some(Err(err)) => {
             helvyx_core::recurrence::warn_unsupported_once(e.id, &err);
             if in_range(start) && !deleted(start) {
-                vec![view(e, start, end, true)]
+                vec![view(e, start, end, true, tz)]
             } else {
                 Vec::new()
             }
         }
         None => {
             if in_range(start) {
-                vec![view(e, start, end, e.rrule.is_some())]
+                vec![view(e, start, end, e.rrule.is_some(), tz)]
             } else {
                 Vec::new()
             }
@@ -308,7 +331,7 @@ pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<EventDetail>, AppError> {
-    let mut event = series_view(&fetch(&state.pool, id).await?);
+    let mut event = series_view(&fetch(&state.pool, id).await?, state.notifier.timezone());
     with_origin(&state.pool, std::slice::from_mut(&mut event)).await?;
     let linked_notes = sqlx::query_as(
         "SELECT id, title, category, updated_at FROM notes WHERE event_id = ?
@@ -458,12 +481,12 @@ fn resolve_span(start: &str, end: Option<&str>, all_day: bool, tz: Tz) -> Result
         Some(raw) => {
             let (e, e_is_date) = parse_when(raw, tz)?;
             Some(if all_day && e_is_date {
-                e + Duration::days(1)
+                all_day_end(e, 1, tz).ok_or_else(|| AppError::bad("date invalide"))?
             } else {
                 e
             })
         }
-        None if all_day => Some(s + Duration::days(1)),
+        None if all_day => all_day_end(s, 1, tz),
         None => None,
     };
     if e.is_some_and(|e| e < s) {
@@ -585,7 +608,10 @@ pub async fn create(
     let _ = state.tx.send("refresh".into());
     Ok((
         StatusCode::CREATED,
-        Json(series_view(&fetch(&state.pool, id).await?)),
+        Json(series_view(
+            &fetch(&state.pool, id).await?,
+            state.notifier.timezone(),
+        )),
     ))
 }
 
@@ -714,7 +740,10 @@ pub async fn update(
     // re-creates the right pending reminders on its next tick.
     helvyx_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
     let _ = state.tx.send("refresh".into());
-    Ok(Json(series_view(&fetch(&state.pool, id).await?)))
+    Ok(Json(series_view(
+        &fetch(&state.pool, id).await?,
+        state.notifier.timezone(),
+    )))
 }
 
 /// The event and the moved occurrences of its series (uid `<UID>#<instant>`):
@@ -767,7 +796,10 @@ pub async fn past(
         .unwrap_or(helvyx_core::trash::INBOX_DEFAULT_DAYS)
         .clamp(1, helvyx_core::trash::INBOX_MAX_DAYS);
     let rows = inbox_rows(&state.pool, days).await?;
-    let mut out: Vec<EventView> = rows.iter().map(series_view).collect();
+    let mut out: Vec<EventView> = rows
+        .iter()
+        .map(|e| series_view(e, state.notifier.timezone()))
+        .collect();
     enrich(&state, &mut out);
     Ok(Json(out))
 }
@@ -940,6 +972,97 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn an_all_day_event_lasts_calendar_days_across_both_clock_changes() {
+        for (day, end) in [
+            ("2027-03-28", "2027-03-28T22:00:00Z"),
+            ("2027-10-31", "2027-10-31T23:00:00Z"),
+        ] {
+            for given in [None, Some(day)] {
+                let (_, e, _) = resolve_span(day, given, true, TZ).unwrap();
+                assert_eq!(e.map(fmt).unwrap(), end, "{day} {given:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn stored_all_day_ends_off_by_an_hour_are_shown_on_their_day() {
+        // What was stored before: start + 24 h.
+        for (start, stored, rrule, ends) in [
+            (
+                "2027-03-27T23:00:00Z",
+                "2027-03-28T23:00:00Z",
+                None,
+                vec!["2027-03-28T22:00:00Z"],
+            ),
+            (
+                "2027-10-30T22:00:00Z",
+                "2027-10-31T22:00:00Z",
+                None,
+                vec!["2027-10-31T23:00:00Z"],
+            ),
+            (
+                "2027-03-20T23:00:00Z",
+                "2027-03-21T23:00:00Z",
+                Some("FREQ=WEEKLY;COUNT=3"),
+                vec![
+                    "2027-03-21T23:00:00Z",
+                    "2027-03-28T22:00:00Z",
+                    "2027-04-04T22:00:00Z",
+                ],
+            ),
+        ] {
+            let mut e = series("FREQ=DAILY", start, "[]");
+            e.all_day = 1;
+            e.end_at = Some(stored.into());
+            e.rrule = rrule.map(Into::into);
+            let out = expand(
+                &e,
+                TZ,
+                utc("2027-01-01T00:00:00Z").unwrap(),
+                utc("2028-01-01T00:00:00Z").unwrap(),
+                100,
+            );
+            let seen: Vec<_> = out
+                .iter()
+                .map(|v| v.occurrence_end.clone().unwrap())
+                .collect();
+            assert_eq!(seen, ends, "{start}");
+        }
+    }
+
+    #[test]
+    fn a_repeated_event_ends_at_the_same_clock_time_on_both_dst_nights() {
+        // Saturdays 23:30 to 03:30, Zurich.
+        for (first, first_end, ends) in [
+            (
+                "2027-03-20T22:30:00Z",
+                "2027-03-21T02:30:00Z",
+                ["2027-03-21T02:30:00Z", "2027-03-28T01:30:00Z"],
+            ),
+            (
+                "2027-10-23T21:30:00Z",
+                "2027-10-24T01:30:00Z",
+                ["2027-10-24T01:30:00Z", "2027-10-31T02:30:00Z"],
+            ),
+        ] {
+            let mut e = series("FREQ=WEEKLY;COUNT=2", first, "[]");
+            e.end_at = Some(first_end.into());
+            let out = expand(
+                &e,
+                TZ,
+                utc("2027-01-01T00:00:00Z").unwrap(),
+                utc("2028-01-01T00:00:00Z").unwrap(),
+                100,
+            );
+            let seen: Vec<_> = out
+                .iter()
+                .map(|v| v.occurrence_end.clone().unwrap())
+                .collect();
+            assert_eq!(seen, ends, "{first}");
+        }
     }
 
     #[test]

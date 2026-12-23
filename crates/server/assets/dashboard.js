@@ -2897,19 +2897,29 @@
     };
     take(/\s!([1-3])(?=\s)/g, (m) => { result.priority = { 1: 3, 2: 2, 3: 1 }[m[1]]; });
     take(/\s#([\p{L}\p{N}_-]+)/gu, (m) => { result.tags.push(m[1]); });
+    const startOfDay = (offsetDays) => {
+      const date = startOfLocalDay(now);
+      date.setDate(date.getDate() + offsetDays);
+      return date;
+    };
     let day = null;
     let hours = null;
     let minutes = 0;
-    const folded = () => fold(text);
+    // The punctuation that ends a word counts as a space: "3 mars, 14h".
+    const folded = () => fold(text).replace(/[,;:?.]+(?=\s)/g, (marks) => " ".repeat(marks.length));
     const takeFolded = (regex, handler) => {
       const match = folded().match(regex);
       if (!match) return;
       handler(match);
-      text = text.slice(0, match.index) + " ".repeat(match[0].length) + text.slice(match.index + match[0].length);
+      const after = text.slice(match.index + match[0].length).replace(/^[,;:?.]+/, "");
+      text = text.slice(0, match.index) + " ".repeat(match[0].length) + after;
     };
     // "1er mars", "18/12/2027". Without a year: this year or the next, whichever has that day and is not over.
     const numericDate = /\s(?:le\s+)?(0?[1-9]|[12]\d|3[01])[/.](0?[1-9]|1[0-2])(?:[/.](\d{4}|\d{2}))?(?=\s)/;
-    const writtenDate = new RegExp(`\\s(?:le\\s+)?(\\d{1,2})(?:er|eme|e)?\\s+(${MONTHS.join("|")})(?:\\s+(\\d{4}|\\d{2}))?(?=\\s)`);
+    // Two digits are a year only when nothing but times, tags, priority or the end follows (#105).
+    const clock = "(?:[01]?\\d|2[0-3])(?:\\s*h(?:\\s*[0-5]\\d)?|:[0-5]\\d)";
+    const extras = `(?:\\s+(?:#[\\p{L}\\p{N}_-]+|![1-3]|!+|urgent!*|a|de|vers|[-–]|midi|${clock}(?:[-–]${clock})?))*\\s*$`;
+    const writtenDate = new RegExp(`\\s(?:le\\s+)?(\\d{1,2})(?:er|eme|e)?\\s+(${MONTHS.join("|")})(?:\\s+(\\d{4}|\\d{2}(?=${extras})))?(?=\\s)`, "u");
     const dateOf = ([, dayOfMonth, month, year]) => {
       const index = MONTHS.includes(month) ? MONTHS.indexOf(month) : Number(month) - 1;
       const years = year ? [year.length === 2 ? 2000 + Number(year) : Number(year)] : [now.getFullYear(), now.getFullYear() + 1];
@@ -2928,8 +2938,11 @@
     const every = "(?:tous\\s+les|toutes\\s+les|chaque)";
     let repeatWeekdays = null;
     let repeatMonthDay = null;
-    takeFolded(/\s(?:le\s+)?(\d{1,2})(?:er|e|eme)?\s+(?:de\s+chaque|du|de\s+ce)\s+mois(?=\s)/, (m) => {
-      const monthDay = Number(m[1]);
+    // "N du mois" repeats only after "le", after an hour, or as "1er"; never "du mois dernier", "prochain", "de mars".
+    const afterHour = "(?<=(?:[\\s–-](?:[01]?\\d|2[0-3])(?:\\s*h(?:\\s*[0-5]\\d)?|:[0-5]\\d)|\\smidi)\\s+)";
+    const otherMonth = `(?!\\s+(?:dernier|prochain|de\\s+(?:${MONTHS.join("|")})|d['’](?:${MONTHS.join("|")}))(?=\\s))`;
+    takeFolded(new RegExp(`\\s(?:(?:le\\s+)?(\\d{1,2})(?:er|e|eme)?\\s+de\\s+chaque|(?:le\\s+(\\d{1,2})(?:er|e|eme)?|(1)er|${afterHour}(\\d{1,2})(?:e|eme)?)\\s+du)\\s+mois${otherMonth}(?=\\s)`), (m) => {
+      const monthDay = Number(m[1] || m[2] || m[3] || m[4]);
       if (monthDay < 1 || monthDay > 31) return;
       repeatMonthDay = monthDay;
       result.recurrence = { freq: "monthly", interval: 1, month_day: monthDay };
@@ -2953,20 +2966,38 @@
     });
     takeFolded(new RegExp(`\\s${every}\\s+jours?(?=\\s)`), () => { result.recurrence = { freq: "daily", interval: 1 }; });
     takeFolded(new RegExp(`\\s${every}\\s+semaines?(?=\\s)`), () => { result.recurrence = { freq: "weekly", interval: 1 }; });
-    takeFolded(new RegExp(`\\s${every}\\s+mois(?=\\s)`), () => { result.recurrence = { freq: "monthly", interval: 1 }; });
+    takeFolded(new RegExp(`(?<!\\d(?:er|e|eme)?\\s+de)\\s${every}\\s+mois(?=\\s)`), () => { result.recurrence = { freq: "monthly", interval: 1 }; });
     // Only an hour that exists: "24h du Mans" stays in the title.
     // In "8h 12 mars" the 12 is the day, not the minutes.
-    takeFolded(new RegExp(`\\s(?:a\\s+)?([01]?\\d|2[0-3])\\s*h(?:([0-5]\\d)|\\s+([0-5]\\d)(?!\\s+(?:${MONTHS.join("|")})\\s))?(?=\\s)`), (m) => { hours = Number(m[1]); minutes = Number(m[2] || m[3] || 0); });
-    if (hours === null) takeFolded(/\s(?:a\s+)?([01]?\d|2[0-3]):([0-5]\d)(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2]); });
+    const hour = `([01]?\\d|2[0-3])(?:\\s*h(?:([0-5]\\d)|\\s+([0-5]\\d)(?!\\s+(?:${MONTHS.join("|")}|du\\s+mois|de\\s+chaque\\s+mois)\\s))?|:([0-5]\\d))`;
+    const takeHour = (m) => { hours = Number(m[1]); minutes = Number(m[2] || m[3] || m[4] || 0); };
+    // "14h - 16h", "de 14h à 16h": a task has one hour, the first. The title tells the other.
+    let until = "";
+    takeFolded(new RegExp(`\\s(?:(?:de|a)\\s+)?${hour}(?:\\s*[-–]\\s*|\\s+a\\s+)${hour}(?=\\s)`), (m) => {
+      takeHour(m);
+      const past = m[6] || m[7] || m[8] || "00";
+      until = `${Number(m[5])} h${past === "00" ? "" : ` ${past}`}`;
+    });
+    if (hours === null) takeFolded(new RegExp(`\\s(?:a\\s+)?${hour}(?=\\s)`), takeHour);
     if (hours === null) takeFolded(/\s(?:a\s+)?midi(?=\s)/, () => { hours = 12; });
     takeFolded(/\sce\s+soir(?=\s)/, () => { day = startOfLocalDay(now); if (hours === null) hours = 19; });
     takeFolded(/\s(?:aujourd'?hui|auj)(?=\s)/, () => { day = startOfLocalDay(now); });
     takeFolded(/\sapres[-\s]demain(?=\s)/, () => { day = startOfDay(2); });
     takeFolded(/\sdemain(?=\s)/, () => { day = startOfDay(1); });
     takeFolded(/\sdans\s+(\d{1,2})\s+(jours?|semaines?)(?=\s)/, (m) => { day = startOfDay(Number(m[1]) * (m[2].startsWith("semaine") ? 7 : 1)); });
+    // "le 5 de ce mois" is one date: the next month that has that day, today included.
+    takeFolded(/\sle\s+(\d{1,2})(?:er|e|eme)?\s+de\s+ce\s+mois(?=\s)/, (m) => {
+      const wanted = Number(m[1]);
+      const today = startOfLocalDay(now);
+      for (let k = 0; k <= 12 && wanted >= 1 && wanted <= 31; k += 1) {
+        const date = new Date(today.getFullYear(), today.getMonth() + k, wanted);
+        if (date.getDate() === wanted && date >= today) { day = date; return; }
+      }
+    });
     takeFolded(numericDate, (m) => { day = dateOf(m); });
     takeFolded(writtenDate, (m) => { day = dateOf(m); });
     takeFolded(new RegExp(`\\s(${WEEKDAYS.join("|")})(\\s+prochain)?(?=\\s)`), (m) => {
+      if (day) return; // a written date, "demain"… wins over the name of a day
       const target = WEEKDAYS.indexOf(m[1]);
       const delta = ((target - now.getDay() + 7) % 7) || 7;
       day = startOfDay(delta);
@@ -2991,9 +3022,10 @@
       result.hasTime = hours !== null;
     }
     result.title = text.replace(/\s+/g, " ").trim()
-      .replace(/(?:\s+(?:à|a|le|pour|avant|pour le|d'ici))+$/i, "")
-      .replace(/^(?:(?:à|a|le|pour)\s+)+/i, "")
+      .replace(/(?:\s+(?:à|le|pour|avant|d'ici))+$/i, "")
+      .replace(/^(?:(?:à|le|pour)\s+)+/i, "")
       .trim();
+    if (until && result.title) result.title += ` (jusqu’à ${until})`;
     return result;
   }
 
@@ -4642,11 +4674,36 @@
     return taken;
   }
 
+  // #108: a draft of the open note from a page that is gone cannot be taken while the editor shows another text.
+  // One line says it waits, and shows it on demand; closing the note takes it, with the usual choice.
+  function paintNoteWaiting() {
+    const box = document.getElementById("noteWaiting");
+    if (!box) return;
+    let waiting = null;
+    try {
+      const held = notesUI.notes.find((note) => note.id === notesUI.active);
+      for (const key of Object.keys(localStorage).filter((name) => name.startsWith(DRAFT_KEY) && !name.startsWith(`${DRAFT_KEY}${PAGE_ID}:`))) {
+        const draft = JSON.parse(localStorage.getItem(key));
+        if (!held || draft.id !== held.id || !draftHasText(draft) || Math.abs(Date.now() - draft.at) < DRAFT_ABANDONED_MS) continue;
+        const text = draftText(draft);
+        if (!sameText(text, held)) { waiting = text; break; }
+      }
+    } catch { /* storage unavailable: nothing waits */ }
+    const shown = waiting ? JSON.stringify(waiting) : "";
+    if ((box.dataset.shown ?? "") === shown) return; // an opened text stays open
+    box.dataset.shown = shown;
+    box.innerHTML = waiting ? `<div class="grid gap-1 border border-solid border-line p-4" role="status">
+      <p class="m-0"><strong>Un autre texte non enregistré de cette note attend.</strong></p>
+      <details><summary class="min-h-11 content-center underline">Le voir</summary><h3 class="m-0">${esc(waiting.title)}</h3><p class="m-0 max-h-60 overflow-auto whitespace-pre-wrap" tabindex="0">${esc(waiting.body_md || "Note vide")}</p><p class="field-hint">Il sera repris quand tu fermeras cette note.</p></details>
+    </div>` : "";
+  }
+
   // Shows the other tabs that this page still holds its drafts, and looks for abandoned ones.
   function keepNoteDrafts() {
     if (!state.user) return;
     notesUI.drafts.forEach((draft) => storeDraft(draft));
     if (adoptNoteDrafts()) flushNoteSave();
+    paintNoteWaiting();
   }
 
   const withDraft = (note) => {
@@ -5040,6 +5097,7 @@
         <button class="btn btn-small btn-quiet source-remove" type="button" id="noteDelete">Supprimer</button>
       </div>
       <div id="noteConflict"></div>
+      <div id="noteWaiting"></div>
       <label class="visually-hidden" for="noteTitle">Titre</label>
       <input id="noteTitle" class="note-title-input" maxlength="160" value="${note.title === "Sans titre" ? "" : esc(note.title)}" placeholder="Sans titre">
       <label class="visually-hidden" for="noteTags">Étiquettes</label>
@@ -5151,8 +5209,10 @@
     };
     const open = async (id) => { await flushNoteSave(); paint(id); };
     const paint = (id) => {
-      const note = notesUI.notes.find((n) => n.id === id);
-      if (!note) return close();
+      const held = notesUI.notes.find((n) => n.id === id);
+      if (!held) return close();
+      // The page may have taken a waiting draft since the list was read: what is shown is what a key press adds to.
+      const note = withDraft(held);
       notesUI.active = id;
       notesUI.doc = null;
       notesUI.tagError = "";
@@ -5162,6 +5222,7 @@
       layout.classList.add("has-active");
       markCurrent();
       wireEditor(note);
+      paintNoteWaiting();
       if (draft?.conflict) paintNoteConflict(draft);
       else if (draft) setNoteStatus(id, "Non enregistré");
     };
@@ -5209,7 +5270,7 @@
         await reload();
         await open(note.id);
       });
-      document.getElementById("noteBack").addEventListener("click", async () => { await flushNoteSave(); await reload(); close(); });
+      document.getElementById("noteBack").addEventListener("click", async () => { await flushNoteSave(); await reload(); close(); keepNoteDrafts(); });
       document.getElementById("noteDelete").addEventListener("click", async () => {
         const ok = await confirmDialog({ title: `Supprimer « ${title.value || "Sans titre"} » ?`, message: "La note sera supprimée définitivement.", confirmLabel: "Supprimer" });
         if (!ok) return;

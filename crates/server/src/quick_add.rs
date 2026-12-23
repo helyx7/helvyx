@@ -94,6 +94,8 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
 
     let mut kept: Vec<&str> = Vec::new();
     let mut day: Option<NaiveDate> = None;
+    // A written date wins over a weekday name: "lundi 5 mai", "5 mai 28 lundi".
+    let mut day_is_weekday = false;
     let mut start: Option<NaiveTime> = None;
     let mut end: Option<NaiveTime> = None;
     let mut tags: Vec<String> = Vec::new();
@@ -115,7 +117,11 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         };
         match piece {
             Piece::Day(d) => {
-                day.get_or_insert(d);
+                let named = toks[i..i + used].iter().any(|t| weekday_of(&t.n).is_some());
+                if day.is_none() || (day_is_weekday && !named) {
+                    day = Some(d);
+                    day_is_weekday = named;
+                }
             }
             Piece::Time(t) => {
                 start.get_or_insert(t);
@@ -270,7 +276,7 @@ fn normalize(token: &str) -> String {
 
 /// A piece starting at token `i`: how many tokens it uses, and what it means.
 fn piece_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> {
-    let t = &toks[i];
+    let t = toks.get(i)?;
     let n = t.n.as_str();
 
     // "!" and "urgent" (also "urgent!", "!!").
@@ -333,13 +339,35 @@ fn date_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Option<Na
     }
     let day_no = ordinal(n).filter(|d| *d < 100)?;
     let month = month_of(&toks.get(i + 1)?.n)?;
-    // The 14 of "3 mars 14 h" is an hour, not 2014.
+    // #105: two digits are a year only when nothing but times, tags, priority or the end follows:
+    // "3 mars 14 personnes" and "3 mars 14 h" keep their 14.
     let year = toks
         .get(i + 2)
-        .filter(|_| time_at(toks, i + 2).is_none())
+        .filter(|y| y.n.len() == 4 || (time_at(toks, i + 2).is_none() && only_extras(toks, i + 3)))
         .and_then(|y| year_of(&y.n));
     let used = if year.is_some() { 3 } else { 2 };
     Some((used, full_date(day_no, month, year, today)))
+}
+
+/// Whether from token `i` on there are only times (with their filler words), tags and priority.
+fn only_extras(toks: &[Tok], mut i: usize) -> bool {
+    while let Some(t) = toks.get(i) {
+        let n = t.n.as_str();
+        if let Some((used, _)) = time_at(toks, i) {
+            i += used;
+            continue;
+        }
+        let extra = split_range(n).is_some()
+            || matches!(n, "a" | "de" | "vers" | "-" | "–" | "!1" | "!2" | "!3")
+            || tag_of(t.orig).is_some()
+            || n.trim_end_matches('!') == "urgent"
+            || (!n.is_empty() && n.chars().all(|c| c == '!'));
+        if !extra {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// A filler word ("le", "de", "vers", "à") just before a date or time is dropped with it.
@@ -349,10 +377,25 @@ fn filler_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
     if !matches!(word, "le" | "de" | "vers" | "a") {
         return None;
     }
-    if let Some((used, piece)) = piece_at(toks, i + 1, today) {
+    // "a" without its accent is a filler only before an hour: "groupe A demain" keeps its A.
+    let bare_a = toks[i]
+        .orig
+        .trim_end_matches([',', ';', ':', '?', '.'])
+        .to_lowercase()
+        == "a";
+    if let Some((used, piece)) = piece_at(toks, i + 1, today)
+        && (!bare_a || matches!(piece, Piece::Time(_) | Piece::Range(..)))
+    {
         return Some((used + 1, piece));
     }
-    if word == "le" {
+    // "le 5 de ce mois" is one date.
+    let w = |k: usize| toks.get(i + k).map(|t| t.n.as_str());
+    if word == "le" && (w(2), w(3), w(4)) == (Some("de"), Some("ce"), Some("mois")) {
+        let day_no = ordinal(w(1)?).filter(|d| (1..=31).contains(d))?;
+        return day_of_month(day_no, today).map(|d| (5, Piece::Day(d)));
+    }
+    // "le 12 du mois dernier" keeps all its words.
+    if word == "le" && of_month(toks, i + 2).is_none() {
         let day_no = toks
             .get(i + 1)
             .and_then(|x| num(&x.n))
@@ -362,18 +405,47 @@ fn filler_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
     None
 }
 
+/// "du mois" or "de chaque mois" at token `i`: how many tokens.
+fn of_month(toks: &[Tok], i: usize) -> Option<usize> {
+    let w = |k: usize| toks.get(i + k).map(|t| t.n.as_str());
+    match (w(0), w(1), w(2)) {
+        (Some("du"), Some("mois"), _) => Some(2),
+        (Some("de"), Some("chaque"), Some("mois")) => Some(3),
+        _ => None,
+    }
+}
+
+/// Whether the words at token `i`, after "du mois", say which month: then nothing repeats.
+fn other_month(toks: &[Tok], i: usize) -> bool {
+    let w = |k: usize| toks.get(i + k).map(|t| t.n.as_str());
+    match w(0) {
+        Some("dernier" | "prochain") => true,
+        Some("de") => w(1).and_then(month_of).is_some(),
+        Some(word) => word.strip_prefix("d'").and_then(month_of).is_some(),
+        None => false,
+    }
+}
+
 /// Repeats: "tous les lundis", "chaque jour", "toutes les 2 semaines", "chaque mois",
 /// "le 1er du mois", "du lundi au vendredi". Same rules as the browser quick add.
 fn repeat_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> {
     let w = |k: usize| toks.get(i + k).map(|t| t.n.as_str());
-    // "le 1er du mois", "le 31 de chaque mois".
-    if w(0) == Some("le") {
-        let day_no = ordinal(w(1)?)?;
-        let used = match (w(2), w(3), w(4)) {
-            (Some("du"), Some("mois"), _) => 4,
-            (Some("de"), Some("chaque"), Some("mois")) => 5,
-            _ => return None,
-        };
+    // "le 12 du mois", "1er du mois", "14 h 12 du mois". Not "Top 10 du mois", and never
+    // "du mois dernier", "du mois prochain", "du mois de mars".
+    let after_hour = i > 0
+        && ((0..i).any(|j| time_at(toks, j).is_some_and(|(used, _)| j + used == i))
+            || split_range(&toks[i - 1].n).is_some());
+    let le = usize::from(w(0) == Some("le"));
+    if let Some((day_no, words)) = w(le)
+        .and_then(ordinal)
+        .zip(of_month(toks, i + le + 1))
+        .filter(|(_, words)| {
+            // "de chaque mois" says it repeats by itself; "du mois" needs a sign.
+            (*words == 3 || le == 1 || w(0) == Some("1er") || after_hour)
+                && !other_month(toks, i + le + 1 + words)
+        })
+    {
+        let used = le + 1 + words;
         if !(1..=31).contains(&day_no) {
             return None;
         }
@@ -406,6 +478,11 @@ fn repeat_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
         (Some("chaque"), _) => 1,
         _ => return None,
     };
+    // "12 de chaque mois" without « le » is not « chaque mois » either.
+    let numbered = i >= 2 && toks[i - 1].n == "de" && ordinal(&toks[i - 2].n).is_some();
+    if numbered && w(lead) == Some("mois") {
+        return None;
+    }
     let x = w(lead)?;
     // "tous les 2 mois", "toutes les 2 semaines".
     if let Some(n) = num(x).filter(|n| (1..=365).contains(n)) {
@@ -518,6 +595,9 @@ fn time_at(toks: &[Tok], i: usize) -> Option<(usize, NaiveTime)> {
     let mut text = toks.get(i)?.n.clone();
     let mut used = 1;
     let next = |used: usize| toks.get(i + used).map(|t| t.n.as_str());
+    if text.trim_end_matches([',', ';', ':', '?', '.']) == "midi" {
+        return NaiveTime::from_hms_opt(12, 0, 0).map(|t| (1, t));
+    }
     if num(&text).is_some() {
         let h = next(used).filter(|h| h.starts_with('h'))?;
         text.push_str(h);
@@ -526,8 +606,9 @@ fn time_at(toks: &[Tok], i: usize) -> Option<(usize, NaiveTime)> {
     if text.ends_with('h')
         && parse_time(&text).is_some()
         && let Some(m) = next(used).filter(|m| m.len() == 2 && num(m).is_some_and(|m| m < 60))
-        // In "8h 12 mars" the 12 is a day, never minutes.
+        // In "8h 12 mars" and "14 h 12 du mois" the 12 is a day, never minutes.
         && next(used + 1).and_then(month_of).is_none()
+        && of_month(toks, i + used + 1).is_none()
     {
         text.push_str(m);
         used += 1;
@@ -914,166 +995,48 @@ mod tests {
     /// Shared with the page's parser (`scripts/test-quick-add.mjs`): same input, same answer.
     #[test]
     fn dates_agree_with_the_page() {
-        let late = DateTime::parse_from_rfc3339("2027-12-14T09:00:00Z").unwrap();
-        let cases: &[(&str, &str, &str, Option<&str>)] = &[
-            (
-                "Rendre dossier aujourd'hui 18h",
-                "Rendre dossier",
-                "2026-12-14 18:00",
-                None,
-            ),
-            (
-                "Rendre dossier aujourd’hui 18h",
-                "Rendre dossier",
-                "2026-12-14 18:00",
-                None,
-            ),
-            (
-                "Mail au prof aujourd’hui",
-                "Mail au prof",
-                "2026-12-14",
-                None,
-            ),
-            (
-                "L’exposé d’été 3 mars",
-                "L’exposé d’été",
-                "2027-03-03",
-                None,
-            ),
-            ("Loyer 1er mars", "Loyer", "2027-03-01", None),
-            ("Loyer le 1er mars", "Loyer", "2027-03-01", None),
-            ("Loyer 1er mars 14h", "Loyer", "2027-03-01 14:00", None),
-            ("Loyer 1 mars", "Loyer", "2027-03-01", None),
-            ("Loyer 1er mars 2028", "Loyer", "2028-03-01", None),
-            ("Remise 18 décembre", "Remise", "2026-12-18", None),
-            ("Remise 18 décembre 2027", "Remise", "2027-12-18", None),
-            (
-                "Dossier le 31 février",
-                "Dossier le 31 février",
-                "-",
-                Some("« 31 février » n’existe pas"),
-            ),
-            (
-                "Dossier 31 février 14h",
-                "Dossier 31 février 14h",
-                "-",
-                Some("« 31 février » n’existe pas"),
-            ),
-            (
-                "Dossier 30 février 2028",
-                "Dossier 30 février 2028",
-                "-",
-                Some("« 30 février 2028 » n’existe pas"),
-            ),
-            (
-                "Dossier 31 avril #cours",
-                "Dossier 31 avril",
-                "-",
-                Some("« 31 avril » n’existe pas"),
-            ),
-            (
-                "Dossier 32 mars",
-                "Dossier 32 mars",
-                "-",
-                Some("« 32 mars » n’existe pas"),
-            ),
-            (
-                "Sortie 31.02",
-                "Sortie 31.02",
-                "-",
-                Some("« 31.02 » n’existe pas"),
-            ),
-            (
-                "Sortie 31/02/2027",
-                "Sortie 31/02/2027",
-                "-",
-                Some("« 31/02/2027 » n’existe pas"),
-            ),
-            (
-                "Dossier 29 février 2027",
-                "Dossier 29 février 2027",
-                "-",
-                Some("« 29 février 2027 » n’existe pas"),
-            ),
-            ("Dossier 29 février 2028", "Dossier", "2028-02-29", None),
-            (
-                "Dossier 29 février",
-                "Dossier 29 février",
-                "-",
-                Some("« 29 février » n’existe pas"),
-            ),
-            ("Acheter 10.50 de pain", "Acheter 10.50 de pain", "-", None),
-            ("Écran 16/99", "Écran 16/99", "-", None),
-            ("Révision 24h du Mans", "Révision 24h du Mans", "-", None),
-            (
-                "Révision 24h du Mans 3 mars",
-                "Révision 24h du Mans",
-                "2027-03-03",
-                None,
-            ),
-            ("Appel 14h75", "Appel 14h75", "-", None),
-            ("Appel 25:00", "Appel 25:00", "-", None),
-            ("Appel 23h59", "Appel", "2026-12-14 23:59", None),
-            ("Facture 18/12/2027", "Facture", "2027-12-18", None),
-            ("Déclaration 18.12", "Déclaration", "2026-12-18", None),
-            ("Payer le 1er du mois", "Payer", "2027-01-01", None),
-            ("Réunion 3 mars 14 h", "Réunion", "2027-03-03 14:00", None),
-            (
-                "Réunion 3 mars à 14 h 30",
-                "Réunion",
-                "2027-03-03 14:30",
-                None,
-            ),
-            ("Réunion 3 mars 14 h30", "Réunion", "2027-03-03 14:30", None),
-            ("Réunion 3 mars 14h 30", "Réunion", "2027-03-03 14:30", None),
-            ("Dossier 3 mars, 14h", "Dossier", "2027-03-03 14:00", None),
-            ("Réunion 3 mars 2027", "Réunion", "2027-03-03", None),
-            (
-                "Réunion 3 mars 2027 14 h",
-                "Réunion",
-                "2027-03-03 14:00",
-                None,
-            ),
-            ("Réunion 3 mars 27", "Réunion", "2027-03-03", None),
-            (
-                "Cours 3 mars 14 h - 16 h",
-                "Cours",
-                "2027-03-03 14:00",
-                None,
-            ),
-            ("Révision 24 h du Mans", "Révision 24 h du Mans", "-", None),
-            ("Appel 8h 12 mars", "Appel", "2027-03-12 08:00", None),
-            ("Appel 8 h 12 mars", "Appel", "2027-03-12 08:00", None),
-            ("Appel 14 h 30 mars", "Appel", "2027-03-30 14:00", None),
-            ("Appel 8h - 9h 12 mars", "Appel", "2027-03-12 08:00", None),
-            ("Appel 8 h à 9 h 12 mars", "Appel", "2027-03-12 08:00", None),
-            ("Appel 8h 30 12 mars", "Appel", "2027-03-12 08:30", None),
-            // Accents typed as separate characters.
-            ("Dossier 1er fe\u{301}vrier", "Dossier", "2027-02-01", None),
-        ];
+        // One table for this test and scripts/test-quick-add.mjs. "server" or "page" overrides a field for that
+        // side only, with "why".
+        let table: Vec<Value> =
+            serde_json::from_str(include_str!("../../../scripts/quick-add-cases.json")).unwrap();
         let mut wrong = Vec::new();
-        let mut check = |input: &str, now, title: &str, due: &str, warning: Option<&str>| {
-            let q = parse_quick_add(input, now, TZ);
-            let when = match &q.when {
-                None => "-".to_string(),
-                Some(When::Day(d)) => d.to_string(),
-                Some(When::At(t)) => t.format("%Y-%m-%d %H:%M").to_string(),
+        for row in &table {
+            let text = row["text"].as_str().unwrap();
+            let now = row["now"].as_str().unwrap_or("2026-12-14T10:00");
+            let now = NaiveDateTime::parse_from_str(now, "%Y-%m-%dT%H:%M").unwrap();
+            let q = parse_quick_add(text, to_utc(TZ, now).unwrap(), TZ);
+            let field = |key: &str| row["server"].get(key).unwrap_or(&row[key]).clone();
+            let (date, time) = match &q.when {
+                None => (None, None),
+                Some(When::Day(d)) => (Some(d.to_string()), None),
+                Some(When::At(t)) => (
+                    Some(t.date().to_string()),
+                    Some(t.format("%H:%M").to_string()),
+                ),
             };
-            let got = (q.title.as_str(), when.as_str(), q.warning());
-            if got != (title, due, warning.map(String::from)) {
-                wrong.push(format!("{input}: {got:?}"));
+            let repeat = q.recurrence.as_ref().map(|r| {
+                let mut s = format!("{:?} {}", r.freq, r.interval).to_lowercase();
+                if let Some(day) = r.month_day {
+                    s.push_str(&format!(" day {day}"));
+                }
+                if !r.weekdays.is_empty() {
+                    let days: Vec<String> = r.weekdays.iter().map(u8::to_string).collect();
+                    s.push_str(&format!(" weekdays {}", days.join(",")));
+                }
+                s
+            });
+            for (key, got) in [
+                ("title", json!(q.title)),
+                ("date", json!(date)),
+                ("time", json!(time)),
+                ("repeat", json!(repeat)),
+                ("impossible", json!(q.impossible)),
+            ] {
+                if got != field(key) {
+                    wrong.push(format!("{text}: {key} {got}, expected {}", field(key)));
+                }
             }
-        };
-        for (input, title, due, warning) in cases {
-            check(input, now(), title, due, *warning);
         }
-        check(
-            "Dossier 29 février",
-            late.with_timezone(&Utc),
-            "Dossier",
-            "2028-02-29",
-            None,
-        );
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
@@ -1203,5 +1166,26 @@ mod tests {
                     .unwrap()
             ))
         );
+    }
+
+    #[test]
+    fn no_text_can_stop_the_server() {
+        // The release build aborts on a panic: "Vitamine A" used to stop the whole server.
+        for (input, title) in [("Vitamine A", "Vitamine A"), ("Aller à", "Aller à")] {
+            assert_eq!(parse_quick_add(input, now(), TZ).title, title, "{input}");
+        }
+        let words = [
+            "a", "à", "le", "de", "du", "vers", "chaque", "tous", "toutes", "les", "lundi", "au",
+            "dans", "2", "12", "14h", "14h-16h", "-", "h", "jours", "mois", "ce", "soir", "mars",
+            "1er", "3/3", "#x", "#", "!", "!1", "urgent", "x", "",
+        ];
+        for a in words {
+            for b in words {
+                for c in words {
+                    parse_quick_add(&format!("{a} {b} {c}"), now(), TZ);
+                    parse_quick_add(&format!("x {a} {b} {c}"), now(), TZ);
+                }
+            }
+        }
     }
 }

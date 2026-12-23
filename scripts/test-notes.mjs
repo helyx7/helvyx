@@ -258,6 +258,20 @@ try {
       await page.js(`localStorage.setItem("helvyx-note-draft:gone:${taken.id}", JSON.stringify(${JSON.stringify({ id: taken.id, patch: { body_md: "TEXTE ABANDONNE" }, base: { version: base.version, title: base.title, body_md: base.body_md }, sent: [], at: 0 })}))`);
       await elsewhere(taken.id, { body_md: "ailleurs" });
       await sleep(2500);
+      // #108: the open note says that another text waits, and shows it on demand.
+      const waits = () => page.js(`document.getElementById("noteWaiting")?.innerText ?? ""`);
+      check("abandoned draft, note open: one line says that a text waits", /Un autre texte non enregistré/.test(await waits()) && !(await waits()).includes("TEXTE ABANDONNE"), await waits());
+      await page.js(`document.querySelector("#noteWaiting summary")?.click()`);
+      check("abandoned draft, note open: the button shows it, the editor keeps its own", (await waits()).includes("TEXTE ABANDONNE") && await typed(page) === "ailleurs", [await waits(), await typed(page)]);
+      if (process.env.SHOTS) {
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        for (const theme of ["noir", "blanc"]) {
+          await page.js(`document.documentElement.dataset.theme = "${theme}"`);
+          writeFileSync(join(process.env.SHOTS, `draft-${theme}.png`), Buffer.from((await page.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+        }
+        check("390 px: nothing wider than the screen", await page.js("document.documentElement.scrollWidth <= 390"));
+        await page.send("Emulation.clearDeviceMetricsOverride");
+      }
       await type(page, " puis ici");
       await sleep(1500);
       const kept = async () => await page.js(`Object.keys(localStorage).some((key) => key.startsWith("helvyx-note-draft") && JSON.parse(localStorage.getItem(key)).patch.body_md === "TEXTE ABANDONNE")`) || (await all()).some((entry) => entry.body_md.includes("TEXTE ABANDONNE"));
@@ -269,6 +283,30 @@ try {
       check("abandoned draft, note closed then opened: shown, the page asks", await until(() => asks(page), 4000) && await typed(page) === "TEXTE ABANDONNE", await typed(page));
       await page.js(`document.querySelector("#noteConflict [data-keep-both]").click()`);
       check("abandoned draft: kept in a new note", await until(async () => (await all()).some((entry) => entry.body_md === "TEXTE ABANDONNE")) && (await note(taken.id)).body_md === "ailleurs puis ici", (await note(taken.id)).body_md);
+    }
+
+    // A gone page's draft taken after the list was read: the note reopened from that list must show it.
+    if (!only || only === "abandoned") {
+      const taken = await add("reopened", "début", { tags: ["avant"] });
+      const base = await note(taken.id);
+      await show(page, taken.id);
+      await page.js(`localStorage.setItem("helvyx-note-draft:gone:${taken.id}", JSON.stringify(${JSON.stringify({ id: taken.id, patch: { title: "TITRE GARDE", body_md: "TEXTE GARDE", tags: ["garde"], category: "Cours" }, base: { version: base.version, title: base.title, body_md: base.body_md }, sent: [], at: 0 })}))`);
+      await elsewhere(taken.id, { body_md: "ailleurs" });
+      await sleep(1500);
+      await page.js(`document.getElementById("noteBack").click()`);
+      await sleep(3000); // the page takes the draft, and no list is read after that
+      await page.js(`document.querySelector('.note-row[data-id="${taken.id}"][data-type="note"]').click()`);
+      await until(() => page.js(`document.querySelector(".note-editor")?.dataset.id === "${taken.id}"`));
+      const shown = () => page.js(`["noteTitle", "noteBody", "noteTags", "noteCategory"].map((id) => document.getElementById(id).value).join(" | ")`);
+      check("reopened before any list: the taken draft is shown, every field", await shown() === "TITRE GARDE | TEXTE GARDE | garde | Cours", await shown());
+      await page.js(`document.getElementById("noteTabWrite").click()`);
+      await type(page, " puis");
+      await type(page, " !", "noteTitle");
+      await sleep(1500);
+      const held = () => page.js(`Object.keys(localStorage).filter((key) => key.startsWith("helvyx-note-draft")).map((key) => JSON.parse(localStorage.getItem(key))).filter((draft) => draft.id === ${taken.id}).map((draft) => [draft.patch.title, draft.patch.body_md, String(draft.patch.tags), draft.patch.category].join(" | ")).join(" / ")`);
+      check("reopened before any list: a key press adds to the kept text", await held() === "TITRE GARDE ! | TEXTE GARDE puis | garde | Cours", await held());
+      if (await asks(page)) await page.js(`document.querySelector("#noteConflict [data-keep-both]").click()`);
+      await sleep(1500);
     }
 
     // Typing goes on while the new note is being created, then while the list is read again.

@@ -58,7 +58,10 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError
     .fetch_all(pool)
     .await?;
     let event_views = |rows: &[Event]| -> Vec<EventView> {
-        let mut out: Vec<EventView> = rows.iter().map(series_view).collect();
+        let mut out: Vec<EventView> = rows
+            .iter()
+            .map(|e| series_view(e, state.notifier.timezone()))
+            .collect();
         enrich(&state, &mut out);
         out
     };

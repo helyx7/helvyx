@@ -198,8 +198,14 @@ async fn feed_puts_a_moved_slot_on_the_series_time() {
     assert_eq!(r.status(), StatusCode::OK);
     let out =
         String::from_utf8(to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
-    assert!(out.contains("RECURRENCE-ID:20261207T070000Z\r\n"), "{out}");
-    assert!(!out.contains("RECURRENCE-ID:20261206T230000Z"), "{out}");
+    assert!(
+        out.contains("RECURRENCE-ID;TZID=Europe/Zurich:20261207T080000\r\n"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("20261206T230000") && !out.contains("TZID=Europe/Zurich:20261207T000000"),
+        "{out}"
+    );
 }
 
 #[tokio::test]

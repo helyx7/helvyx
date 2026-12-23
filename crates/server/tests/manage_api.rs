@@ -2651,3 +2651,104 @@ async fn task_actions_follow_the_state_diagram() {
         }
     }
 }
+
+/// #104: an event may end the next day.
+#[tokio::test]
+async fn event_past_midnight_is_kept_listed_on_both_days_and_exported() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let starts = |list: Value| -> Vec<String> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["occurrence_start"].as_str().unwrap()[..16].to_string())
+            .collect()
+    };
+    let day = |d: u32| {
+        format!(
+            "/api/events?from=2026-12-{d:02}T00:00:00%2B01:00&to=2026-12-{:02}T00:00:00%2B01:00",
+            d + 1
+        )
+    };
+    let night = app.ok("POST", "/api/events", Some(json!({"title":"Nuit","start_at":"2026-12-15T23:30:00+01:00","end_at":"2026-12-16T00:30:00+01:00"}))).await;
+    assert_eq!(night["end_at"], "2026-12-15T23:30:00Z");
+    for d in [15, 16] {
+        assert_eq!(
+            starts(app.ok("GET", &day(d), None).await),
+            ["2026-12-15T22:30"],
+            "day {d}"
+        );
+    }
+    assert!(starts(app.ok("GET", &day(17), None).await).is_empty());
+
+    // Refused on create and on edit, also when only the start moves past the end.
+    let path = format!("/api/events/{}", night["id"]);
+    let early = json!({"title":"x","start_at":"2026-12-15T23:30:00+01:00","end_at":"2026-12-15T00:30:00+01:00"});
+    app.bad("POST", "/api/events", early).await;
+    app.bad(
+        "PATCH",
+        &path,
+        json!({"end_at":"2026-12-15T00:30:00+01:00"}),
+    )
+    .await;
+    app.bad(
+        "PATCH",
+        &path,
+        json!({"start_at":"2026-12-16T01:00:00+01:00"}),
+    )
+    .await;
+    let edited = app
+        .ok(
+            "PATCH",
+            &path,
+            Some(json!({"end_at":"2026-12-16T01:15:00+01:00"})),
+        )
+        .await;
+    assert_eq!(edited["end_at"], "2026-12-16T00:15:00Z");
+
+    // Repeating: the tail of the day before and the day's own occurrence.
+    let series = app.ok("POST", "/api/events", Some(json!({"title":"Garde","start_at":"2026-12-20T23:30:00+01:00","end_at":"2026-12-21T00:30:00+01:00","rrule":"FREQ=DAILY;COUNT=3"}))).await;
+    let both = app.ok("GET", &day(22), None).await;
+    assert_eq!(both[0]["occurrence_end"], "2026-12-21T23:30:00Z", "{both}");
+    assert_eq!(starts(both), ["2026-12-21T22:30", "2026-12-22T22:30"]);
+    assert_eq!(
+        starts(app.ok("GET", &day(23), None).await),
+        ["2026-12-22T22:30"]
+    );
+    let path = format!("/api/events/{}", series["id"]);
+    app.bad(
+        "PATCH",
+        &path,
+        json!({"end_at":"2026-12-20T00:30:00+01:00"}),
+    )
+    .await;
+    app.ok(
+        "PATCH",
+        &path,
+        Some(json!({"end_at":"2026-12-21T02:00:00+01:00"})),
+    )
+    .await;
+    let edited = app.ok("GET", &day(23), None).await;
+    assert_eq!(
+        edited[0]["occurrence_end"], "2026-12-23T01:00:00Z",
+        "{edited}"
+    );
+
+    let feed = app
+        .raw("GET", "/cal/test-calendar-token/helvyx.ics", None, false)
+        .await;
+    let ics = to_bytes(feed.into_body(), usize::MAX).await.unwrap();
+    let ics = String::from_utf8(ics.to_vec())
+        .unwrap()
+        .replace("\r\n", "\n");
+    assert!(
+        ics.contains("DTSTART:20261215T223000Z\nDTEND:20261216T001500Z"),
+        "{ics}"
+    );
+    assert!(
+        ics.contains(
+            "DTSTART;TZID=Europe/Zurich:20261220T233000\nDTEND;TZID=Europe/Zurich:20261221T020000"
+        ),
+        "{ics}"
+    );
+}
