@@ -65,8 +65,12 @@ async fn health_alerts(engine: &Engine) {
 
 /// Retention rules (#22, #23, #54): trash past its days is deleted for good,
 /// undecided past events are archived. Both use the saved cleanup settings.
+/// Sessions past their date are deleted too.
 pub async fn cleanup_pass(engine: &Engine) {
     let now = Utc::now();
+    if let Err(e) = helvyx_core::auth::purge_expired_sessions(&engine.pool).await {
+        tracing::warn!("expired sessions purge failed: {e}");
+    }
     let settings = match helvyx_core::cleanup::load(&engine.pool, &engine.cfg.cleanup).await {
         Ok(s) => s,
         Err(e) => {
@@ -104,4 +108,42 @@ pub async fn full_sync(engine: &Engine) {
         "scheduled sync: {} source(s), {errors} error(s)",
         results.len()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cleanup_deletes_expired_sessions_and_keeps_the_others() {
+        let pool = helvyx_core::testdb::pool().await;
+        let user = helvyx_core::auth::create_user(&pool, "ana", "test-password")
+            .await
+            .unwrap();
+        helvyx_core::auth::create_session(&pool, user.id, 1)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE sessions SET expires_at = now()")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let open = helvyx_core::auth::create_session(&pool, user.id, 1)
+            .await
+            .unwrap();
+        let cfg = helvyx_core::config::Config::default();
+        let notifier = helvyx_notify::Notifier::new(cfg.notifications.clone());
+        let (tx, _) = tokio::sync::broadcast::channel(4);
+        cleanup_pass(&Engine::new(cfg.into(), pool.clone(), notifier, tx)).await;
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 1);
+        assert!(
+            helvyx_core::auth::user_for_session(&pool, &open)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
 }

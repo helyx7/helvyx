@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gère le jeton de l'URL ICS de Helvyx (#33). À lancer DANS le conteneur CT `<CT>` (root).
+# Gère le jeton de l'URL ICS de Helvyx. À lancer sur le serveur, en root (dans le conteneur, s'il y en a un).
 #   ./scripts/calendar-token.sh status    # où est le jeton (jamais sa valeur)
 #   ./scripts/calendar-token.sh init      # installation neuve : écrit un jeton s'il n'y en a nulle part (install.sh)
 #   ./scripts/calendar-token.sh migrate   # sort le jeton de config.toml vers secrets/calendar.env

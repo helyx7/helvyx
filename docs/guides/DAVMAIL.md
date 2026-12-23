@@ -1,12 +1,12 @@
-# DavMail : passerelle Microsoft 365 pour Helvyx (#34)
+# DavMail : passerelle Microsoft 365 pour Helvyx
 
 DavMail est une passerelle locale. Il se connecte à ton compte Microsoft 365
 et l'expose en **IMAP** (mails, port 1143) et **CalDAV** (agenda, port 1080),
 uniquement sur `127.0.0.1` du conteneur Helvyx.
 
 Helvyx sait déjà lire un agenda CalDAV (source `caldav`), mais ne lit pas
-encore l'IMAP (mails). Ce kit sert d'abord à savoir si le compte de l'école
-laisse passer. Le guide complet est dans l'issue #34.
+encore l'IMAP (mails). Ce kit sert d'abord à savoir si ton compte Microsoft 365
+laisse passer.
 
 Les fichiers prêts à l'emploi :
 - `deploy/davmail.properties.example` : la configuration
@@ -48,13 +48,13 @@ Tout se fait dans le conteneur Helvyx, en tant que `root`.
    ```
    Le journal `/srv/helvyx/davmail/davmail.log` affiche une URL et un code
    (mode `O365DeviceCode`). Valide-les dans le navigateur de ton PC ou de ton
-   téléphone, avec ton compte de l'école (MFA inclus). Le jeton est écrit dans
+   téléphone, avec ton compte Microsoft 365 (MFA inclus). Le jeton est écrit dans
    `/srv/helvyx/davmail/.env.oauth`. Ensuite, arrête DavMail (Ctrl+C) :
    ```bash
    chown helvyx:helvyx /srv/helvyx/davmail/.env.oauth
    chmod 600 /srv/helvyx/davmail/.env.oauth
    ```
-   Le mot de passe local demandé par DavMail n'est pas celui de l'école :
+   Le mot de passe local demandé par DavMail n'est pas celui de ton compte Microsoft 365 :
    choisis un mot de passe long, dédié à DavMail.
 
 4. **Lancer le service** :
@@ -64,22 +64,22 @@ Tout se fait dans le conteneur Helvyx, en tant que `root`.
    systemctl enable --now davmail
    ```
 
-5. **Lancer le test** avec ton adresse d'école :
+5. **Lancer le test** avec l'adresse de ton compte Microsoft 365 :
    ```bash
-   ./scripts/davmail-check.sh <adresse école>
+   ./scripts/davmail-check.sh <adresse du compte>
    ```
    Le script demande le mot de passe local (jamais en argument). Il vérifie
    le port IMAP, la connexion IMAP puis CalDAV.
 
 ## Si ça échoue
 
-- **Le script dit « Refusé par Microsoft » (ligne `AADSTS…`)** : le compte de
-  l'école bloque cet accès. Arrête-toi et demande l'autorisation à l'école.
+- **Le script dit « Refusé par Microsoft » (ligne `AADSTS…`)** : l'organisation qui
+  gère ton compte Microsoft 365 bloque cet accès. Arrête-toi et demande-lui l'autorisation.
   Ne contourne pas le blocage.
 - **Port 1143 absent** : `systemctl status davmail`, puis
   `tail -n 50 /srv/helvyx/davmail/davmail.log`.
 - **Mot de passe refusé** : vérifie que tu saisis le mot de passe local de
-  l'étape 3, pas celui de l'école.
+  l'étape 3, pas celui de ton compte Microsoft 365.
 
 Aucun secret n'est à coller dans le chat ni dans Git. Le dossier
 `/srv/helvyx/davmail` (config, jeton, log) est déjà inclus dans la copie hors

@@ -6,7 +6,7 @@ Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/server
 ## Manuel ou synchronisé
 
 - Manuel (`manual = 1`) : tout est modifiable.
-- Synchronisé : seuls `hidden` (masquer), `note`, `reminder_minutes` et `color` sont modifiables.
+- Synchronisé : seuls `hidden` (masquer), `note`, `reminders` et `color` sont modifiables.
   La synchro n'écrit jamais ces champs. Elle remplace en revanche titre, description,
   horaires, lieu, catégorie, étiquettes et répétition à chaque lecture.
 
@@ -35,11 +35,25 @@ ou `BYMONTHDAY` doit l'avoir.
 
 ## Rappels
 
-- Avec heure : `reminder_minutes` avant le début (0 à 7 jours), 30 min par défaut.
-- Journée entière : à `morning_hour` (07:00 par défaut) le jour même, ou `reminder_minutes`
-  avant minuit si le réglage existe.
+- `events.reminders` est une liste de minutes avant le début : `null` suit le réglage commun, `[]` veut
+  dire aucun rappel, sinon cinq valeurs au plus, de 0 à 7 jours. `reminder_minutes`, l'ancien rappel
+  unique, n'est lu que si `reminders` est `null` ; écrire l'un efface l'autre.
+- Avec heure, réglage commun : `event_lead_minutes` (30 min par défaut).
+- Journée entière, réglage commun : `event_all_day_lead_days` (le jour même par défaut), à `morning_hour`
+  (07:00 par défaut). Dans la liste d'un événement, un nombre entier de jours part à la même heure ;
+  une autre valeur compte avant minuit.
+- Si plusieurs rappels sont ouverts en même temps, seul le plus proche du début part.
+- `events_enabled = false` arrête tous les rappels d'événements, sans toucher à ceux des tâches, et retire
+  ceux qui attendent. `tasks_enabled` fait de même pour les tâches. Un « Rappeler 10 min » ou un
+  « Me rappeler » déjà demandé part quand même.
+- Boutons ntfy : « Ouvrir », « Rappeler 10 min » (le même message, l'événement ne bouge pas) et
+  « Ignorer » (plus de rappel pour cette occurrence, table `event_reminder_dismissals`).
 - Un événement masqué, archivé ou à la corbeille n'envoie rien. Un rappel bloqué jusqu'au début
   de l'événement (journée entière : jusqu'à la fin du jour) est abandonné, jamais envoyé en retard.
+
+## Lien
+
+`events.url` accepte seulement `http://` et `https://`. Le lien n'est jamais mis dans une notification.
 
 ## Événement passé
 

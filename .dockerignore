@@ -1,0 +1,6 @@
+# Only what the Dockerfile copies: no secret, database or Git history reaches the build.
+*
+!Cargo.toml
+!Cargo.lock
+!VERSION
+!crates

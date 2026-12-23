@@ -147,6 +147,15 @@
   {"text": "Non urgent demain", "title": "Non urgent", "date": "2026-12-15", "time": null, "repeat": null, "priority": 0},
   {"text": "Ranger la cave, peu urgent", "title": "Ranger la cave, peu urgent", "date": null, "time": null, "repeat": null, "priority": 0},
   {"text": "Ranger pas très urgent", "title": "Ranger pas très urgent", "date": null, "time": null, "repeat": null, "priority": 0},
+  {"text": "Pas du tout urgent", "title": "Pas du tout urgent", "date": null, "time": null, "repeat": null, "priority": 0},
+  {"text": "Ranger la cave pas du tout urgent demain", "title": "Ranger la cave pas du tout urgent", "date": "2026-12-15", "time": null, "repeat": null, "priority": 0},
+  {"text": "Ranger du tout urgent", "title": "Ranger du tout", "date": null, "time": null, "repeat": null, "priority": 3},
+  {"text": "Non, urgent", "title": "Non,", "date": null, "time": null, "repeat": null, "priority": 3},
+  {"text": "Pas, vraiment urgent", "title": "Pas, vraiment", "date": null, "time": null, "repeat": null, "priority": 3},
+  {"text": "Pas vraiment, urgent", "title": "Pas vraiment,", "date": null, "time": null, "repeat": null, "priority": 3},
+  {"text": "Repas midi 14h30", "title": "Repas midi", "date": "2026-12-14", "time": "14:30", "repeat": null},
+  {"text": "Repas 14h30 midi", "title": "Repas midi", "date": "2026-12-14", "time": "14:30", "repeat": null},
+  {"text": "Repas à midi demain 14 h 30", "title": "Repas à midi", "date": "2026-12-15", "time": "14:30", "repeat": null},
   {"text": "Rapport très urgent", "title": "Rapport très", "date": null, "time": null, "repeat": null, "priority": 3},
   {"text": "Bravo ! dossier rendu", "title": "Bravo ! dossier rendu", "date": null, "time": null, "repeat": null, "priority": 0, "server": {"title": "Bravo dossier rendu", "priority": 3}, "why": "Le serveur lit « ! » seul comme une priorité depuis toujours ; à l'écran c'est de la ponctuation."}
 ]

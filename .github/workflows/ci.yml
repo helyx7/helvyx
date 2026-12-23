@@ -12,19 +12,24 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - run: bash scripts/test-db.sh start
       - run: cargo test --workspace
       - run: bash scripts/test-self-update.sh
+      - run: bash scripts/test-backup.sh
+      - run: bash scripts/test-restore.sh
       - run: bash scripts/test-install-key.sh
+      - run: bash scripts/test-install-log.sh
 
   # The web page without a browser: compiled CSS up to date, searches, quick add dates. Uses the Node of the runner.
   web:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: node --check crates/server/assets/dashboard.js
+      - run: bash scripts/js.sh --check
       - run: bash scripts/css.sh --check
       - run: node scripts/test-filters.mjs
       - run: node scripts/test-quick-add.mjs
+      - run: bash scripts/test-verify-pr.sh
 
   # Informational until rustfmt/clippy are installed on the dev box too:
   # this job reports style/clippy findings without blocking merges.

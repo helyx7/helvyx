@@ -109,7 +109,12 @@ pub fn is_private_ip(ip: IpAddr) -> bool {
             v6.is_multicast()
                 || (first & 0xfe00) == 0xfc00 // ULA fc00::/7
                 || (first & 0xffc0) == 0xfe80 // link-local fe80::/10
+                || (first & 0xffc0) == 0xfec0 // old site-local fec0::/10
                 || (first == 0x2001 && seg[1] == 0x0db8) // documentation
+                // Tunnels to an IPv4 address that may be private.
+                || first == 0x2002 // 6to4
+                || (first == 0x2001 && seg[1] == 0) // Teredo
+                || seg[..3] == [0x64, 0xff9b, 1] // local NAT64
         }
     }
 }
@@ -431,7 +436,7 @@ pub(super) fn event_items(body: &str, tz: Tz, category: Option<&str>) -> Fetched
 /// Test server: answers connection N with `replies[N]` (the last one repeats)
 /// and records every request. Shared by the source tests.
 #[cfg(test)]
-pub(super) mod fake {
+pub(crate) mod fake {
     use std::io::{Read, Write};
     use std::sync::{Arc, Mutex};
 
@@ -507,6 +512,11 @@ mod tests {
             "https://[::10.0.0.1]/x.ics",
             "https://[64:ff9b::7f00:1]/x.ics",
             "https://[64:ff9b::c0a8:132]/x.ics",
+            // 6to4, Teredo, local NAT64 and the old site-local range.
+            "https://[2002:a00:1::]/x.ics",
+            "https://[2001:0:808:808::1]/x.ics",
+            "https://[64:ff9b:1::a00:1]/x.ics",
+            "https://[fec0::1]/x.ics",
             "https://localhost/x.ics",
             "https://api.localhost/x.ics",
             "https://nas.lan/x.ics",
@@ -525,6 +535,7 @@ mod tests {
             "https://moodle.example.ch/x",
             "https://8.8.8.8/x",
             "https://[2606:4700::1111]/x",
+            "https://[2001:4860:4860::8888]/x",
             "https://[64:ff9b::808:808]/x",
         ] {
             assert!(check_public_url(&url(good), false).is_ok(), "{good}");
@@ -575,6 +586,6 @@ mod tests {
     async fn a_web_page_is_not_an_empty_calendar() {
         let (base, _) = fake::server(vec![fake::http("200 OK", "<html>Connexion</html>")]);
         let error = fetch(&base).await.unwrap_err().to_string();
-        assert_eq!(helvyx_core::syncerr::explain(&error).code, "bad_ics");
+        assert_eq!(helvyx_core::syncerr::explain("ics", &error).code, "bad_ics");
     }
 }

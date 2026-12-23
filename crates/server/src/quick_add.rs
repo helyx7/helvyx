@@ -92,6 +92,12 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         _ => None,
     });
 
+    // "Repas midi 14h30": a written hour wins, and "midi" stays in the title.
+    let is_midi = |t: &Tok| t.n == "midi";
+    let clock = (0..toks.len()).any(|i| {
+        !is_midi(&toks[i]) && (time_at(&toks, i).is_some() || split_range(&toks[i].n).is_some())
+    });
+
     let mut kept: Vec<&str> = Vec::new();
     let mut day: Option<NaiveDate> = None;
     // A written date wins over a weekday name: "lundi 5 mai", "5 mai 28 lundi".
@@ -107,6 +113,9 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
     while i < toks.len() {
         let found = piece_at(&toks, i, today)
             .or_else(|| filler_at(&toks, i, today))
+            .filter(|(used, piece)| {
+                !clock || !matches!(piece, Piece::Time(_)) || !toks[i..i + used].iter().any(is_midi)
+            })
             .filter(|(_, piece)| {
                 impossible.is_none() || matches!(piece, Piece::Tag(_) | Piece::Priority(_))
             });
@@ -354,11 +363,19 @@ fn date_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Option<Na
     Some((used, full_date(day_no, month, year, today)))
 }
 
-/// "pas urgent", "non urgent", "peu urgent", "pas très urgent": token `i` keeps its words and gives no priority.
+/// "pas urgent", "non urgent", "peu urgent", "pas très urgent", "pas du tout urgent": token `i` keeps its words and gives
+/// no priority. Punctuation between them ends the refusal: "Non, urgent" is urgent.
 fn negated(toks: &[Tok], i: usize) -> bool {
-    let before = |k: usize| i.checked_sub(k).map_or("", |j| toks[j].n.as_str());
+    let before = |k: usize| {
+        i.checked_sub(k)
+            .map(|j| &toks[j])
+            .filter(|t| !t.orig.ends_with([',', ';', ':', '?', '.']))
+            .map_or("", |t| t.n.as_str())
+    };
     let no = |word: &str| matches!(word, "pas" | "non" | "peu");
-    no(before(1)) || (matches!(before(1), "tres" | "trop" | "si" | "vraiment") && no(before(2)))
+    no(before(1))
+        || (matches!(before(1), "tres" | "trop" | "si" | "vraiment") && no(before(2)))
+        || (before(3), before(2), before(1)) == ("pas", "du", "tout")
 }
 
 /// Whether from token `i` on there are only times (with their filler words), tags and priority.

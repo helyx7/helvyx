@@ -1,6 +1,6 @@
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, Response, StatusCode, header};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{Duration, Utc};
 use helvyx_core::{auth, config::Config};
 use helvyx_server::{build_state, router};
 use serde_json::{Value, json};
@@ -46,14 +46,10 @@ async fn body_json(response: Response<Body>) -> Value {
     serde_json::from_slice(&bytes).expect("valid JSON response")
 }
 
-/// RFC 3339 in the format the database stores.
-fn ts(at: DateTime<Utc>) -> String {
-    at.format("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
-
-async fn logged_in_app(temp: &TestDir) -> (sqlx::SqlitePool, axum::Router, String) {
+async fn logged_in_app(temp: &TestDir) -> (sqlx::PgPool, axum::Router, String) {
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();
@@ -166,11 +162,12 @@ async fn stats_payload_has_the_documented_shape() {
     let (pool, app, cookie) = logged_in_app(&temp).await;
     let now = Utc::now();
 
-    let source_id = sqlx::query("INSERT INTO sources (kind, name) VALUES ('ics', 'Moodle')")
-        .execute(&pool)
-        .await
-        .expect("insert source")
-        .last_insert_rowid();
+    let source_id = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO sources (kind, name) VALUES ('ics', 'Moodle') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("insert source");
     // Two recent imports and one older than the 14-day window.
     for (external, created) in [
         ("a", now - Duration::days(1)),
@@ -178,11 +175,11 @@ async fn stats_payload_has_the_documented_shape() {
         ("c", now - Duration::days(60)),
     ] {
         sqlx::query(
-            "INSERT INTO items (source_id, external_id, title, created_at) VALUES (?, ?, 'Élément', ?)",
+            "INSERT INTO items (source_id, external_id, title, created_at) VALUES ($1, $2, 'Élément', $3)",
         )
         .bind(source_id)
         .bind(external)
-        .bind(ts(created))
+        .bind(created)
         .execute(&pool)
         .await
         .expect("insert item");
@@ -191,58 +188,58 @@ async fn stats_payload_has_the_documented_shape() {
     // Done task, due 4 days ago, finished yesterday: 3 days late.
     sqlx::query(
         "INSERT INTO tasks (title, status, due_at, done_at, category, origin)
-         VALUES ('Rapport', 'done', ?, ?, 'Maths', 'manual')",
+         VALUES ('Rapport', 'done', $1, $2, 'Maths', 'manual')",
     )
-    .bind(ts(now - Duration::days(4)))
-    .bind(ts(now - Duration::days(1)))
+    .bind(now - Duration::days(4))
+    .bind(now - Duration::days(1))
     .execute(&pool)
     .await
     .expect("insert done task");
     // Trashed done task: not counted anywhere.
     sqlx::query(
         "INSERT INTO tasks (title, status, due_at, done_at, trashed_at, origin)
-         VALUES ('Supprimée', 'done', ?, ?, ?, 'manual')",
+         VALUES ('Supprimée', 'done', $1, $2, $3, 'manual')",
     )
-    .bind(ts(now - Duration::days(1)))
-    .bind(ts(now - Duration::days(1)))
-    .bind(ts(now))
+    .bind(now - Duration::days(1))
+    .bind(now - Duration::days(1))
+    .bind(now)
     .execute(&pool)
     .await
     .expect("insert trashed task");
     // Open task, overdue, no category.
     sqlx::query(
-        "INSERT INTO tasks (title, status, due_at, origin) VALUES ('En retard', 'open', ?, 'manual')",
+        "INSERT INTO tasks (title, status, due_at, origin) VALUES ('En retard', 'open', $1, 'manual')",
     )
-    .bind(ts(now - Duration::days(2)))
+    .bind(now - Duration::days(2))
     .execute(&pool)
     .await
     .expect("insert overdue task");
 
     // A one-off course tomorrow (2 h, no category) and a weekly series (1 h, from a week ago).
     sqlx::query(
-        "INSERT INTO events (uid, title, start_at, end_at) VALUES ('one', 'Cours ponctuel', ?, ?)",
+        "INSERT INTO events (uid, title, start_at, end_at) VALUES ('one', 'Cours ponctuel', $1, $2)",
     )
-    .bind(ts(now + Duration::days(1)))
-    .bind(ts(now + Duration::days(1) + Duration::hours(2)))
+    .bind(now + Duration::days(1))
+    .bind(now + Duration::days(1) + Duration::hours(2))
     .execute(&pool)
     .await
     .expect("insert one-off event");
     sqlx::query(
         "INSERT INTO events (uid, title, start_at, end_at, rrule, category)
-         VALUES ('weekly', 'Labo', ?, ?, 'FREQ=WEEKLY', 'Réseaux')",
+         VALUES ('weekly', 'Labo', $1, $2, 'FREQ=WEEKLY', 'Réseaux')",
     )
-    .bind(ts(now - Duration::days(7)))
-    .bind(ts(now - Duration::days(7) + Duration::hours(1)))
+    .bind(now - Duration::days(7))
+    .bind(now - Duration::days(7) + Duration::hours(1))
     .execute(&pool)
     .await
     .expect("insert weekly event");
 
     // A failed sync and one document plus one note.
     sqlx::query(
-        "INSERT INTO sync_runs (source_id, started_at, status, error) VALUES (?, ?, 'error', 'Connexion refusée')",
+        "INSERT INTO sync_runs (source_id, started_at, status, error) VALUES ($1, $2, 'error', 'Connexion refusée')",
     )
     .bind(source_id)
-    .bind(ts(now - Duration::days(1)))
+    .bind(now - Duration::days(1))
     .execute(&pool)
     .await
     .expect("insert sync run");

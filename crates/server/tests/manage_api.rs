@@ -1,6 +1,7 @@
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, Response, StatusCode, header};
 use chrono::{Duration, TimeZone, Utc};
+use helvyx_core::stamp::Stamp;
 use helvyx_core::{auth, config::Config};
 use helvyx_server::{AppState, build_state, router};
 use serde_json::{Value, json};
@@ -38,6 +39,7 @@ impl App {
     async fn new(temp: &TestDir) -> Self {
         let mut cfg = Config::default();
         cfg.paths.data_dir = temp.0.join("data");
+        cfg.database.url = helvyx_core::testdb::url().await;
         cfg.notifications.desktop = false;
         cfg.notifications.ntfy_topic.clear();
         cfg.calendar.token = "test-calendar-token".into();
@@ -330,6 +332,15 @@ async fn task_filters_search_and_sorting() {
         ids(&app.ok("GET", "/api/tasks?q=50%25", None).await),
         vec![a]
     );
+    // Accents and case are ignored on both sides, in the title and the description, inside a word.
+    for (q, found) in [("MOT%20CLE", b), ("%C3%A0lph%C3%A2", a), ("harli", c)] {
+        let path = format!("/api/tasks?status=all&q={q}");
+        assert_eq!(ids(&app.ok("GET", &path, None).await), vec![found], "{q}");
+    }
+    let none = app.ok("GET", "/api/tasks?status=all&q=a_p", None).await;
+    assert!(ids(&none).is_empty(), "_ is not a wildcard");
+    let none = app.ok("GET", "/api/tasks?status=all&q=%5C", None).await;
+    assert!(ids(&none).is_empty(), "a backslash is a plain character");
     assert_eq!(
         ids(&app
             .ok(
@@ -713,7 +724,7 @@ async fn event_reminders_are_queued_once_and_cancelled_on_edit() {
         String,
         String,
         String,
-        String,
+        chrono::DateTime<Utc>,
         i64,
     ) = sqlx::query_as(
         "SELECT kind, title, body, click, dedupe_key, expires_at, event_id FROM notifications",
@@ -732,12 +743,7 @@ async fn event_reminders_are_queued_once_and_cancelled_on_edit() {
     assert_eq!(body, "Rue 3");
     assert_eq!(click, format!("https://h.test/?event={id}"));
     assert_eq!(key, format!("event:{id}:{}:30", start.to_rfc3339()));
-    assert_eq!(
-        chrono::DateTime::parse_from_rfc3339(&expires)
-            .unwrap()
-            .with_timezone(&Utc),
-        start
-    );
+    assert_eq!(expires, start);
 
     // Editing drops the pending push; the (still open) window queues a fresh one.
     app.ok(
@@ -1130,9 +1136,9 @@ async fn monthly_task_keeps_the_31st_and_unsupported_rrule_is_flagged() {
 
     sqlx::query(
         "INSERT INTO events (id, uid, title, start_at, rrule, reminder_minutes)
-         VALUES (9, 'sync-9', 'Atelier', ?, 'FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1', 10)",
+         VALUES (9, 'sync-9', 'Atelier', $1, 'FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1', 10)",
     )
-    .bind((Utc::now() + Duration::minutes(5)).to_rfc3339())
+    .bind(Utc::now() + Duration::minutes(5))
     .execute(&app.state.pool)
     .await
     .unwrap();
@@ -1591,11 +1597,11 @@ async fn task_list_view_all_honours_recent_done() {
     sqlx::query(
         "INSERT INTO tasks (id, title, origin, status, done_at) VALUES
          (900, 'Ouverte', 'manual', 'open', NULL),
-         (901, 'Finie il y a deux jours', 'manual', 'done', ?),
-         (902, 'Finie à l’instant', 'manual', 'done', ?)",
+         (901, 'Finie il y a deux jours', 'manual', 'done', $1),
+         (902, 'Finie à l’instant', 'manual', 'done', $2)",
     )
-    .bind((now - Duration::days(2)).to_rfc3339())
-    .bind(now.to_rfc3339())
+    .bind(now - Duration::days(2))
+    .bind(now)
     .execute(&app.state.pool)
     .await
     .unwrap();
@@ -1625,7 +1631,7 @@ async fn health_lists_a_failing_source_first_and_needs_login() {
     let app = App::new(&temp).await;
     sqlx::query(
         "INSERT INTO sources (kind, name, config, last_status, last_error, last_sync_at)
-         VALUES ('ics', 'Moodle', '{}', 'error', 'le flux ICS a répondu 404 Not Found', strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
+         VALUES ('ics', 'Moodle', '{}', 'error', 'le flux ICS a répondu 404 Not Found', now())",
     )
     .execute(&app.state.pool)
     .await
@@ -1717,13 +1723,13 @@ async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for
     let temp = TestDir::new();
     let app = App::new(&temp).await;
     let pool = app.state.pool.clone();
-    let days_ago = |d: i64| (Utc::now() - Duration::days(d)).to_rfc3339();
+    let days_ago = |d: i64| Utc::now() - Duration::days(d);
     sqlx::query(
         "INSERT INTO tasks (id, title, origin, status, dismissed_at) VALUES
-         (950, 'Retirée hier', 'manual', 'dismissed', ?),
-         (951, 'Retirée il y a 5 jours', 'manual', 'dismissed', ?),
+         (950, 'Retirée hier', 'manual', 'dismissed', $1),
+         (951, 'Retirée il y a 5 jours', 'manual', 'dismissed', $2),
          (952, 'Ouverte', 'manual', 'open', NULL),
-         (953, 'Source retirée', 'source', 'dismissed', ?)",
+         (953, 'Source retirée', 'source', 'dismissed', $3)",
     )
     .bind(days_ago(0))
     .bind(days_ago(5))
@@ -1768,7 +1774,7 @@ async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for
         .await
         .unwrap();
     assert_eq!(status, "open");
-    sqlx::query("UPDATE tasks SET status = 'dismissed', dismissed_at = ? WHERE id = 951")
+    sqlx::query("UPDATE tasks SET status = 'dismissed', dismissed_at = $1 WHERE id = 951")
         .bind(days_ago(5))
         .execute(&pool)
         .await
@@ -1800,7 +1806,7 @@ async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for
         Some(json!({"action": "dismiss"})),
     )
     .await;
-    let (at,): (Option<String>,) = sqlx::query_as("SELECT dismissed_at FROM tasks WHERE id = 952")
+    let (at,): (Option<Stamp>,) = sqlx::query_as("SELECT dismissed_at FROM tasks WHERE id = 952")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -1824,7 +1830,7 @@ async fn inbox_holds_only_unsorted_items_and_sorting_takes_them_out() {
         (5, 1, "event", "archived", "Vieux cours"),
         (6, 2, "event", "new", "Salle B"),
     ] {
-        sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, status) VALUES (?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, status) VALUES ($1, $2, $3, $4, $5, $6)")
             .bind(id)
             .bind(src)
             .bind(format!("e{id}"))
@@ -1866,7 +1872,7 @@ async fn inbox_holds_only_unsorted_items_and_sorting_takes_them_out() {
         app.ok("GET", "/api/inbox", None).await["counts"],
         json!({"new": 1, "total": 3})
     );
-    let (read_at,): (Option<String>,) = sqlx::query_as("SELECT read_at FROM items WHERE id = 1")
+    let (read_at,): (Option<Stamp>,) = sqlx::query_as("SELECT read_at FROM items WHERE id = 1")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -1881,7 +1887,7 @@ async fn inbox_holds_only_unsorted_items_and_sorting_takes_them_out() {
         )
         .await;
     assert_eq!(r["count"], 1);
-    let (item_id, origin, due): (i64, String, Option<String>) =
+    let (item_id, origin, due): (i64, String, Option<Stamp>) =
         sqlx::query_as("SELECT item_id, origin, due_at FROM tasks WHERE item_id = 4")
             .fetch_one(&pool)
             .await
@@ -1895,10 +1901,11 @@ async fn inbox_holds_only_unsorted_items_and_sorting_takes_them_out() {
         Some(json!({"ids": [6], "action": "plan", "due_date": "2026-12-20"})),
     )
     .await;
-    let (due_all_day,): (bool,) = sqlx::query_as("SELECT due_all_day FROM tasks WHERE item_id = 6")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let (due_all_day,): (bool,) =
+        sqlx::query_as("SELECT due_all_day = 1 FROM tasks WHERE item_id = 6")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert!(due_all_day);
     let (status,): (String,) = sqlx::query_as("SELECT status FROM items WHERE id = 6")
         .fetch_one(&pool)
@@ -2031,16 +2038,12 @@ async fn trashed_and_purged_items_leave_every_item_list_and_count() {
         .execute(&pool)
         .await
         .unwrap();
-    let soon = (Utc::now() + Duration::days(1)).to_rfc3339();
-    let past = (Utc::now() - Duration::days(1)).to_rfc3339();
-    for (id, status, due) in [
-        (1, "new", soon.clone()),
-        (2, "trashed", soon.clone()),
-        (3, "purged", past.clone()),
-    ] {
+    let soon = Utc::now() + Duration::days(1);
+    let past = Utc::now() - Duration::days(1);
+    for (id, status, due) in [(1, "new", soon), (2, "trashed", soon), (3, "purged", past)] {
         sqlx::query(
             "INSERT INTO items (id, source_id, external_id, kind, title, status, due_at)
-             VALUES (?, 1, ?, 'task', 'Devoir', ?, ?)",
+             VALUES ($1, 1, $2, 'task', 'Devoir', $3, $4)",
         )
         .bind(id)
         .bind(format!("e{id}"))
@@ -2112,7 +2115,7 @@ async fn inbox_task_action_keeps_the_existing_task_and_restore_clears_the_decisi
         .await
         .unwrap();
     app.ok("POST", "/api/trash/item/2/restore", None).await;
-    let (status, decided): (String, Option<String>) =
+    let (status, decided): (String, Option<Stamp>) =
         sqlx::query_as("SELECT status, decided_at FROM items WHERE id = 2")
             .fetch_one(&pool)
             .await
@@ -2152,7 +2155,7 @@ async fn source_item_count_leaves_out_trashed_and_purged_items() {
         .await
         .unwrap();
     for (id, status) in [(1, "new"), (2, "trashed"), (3, "purged"), (4, "archived")] {
-        sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, status) VALUES (?, 1, ?, 'task', 'x', ?)")
+        sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, status) VALUES ($1, 1, $2, 'task', 'x', $3)")
             .bind(id)
             .bind(format!("e{id}"))
             .bind(status)
@@ -2258,6 +2261,7 @@ async fn calendar_feed_stays_closed_without_a_configured_token() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token.clear();
@@ -2316,7 +2320,7 @@ async fn sync_errors_come_back_in_plain_french_with_the_raw_text_as_detail() {
     assert!(by_name("Ok")["last_error_info"].is_null());
 
     // A feed URL with its token never reaches the detail.
-    sqlx::query("UPDATE sources SET last_error = 'error sending request for url (https://m.ex.ch/x?authtoken=SECRET): délai dépassé' WHERE id = 1")
+    sqlx::query("UPDATE sources SET last_error = 'error sending request for url (https://m.ex.ch/x$1authtoken=SECRET): délai dépassé' WHERE id = 1")
         .execute(&pool)
         .await
         .unwrap();
@@ -2329,7 +2333,7 @@ async fn sync_errors_come_back_in_plain_french_with_the_raw_text_as_detail() {
     );
 
     // Statistics list the same wording for failed runs.
-    sqlx::query("INSERT INTO sync_runs (source_id, started_at, status, error) VALUES (1, strftime('%Y-%m-%dT%H:%M:%SZ','now'), 'error', 'local folder does not exist: /srv/x')")
+    sqlx::query("INSERT INTO sync_runs (source_id, started_at, status, error) VALUES (1, now(), 'error', 'local folder does not exist: /srv/x')")
         .execute(&pool)
         .await
         .unwrap();
@@ -2340,7 +2344,7 @@ async fn sync_errors_come_back_in_plain_french_with_the_raw_text_as_detail() {
 
     // The case is read from the whole text, before the returned text is cut.
     let long = format!("{} no space left on device", "x".repeat(2000));
-    sqlx::query("INSERT INTO sync_runs (source_id, started_at, status, error) VALUES (1, strftime('%Y-%m-%dT%H:%M:%SZ','now','+1 minute'), 'error', ?)")
+    sqlx::query("INSERT INTO sync_runs (source_id, started_at, status, error) VALUES (1, now() + interval '1 minute', 'error', $1)")
         .bind(&long)
         .execute(&pool)
         .await
@@ -2459,7 +2463,7 @@ async fn closing_or_moving_a_task_drops_its_snooze() {
     assert!(t["remind_at"].is_null(), "complete: {t}");
 
     // A row closed before this rule may still carry an old reminder.
-    sqlx::query("UPDATE tasks SET remind_at = '2099-01-01T08:00:00Z' WHERE id = ?")
+    sqlx::query("UPDATE tasks SET remind_at = '2099-01-01T08:00:00Z' WHERE id = $1")
         .bind(id)
         .execute(pool)
         .await
@@ -2623,10 +2627,10 @@ async fn task_actions_follow_the_state_diagram() {
                     .unwrap();
                 sqlx::query(
                     "INSERT INTO tasks (id, title, status, due_at, remind_at, done_at, dismissed_at, trashed_at, origin)
-                     VALUES (1, 'T', ?1, '2020-01-01T10:00:00Z', '2099-01-01T08:00:00Z',
-                             iif(?1 = 'done', '2020-01-02T10:00:00Z', NULL),
-                             iif(?1 = 'dismissed', '2020-01-02T10:00:00Z', NULL),
-                             iif(?2, '2020-01-03T10:00:00Z', NULL), 'source')",
+                     VALUES (1, 'T', $1, '2020-01-01T10:00:00Z', '2099-01-01T08:00:00Z',
+                             CASE WHEN $1 = 'done' THEN '2020-01-02T10:00:00Z'::timestamptz END,
+                             CASE WHEN $1 = 'dismissed' THEN '2020-01-02T10:00:00Z'::timestamptz END,
+                             CASE WHEN $2 THEN '2020-01-03T10:00:00Z'::timestamptz END, 'source')",
                 )
                 .bind(from)
                 .bind(in_trash)
@@ -2751,4 +2755,44 @@ async fn event_past_midnight_is_kept_listed_on_both_days_and_exported() {
         ),
         "{ics}"
     );
+}
+
+#[tokio::test]
+async fn like_wildcards_are_plain_text_in_the_task_search() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    for title in [
+        "100% prêt",
+        "50％ fait",
+        "a_b",
+        "c＿d",
+        "e\\f",
+        "g＼h",
+        "rien",
+    ] {
+        app.ok("POST", "/api/tasks", Some(json!({ "title": title })))
+            .await;
+    }
+    // Folding makes the full-width character and the ordinary one the same text.
+    for (typed, found) in [
+        ("%", ["100% prêt", "50％ fait"]),
+        ("％", ["100% prêt", "50％ fait"]),
+        ("_", ["a_b", "c＿d"]),
+        ("＿", ["a_b", "c＿d"]),
+        ("\\", ["e\\f", "g＼h"]),
+        ("＼", ["e\\f", "g＼h"]),
+    ] {
+        let q: String = typed.bytes().map(|b| format!("%{b:02X}")).collect();
+        let list = app
+            .ok("GET", &format!("/api/tasks?status=all&q={q}"), None)
+            .await;
+        let mut titles: Vec<&str> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["title"].as_str().unwrap())
+            .collect();
+        titles.sort_unstable();
+        assert_eq!(titles, found, "{typed}");
+    }
 }

@@ -48,9 +48,10 @@ async fn send_auth(
         .expect("router response")
 }
 
-async fn app_with_user(temp: &TestDir) -> (sqlx::SqlitePool, axum::Router) {
+async fn app_with_user(temp: &TestDir) -> (sqlx::PgPool, axum::Router) {
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "test-calendar-token".into();

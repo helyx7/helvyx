@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gère le jeton ntfy de Helvyx. À lancer DANS le conteneur CT `<CT>` (root).
+# Gère le jeton ntfy de Helvyx. À lancer sur le serveur, en root (dans le conteneur, s'il y en a un).
 #   ./scripts/ntfy-token.sh set      # saisie masquée du jeton, redémarrage, test
 #   ./scripts/ntfy-token.sh migrate  # sort le jeton de config.toml vers secrets/ntfy.env
 #   ./scripts/ntfy-token.sh status   # indique si un jeton est présent (sans l'afficher)

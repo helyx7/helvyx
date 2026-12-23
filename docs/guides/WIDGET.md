@@ -29,7 +29,7 @@ Ce jeton peut lire presque toutes tes données, pas seulement la journée.
 2. Ouvre-le dans ton éditeur et écris ces deux lignes :
    ```ini
    url = https://helvyx.example.org
-   token = colle-le-jeton-ici
+   token = <ton jeton>
    ```
 3. Essaie, depuis le dossier du dépôt :
    ```bash

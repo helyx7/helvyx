@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared loader for the restic credentials file (#38). Sourced by offsite.sh and
+# Shared loader for the restic credentials file. Sourced by offsite.sh and
 # backup-status.sh, never run on its own. The file lives in /etc/helvyx (root-owned),
 # not under /srv/helvyx: the hub user owns /srv/helvyx and could replace the file.
 #

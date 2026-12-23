@@ -13,10 +13,15 @@ pub trait SourceFetcher: Send + Sync {
     async fn fetch(&self) -> Result<Fetched>;
 }
 
+// None = 304 Not Modified ; `complete: false` = rien ne sera retiré.
 pub struct Fetched {
-    pub items: Option<Vec<IncomingItem>>, // None = 304 Not Modified
+    pub items: Option<Vec<IncomingItem>>,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+    pub complete: bool,
+    pub keep: Vec<String>,     // entrées illisibles dont l'identifiant est connu
+    pub unreadable: usize,
+    pub skipped: Vec<String>,  // fichiers non importés, avec la raison
 }
 ```
 
@@ -29,191 +34,94 @@ pub struct Fetched {
   (`http_etag`, `http_last_modified`) seulement si la synchro s'est bien passée.
   Une correction du parseur ne s'applique pas à un flux inchangé (304) : vider
   ces deux champs, sinon elle attend la prochaine modification du flux ;
-- **borné** : timeout sur chaque requête réseau ;
+- **borné** : temps, taille de la réponse et nombre d'éléments ;
 - **tolérant** : ignorer un élément invalide plutôt que faire échouer tout le
   lot (logger un `warn`).
 
+## Règles de sécurité
+
+Une adresse vient de l'utilisateur, une réponse vient d'un inconnu.
+
+- **Jamais de `reqwest::Client::new()`.** Passer par `Feed::download()` (flux
+  avec 304) ou `client()` + `read_bounded()`, dans `sources/ics.rs`. Ils
+  refusent les adresses privées, aussi derrière un nom public, et bornent le
+  temps et la taille.
+- **Un secret va dans le champ `password`** de `SourceInput`. `manage::add` le
+  range dans `source-secrets/<id>` (mode 600), et `dav_secret::full_config` le
+  rend au `fetcher` seulement. Avec un secret : `Policy::none()` pour les
+  redirections, et `https://` obligatoire.
+- **Ni adresse, ni secret** dans un élément, un journal ou une erreur. Une
+  erreur de `reqwest` passe par `describe()`.
+- **Seuls les liens http(s)** sont gardés, et le HTML devient du texte.
+- **Pas de SQL** : une source ne fait que des `IncomingItem`.
+
 ## Recette en 5 étapes
 
-### 1. Le fichier de la source
+### 1. Regarder si un type existant suffit
 
-`crates/ingest/src/sources/jsonfeed.rs` — exemple complet, sans nouvelle
-dépendance :
+Un nouveau **format** du même service n'est pas un nouveau type. JSON Feed est
+un flux : `RssFeed::fetch` (`sources/rss.rs`) choisit le lecteur au premier
+caractère de la réponse, et le reste ne change pas.
 
 ```rust
-use anyhow::{Context, Result};
-use serde::Deserialize;
-
-use super::{Fetched, IncomingItem, SourceFetcher};
-
-#[derive(Deserialize)]
-pub struct JsonFeedCfg {
-    pub url: String,
-    #[serde(default)]
-    pub category: Option<String>,
-}
-
-pub struct JsonFeed {
-    cfg: JsonFeedCfg,
-}
-
-#[derive(Deserialize)]
-struct Feed {
-    #[serde(default)]
-    items: Vec<FeedItem>,
-}
-
-#[derive(Deserialize)]
-struct FeedItem {
-    id: String,
-    title: String,
-    #[serde(default)]
-    content_text: Option<String>,
-    #[serde(default)]
-    url: Option<String>,
-}
-
-impl JsonFeed {
-    pub fn from_config(raw: &str) -> Result<Self> {
-        Ok(Self {
-            cfg: serde_json::from_str(raw).context("parsing jsonfeed source config")?,
-        })
-    }
-}
-
-#[async_trait::async_trait]
-impl SourceFetcher for JsonFeed {
-    fn kind(&self) -> &'static str {
-        "jsonfeed"
-    }
-
-    async fn fetch(&self) -> Result<Fetched> {
-        let resp = reqwest::Client::new()
-            .get(&self.cfg.url)
-            .timeout(std::time::Duration::from_secs(30))
-            .send()
-            .await
-            .context("fetching jsonfeed")?
-            .error_for_status()?;
-        let feed: Feed = resp.json().await.context("decoding jsonfeed")?;
-
-        let items = feed
-            .items
-            .into_iter()
-            .map(|it| {
-                let mut item = IncomingItem::new(it.id, "feed", it.title);
-                item.body_md = it.content_text;
-                item.url = it.url;
-                item.category = self.cfg.category.clone();
-                item
-            })
-            .collect();
-        Ok(Fetched { items: Some(items), etag: None, last_modified: None })
-    }
-}
+let mut items = match body.trim_start_matches('\u{feff}').trim_start() {
+    json if json.starts_with('{') => parse_json(json)?,
+    _ => parse(&body)?,
+};
 ```
+
+`parse_json` remplit la même structure `Entry` que RSS et Atom. Nettoyage,
+limites et contrôle des liens restent donc à un seul endroit, et il n'y a ni
+carte, ni migration.
+
+### 2. Le fichier de la source
+
+Le modèle à copier dépend du service :
+
+| Service | Modèle |
+|---|---|
+| Un flux public | `sources/rss.rs` |
+| Une API avec un jeton | `sources/forge.rs` (GitHub, GitLab) |
+| Un serveur WebDAV ou CalDAV | `sources/caldav.rs` |
 
 Conventions :
 
 - `kind()` retourne exactement la chaîne stockée en base et utilisée dans le
   registre.
-- Le struct de config est désérialisé depuis la colonne `sources.config`
-  (JSON). Ajouter un champ = ajouter un `#[serde(default)]`.
+- La configuration vient de la colonne `sources.config` (JSON). Un champ ajouté
+  plus tard a besoin de `#[serde(default)]`.
+- `external_id` ne change jamais pour un même élément. S'il y a deux sortes
+  d'éléments, un préfixe les sépare (`gitlab:issue:5`, `gitlab:mr:5`).
 - Pas de `unwrap()` sur une donnée externe.
+- Lire une grande liste sans tout garder en mémoire : voir `First` dans
+  `sources/rss.rs`.
 
-### 2. Enregistrer la source
+### 3. Enregistrer le type
 
-`crates/ingest/src/sources/mod.rs` :
+Chaque endroit qui liste les types :
 
-```rust
-pub mod ics;
-pub mod jsonfeed;   // 1
-pub mod local;
+| Fichier | Quoi |
+|---|---|
+| `sources/mod.rs` | `KINDS` et `fetcher` |
+| `manage.rs` | `checked_config`, `replace`, `kind_label`, `to_view` |
+| `core/src/syncerr.rs` | `words`, et le conseil pour 401 et 403 |
 
-pub use ics::IcsFeed;
-pub use jsonfeed::JsonFeed;   // 2
-pub use local::LocalFolder;
-
-pub const KINDS: &[(&str, &str)] = &[
-    ("local", "Dossier local (Markdown, PDF, images…)"),
-    ("ics", "Flux iCalendar (Moodle, Outlook, tout agenda)"),
-    ("jsonfeed", "Flux JSON Feed"),   // 3
-];
-
-pub fn fetcher(cfg: &Config, source: &Source) -> Result<Box<dyn SourceFetcher>> {
-    let tz = cfg.calendar.timezone.parse().unwrap_or(chrono_tz::Europe::Zurich);
-    match source.kind.as_str() {
-        "local" => Ok(Box::new(LocalFolder::from_config(&source.config)?)),
-        "ics" => Ok(Box::new(IcsFeed::from_config(&source.config, tz)?)),
-        "jsonfeed" => Ok(Box::new(JsonFeed::from_config(&source.config)?)),   // 4
-        other => bail!("source kind '{other}' is not implemented yet"),
-    }
-}
-```
-
-`helvyx source kinds` liste automatiquement la nouvelle entrée.
-
-### 3. Une commande CLI (recommandé)
-
-`crates/cli/src/main.rs` :
-
-```rust
-enum SourceCmd {
-    // …
-    AddJsonFeed {
-        name: String,
-        url: String,
-        #[arg(long)]
-        category: Option<String>,
-    },
-}
-
-// dans le match :
-SourceCmd::AddJsonFeed { name, url, category } => {
-    let config = serde_json::json!({ "url": url, "category": category }).to_string();
-    sqlx::query("INSERT INTO sources (kind, name, config) VALUES ('jsonfeed', ?, ?)")
-        .bind(&name)
-        .bind(config)
-        .execute(&pool)
-        .await?;
-    println!("source jsonfeed ajoutée : {name}");
-}
-```
-
-Ajouter aussi la variante dans l'aide et dans `docs/comprendre/ARCHITECTURE.md` si le flux
-change.
+`helvyx source kinds` et `POST /api/sources` suivent. La carte de l'assistant
+est à part, dans la page. Les événements disparus ne sont retirés que pour
+`ics` et `caldav`, qui donnent toujours l'agenda complet.
 
 ### 4. Tester
 
-Le plus utile est de tester le **parseur**, pas le réseau :
+Les tests utilisent le faux serveur `sources::ics::fake` ; aucun compte réel.
+À couvrir, en plus du parseur :
 
-```rust
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_feed() {
-        let body = r#"{"items":[{"id":"1","title":"Hello","content_text":"Corps"}]}"#;
-        let feed: Feed = serde_json::from_str(body).unwrap();
-        assert_eq!(feed.items[0].title, "Hello");
-    }
-}
-```
-
-Puis un test manuel contre un faux serveur :
-
-```bash
-mkdir -p /tmp/feed && printf '%s' '{"items":[{"id":"1","title":"Test"}]}' > /tmp/feed/feed.json
-(cd /tmp/feed && python3 -m http.server 8800 &)
-
-export HELVYX_CONFIG=/tmp/helvyx-test/config.toml HELVYX_DATA_DIR=/tmp/helvyx-test/data
-cargo run -p helvyx-cli -- source add-jsonfeed "Feed test" http://127.0.0.1:8800/feed.json
-cargo run -p helvyx-cli -- sync
-cargo run -p helvyx-cli -- sync    # doit afficher « inchangés »
-```
-
-Vérifier dans l'UI (`/api/items`) et dans `helvyx doctor`.
+- une redirection vers un autre serveur est refusée, et **cet autre serveur ne
+  reçoit rien** ;
+- une adresse privée est refusée sans `allow_private_ics` ;
+- le secret n'est ni dans une erreur, ni dans un élément, ni dans
+  `sources.config` ;
+- 401, réponse illisible et réponse trop grande donnent un message clair
+  (`syncerr::explain`).
 
 ### 5. Documenter
 
@@ -269,7 +177,7 @@ Deux options, dans cet ordre :
 - [ ] `cargo check --workspace --all-targets` sans avertissement
 - [ ] `cargo test --workspace` vert
 - [ ] `helvyx source kinds` affiche la nouvelle source
-- [ ] `helvyx source add-…` puis `helvyx sync` fonctionne
+- [ ] la source s'ajoute (`POST /api/sources`), puis `helvyx sync` fonctionne
 - [ ] un second `helvyx sync` affiche `inchangés`
 - [ ] aucune donnée sensible dans les logs ni dans le dépôt
 - [ ] docs mises à jour si nécessaire

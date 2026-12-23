@@ -1,0 +1,608 @@
+  // One panel to create an event or a task, and to edit an event. Manual events (editable) are fully editable;
+  // synced ones keep the source as reference: hide, note, reminders and colour only.
+  const EVENT_COLORS = ["#ff5268", "#ff7a4d", "#e09a4a", "#e0b44a", "#d6589c", "#9d6bd6"];
+  const EVENT_REPEAT = [["", t("Ne se répète pas")], ["FREQ=DAILY", t("Chaque jour")], ["FREQ=WEEKLY", t("Chaque semaine")], ["FREQ=MONTHLY", t("Chaque mois")], ["FREQ=YEARLY", t("Chaque année")]];
+  const webLink = (value) => (/^https?:\/\/[^\s/]/i.test(String(value || "")) ? String(value) : "");
+
+  // ---------- Reminders: one chip each ----------
+  const DAY_MINUTES = 1440;
+  function reminderLabel(minutes, allDay = false) {
+    if (!minutes) return allDay ? t("Le jour même") : t("À l’heure");
+    if (minutes % DAY_MINUTES === 0) return t("{0} avant", [plural(minutes / DAY_MINUTES, "jour")]);
+    const text = minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`;
+    return allDay ? t("{0} avant minuit", [text]) : t("{0} avant", [text]);
+  }
+
+  // `values`: minutes, or days with `days`. null: the setting shared by every event, offered when `shared` says it in words.
+  // Chips to tap on or off: the usual delays, and the user's own. The hidden input holds the list as JSON
+  // and sends "input" and "change" like any field.
+  function reminderField({ name, label, values, days = false, min = 0, max, count = 5, allDay = false, shared = "", none = t("Aucun rappel") }) {
+    const unit = (value, text, checked = "") => `<label><input type="radio" name="${name}_unit" value="${value}" ${checked}><span>${text}</span></label>`;
+    return `<div class="reminder-field" role="group" aria-label="${esc(label)}" data-reminders data-min="${min}" data-max="${max}" data-count="${count}" ${days ? "data-days" : ""} ${allDay ? "data-all-day" : ""} data-shared="${esc(shared)}" data-none="${esc(none)}">
+      <input type="hidden" name="${name}" value="${esc(JSON.stringify(values))}">
+      <div class="pick-chips"></div>
+      <details class="reminder-other"><summary>${icons.add}<span>${t("Autre délai")}</span></summary>
+        <div class="reminder-add">
+          <input type="number" min="${min}" max="${max}" step="1" inputmode="numeric" value="${days ? 2 : 45}" aria-label="${t("Combien de temps avant")}" data-reminder-size>
+          ${days ? `<span>${t("jours avant")}</span>` : `<div class="segmented" role="radiogroup" aria-label="${t("Unité")}">${unit(1, "min", "checked")}${unit(60, "h")}${unit(DAY_MINUTES, t("jours"))}</div>`}
+          <button class="btn" type="button" data-reminder-add>${t("Ajouter")}</button>
+        </div>
+      </details>
+      <p class="form-error" role="alert"></p>
+    </div>`;
+  }
+
+  function bindReminders(scope) {
+    scope.querySelectorAll("[data-reminders]").forEach((box) => {
+      const input = box.querySelector('input[type="hidden"]');
+      const size = box.querySelector("[data-reminder-size]");
+      const error = box.querySelector(".form-error");
+      const [min, max, count] = ["min", "max", "count"].map((key) => Number(box.dataset[key]));
+      const inDays = "days" in box.dataset;
+      const scale = inDays ? DAY_MINUTES : 1;
+      const read = () => JSON.parse(input.value);
+      const paint = () => {
+        const values = read();
+        const allDay = "allDay" in box.dataset;
+        const usual = inDays ? [0, 1, 3, 7] : allDay ? [0, DAY_MINUTES, 2 * DAY_MINUTES, 7 * DAY_MINUTES] : [0, 10, 30, 60, DAY_MINUTES];
+        const all = [...new Set([...usual.filter((value) => value >= min && value <= max), ...(values || [])])].sort((a, b) => a - b);
+        const chip = (key, on, text) => `<button type="button" class="pick-chip" data-reminder="${key}" aria-pressed="${on}">${on ? icons.check : ""}<span>${esc(text)}</span></button>`;
+        box.querySelector(".pick-chips").innerHTML = (box.dataset.shared ? chip("shared", values === null, t("Réglage commun : {0}", [box.dataset.shared])) : "")
+          + chip("none", values?.length === 0, box.dataset.none)
+          + all.map((value) => chip(value, Boolean(values?.includes(value)), reminderLabel(value * scale, allDay || inDays))).join("");
+      };
+      const set = (values) => {
+        input.value = JSON.stringify(values);
+        error.textContent = "";
+        paint();
+        for (const type of ["input", "change"]) input.dispatchEvent(new Event(type, { bubbles: true }));
+      };
+      const add = (value) => {
+        const values = read() || [];
+        if (!Number.isInteger(value) || value < min || value > max) return void (error.textContent = t("Choisis entre {0} et {1}.", [reminderLabel(min * scale, inDays).toLowerCase(), reminderLabel(max * scale)]));
+        if (values.includes(value)) return void (error.textContent = t("Ce rappel est déjà choisi."));
+        if (values.length >= count) return void (error.textContent = t("{0} rappels au maximum.", [count]));
+        set([...values, value].sort((a, b) => b - a));
+      };
+      const addOther = () => add(size.valueAsNumber * Number(box.querySelector(".reminder-add :checked")?.value || 1));
+      // The delay being typed is not a value of the form yet.
+      for (const type of ["input", "change"]) box.querySelector(".reminder-add").addEventListener(type, (event) => event.stopPropagation());
+      size.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.ctrlKey && !event.metaKey) { event.preventDefault(); addOther(); } });
+      box.addEventListener("click", (event) => {
+        if (event.target.closest("[data-reminder-add]")) return addOther();
+        const key = event.target.closest("[data-reminder]")?.dataset.reminder;
+        if (!key) return;
+        const values = read();
+        if (key === "none") set([]);
+        else if (key === "shared") set(null);
+        else if (values?.includes(Number(key))) set(values.filter((value) => value !== Number(key)));
+        else add(Number(key));
+        // The chips were drawn again: the focus stays on the same one.
+        (box.querySelector(`[data-reminder="${key}"]`) || box.querySelector('[data-reminder="none"]')).focus({ preventScroll: true });
+      });
+      box.addEventListener("reminders-repaint", paint);
+      paint();
+    });
+  }
+
+  function openEventDialog(id) {
+    return id ? openEditor({ id }) : openEditor();
+  }
+
+  // `kind` is the type shown first when creating; `seed` fills a new task (title, due_at, category, item_id, decide_event).
+  async function openEditor({ id = null, kind = "event", seed = {} } = {}) {
+    let event = id ? (state.events || []).find((entry) => Number(entry.id) === Number(id)) : null;
+    if (id) {
+      const series = await optionalApi(`/api/events/${Number(id)}`);
+      if (series && series.id) event = { ...series, occurrence_start: event?.occurrence_start || series.occurrence_start };
+    }
+    if (id && !event) return toast(t("Événement introuvable. Actualise l’agenda."));
+    const [, shared] = await Promise.all([loadCategories(), optionalApi("/api/notifications/settings").catch(() => null)]);
+    const creating = !event;
+    // A task made from an item or a past event stays a task.
+    const switchable = creating && !seed.item_id && !seed.decide_event;
+    const editable = creating || event.editable === true;
+    const linked = event && event.item_id && (state.allTasks || []).some((task) => task.item_id === event.item_id);
+    const base = state.agendaDay && creating ? new Date(state.agendaDay) : startOfDay(0);
+    const start = event ? event.start_at : combineDue(isoDate(base), "10:00");
+    const end = event?.end_at || (event ? null : combineDue(isoDate(base), "11:00"));
+    // The last day, as said by a person: the end of a whole day is stored at the next midnight.
+    const lastDay = end ? dateInputValue(event?.all_day ? addDays(new Date(end), -1) : end) : dateInputValue(start);
+    const field = (label, html, wide = false) => `<label class="form-field${wide ? " is-wide" : ""}">${label}${html}</label>`;
+    const only = (type) => (creating ? `data-only="${type}"` : "");
+    const color = event?.color || "";
+    const says = (values, allDay) => (values?.length ? values.map((value) => reminderLabel(value, allDay)).join(", ").toLowerCase() : t("aucun rappel"));
+    const settings = shared?.settings || {};
+    const sharedWords = (allDay) => (settings.events_enabled === false ? t("rappels d’événements en pause")
+      : allDay ? says((settings.event_all_day_lead_days || [0]).map((days) => days * DAY_MINUTES), true) : says(settings.event_lead_minutes || [30], false));
+    const status = event
+      ? `${originChip(event, "event")}${editable ? "" : `<span class="tag is-quiet">${t("Synchronisé")}</span>`}${event.recurring ? `<span class="tag is-quiet">${t("Répété")}</span>` : ""}${event.hidden ? `<span class="tag is-quiet">${t("Masqué")}</span>` : ""}`
+      : `<span class="tag">${seed.decide_event ? t("Tâche depuis un événement passé") : seed.item_id ? t("Tâche depuis cet élément") : t("Nouveau")}</span>`;
+    const typeSwitch = switchable ? `<div class="segmented kind-switch" role="radiogroup" aria-label="${t("Type")}">
+        ${[["event", t("Événement"), "calendar", "1"], ["task", t("Tâche"), "check", "2"]].map(([value, label, icon, key]) => `<label title="Alt+${key}"><input type="radio" name="kind" value="${value}" ${kind === value ? "checked" : ""}>${icons[icon]}<span>${label}</span></label>`).join("")}
+      </div>` : "";
+    const dialog = editorSheet({
+      id: "eventDialog",
+      kind: creating ? kind : "event",
+      status,
+      title: editable
+        ? `<label class="visually-hidden" for="eventDialogTitle">${t("Titre")}</label><textarea id="eventDialogTitle" name="title" rows="1" maxlength="240" required class="sheet-title">${esc(event?.title || seed.title || "")}</textarea>`
+        : `<h2 class="sheet-title" id="eventDialogTitle">${esc(event.title)}</h2>`,
+      body: `
+        ${typeSwitch}
+        ${editable ? "" : `<p class="field-hint">${t("Synchronisé ({0}) : la source reste la référence. Tu peux le masquer, l’annoter, choisir des rappels et une couleur.", [esc(event.category || "calendrier")])}</p>`}
+        ${creating ? `<section class="sheet-section" data-only="task">
+          <div class="quick-preview" id="quickPreview"></div>
+          <p class="field-hint">${t("Écris librement dans le titre : « demain », « lundi 14h »,")} <strong>!1</strong> ${t("très importante,")} <strong>#mot</strong> ${t("pour une étiquette.")}</p>
+          <div class="form-grid">
+            ${field(t("Échéance"), `<input name="due_date" type="date" value="${dateInputValue(seed.due_at)}">`)}
+            ${field(t("Heure (facultative)"), `<input name="due_time" type="time" value="${timeInputValue(seed.due_at)}">`)}
+          </div>
+          ${dueShortcuts("composer")}
+          <span class="form-field">${t("Priorité")}</span>${priorityControl("priority", 0)}
+        </section>` : ""}
+        <section class="sheet-section" ${only("event")}>
+          <h3>${t("Quand")}</h3>
+          ${editable ? `<label class="switch-field is-inline"><span>${t("Journée entière")}</span><span class="switch"><input type="checkbox" role="switch" name="all_day" ${event?.all_day ? "checked" : ""}><span class="visually-hidden">${t("Journée entière")}</span></span></label>
+          <div class="event-span">
+            ${field(t("Début"), `<input name="date" type="date" value="${dateInputValue(start)}">`)}
+            ${field(t("Heure de début"), `<input name="start" type="time" value="${event?.all_day ? "09:00" : timeInputValue(start)}">`)}
+            ${field(t("Fin"), `<input name="end_date" type="date" aria-describedby="eventEndDay" value="${lastDay}">`)}
+            ${field(t("Heure de fin"), `<input name="end" type="time" aria-describedby="eventEndDay" value="${end && !event?.all_day ? timeInputValue(end) : event?.all_day ? "10:00" : ""}">`)}
+          </div>
+          <p class="field-hint" id="eventEndDay" aria-live="polite"></p>
+          ${dueShortcuts("event", { none: false })}
+          <div class="due-shortcuts" aria-label="${t("Durée")}" data-hours>${[[30, "30 min"], [60, "1 h"], [90, "1 h 30"], [120, "2 h"]].map(([minutes, label]) => `<button type="button" data-duration="${minutes}">${label}</button>`).join("")}</div>
+          <fieldset class="form-field pick-field"><legend>${t("Répétition")}</legend><div class="pick-chips">
+            ${[...EVENT_REPEAT, ...(event?.rrule && !EVENT_REPEAT.some(([value]) => value === event.rrule) ? [[event.rrule, t("Personnalisée")]] : [])].map(([value, label]) => `<label class="pick-chip"><input class="visually-hidden" type="radio" name="rrule" value="${esc(value)}" ${(event?.rrule || "") === value ? "checked" : ""}><span>${label}</span></label>`).join("")}
+          </div></fieldset>`
+          : `<p class="event-summary">${icons.clock}${esc(relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, new Date()))}${event.location ? ` · ${icons.pin}${esc(event.location)}` : ""}</p>`}
+        </section>
+        <section class="sheet-section" ${only("event")}>
+          <h3>${t("Rappels")}</h3>
+          ${reminderField({ name: "reminders", label: t("Rappels de l’événement"), values: event?.reminders ?? null, max: 7 * DAY_MINUTES, allDay: Boolean(event?.all_day), shared: sharedWords(Boolean(event?.all_day)) })}
+        </section>
+        ${editable ? `<section class="sheet-section" ${only("event")}>
+          <div class="form-grid">
+            ${field(t("Lieu"), `<input name="location" maxlength="200" value="${esc(event?.location || "")}">`)}
+            ${field(t("Lien"), `<input name="url" type="url" inputmode="url" maxlength="2000" value="${esc(event?.url || "")}" placeholder="https://…" autocomplete="off">`)}
+          </div>
+          ${webLink(event?.url) ? `<a class="btn btn-small event-join" href="${esc(webLink(event.url))}" target="_blank" rel="noopener noreferrer">${t("Rejoindre")}</a>` : ""}
+        </section>
+        <section class="sheet-section">
+          ${field(t("Catégorie"), `<input name="category" maxlength="40" value="${esc(event?.category || seed.category || "")}" placeholder="${t("Sans catégorie")}" autocomplete="off">`)}
+          <div class="pick-chips is-row" role="group" aria-label="${t("Catégories")}">${allCategories(event?.category || seed.category || "").map((name) => `<button type="button" class="pick-chip" data-category="${esc(name)}">${esc(name)}</button>`).join("")}</div>
+          ${field(t("Description"), `<textarea name="description" rows="3" maxlength="20000" placeholder="${t("Markdown accepté")}">${esc(event?.description || "")}</textarea>`)}
+        </section>` : ""}
+        <section class="sheet-section" ${only("event")}>
+          <fieldset class="form-field color-field"><legend>${t("Couleur")}</legend><div class="color-swatches">
+            <label title="${t("Celle de l’agenda")}"><input type="radio" name="color" value="" ${color ? "" : "checked"}><span class="swatch is-auto">A</span></label>
+            ${EVENT_COLORS.map((hex) => `<label title="${hex}"><input type="radio" name="color" value="${hex}" ${color.toLowerCase() === hex ? "checked" : ""}><span class="swatch" style="--swatch:${hex}"></span></label>`).join("")}
+          </div></fieldset>
+        </section>
+        <section class="sheet-section event-note-field" ${only("event")}>
+          <div class="sheet-md-head"><h3>${t("Note personnelle")}</h3>
+            <div class="note-tabs" role="tablist" aria-label="${t("Lire ou modifier la note")}"><button type="button" role="tab" data-note-tab="preview">${t("Lire")}</button><button type="button" role="tab" data-note-tab="write">${t("Modifier")}</button></div></div>
+          <textarea name="note" rows="3" maxlength="5000" aria-label="${t("Note personnelle")}" placeholder="${t("Matériel, à préparer… (Markdown)")}">${esc(event?.note || "")}</textarea>
+          <div class="obsidian-doc doc-rendered sheet-md-preview" data-note-preview></div>
+        </section>
+        ${seed.decide_event ? "" : `<section class="sheet-section event-links" data-links aria-label="${t("Documents et notes liés")}"></section>`}
+        <p class="form-error" role="alert" id="editorError"></p>`,
+      foot: `
+        <div class="sheet-foot-main">
+          <button class="btn btn-primary" type="submit" title="${t("Ctrl+Entrée")}">${icons.check}<span data-submit-label>${creating ? t("Ajouter") : t("Enregistrer")}</span></button>
+          ${event && !linked ? `<button class="btn" type="button" data-event-task>${icons.add}<span>${t("Créer une tâche")}</span></button>` : ""}
+        </div>
+        ${editorDanger(event ? `${editable ? "" : `<button type="button" class="task-dismiss" data-event-hide>${event.hidden ? t("Ne plus masquer") : t("Masquer")}<small>${t("Reste dans la source, caché dans Helvyx.")}</small></button>`}
+          ${editable ? `<button type="button" class="source-remove" data-event-delete>${t("Mettre à la corbeille")}<small>${t("Restaurable pendant 30 jours.")}</small></button>` : ""}` : "")}`,
+    });
+    const form = dialog.querySelector("form");
+    const errorBox = form.querySelector("#editorError");
+    // An error is said where the user looks, also when the form is longer than the screen.
+    new MutationObserver(() => { if (errorBox.textContent) errorBox.scrollIntoView({ block: "center" }); }).observe(errorBox, { childList: true });
+    bindReminders(form);
+    if (editable) bindCategoryChips(form);
+    const noteTab = bindEventNote(form);
+    const span = editable ? bindEventSpan(form, sharedWords) : null;
+    const links = event ? void bindEventLinks(dialog, event) : seed.decide_event ? { notes: [], docs: [] } : bindNewLinks(dialog);
+    const task = creating ? bindTaskFields(form, seed) : null;
+    form.addEventListener("input", () => { form.dataset.dirty = "1"; });
+    form.addEventListener("keydown", (key) => {
+      if (key.key === "Enter" && (key.ctrlKey || key.metaKey)) { key.preventDefault(); form.requestSubmit(); }
+      const other = switchable && key.altKey && { Digit1: "event", Digit2: "task" }[key.code];
+      if (other) { key.preventDefault(); form.querySelector(`[name="kind"][value="${other}"]`).click(); }
+    });
+    // Both types stay in the form: what one of them hides keeps its value until the panel closes.
+    const showKind = () => {
+      dialog.dataset.kind = kind;
+      form.querySelectorAll("[data-only]").forEach((part) => { part.hidden = part.dataset.only !== kind; });
+      form.elements.title.placeholder = kind === "task" ? t("Ex. rapport lundi 14h !2 #stage") : t("Ex. Révision avec Léa");
+      form.querySelector("[data-submit-label]").textContent = kind === "task" ? t("Ajouter la tâche") : t("Ajouter l’événement");
+      task.update();
+    };
+    if (creating) showKind();
+    form.querySelectorAll('[name="kind"]').forEach((radio) => radio.addEventListener("change", () => {
+      errorBox.textContent = "";
+      if (radio.value === "task") { if (span.touched()) task.setDue(span.get()); } else if (form.elements.due_date.value) span.set(form.elements.due_date.value, form.elements.due_time.value);
+      kind = radio.value;
+      showKind();
+    }));
+    let busy = false;
+    const send = async (path, options, message) => {
+      if (busy) return;
+      busy = true;
+      errorBox.textContent = "";
+      try {
+        await api(path, options);
+        delete form.dataset.dirty;
+        dialog.close();
+        toast(message);
+        refresh({ quiet: true });
+      } catch (failure) {
+        errorBox.textContent = failure.message;
+      } finally {
+        busy = false;
+      }
+    };
+    form.querySelector("[data-event-task]")?.addEventListener("click", () => { dialog.close(); createTaskFromEvent(event.id); });
+    form.querySelector("[data-event-hide]")?.addEventListener("click", () =>
+      send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify({ hidden: !event.hidden }) }, event.hidden ? t("Événement de nouveau visible.") : t("Événement masqué. Tu peux le réafficher depuis l’agenda.")));
+    form.querySelector("[data-event-delete]")?.addEventListener("click", async () => {
+      // Reversible: the event goes to the Corbeille, and "Annuler" in the toast restores it.
+      try {
+        await api(`/api/events/${event.id}`, { method: "DELETE" });
+        delete form.dataset.dirty;
+        dialog.close();
+        toast(t("Mis à la corbeille."), { label: t("Annuler"), run: () => restoreTrashItem("event", event.id) });
+        refresh({ quiet: true });
+        loadTrashCount();
+      } catch (failure) {
+        errorBox.textContent = failure.message;
+      }
+    });
+    form.addEventListener("submit", (submitEvent) => {
+      submitEvent.preventDefault();
+      const text = (name) => String(form.elements[name]?.value || "").trim() || null;
+      if (kind === "task") {
+        const body = task.body(links);
+        if (!body.title) { errorBox.textContent = t("Écris le nom de la tâche (la date seule ne suffit pas)."); return; }
+        const day = body.due_date ? formatDate(`${body.due_date}T12:00`, { weekday: "long", dateOnly: true }) : body.due_at ? formatDate(body.due_at, { weekday: "long" }) : "";
+        const message = t("Tâche ajoutée{0}.", [day ? ` : ${day}` : ""]);
+        if (!seed.decide_event) return send("/api/tasks", { method: "POST", body: JSON.stringify(body) }, message);
+        return decideWithTask(seed.decide_event, body, errorBox, () => { delete form.dataset.dirty; dialog.close(); toast(message); refresh({ quiet: true }); });
+      }
+      const own = {
+        note: text("note"),
+        reminders: JSON.parse(form.elements.reminders.value),
+        color: String(new FormData(form).get("color") || "") || null,
+      };
+      if (!editable) return send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(own) }, t("Événement enregistré."));
+      const title = text("title");
+      if (!title) { errorBox.textContent = t("Donne un titre à l’événement."); return; }
+      if (text("url") && !webLink(text("url"))) { errorBox.textContent = t("Le lien doit commencer par https:// ou http://."); return; }
+      const when = span.body();
+      if (when.error) { errorBox.textContent = when.error; return; }
+      const body = { ...own, ...when, title, location: text("location"), url: text("url"), category: text("category"), description: text("description"), rrule: String(form.elements.rrule.value || "") || null };
+      if (creating) return send("/api/events", { method: "POST", body: JSON.stringify({ ...body, note_ids: links.notes.map((note) => note.id), document_ids: links.docs.map((doc) => doc.id) }) }, t("Événement ajouté."));
+      send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(body) }, t("Événement enregistré."));
+    });
+    dialog.showModal();
+    dialog.dispatchEvent(new Event("editor-shown"));
+    noteTab(form.elements.note.value.trim() ? "preview" : "write");
+    (editable ? form.elements.title : form.querySelector('[data-note-tab][aria-selected="true"]')).focus();
+  }
+
+  // The known categories, one tap each; the field stays free. A second tap empties it.
+  function bindCategoryChips(form) {
+    const field = form.elements.category;
+    const chips = [...form.querySelectorAll("[data-category]")];
+    const paint = () => chips.forEach((chip) => chip.setAttribute("aria-pressed", String(chip.dataset.category === field.value.trim())));
+    chips.forEach((chip) => chip.addEventListener("click", () => {
+      field.value = chip.dataset.category === field.value.trim() ? "" : chip.dataset.category;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }));
+    field.addEventListener("input", paint);
+    paint();
+  }
+
+  // Start and end of an event. The last day follows the first one, and the next one when the end is an earlier hour,
+  // until the user picks a last day: then only a move of the first day moves it.
+  function bindEventSpan(form, sharedWords) {
+    const { date, start, end, end_date: last, all_day: allDay } = form.elements;
+    const box = form.querySelector("[data-reminders]");
+    const noon = (value) => new Date(`${value}T12:00:00`);
+    const shift = (value, days) => isoDate(addDays(noon(value), days));
+    const gap = () => Math.round((noon(last.value) - noon(date.value)) / 86400000);
+    const overnight = () => (!allDay.checked && end.value && end.value < (start.value || "09:00") ? 1 : 0);
+    let follows = gap() === overnight();
+    let first = date.value;
+    let touched = false;
+    const paint = () => {
+      if (date.value && follows) last.value = shift(date.value, overnight());
+      last.min = date.value;
+      for (const field of [start, end]) field.closest(".form-field").hidden = allDay.checked;
+      form.querySelector("[data-hours]").hidden = allDay.checked;
+      const days = date.value && last.value ? gap() : 0;
+      const text = days > 0 && !allDay.checked ? days === 1 ? t("Finit le lendemain, {0}.", [formatDay(noon(last.value))]) : t("Finit le {0}.", [formatDay(noon(last.value))]) : days > 0 ? `${plural(days + 1, "jour")}.` : "";
+      const hint = form.querySelector("#eventEndDay");
+      if (hint.textContent !== text) hint.textContent = text;
+    };
+    const moved = () => {
+      if (!follows && first && date.value && last.value) last.value = shift(last.value, Math.round((noon(date.value) - noon(first)) / 86400000));
+      if (date.value) first = date.value;
+      paint();
+    };
+    const changed = () => { touched = true; form.dataset.dirty = "1"; };
+    date.addEventListener("input", () => { touched = true; moved(); });
+    last.addEventListener("input", () => { touched = true; follows = !last.value; paint(); });
+    for (const field of [start, end]) field.addEventListener("input", () => { touched = true; paint(); });
+    allDay.addEventListener("change", () => {
+      touched = true;
+      box.toggleAttribute("data-all-day", allDay.checked);
+      box.dataset.shared = sharedWords(allDay.checked);
+      box.dispatchEvent(new Event("reminders-repaint"));
+      paint();
+    });
+    form.querySelectorAll('[data-due-target="event"] button').forEach((button) => button.addEventListener("click", () => {
+      date.value = button.dataset.date;
+      changed();
+      moved();
+    }));
+    const lasting = (minutes) => {
+      start.value ||= "09:00";
+      const [hours, rest] = start.value.split(":").map(Number);
+      const until = (hours * 60 + rest + minutes) % DAY_MINUTES;
+      end.value = `${String(Math.floor(until / 60)).padStart(2, "0")}:${String(until % 60).padStart(2, "0")}`;
+      follows = true;
+    };
+    form.querySelectorAll("[data-duration]").forEach((button) => button.addEventListener("click", () => {
+      lasting(Number(button.dataset.duration));
+      changed();
+      paint();
+    }));
+    paint();
+    return {
+      touched: () => touched,
+      get: () => ({ date: date.value, time: allDay.checked ? "" : start.value }),
+      // From the task: a date without an hour is a whole day. The same start keeps the end chosen before.
+      set: (day, time) => {
+        const whole = !time;
+        if (date.value === day && allDay.checked === whole && (whole || start.value === time)) return;
+        date.value = day;
+        if (time && start.value !== time) { start.value = time; lasting(60); }
+        if (allDay.checked !== whole) { allDay.checked = whole; allDay.dispatchEvent(new Event("change")); }
+        touched = true;
+        moved();
+      },
+      body: () => {
+        if (!date.value) return { error: t("Choisis une date.") };
+        if (last.value && last.value < date.value) return { error: t("Le dernier jour doit être après le premier.") };
+        if (allDay.checked) return { all_day: true, start_at: date.value, end_at: last.value && last.value !== date.value ? last.value : null };
+        if (!end.value && last.value && last.value !== date.value) return { error: t("Choisis l’heure de fin.") };
+        const from = combineDue(date.value, start.value || "09:00");
+        const to = end.value ? combineDue(last.value || date.value, end.value) : null;
+        if (to && new Date(to) <= new Date(from)) return { error: t("La fin doit être après le début.") };
+        return { all_day: false, start_at: from, end_at: to };
+      },
+    };
+  }
+
+  // The task side of the panel: the title is read as a sentence, and what the user picks by hand wins over it.
+  function bindTaskFields(form, seed) {
+    const { title, due_date: date, due_time: time, category } = form.elements;
+    const touched = new Set(seed.due_at ? ["due"] : []);
+    const preview = form.querySelector("#quickPreview");
+    const update = () => {
+      const parsed = parseQuickTask(title.value);
+      if (form.closest("dialog").dataset.kind !== "task") return parsed;
+      if (!touched.has("due")) {
+        date.value = parsed.due ? dateInputValue(parsed.due) : "";
+        time.value = parsed.due && parsed.hasTime ? timeInputValue(parsed.due) : "";
+      }
+      if (!touched.has("priority")) form.querySelector(`[name="priority"][value="${parsed.priority ?? 0}"]`).checked = true;
+      preview.innerHTML = `${title.value.trim() ? quickPreview(parsed, null) : ""}${parsed.impossible && !touched.has("due") ? `<span class="form-error">${t("« {0} » n’existe pas. La tâche sera ajoutée sans date.", [esc(parsed.impossible)])}</span>` : ""}`;
+      return parsed;
+    };
+    title.addEventListener("input", update);
+    for (const field of [date, time]) field.addEventListener("input", () => { touched.add("due"); update(); });
+    form.querySelectorAll('[name="priority"]').forEach((radio) => radio.addEventListener("change", () => touched.add("priority")));
+    form.querySelectorAll('[data-due-target="composer"] button').forEach((button) => button.addEventListener("click", () => {
+      touched.add("due");
+      form.dataset.dirty = "1";
+      date.value = button.dataset.date;
+      if (!button.dataset.date) time.value = "";
+      update();
+    }));
+    return {
+      update,
+      setDue: (when) => { touched.add("due"); date.value = when.date; time.value = when.time; },
+      body: ({ notes, docs }) => {
+        const parsed = update();
+        // A task has no list of links: they are written as [[links]] at the end of its description.
+        const names = [...notes, ...docs].map((entry) => `[[${entry.title}]]`).join("\n");
+        const description = [form.elements.description.value.trim(), names].filter(Boolean).join("\n\n");
+        return {
+          title: (parsed.title || "").trim(),
+          ...duePatch(date.value, time.value),
+          category: category.value.trim() || null,
+          priority: Number(form.querySelector('[name="priority"]:checked')?.value || 0),
+          ...(description ? { description } : {}),
+          ...(parsed.tags.length ? { tags: parsed.tags } : {}),
+          ...(parsed.recurrence ? { recurrence: parsed.recurrence } : {}),
+          ...(seed.item_id ? { item_id: Number(seed.item_id) } : {}),
+        };
+      },
+    };
+  }
+
+  // Through the event's decide route (creates the linked task), then the other fields of the panel.
+  async function decideWithTask(eventId, body, errorBox, done) {
+    errorBox.textContent = "";
+    try {
+      const { title, due_at, due_date, ...extra } = body;
+      const at = due_at || (due_date ? combineDue(due_date, "09:00") : null);
+      const decided = await api(`/api/events/${Number(eventId)}/decide`, { method: "POST", body: JSON.stringify({ action: "task", title, ...(at ? { due_at: at } : {}) }) });
+      if (decided?.task?.id && (extra.category || extra.priority || extra.tags || extra.description || extra.recurrence)) await api(`/api/tasks/${decided.task.id}`, { method: "PATCH", body: JSON.stringify(extra) });
+      done();
+    } catch (failure) {
+      errorBox.textContent = failure.message;
+    }
+  }
+
+  // Notes and documents picked while creating: nothing is linked before the panel is saved.
+  // A search field and its list: arrows move, Enter or a tap picks, Escape closes the list only.
+  function bindNewLinks(dialog) {
+    const box = dialog.querySelector("[data-links]");
+    const picked = { notes: [], docs: [] };
+    let all = [];
+    let shown = [];
+    let active = 0;
+    box.innerHTML = `<h3>${t("Notes et documents liés")}</h3><div class="link-chips"></div>
+      <div class="pick-search">
+        <input type="search" role="combobox" aria-expanded="false" aria-controls="linkOptions" aria-autocomplete="list" autocomplete="off" placeholder="${t("Chercher une note ou un document…")}" aria-label="${t("Lier une note ou un document")}">
+        <div class="pick-list" id="linkOptions" role="listbox" aria-label="${t("Notes et documents")}" hidden></div>
+      </div>`;
+    const search = box.querySelector("input");
+    const list = box.querySelector(".pick-list");
+    const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    const close = () => { list.hidden = true; search.setAttribute("aria-expanded", "false"); search.removeAttribute("aria-activedescendant"); };
+    const mark = () => {
+      list.querySelectorAll("[role=option]").forEach((option, index) => option.setAttribute("aria-selected", String(index === active)));
+      const current = list.querySelector('[aria-selected="true"]');
+      current?.scrollIntoView({ block: "nearest" });
+      if (current) search.setAttribute("aria-activedescendant", current.id); else search.removeAttribute("aria-activedescendant");
+    };
+    const open = () => {
+      const free = all.filter((entry) => !picked[entry.type].includes(entry) && plain(entry.title).includes(plain(search.value.trim())));
+      shown = free.slice(0, 50);
+      active = 0;
+      list.innerHTML = shown.map((entry, index) => `<div role="option" id="linkOption${index}" data-index="${index}">${icons[entry.type === "notes" ? "notes" : "documents"]}<span>${esc(entry.title)}</span><small>${entry.type === "notes" ? t("Note") : t("Document")}</small></div>`).join("")
+        + (free.length > shown.length ? `<p class="field-hint">${t("Écris quelques lettres pour voir les autres.")}</p>` : shown.length ? "" : `<p class="field-hint">${t("Aucun résultat.")}</p>`);
+      list.hidden = false;
+      search.setAttribute("aria-expanded", "true");
+      mark();
+    };
+    const paint = () => {
+      box.querySelector(".link-chips").innerHTML = Object.values(picked).flat().map((entry) => `<span class="link-chip">${icons[entry.type === "notes" ? "notes" : "documents"]}<span>${esc(entry.title)}</span><button type="button" data-unpick="${entry.type}:${entry.id}" aria-label="${t("Retirer « {0} »", [esc(entry.title)])}">${icons.close}</button></span>`).join("");
+    };
+    const pick = (entry) => {
+      if (!entry) return;
+      picked[entry.type].push(entry);
+      search.value = "";
+      search.dispatchEvent(new Event("change", { bubbles: true }));
+      dialog.querySelector("form").dataset.dirty = "1";
+      paint();
+      close();
+    };
+    search.addEventListener("input", (event) => { event.stopPropagation(); open(); });
+    search.addEventListener("click", open);
+    search.addEventListener("blur", close);
+    search.addEventListener("keydown", (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (list.hidden) return open();
+        active = (active + (event.key === "ArrowDown" ? 1 : -1) + shown.length) % (shown.length || 1);
+        mark();
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        if (list.hidden) open(); else pick(shown[active]);
+      } else if (event.key === "Escape" && !list.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }
+    });
+    list.addEventListener("pointerdown", (event) => { if (event.pointerType === "mouse") event.preventDefault(); }); // keeps the focus in the field
+    list.addEventListener("mousedown", (event) => event.preventDefault());
+    list.addEventListener("click", (event) => { const option = event.target.closest("[data-index]"); if (option) pick(shown[Number(option.dataset.index)]); });
+    box.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-unpick]");
+      if (!button) return;
+      const [type, id] = button.dataset.unpick.split(":");
+      picked[type] = picked[type].filter((entry) => entry.id !== Number(id));
+      paint();
+      search.focus();
+    });
+    Promise.all([api("/api/notes?sort=updated"), api("/api/documents")]).then(([notes, docs]) => {
+      const named = (type, entries) => entries.map((entry) => ({ type, id: Number(entry.id), title: entry.title || t("Sans titre") }));
+      all = [...named("notes", (notes.notes || []).filter((note) => !note.event_id)), ...named("docs", docs)];
+      if (!all.length) box.textContent = "";
+      else if (!list.hidden) open();
+    }).catch(() => { box.textContent = t("Les notes et documents n’ont pas pu être chargés."); });
+    return picked;
+  }
+
+  // Note of an event: rendered (Lire) or raw (Modifier). Returns the tab switcher.
+  function bindEventNote(form) {
+    const area = form.elements.note;
+    const preview = form.querySelector("[data-note-preview]");
+    const show = async (tab) => {
+      form.querySelectorAll("[data-note-tab]").forEach((button) => button.setAttribute("aria-selected", String(button.dataset.noteTab === tab)));
+      area.hidden = tab !== "write";
+      preview.hidden = tab !== "preview";
+      if (tab !== "preview") return;
+      const source = area.value;
+      if (!source.trim()) return void (preview.innerHTML = `<p class="panel-description">${t("Pas encore de note.")}</p>`);
+      preview.textContent = source;
+      try {
+        const { html } = await api("/api/notes/render", { method: "POST", body: JSON.stringify({ body_md: source }) });
+        if (area.value === source) preview.innerHTML = html;
+      } catch { /* the plain text stays */ }
+    };
+    form.querySelectorAll("[data-note-tab]").forEach((button) => button.addEventListener("click", () => show(button.dataset.noteTab)));
+    return show;
+  }
+
+  // Linked notes and documents of one event, with attach, detach and "new linked note".
+  // Only this section is repainted, so unsent edits in the rest of the form are kept.
+  async function bindEventLinks(dialog, event) {
+    const box = dialog.querySelector("[data-links]");
+    const id = Number(event.id);
+    let docs = [];
+    const paint = (detail) => {
+      // An older server has no links: the section stays empty.
+      if (!detail?.linked_notes || !box.isConnected) return;
+      const linked = detail.linked_documents || [];
+      const free = docs.filter((doc) => !linked.some((other) => other.id === doc.id));
+      box.innerHTML = `<h3 class="panel-title">${t("Documents &amp; Notes liés")}</h3>
+        <div class="link-chips">${detail.linked_notes.map((note) => linkChip("note", note.id, note.title)).join("")}${linked.map((doc) => {
+          const name = doc.filename || doc.title;
+          return `<span class="link-chip">${icons.documents}<span role="link" tabindex="0" data-chip="doc:${Number(doc.id)}">${esc(name)}</span><button type="button" data-detach="${Number(doc.id)}" aria-label="${t("Détacher « {0} »", [esc(name)])}" title="${t("Détacher")}">${icons.close}</button></span>`;
+        }).join("")}${detail.linked_notes.length || linked.length ? "" : `<span class="panel-description">${t("Rien de lié pour l’instant.")}</span>`}</div>
+        <div class="settings-actions">
+          ${free.length ? `<select data-pick aria-label="${t("Document à lier")}"><option value="">${t("Choisir un document…")}</option>${free.map((doc) => `<option value="${Number(doc.id)}">${esc(doc.title)}</option>`).join("")}</select>
+          <button type="button" class="btn btn-small" data-attach>${t("Lier un document")}</button>` : ""}
+          <button type="button" class="btn btn-small" data-new-note>${icons.add}<span>${t("Créer une note liée")}</span></button>
+        </div>`;
+    };
+    const reload = async () => paint(await api(`/api/events/${id}`));
+    box.addEventListener("click", async (click) => {
+      const detach = click.target.closest("[data-detach]");
+      try {
+        if (detach) {
+          await api(`/api/events/${id}/documents/${detach.dataset.detach}`, { method: "DELETE" });
+          await reload();
+        } else if (click.target.closest("[data-attach]")) {
+          const picked = Number(box.querySelector("[data-pick]").value);
+          if (!picked) return toast(t("Choisis d’abord un document."));
+          await api(`/api/events/${id}/documents`, { method: "POST", body: JSON.stringify({ document_id: picked }) });
+          await reload();
+        } else if (click.target.closest("[data-new-note]")) {
+          const note = await api("/api/notes", { method: "POST", body: JSON.stringify({ title: String(event.title || "").slice(0, 160), body_md: "", event_id: id, category: event.category || "" }) });
+          dialog.close();
+          openKnowledge("note", note.id);
+          notesUI.tab = "write"; // read when the view paints
+        }
+      } catch (failure) {
+        toast(failure.message);
+      }
+    });
+    try {
+      docs = await api("/api/documents");
+      await reload();
+    } catch (failure) {
+      box.textContent = failure.message;
+    }
+  }
+

@@ -33,6 +33,7 @@ async fn get_public(cfg: Config, uri: &str) -> Response<Body> {
     let temp = TestDir::new();
     let mut cfg = cfg;
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     let state = build_state(cfg).await.unwrap();

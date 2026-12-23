@@ -1,0 +1,395 @@
+  // ---------- Task detail sheet (auto-save, like Réglages) ----------
+  function dateInputValue(value) {
+    const local = localDateTimeValue(value);
+    return local ? local.slice(0, 10) : "";
+  }
+
+  function timeInputValue(value) {
+    const local = localDateTimeValue(value);
+    return local ? local.slice(11, 16) : "";
+  }
+
+  // Date + optional time -> ISO. A date without time means end of the working day.
+  function combineDue(date, time) {
+    if (!date) return null;
+    const [hours, minutes] = (time || "18:00").split(":").map(Number);
+    const due = new Date(`${date}T00:00`);
+    due.setHours(hours, minutes, 0, 0);
+    return Number.isNaN(due.getTime()) ? null : due.toISOString();
+  }
+
+  function priorityControl(name, value) {
+    return `<div class="segmented priority-picker" role="radiogroup" aria-label="${t("Priorité")}">
+      ${[1, 0, 2, 3].map((p) => `<label><input type="radio" name="${name}" value="${p}" ${Number(value) === p ? "checked" : ""}><span>${PRIORITY_LABEL[p]}</span></label>`).join("")}
+    </div>`;
+  }
+
+  function dueShortcuts(target, { none = true } = {}) {
+    const monday = startOfDay((8 - new Date().getDay()) % 7 || 7);
+    return `<div class="due-shortcuts" data-due-target="${target}">
+      <button type="button" data-date="${localDateTimeValue(startOfDay(0)).slice(0, 10)}">${t("Aujourd’hui")}</button>
+      <button type="button" data-date="${localDateTimeValue(startOfDay(1)).slice(0, 10)}">${t("Demain")}</button>
+      <button type="button" data-date="${localDateTimeValue(monday).slice(0, 10)}">${t("Lundi")}</button>
+      <button type="button" data-date="${localDateTimeValue(startOfDay(7)).slice(0, 10)}">${t("+1 semaine")}</button>
+      ${none ? `<button type="button" data-date="">${t("Sans date")}</button>` : ""}
+    </div>`;
+  }
+
+  function checklistEditor(task, removing = new Map()) {
+    const items = Array.isArray(task.checklist) ? [...task.checklist].filter((item) => !removing.has(item.id)).sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) : [];
+    return `<section class="sheet-section" aria-labelledby="checklistHeading">
+      <h3 id="checklistHeading">${t("Liste de contrôle {0}", [items.length ? `<span class="checklist-count">${items.filter((i) => i.done).length}/${items.length}</span>` : ""])}</h3>
+      <ul class="checklist" id="checklistItems">${items.map((item, index) => `<li data-check-id="${Number(item.id)}">
+        <label class="check"><input type="checkbox" ${item.done ? "checked" : ""} data-check-toggle="${Number(item.id)}"><span>${esc(item.text)}</span></label>
+        <span class="checklist-tools">
+          <button class="btn btn-icon btn-quiet" type="button" data-check-move="${Number(item.id)}" data-dir="-1" ${index === 0 ? "disabled" : ""} aria-label="${t("Monter « {0} »", [esc(item.text)])}">${icons.chevronUp}<span>${t("Monter")}</span></button>
+          <button class="btn btn-icon btn-quiet" type="button" data-check-move="${Number(item.id)}" data-dir="1" ${index === items.length - 1 ? "disabled" : ""} aria-label="${t("Descendre « {0} »", [esc(item.text)])}">${icons.chevronDown}<span>${t("Descendre")}</span></button>
+          <button class="btn btn-icon btn-quiet" type="button" data-check-remove="${Number(item.id)}" aria-label="${t("Supprimer « {0} »", [esc(item.text)])}">${icons.close}<span>${t("Supprimer")}</span></button>
+        </span>
+      </li>`).join("")}</ul>
+      <div class="checklist-add" id="checklistAdd"><label class="visually-hidden" for="checklistNew">${t("Nouvel élément")}</label><input id="checklistNew" maxlength="200" placeholder="${t("Ajouter un élément…")}" autocomplete="off" enterkeyhint="done"><button class="btn btn-small" type="button" data-check-add>${icons.add}<span>${t("Ajouter")}</span></button></div>
+    </section>`;
+  }
+
+  // One editor for tasks and events: same sheet, head, sections and foot (same CSS classes); each type
+  // brings its own fields. `data-kind` on the dialog says which one is open.
+  function editorSheet({ id, kind, status, title, body, foot }) {
+    document.getElementById(id)?.remove();
+    const sheet = document.createElement("dialog");
+    sheet.id = id;
+    sheet.className = "sheet editor-sheet";
+    sheet.dataset.kind = kind;
+    sheet.setAttribute("aria-labelledby", `${id}Title`);
+    sheet.innerHTML = `<form class="sheet-panel editor-form" novalidate>
+      <header class="sheet-head">
+        <div class="sheet-head-copy"><p class="sheet-status">${status}</p>${title}</div>
+        <button class="btn btn-icon btn-quiet" type="button" data-close aria-label="${t("Fermer")}">${icons.close}<span>${t("Fermer")}</span></button>
+      </header>
+      <div class="sheet-body">${body}</div>
+      <footer class="sheet-foot">${foot}</footer>
+    </form>`;
+    document.body.appendChild(sheet);
+    setupSheetDrag(sheet);
+    sheet.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => sheet.close()));
+    sheet.addEventListener("click", (event) => { if (event.target === sheet) sheet.close(); });
+    removeDialogOnClose(sheet);
+    const field = sheet.querySelector("textarea.sheet-title");
+    if (field) {
+      const autoHeight = () => { field.style.height = "auto"; field.style.height = `${field.scrollHeight}px`; };
+      field.addEventListener("input", autoHeight);
+      field.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); field.blur(); } });
+      sheet.addEventListener("editor-shown", autoHeight);
+    }
+    return sheet;
+  }
+  // The sheet's danger menu (« Retirer ou supprimer »), shared by both types.
+  const editorDanger = (buttons) => (buttons ? `<details class="row-more sheet-danger"><summary>${icons.more}<span>${t("Retirer ou supprimer")}</span></summary><div class="move-menu-list">${buttons}</div></details>` : "");
+
+  async function openTaskDetail(id) {
+    const removing = new Map(); // checklist items hidden until their undo window ends
+    let task = (state.allTasks || []).find((entry) => Number(entry.id) === Number(id));
+    try {
+      const fresh = await optionalApi(`/api/tasks/${Number(id)}`);
+      if (fresh && fresh.id) task = fresh.task || fresh;
+      if (!task) task = (await api("/api/tasks?view=all&recent_done=true")).find((entry) => Number(entry.id) === Number(id));
+    } catch (failure) {
+      if (!task) return toast(failure.message);
+    }
+    if (!task) return toast(t("Tâche introuvable. Actualise la liste."));
+    if (!state.categories) state.categories = await api("/api/categories").catch(() => []);
+    state.tagList = await optionalApi("/api/tasks/tags").catch(() => state.tagList || []) || [];
+    const caps = state.taskCaps || taskCaps([task]);
+    const editable = task.status === "open" || task.status === "late";
+    const sheet = editorSheet({
+      id: "taskSheet",
+      kind: "task",
+      status: `${originChip(task, "task")}${taskTag(task)}${task.managed_by_source ? `<span class="tag is-quiet">${t("Importée d’une source")}</span>` : ""}`,
+      title: `<label class="visually-hidden" for="taskSheetTitle">${t("Titre")}</label>
+          <textarea id="taskSheetTitle" name="title" rows="1" maxlength="240" class="sheet-title" ${editable ? "" : "readonly"}>${esc(task.title)}</textarea>`,
+      body: `
+        ${editable ? "" : `<p class="field-hint">${t("Cette tâche est terminée ou retirée : ses détails sont en lecture seule.")}</p>`}
+        <section class="sheet-section">
+          <h3>${t("Échéance")}</h3>
+          <div class="form-grid">
+            <label class="form-field">${t("Date")}<input name="due_date" type="date" value="${dateInputValue(task.due_at)}" ${editable ? "" : "disabled"}></label>
+            <label class="form-field">${t("Heure (facultative)")}<input name="due_time" type="time" value="${task.due_all_day ? "" : timeInputValue(task.due_at)}" ${editable ? "" : "disabled"}></label>
+          </div>
+          ${editable ? dueShortcuts("sheet") : ""}
+          ${task.scheduled_date || task.start_date ? `<p class="field-hint">${[task.scheduled_date ? t("Prévue le {0}.", [dayLabel(task.scheduled_date)]) : "", task.start_date ? t("Commence le {0}.", [dayLabel(task.start_date)]) : "", t("Vient de ta note Obsidian.")].filter(Boolean).join(" ")}</p>` : ""}
+          ${editable ? `<div class="snooze-row" aria-label="${t("Me rappeler plus tard")}"><span class="agenda-tasks-label">${t("Me rappeler")}</span>${[["1h", t("Dans 1 h")], ["evening", t("Ce soir 18:00")], ["tomorrow", t("Demain 08:00")], ["monday", t("Lundi 08:00")]].map(([preset, label]) => `<button type="button" data-snooze="${preset}">${label}</button>`).join("")}</div>` : ""}
+        </section>
+        <section class="sheet-section">
+          <h3>${t("Priorité")}</h3>
+          ${priorityControl("priority", task.priority)}
+        </section>
+        <section class="sheet-section">
+          <label class="form-field">${t("Catégorie")}<input name="category" list="sheetCategories" maxlength="40" value="${esc(task.category || "")}" placeholder="${t("Sans catégorie")}" autocomplete="off" ${editable ? "" : "disabled"}></label>
+          <datalist id="sheetCategories">${(state.categories || []).map((category) => `<option value="${esc(category.name)}">`).join("")}</datalist>
+        </section>
+        ${caps.tags ? `<section class="sheet-section"><label class="form-field">${t("Étiquettes")}<input name="tags" maxlength="200" value="${esc(taskTags(task).join(", "))}" placeholder="${t("stage, oral")}" autocomplete="off" ${editable ? "" : "disabled"}></label>
+          ${editable && (state.tagList || []).length ? `<div class="tag-suggestions" aria-label="${t("Étiquettes fréquentes")}">${state.tagList.slice(0, 8).map((entry) => `<button type="button" data-add-tag="${esc(entry.tag)}">#${esc(entry.tag)}</button>`).join("")}</div>` : ""}
+          <p class="field-hint">${t("Sépare les étiquettes par des virgules.")}</p></section>` : ""}
+        ${caps.description ? `<section class="sheet-section">
+          <div class="sheet-md-head"><h3>${t("Notes")}</h3><div class="segmented" role="group" aria-label="${t("Lire ou modifier")}">
+            <button type="button" data-desc-tab="read" aria-pressed="${Boolean(task.description?.trim())}">${t("Lire")}</button>
+            <button type="button" data-desc-tab="write" aria-pressed="${!task.description?.trim()}">${t("Modifier")}</button>
+          </div></div>
+          <div class="doc-rendered sheet-md-preview" data-md ${task.description?.trim() ? "" : "hidden"}>${esc(task.description || "")}</div>
+          <textarea name="description" rows="4" maxlength="4000" aria-label="${t("Notes")}" placeholder="${t("Détails, liens, étapes…")}" ${task.description?.trim() ? "hidden" : ""}>${esc(task.description || "")}</textarea></section>` : ""}
+        ${caps.checklist ? checklistEditor(task, removing) : ""}
+        ${caps.recurrence ? `<section class="sheet-section"><label class="form-field">${t("Répétition")}<select name="recurrence" ${editable ? "" : "disabled"}>
+          ${recurrenceOptions(task.recurrence)}
+        </select></label>
+          ${task.recurrence ? `<label class="form-field">${t("Compter à partir de")}<select name="recurrence_from" ${editable ? "" : "disabled"}><option value="due" ${task.recurrence.from !== "completion" ? "selected" : ""}>${t("La date prévue (calendrier fixe)")}</option><option value="completion" ${task.recurrence.from === "completion" ? "selected" : ""}>${t("Le jour où je la termine")}</option></select></label>` : ""}
+          <p class="field-hint">${t("Quand tu termines une tâche répétée, la suivante est créée avec la prochaine date.")}</p></section>` : ""}
+        <p class="form-error" id="taskSheetError" role="alert"></p>
+        <p class="save-status" id="taskSheetStatus" role="status" aria-live="polite">${t("Chaque modification s’enregistre automatiquement.")}</p>
+      `,
+      foot: `
+        <div class="sheet-foot-main">
+          ${editable ? `<button class="btn" type="button" data-sheet-action="complete">${icons.check}<span>${t("Terminée")}</span></button>` : `<button class="btn" type="button" data-sheet-action="reopen">${icons.sync}<span>${t("Rouvrir")}</span></button>`}
+          ${editable && isOverdue(task) ? `<button class="btn" type="button" data-sheet-action="keep_overdue">${t("Garder en retard")}</button><button class="btn btn-quiet" type="button" data-sheet-reschedule>${t("Reporter")}</button>` : ""}
+        </div>
+        ${editorDanger(`${editable ? `<button type="button" class="task-dismiss" data-sheet-action="dismiss">${t("Retirer de Helvyx")}<small>${t("La source reste intacte.")}</small></button>` : ""}
+          <button type="button" class="source-remove" data-sheet-action="delete">${t("Mettre à la corbeille")}<small>${t("Restaurable pendant 30 jours.")}</small></button>`)}
+      `,
+    });
+    const form = sheet.querySelector("form");
+    const status = sheet.querySelector("#taskSheetStatus");
+    const error = sheet.querySelector("#taskSheetError");
+    let saving = Promise.resolve();
+    let pending = 0;
+    let changed = false;
+    const patch = (body, label = t("Enregistré.")) => {
+      error.textContent = "";
+      status.textContent = t("Enregistrement…");
+      pending += 1;
+      saving = saving.then(async () => {
+        try {
+          const updated = await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify(body) });
+          if (updated && updated.id) Object.assign(task, updated);
+          changed = true;
+          if (pending === 1) status.textContent = label;
+        } catch (failure) {
+          status.textContent = "";
+          error.textContent = failure.message;
+        } finally {
+          pending -= 1;
+        }
+      });
+      return saving;
+    };
+    const saveDue = () => patch(duePatch(form.elements.due_date.value, form.elements.due_time.value));
+    const title = form.elements.title;
+    form.addEventListener("change", (event) => {
+      const field = event.target;
+      if (field.name === "title") {
+        const value = field.value.trim();
+        if (!value) { error.textContent = t("Le titre ne peut pas être vide."); field.value = task.title; return; }
+        if (value !== task.title) patch({ title: value });
+      } else if (field.name === "due_date" || field.name === "due_time") {
+        saveDue();
+      } else if (field.name === "priority") {
+        patch({ priority: Number(field.value) });
+      } else if (field.name === "category") {
+        patch({ category: field.value.trim() || null });
+      } else if (field.name === "tags") {
+        patch({ tags: field.value.split(",").map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean) });
+      } else if (field.name === "description") {
+        patch({ description: field.value.trim() || null });
+      } else if (field.name === "recurrence") {
+        patch({ recurrence: recurrenceFromChoice(field.value, task) });
+      } else if (field.name === "recurrence_from" && task.recurrence) {
+        patch({ recurrence: { ...task.recurrence, from: field.value } });
+      }
+    });
+    form.addEventListener("submit", (event) => event.preventDefault());
+    hydrateMarkdown(sheet);
+    sheet.querySelectorAll("[data-desc-tab]").forEach((button) => button.addEventListener("click", () => {
+      const read = button.dataset.descTab === "read";
+      const field = form.elements.description;
+      const preview = sheet.querySelector(".sheet-md-preview");
+      sheet.querySelectorAll("[data-desc-tab]").forEach((tab) => tab.setAttribute("aria-pressed", String(tab === button)));
+      preview.hidden = !read;
+      field.hidden = read;
+      if (!read) return field.focus();
+      preview.textContent = field.value.trim() || t("Rien à afficher pour l’instant.");
+      preview.toggleAttribute("data-md", Boolean(field.value.trim()));
+      hydrateMarkdown(sheet);
+    }));
+    sheet.querySelectorAll("[data-add-tag]").forEach((button) => button.addEventListener("click", () => {
+      const field = form.elements.tags;
+      const tags = field.value.split(",").map((tag) => tag.trim()).filter(Boolean);
+      if (!tags.some((tag) => fold(tag) === fold(button.dataset.addTag))) tags.push(button.dataset.addTag);
+      field.value = tags.join(", ");
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    }));
+    sheet.querySelectorAll(".due-shortcuts button").forEach((button) => button.addEventListener("click", () => {
+      form.elements.due_date.value = button.dataset.date;
+      if (!button.dataset.date) form.elements.due_time.value = "";
+      saveDue();
+    }));
+    // Checklist: each action is its own request; the list re-renders from the server's answer.
+    const checklistCall = async (path, options, label) => {
+      error.textContent = "";
+      try {
+        const updated = await api(`/api/tasks/${task.id}/checklist${path}`, options);
+        if (updated && updated.id) Object.assign(task, updated);
+        const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
+        if (section) section.outerHTML = checklistEditor(task, removing);
+        bindChecklist();
+        changed = true;
+        status.textContent = label;
+        return true;
+      } catch (failure) {
+        error.textContent = failure.message;
+        return false;
+      }
+    };
+    // Removal is deferred: the row hides at once, DELETE is sent when the 5 s undo window ends (or on another toast or page leave).
+    const rerenderChecklist = () => {
+      if (!sheet.isConnected) return;
+      const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
+      if (section) section.outerHTML = checklistEditor(task, removing);
+      bindChecklist();
+    };
+    const undoRemovals = () => { removing.clear(); rerenderChecklist(); status.textContent = t("Rétabli."); };
+    const commitRemovals = async () => {
+      const ids = [...removing.keys()];
+      if (!ids.length) return;
+      for (const id of ids) {
+        try {
+          Object.assign(task, await api(`/api/tasks/${task.id}/checklist/${id}`, { method: "DELETE" }));
+        } catch (failure) {
+          toast(failure.message);
+        }
+      }
+      ids.forEach((id) => removing.delete(id));
+      changed = true;
+      if (sheet.open) { rerenderChecklist(); status.textContent = t("Élément supprimé."); } else refresh();
+    };
+    const bindChecklist = () => {
+      const list = sheet.querySelector("#checklistItems");
+      if (!list) return;
+      list.querySelectorAll("[data-check-toggle]").forEach((box) => box.addEventListener("change", (event) => {
+        event.stopPropagation();
+        checklistCall(`/${box.dataset.checkToggle}`, { method: "PATCH", body: JSON.stringify({ done: box.checked }) }, box.checked ? t("Coché.") : t("Décoché."));
+      }));
+      list.querySelectorAll("[data-check-remove]").forEach((button) => button.addEventListener("click", () => {
+        const id = Number(button.dataset.checkRemove);
+        const item = (task.checklist || []).find((entry) => entry.id === id);
+        if (!item || removing.has(id)) return; // already hidden: a second click does nothing
+        removing.set(id, item);
+        rerenderChecklist();
+        const count = removing.size;
+        const label = count === 1 ? t("« {0} »", [item.text]) : plural(count, "élément");
+        toast(t("{0} supprimé{1}.", [label, count > 1 ? "s" : ""]), { key: `checklist-${task.id}`, label: t("Annuler"), run: undoRemovals, commit: commitRemovals });
+      }));
+      list.querySelectorAll("[data-check-move]").forEach((button) => button.addEventListener("click", () => {
+        const ids = [...list.querySelectorAll("[data-check-id]")].map((li) => Number(li.dataset.checkId));
+        const from = ids.indexOf(Number(button.dataset.checkMove));
+        const to = from + Number(button.dataset.dir);
+        if (to < 0 || to >= ids.length) return;
+        [ids[from], ids[to]] = [ids[to], ids[from]];
+        checklistCall("/order", { method: "PUT", body: JSON.stringify({ ids }) }, t("Ordre enregistré."));
+      }));
+      // A div, not a nested <form>: the sheet is already a form and HTML drops nested forms.
+      const addItem = () => {
+        const input = sheet.querySelector("#checklistNew");
+        const text = input.value.trim();
+        if (!text) return;
+        checklistCall("", { method: "POST", body: JSON.stringify({ text }) }, t("Élément ajouté.")).then(() => sheet.querySelector("#checklistNew")?.focus());
+      };
+      sheet.querySelector("[data-check-add]")?.addEventListener("click", addItem);
+      sheet.querySelector("#checklistNew")?.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") { event.preventDefault(); addItem(); }
+      });
+    };
+    bindChecklist();
+    sheet.querySelectorAll("[data-snooze]").forEach((button) => button.addEventListener("click", async () => {
+      error.textContent = "";
+      try {
+        const updated = await api(`/api/tasks/${task.id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset: button.dataset.snooze }) });
+        sheet.close();
+        toast(t("Rappel : {0}.", [updated?.remind_at ? formatDate(updated.remind_at, { weekday: "long" }) : button.textContent]));
+        refresh({ quiet: true });
+      } catch (failure) {
+        error.textContent = failure.message;
+      }
+    }));
+    sheet.querySelector("[data-sheet-reschedule]")?.addEventListener("click", () => {
+      const date = form.elements.due_date;
+      date.scrollIntoView({ block: "center" });
+      date.focus();
+      date.showPicker?.();
+    });
+    sheet.querySelectorAll("[data-sheet-action]").forEach((button) => button.addEventListener("click", async () => {
+      const action = button.dataset.sheetAction;
+      if (action === "delete") {
+        try {
+          await api(`/api/tasks/${task.id}`, { method: "DELETE" });
+          sheet.close();
+          toast(t("Mis à la corbeille."), { label: t("Annuler"), run: () => restoreTrashItem("task", task.id) });
+          refresh({ quiet: true });
+          loadTrashCount();
+        } catch (failure) {
+          error.textContent = failure.message;
+        }
+        return;
+      }
+      if (action === "reopen") {
+        try {
+          await api(`/api/tasks/${task.id}/action`, { method: "POST", body: JSON.stringify({ action: "reopen" }) });
+          sheet.close();
+          toast(t("Tâche rouverte."));
+          refresh({ quiet: true });
+          setTimeout(() => openTaskDetail(task.id), 300);
+        } catch (failure) {
+          error.textContent = failure.message;
+        }
+        return;
+      }
+      sheet.close();
+      taskAction(task.id, action, null, "list");
+    }));
+    sheet.addEventListener("close", async () => {
+      await saving;
+      if (changed) refresh({ quiet: true });
+    }, { once: true });
+    sheet.showModal();
+    sheet.dispatchEvent(new Event("editor-shown"));
+    title.focus();
+    title.setSelectionRange(title.value.length, title.value.length);
+  }
+
+  // Recurrence as the API sends it: {freq, interval, weekdays (Mon=1), until}.
+  function recurrenceChoice(rec) {
+    if (!rec) return "";
+    const days = (rec.weekdays || []).join(",");
+    if (Number(rec.interval || 1) === 1 && !rec.until) {
+      if (rec.freq === "daily") return "daily";
+      if (rec.freq === "monthly") return "monthly";
+      if (rec.freq === "weekly" && days === "1,2,3,4,5") return "weekdays";
+      if (rec.freq === "weekly" && (rec.weekdays || []).length <= 1) return "weekly";
+    }
+    return "custom";
+  }
+
+  function recurrenceOptions(rec) {
+    const current = recurrenceChoice(rec);
+    const options = [["", t("Aucune")], ["daily", t("Chaque jour")], ["weekdays", t("Chaque jour de semaine")], ["weekly", t("Chaque semaine")], ["monthly", t("Chaque mois")]];
+    if (current === "custom") options.push(["custom", t("Personnalisée (tous les {0} {1})", [Number(rec.interval) || 1, { daily: t("jours"), weekly: t("semaines"), monthly: t("mois") }[rec.freq] || ""])]);
+    return options.map(([value, label]) => `<option value="${value}" ${current === value ? "selected" : ""}>${esc(label)}</option>`).join("");
+  }
+
+  function recurrenceFromChoice(choice, task) {
+    if (!choice) return null;
+    if (choice === "custom") return task.recurrence;
+    if (choice === "weekdays") return { freq: "weekly", interval: 1, weekdays: [1, 2, 3, 4, 5] };
+    if (choice === "weekly") {
+      const day = task.due_at ? new Date(task.due_at).getDay() : new Date().getDay();
+      return { freq: "weekly", interval: 1, weekdays: [day === 0 ? 7 : day] };
+    }
+    return { freq: choice, interval: 1 };
+  }
+

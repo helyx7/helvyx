@@ -11,9 +11,13 @@ pub mod notifications;
 pub mod readiness;
 pub mod recurrence;
 pub mod schedule;
+pub mod sqlite_import;
+pub mod stamp;
 pub mod stats;
 pub mod syncerr;
 pub mod task;
+#[cfg(any(test, feature = "testdb"))]
+pub mod testdb;
 pub mod trash;
 
 pub use config::Config;

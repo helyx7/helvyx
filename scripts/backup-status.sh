@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Records the result of a helvyx backup unit for the health check (#38).
+# Records the result of a helvyx backup unit for the health check.
 #
 #   backup-status.sh [local|offsite]     (default: local)
 #

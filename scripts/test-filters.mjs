@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// The searches ignore accents, case and the kind of apostrophe. Tâches, Ctrl K and Notes all compare through fold(). No server, no browser: node scripts/test-filters.mjs [dashboard.js]
+// The searches ignore accents, case and the kind of apostrophe. Tâches, Ctrl K and Notes all compare through fold(). No server, no browser: node scripts/test-filters.mjs [app.js]
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-const source = readFileSync(process.argv[2] || new URL("../crates/server/assets/dashboard.js", import.meta.url), "utf8");
-const part = (pattern) => source.match(pattern)?.[0] ?? assert.fail(`not found in dashboard.js: ${pattern}`);
+const source = process.argv[2] ? readFileSync(process.argv[2], "utf8") : execFileSync("bash", [fileURLToPath(new URL("js.sh", import.meta.url))], { encoding: "utf8" });
+const part = (pattern) => source.match(pattern)?.[0] ?? assert.fail(`not found in the page script: ${pattern}`);
 const finds = new Function("query", "task", `
   const state = { taskQuery: query, taskFilters: { priority: "", category: "", tag: "" } };
   const taskTags = (task) => task.tags || [];

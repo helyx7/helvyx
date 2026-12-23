@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks the backup split (#38) in a sandbox: fake sqlite3 and restic on PATH, no real
+# Checks the backup split in a sandbox: fake pg_dump and restic on PATH, no real
 # repository, no real secrets.
 #   - backup.sh: local copy only. It never runs restic and never reads restic.env.
 #   - offsite.sh: run by helvyx-offsite.service (root). The env file is loaded the way
@@ -15,11 +15,14 @@ repo_root=$(cd "$src/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/stub" "$t/data" "$t/extra/davmail" "$t/extra/vault" "$t/extra/documents" "$t/state"
 echo 'model = 1' > "$t/config.toml"
-printf 'db' > "$t/data/helvyx.db"
-cat > "$t/stub/sqlite3" <<'STUB'
+mkdir -p "$t/secrets"
+echo 'HELVYX_DATABASE_URL=postgres://hub:p%40ss%2Fw@db.example:5433/helvyx?sslmode=require' > "$t/secrets/database.env"
+# pg_dump stub: records the PG* variables and its arguments, fails on demand.
+cat > "$t/stub/pg_dump" <<'STUB'
 #!/bin/sh
-f=$(printf '%s' "$2" | cut -d"'" -f2)
-printf db > "$f"
+echo "$PGUSER|$PGPASSWORD|$PGHOST|$PGPORT|$PGDATABASE|$PGSSLMODE|$*" > "$HOME/pg_dump.log"
+printf half
+[ ! -e "$HOME/dump-fails" ] || exit 1
 STUB
 # stat stub: the test files belong to the test user, so report root ownership unless
 # FAKESTAT says otherwise (the real check runs in restic-env.sh).
@@ -76,7 +79,7 @@ offsite() {
 # 1. Local copy is made; restic is never run.
 clean
 local_backup || fail "local: should exit 0"
-ls "$t/data/backups"/helvyx-*.db >/dev/null || fail "local: local copy missing"
+ls "$t/data/backups"/helvyx-*.dump >/dev/null || fail "local: local copy missing"
 [ ! -e "$t/restic.log" ] || fail "local: restic must not run from backup.sh"
 grep -q 'restic' "$src/backup.sh" && fail "local: backup.sh must not mention restic"
 ok "backup.sh: local copy only, no restic"
@@ -105,6 +108,20 @@ rm -rf "$t/davmail" "$t/data/source-secrets" "$t/data/blobs" "$t/data/backups"
 clean; local_backup || fail "local without davmail: should exit 0"
 [ -z "$(find "$t/data/backups" -name 'davmail-*' -o -name 'source-secrets-*')" ] || fail "local: empty archive made"
 ok "backup.sh: davmail and source passwords included when present, copies private"
+
+# 2c. The address is decoded into PG* variables; the password is never an argument.
+[ "$(cat "$t/pg_dump.log")" = 'hub|p@ss/w|db.example|5433|helvyx|require|--format=custom --no-password' ] \
+  || fail "local: wrong pg_dump call: $(cat "$t/pg_dump.log")"
+grep -q 'p@ss' "$t/out" && fail "local: password printed"
+clean; rm -rf "$t/data/backups"; touch "$t/dump-fails"
+if local_backup; then fail "local: a failed dump must fail the backup"; fi
+[ -z "$(ls -A "$t/data/backups")" ] || fail "local: a failed dump leaves a file"
+rm -f "$t/dump-fails"
+mv "$t/secrets/database.env" "$t/secrets/off"
+if local_backup; then fail "local: no address must fail"; fi
+mv "$t/secrets/off" "$t/secrets/database.env"
+clean; local_backup || fail "local: should exit 0 again"
+ok "backup.sh: address read from secrets, failed dump leaves nothing"
 
 # --- offsite.sh: root unit, restic credentials ---------------------------------------
 # 3. No env file: notice, exit 0, restic not called.
@@ -177,7 +194,7 @@ grep -q "incomplet" "$t/out" || fail "offsite partial: reason missing"
 [ ! -e "$t/restic.log" ] || fail "offsite partial: restic must not run"
 ok "offsite.sh: incomplete credentials file fails the unit"
 
-# 6c2. USB target not mounted: refused before restic, so the copy never lands on the CT disk.
+# 6c2. USB target not mounted: refused before restic, so the copy never lands on the server disk.
 clean
 printf 'touch "%s/env-sourced"\nRESTIC_REPOSITORY=/mnt/usb/restic\nRESTIC_PASSWORD=%s\n' "$t" "$secret" > "$t/usb.env"
 chmod 600 "$t/usb.env"
@@ -294,6 +311,6 @@ else
   ok "systemd-analyze not installed: unit verify skipped"
 fi
 
-bash -n "$src/backup.sh" "$src/offsite.sh" "$src/backup-status.sh" "$src/test-backup.sh"
+bash -n "$src/pg-env.sh" "$src/restore-db.sh" "$src/backup.sh" "$src/offsite.sh" "$src/backup-status.sh" "$src/test-backup.sh"
 ok "bash -n: syntax ok"
 echo "all backup checks passed"

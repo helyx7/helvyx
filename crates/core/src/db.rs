@@ -1,34 +1,121 @@
 use crate::config::Config;
-use anyhow::{Context, Result};
-use sqlx::SqlitePool;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use anyhow::{Context, Result, bail};
+use chrono_tz::Tz;
+use sqlx::PgPool;
+use sqlx::migrate::Migrator;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use std::str::FromStr;
 use std::time::Duration;
 
-pub async fn connect(cfg: &Config) -> Result<SqlitePool> {
+pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations-pg");
+
+/// Open the hub's database, bring its schema up to date and fill in the defaults.
+pub async fn connect(cfg: &Config) -> Result<PgPool> {
     cfg.ensure_dirs()?;
-    let opts = SqliteConnectOptions::new()
-        .filename(cfg.db_path())
-        .create_if_missing(true)
-        .journal_mode(SqliteJournalMode::Wal)
-        .synchronous(SqliteSynchronous::Normal)
-        .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(10));
-
-    let pool = SqlitePoolOptions::new()
-        .max_connections(8)
-        .connect_with(opts)
-        .await
-        .with_context(|| format!("opening {}", cfg.db_path().display()))?;
-
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .context("running migrations")?;
-    seed(&pool).await?;
+    let pool = open(cfg).await?;
+    // Never start from zero beside data that was not imported.
+    let old = cfg.sqlite_path();
+    if old.exists() && is_empty(&pool).await? {
+        bail!(
+            "la base PostgreSQL est vide et une ancienne base existe : {0}\n\
+             → l'importer : helvyx db import-sqlite {0}\n\
+             → ou repartir de zéro : renommer ce fichier",
+            old.display()
+        );
+    }
+    prepare(&pool, cfg).await?;
     Ok(pool)
 }
 
-async fn seed(pool: &SqlitePool) -> Result<()> {
+/// Connection only: no schema change.
+pub async fn open(cfg: &Config) -> Result<PgPool> {
+    if cfg.database.url.trim().is_empty() {
+        bail!(
+            "aucune base PostgreSQL configurée : mettre HELVYX_DATABASE_URL=postgres://… dans {} \
+             (voir docs/exploitation/SERVER.md, « Base de données »)",
+            Config::secrets_dir().join("database.env").display()
+        );
+    }
+    // The parse error could quote the address, and its password.
+    let opts = PgConnectOptions::from_str(cfg.database.url.trim())
+        .map_err(|_| anyhow::anyhow!("adresse PostgreSQL illisible (HELVYX_DATABASE_URL)"))?;
+    let place = format!("{}:{}", opts.get_host(), opts.get_port());
+    PgPoolOptions::new()
+        .max_connections(8)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect_with(opts)
+        .await
+        .with_context(|| format!("connexion à PostgreSQL ({place})"))
+}
+
+/// `17.2`; `None` when the server does not answer.
+pub async fn server_version(pool: &PgPool) -> Option<String> {
+    sqlx::query_scalar("SELECT split_part(current_setting('server_version'), ' ', 1)")
+        .fetch_one(pool)
+        .await
+        .ok()
+}
+
+/// True before the first migration.
+pub async fn is_empty(pool: &PgPool) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NULL")
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+/// Schema, default rows and the user's time zone.
+pub async fn prepare(pool: &PgPool, cfg: &Config) -> Result<()> {
+    MIGRATOR.run(pool).await.context("running migrations")?;
+    seed(pool).await?;
+    set_time_zone(pool, time_zone(cfg)).await
+}
+
+/// The configured time zone, or the default one when its name is unknown.
+pub fn time_zone(cfg: &Config) -> Tz {
+    cfg.calendar
+        .timezone
+        .parse()
+        .unwrap_or(chrono_tz::Europe::Zurich)
+}
+
+/// The time zone that gives all-day rows their date. After a change, their instants move so that the
+/// date stays the same; timed rows are instants and do not move.
+async fn set_time_zone(pool: &PgPool, tz: Tz) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    let old: String = sqlx::query_scalar("SELECT name FROM user_time_zone FOR UPDATE")
+        .fetch_one(&mut *tx)
+        .await?;
+    if old == tz.name() {
+        return Ok(());
+    }
+    sqlx::query("UPDATE user_time_zone SET name = $1")
+        .bind(tz.name())
+        .execute(&mut *tx)
+        .await?;
+    for sql in [
+        "UPDATE tasks SET due_at = (due_at AT TIME ZONE $1) AT TIME ZONE $2,
+             source_due_at = (source_due_at AT TIME ZONE $1) AT TIME ZONE $2 WHERE due_all_day = 1",
+        "UPDATE events SET start_at = (start_at AT TIME ZONE $1) AT TIME ZONE $2,
+             end_at = (end_at AT TIME ZONE $1) AT TIME ZONE $2 WHERE all_day = 1",
+    ] {
+        sqlx::query(sql)
+            .bind(&old)
+            .bind(tz.name())
+            .execute(&mut *tx)
+            .await?;
+    }
+    // Feeds are read again in full: their floating times and EXDATE depend on the zone too.
+    sqlx::query("UPDATE sources SET http_etag = NULL, http_last_modified = NULL")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    tracing::info!("fuseau horaire : {old} remplacé par {}", tz.name());
+    Ok(())
+}
+
+async fn seed(pool: &PgPool) -> Result<()> {
     let defaults = [
         ("École", "#5b8def"),
         ("Travail", "#e0a458"),
@@ -40,7 +127,7 @@ async fn seed(pool: &SqlitePool) -> Result<()> {
     ];
     for (i, (name, color)) in defaults.iter().enumerate() {
         sqlx::query(
-            "INSERT INTO categories (name, color, rules, sort) VALUES (?, ?, '[]', ?)
+            "INSERT INTO categories (name, color, rules, sort) VALUES ($1, $2, '[]', $3)
              ON CONFLICT(name) DO NOTHING",
         )
         .bind(name)
@@ -59,26 +146,28 @@ async fn seed(pool: &SqlitePool) -> Result<()> {
         ("calendar.token", "\"\""),
     ];
     for (k, v) in settings {
-        sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING")
-            .bind(k)
-            .bind(v)
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            "INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT(key) DO NOTHING",
+        )
+        .bind(k)
+        .bind(v)
+        .execute(pool)
+        .await?;
     }
     Ok(())
 }
 
-pub async fn get_setting(pool: &SqlitePool, key: &str) -> Result<Option<String>> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT value FROM settings WHERE key = ?")
+pub async fn get_setting(pool: &PgPool, key: &str) -> Result<Option<String>> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT value FROM settings WHERE key = $1")
         .bind(key)
         .fetch_optional(pool)
         .await?;
     Ok(row.map(|r| r.0))
 }
 
-pub async fn set_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<()> {
+pub async fn set_setting(pool: &PgPool, key: &str, value: &str) -> Result<()> {
     sqlx::query(
-        "INSERT INTO settings (key, value) VALUES (?, ?)
+        "INSERT INTO settings (key, value) VALUES ($1, $2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     )
     .bind(key)
@@ -86,4 +175,155 @@ pub async fn set_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<()
     .execute(pool)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stamp::Stamp;
+
+    #[tokio::test]
+    async fn an_all_day_row_keeps_its_date_when_the_time_zone_changes() {
+        let pool = crate::testdb::pool().await;
+        sqlx::raw_sql(
+            "INSERT INTO tasks (title, due_at, due_all_day) VALUES
+                 ('jour', '2026-12-24T22:59:00Z', 1), ('heure', '2026-12-24T09:00:00Z', 0);
+             INSERT INTO events (uid, title, start_at, end_at, all_day) VALUES
+                 ('noel', 'Noël', '2026-12-24T23:00:00Z', '2026-12-25T23:00:00Z', 1);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let read = || async {
+            let tasks: Vec<(Stamp, Option<String>)> =
+                sqlx::query_as("SELECT due_at, due_date::text FROM tasks ORDER BY id")
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+            let event: (Stamp, String, String) =
+                sqlx::query_as("SELECT start_at, start_date::text, end_date::text FROM events")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            (tasks, event)
+        };
+        let (tasks, event) = read().await;
+        assert_eq!(tasks[0].1.as_deref(), Some("2026-12-24"));
+        assert_eq!(tasks[1].1, None);
+        assert_eq!((&*event.1, &*event.2), ("2026-12-25", "2026-12-26"));
+
+        set_time_zone(&pool, chrono_tz::Asia::Tokyo).await.unwrap();
+        let (tasks, event) = read().await;
+        assert_eq!(&*tasks[0].0, "2026-12-24T14:59:00Z", "23:59 à Tokyo");
+        assert_eq!(tasks[0].1.as_deref(), Some("2026-12-24"));
+        assert_eq!(
+            &*tasks[1].0, "2026-12-24T09:00:00Z",
+            "une heure ne bouge pas"
+        );
+        assert_eq!(&*event.0, "2026-12-24T15:00:00Z");
+        assert_eq!((&*event.1, &*event.2), ("2026-12-25", "2026-12-26"));
+    }
+
+    #[tokio::test]
+    async fn an_old_sqlite_file_beside_an_empty_database_stops_the_start() {
+        let dir = std::env::temp_dir().join(format!("helvyx-old-db-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = Config::default();
+        cfg.paths.data_dir = dir.clone();
+        let error = connect(&cfg).await.unwrap_err().to_string();
+        assert!(error.contains("HELVYX_DATABASE_URL"), "{error}");
+        cfg.database.url = crate::testdb::url().await;
+        std::fs::write(dir.join("helvyx.db"), "").unwrap();
+        let error = connect(&cfg).await.unwrap_err().to_string();
+        assert!(error.contains("import-sqlite"), "{error}");
+        std::fs::remove_file(dir.join("helvyx.db")).unwrap();
+        connect(&cfg).await.unwrap();
+        // Once the schema is there, the old file no longer matters.
+        std::fs::write(dir.join("helvyx.db"), "").unwrap();
+        connect(&cfg).await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Old data goes through 0005 unchanged, with or without the files of `pg_trgm`.
+    #[tokio::test]
+    async fn dates_and_search_migration_keeps_old_data() {
+        for trigrams in [true, false] {
+            let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
+            for migration in MIGRATOR.iter().filter(|m| m.version < 5) {
+                sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+            }
+            sqlx::raw_sql(
+                r#"INSERT INTO events (uid, title, start_at, end_at) VALUES
+                       ('meeting', 'Réunion', '2026-10-25T09:00Z', '2026-10-25T10:00Z'),
+                       ('trip', 'Voyage', '2026-10-24T09:00Z', '2026-10-26T09:00Z'),
+                       ('open', 'Sans fin', '2026-10-25T09:00Z', NULL),
+                       ('backwards', 'À l''envers', '2026-10-25T09:00Z', '2026-10-25T08:00Z');
+                   INSERT INTO tasks (title, labels) VALUES
+                       ('Études À DÉCIDER', '["a", "b"]'), ('100% prêt', 'pas du json'), ('Sans', '');
+                   INSERT INTO notes (title, body_md, tags) VALUES ('N', '', 'pas du json');"#,
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let text = async |sql: &str| -> Vec<String> {
+                sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap()
+            };
+            let all = "SELECT to_jsonb(e)::text FROM events e UNION ALL SELECT to_jsonb(t)::text FROM tasks t
+                       UNION ALL SELECT to_jsonb(n)::text FROM notes n ORDER BY 1";
+            let before = text(all).await;
+            assert_eq!(before.len(), 8);
+            let migration = MIGRATOR.iter().find(|m| m.version == 5).unwrap();
+            let mut sql = migration.sql.to_string();
+            if !trigrams {
+                sql = sql.replace("EXISTS pg_trgm", "EXISTS pg_trgm_absent");
+            }
+            sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+            assert_eq!(text(all).await, before);
+
+            let overlap = async |from: &str, to: &str| {
+                text(&format!(
+                    "SELECT uid FROM events WHERE event_span(start_at, end_at) && tstzrange('{from}', '{to}', '[)') ORDER BY uid"
+                ))
+                .await
+            };
+            assert_eq!(
+                overlap("2026-10-25T09:00Z", "2026-10-25T10:00Z").await,
+                ["backwards", "meeting", "open", "trip"]
+            );
+            assert_eq!(
+                overlap("2026-10-25T10:00Z", "2026-10-25T10:30Z").await,
+                ["trip"]
+            );
+
+            // PostgreSQL 18 failed on a damaged list, also inside a query on a table.
+            assert_eq!(
+                text("SELECT value FROM tasks, json_list(tasks.labels) AS value ORDER BY 1").await,
+                ["a", "b"]
+            );
+            for sql in [
+                "SELECT json_list('pas du json')",
+                "SELECT value FROM json_list(NULL) AS value",
+                r#"SELECT value FROM json_list('{"a":1}') AS value"#,
+                "SELECT title FROM notes n WHERE 'a' IN (SELECT json_list(n.tags))",
+                r#"SELECT 'x' WHERE json_or_null('{"a":"\u0000"}') IS NOT NULL"#,
+                "SELECT 'x' WHERE json_field('pas du json', 'a') IS NOT NULL",
+            ] {
+                assert!(text(sql).await.is_empty(), "{sql}");
+            }
+            assert_eq!(text(r#"SELECT json_field('{"a":"b"}', 'a')"#).await, ["b"]);
+
+            assert_eq!(
+                text("SELECT fold_text('Études À DÉCIDER œuvre Straße')").await,
+                ["etudes a decider oeuvre strasse"]
+            );
+            assert_eq!(
+                text("SELECT title FROM tasks WHERE fold_text(title) LIKE fold_text('%etude%')")
+                    .await,
+                ["Études À DÉCIDER"]
+            );
+            let index =
+                "SELECT indexname::text FROM pg_indexes WHERE indexname = 'tasks_title_trgm'";
+            assert_eq!(text(index).await.len(), usize::from(trigrams));
+        }
+    }
 }

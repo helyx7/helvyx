@@ -55,6 +55,7 @@ async fn events_say_which_source_they_come_from() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     let state: AppState = build_state(cfg).await.unwrap();
@@ -89,6 +90,11 @@ async fn events_say_which_source_they_come_from() {
         .execute(&state.pool)
         .await
         .unwrap();
+    // A row inserted with its own id does not move the counter.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('events', 'id'), 1)")
+        .execute(&state.pool)
+        .await
+        .unwrap();
     let (status, manual) = call(
         &app,
         &cookie,
@@ -119,7 +125,7 @@ async fn events_say_which_source_they_come_from() {
     assert_eq!(synced["source_color"], 205);
 
     // Every colour the page offers in Réglages is taken and comes back; a 350 stored before stays readable.
-    let page = include_str!("../assets/dashboard.js");
+    let page = include_str!("../assets/js/agenda.js");
     let offered = page.split("const CALENDAR_HUES = [").nth(1).unwrap();
     let offered: Vec<i64> = offered[..offered.find(']').unwrap()]
         .split(',')
@@ -205,6 +211,7 @@ async fn feed_puts_a_moved_slot_on_the_series_time() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "feed-token".into();
@@ -247,6 +254,7 @@ async fn feed_drops_a_moved_occurrence_when_its_series_is_gone() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     cfg.calendar.token = "feed-token".into();
@@ -296,6 +304,7 @@ async fn dashboard_compares_dates_as_instants_not_text() {
     let temp = TestDir::new();
     let mut cfg = Config::default();
     cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     cfg.notifications.ntfy_topic.clear();
     let state: AppState = build_state(cfg).await.unwrap();
@@ -321,20 +330,18 @@ async fn dashboard_compares_dates_as_instants_not_text() {
         .to_string();
     // One hour ago, written at +14:00: as text it sorts after "now" (+00:00), as an instant it is past.
     let east = FixedOffset::east_opt(14 * 3600).unwrap();
-    let past = (Utc::now() - Duration::hours(1))
-        .with_timezone(&east)
-        .to_rfc3339();
+    let past = (Utc::now() - Duration::hours(1)).with_timezone(&east);
     sqlx::query("INSERT INTO sources (id, kind, name, config) VALUES (1, 'ics', 'Cours', '{}')")
         .execute(&state.pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, due_at) VALUES (1, 1, 'x', 'assignment', 'Rendu', ?)")
-        .bind(&past)
+    sqlx::query("INSERT INTO items (id, source_id, external_id, kind, title, due_at) VALUES (1, 1, 'x', 'assignment', 'Rendu', $1)")
+        .bind(past)
         .execute(&state.pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO events (id, uid, title, start_at) VALUES (1, 'e', 'Passé', ?)")
-        .bind(&past)
+    sqlx::query("INSERT INTO events (id, uid, title, start_at) VALUES (1, 'e', 'Passé', $1)")
+        .bind(past)
         .execute(&state.pool)
         .await
         .unwrap();

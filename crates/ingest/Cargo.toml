@@ -27,3 +27,6 @@ hex.workspace = true
 url.workspace = true
 quick-xml.workspace = true
 percent-encoding = "2"
+
+[dev-dependencies]
+helvyx-core = { path = "../core", features = ["testdb"] }

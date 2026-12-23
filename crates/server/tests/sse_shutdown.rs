@@ -15,6 +15,7 @@ async fn shutdown_closes_open_sse_streams_quickly() {
     let _ = std::fs::remove_dir_all(&dir);
     let mut cfg = Config::default();
     cfg.paths.data_dir = dir.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
     cfg.notifications.desktop = false;
     let state = build_state(cfg).await.unwrap();
     auth::create_user(&state.pool, "u", "test-password-123")

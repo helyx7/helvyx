@@ -2,8 +2,10 @@
    No preflight: almanach.css has its own reset. Both parts are layers, so a utility wins over an older rule. */
 @layer almanach, utilities;
 @import "./almanach.css" layer(almanach);
+@import "./responsive.css" layer(almanach);
+@import "./events-tasks.css" layer(almanach);
 @import "tailwindcss/utilities" layer(utilities) source(none);
-@source "../dashboard.js";
+@source "../js/*.js";
 @source "../../src/dashboard.html";
 /* Plain JavaScript words, not classes. Take one out of this list before using it as a utility. */
 @source not inline("{filter,resize,table,transform,transition,visible}");
@@ -15,7 +17,7 @@
 @theme inline reference {
   --*: initial;
   --spacing: 4px;
-  --breakpoint-narrow: 360px; --breakpoint-tablet: 801px; --breakpoint-wide: 1241px;
+  --breakpoint-narrow: 360px; --breakpoint-tablet: 768px; --breakpoint-wide: 1200px; --breakpoint-cockpit: 1800px;
   --color-ink: var(--ink); --color-ink2: var(--ink2); --color-line: var(--line); --color-rub: var(--rub); --color-leaf: var(--leaf); --color-transparent: transparent;
   --color-card: var(--card); --color-up: var(--up); --color-soft: var(--soft); --color-fill: var(--fill); --color-fill-ink: var(--fill-ink);
   --radius-card: var(--r-card); --radius-ctl: var(--r-ctl); --radius-event: var(--r-event); --radius-small: var(--r-small);
@@ -26,7 +28,10 @@
 /* An event: the soft tint and the dot of its calendar, from --hue. A task has a ring. Both sit beside words that say the same. */
 @utility tint { background-color: color-mix(in oklab, hsl(var(--hue) 62% 52%) var(--tint), var(--card)); &:hover { background-color: color-mix(in oklab, hsl(var(--hue) 62% 52%) calc(var(--tint) + 6%), var(--card)); } }
 @utility tint-past { background-color: color-mix(in oklab, hsl(var(--hue) 62% 52%) calc(var(--tint) / 2), var(--card)); &:hover { background-color: color-mix(in oklab, hsl(var(--hue) 62% 52%) var(--tint), var(--card)); } }
-@utility dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background-color: hsl(var(--hue) 62% var(--dot)); }
+@utility dot {
+  flex: none; width: 8px; height: 8px; border-radius: 50%; background-color: hsl(var(--hue) 62% var(--dot));
+  .agenda-toggle:not(:has(:checked)) & { background-color: transparent; box-shadow: inset 0 0 0 2px hsl(var(--hue) 62% var(--dot)); }
+}
 @utility ring-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ink2); }
 
 /* Type roles of DESIGN.md, section 3. One shorthand each, as in almanach.css: it also resets the figures to those of the font.

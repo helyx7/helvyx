@@ -8,10 +8,11 @@ use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use helvyx_core::models::Task;
 use helvyx_core::recurrence::{Recurrence, to_utc};
+use helvyx_core::stamp::Stamp;
 use helvyx_core::task::{TaskAction, TaskRefusal, TaskStatus, transition};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{PgPool, Postgres, QueryBuilder};
 
 /// Distinguish "absent" (None) from "null" (Some(None)) in a PATCH body.
 pub(crate) fn nullable<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
@@ -36,10 +37,10 @@ pub struct TaskView {
     pub item_id: Option<i64>,
     pub title: String,
     pub description: Option<String>,
-    pub due_at: Option<String>,
-    pub remind_at: Option<String>,
+    pub due_at: Option<Stamp>,
+    pub remind_at: Option<Stamp>,
     pub due_all_day: bool,
-    pub done_at: Option<String>,
+    pub done_at: Option<Stamp>,
     pub priority: i64,
     pub category: Option<String>,
     pub tags: Vec<String>,
@@ -55,10 +56,13 @@ pub struct TaskView {
     pub checklist: Vec<ChecklistItem>,
     pub checklist_done: usize,
     pub checklist_total: usize,
-    pub created_at: String,
-    pub updated_at: Option<String>,
+    pub created_at: Stamp,
+    pub updated_at: Option<Stamp>,
     pub managed_by_source: i64,
-    pub trashed_at: Option<String>,
+    pub trashed_at: Option<Stamp>,
+    /// Days written in an Obsidian note: `2026-12-24`, or null.
+    pub scheduled_date: Option<NaiveDate>,
+    pub start_date: Option<NaiveDate>,
     /// Where a synced task came from (`None` for a manual task): shown as a chip in the UI.
     pub source_id: Option<i64>,
     pub source_name: Option<String>,
@@ -116,6 +120,8 @@ fn view(t: Task, checklist: Vec<ChecklistItem>, tz: Tz) -> TaskView {
         updated_at: t.updated_at,
         managed_by_source: t.managed_by_source,
         trashed_at: t.trashed_at,
+        scheduled_date: t.scheduled_date,
+        start_date: t.start_date,
         source_id: None,
         source_name: None,
         source_kind: None,
@@ -124,14 +130,14 @@ fn view(t: Task, checklist: Vec<ChecklistItem>, tz: Tz) -> TaskView {
 }
 
 pub(crate) async fn views(
-    pool: &SqlitePool,
+    pool: &PgPool,
     tz: Tz,
     tasks: Vec<Task>,
 ) -> Result<Vec<TaskView>, sqlx::Error> {
     if tasks.is_empty() {
         return Ok(Vec::new());
     }
-    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
+    let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(
         "SELECT task_id, id, text, done, position FROM task_checklist WHERE task_id IN (",
     );
     let mut sep = qb.separated(", ");
@@ -173,12 +179,12 @@ pub(crate) async fn views(
 type Origin = (i64, String, Option<i64>, Option<String>, Option<String>);
 
 /// Item kind and source of each linked item: (item id, item kind, source id, name, kind).
-async fn origins(pool: &SqlitePool, tasks: &[Task]) -> Result<Vec<Origin>, sqlx::Error> {
+async fn origins(pool: &PgPool, tasks: &[Task]) -> Result<Vec<Origin>, sqlx::Error> {
     let ids: Vec<i64> = tasks.iter().filter_map(|t| t.item_id).collect();
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
+    let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(
         "SELECT i.id, i.kind, s.id, s.name, s.kind FROM items i LEFT JOIN sources s ON s.id = i.source_id WHERE i.id IN (",
     );
     let mut sep = qb.separated(", ");
@@ -189,8 +195,8 @@ async fn origins(pool: &SqlitePool, tasks: &[Task]) -> Result<Vec<Origin>, sqlx:
     qb.build_query_as().fetch_all(pool).await
 }
 
-pub async fn load(pool: &SqlitePool, tz: Tz, id: i64) -> Result<TaskView, AppError> {
-    let task: Task = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = ?"))
+pub async fn load(pool: &PgPool, tz: Tz, id: i64) -> Result<TaskView, AppError> {
+    let task: Task = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = $1"))
         .bind(id)
         .fetch_optional(pool)
         .await?
@@ -309,7 +315,7 @@ pub(crate) fn resolve_due(
     due_at: Option<&str>,
     due_date: Option<&str>,
     tz: Tz,
-) -> Result<Option<(String, bool)>, AppError> {
+) -> Result<Option<(Stamp, bool)>, AppError> {
     match (due_at, due_date) {
         (Some(_), Some(_)) => Err(AppError::bad(
             "donne soit une échéance avec heure, soit une date, pas les deux",
@@ -323,18 +329,15 @@ pub(crate) fn resolve_due(
                 d.and_time(NaiveTime::from_hms_opt(23, 59, 0).unwrap_or_default()),
             )
             .ok_or_else(|| AppError::bad("date invalide"))?;
-            Ok(Some((
-                end.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-                true,
-            )))
+            Ok(Some((end.into(), true)))
         }
         (None, None) => Ok(None),
     }
 }
 
-async fn check_event(pool: &SqlitePool, event_id: Option<i64>) -> Result<(), AppError> {
+async fn check_event(pool: &PgPool, event_id: Option<i64>) -> Result<(), AppError> {
     if let Some(id) = event_id {
-        let found: Option<(i64,)> = sqlx::query_as("SELECT id FROM events WHERE id = ?")
+        let found: Option<(i64,)> = sqlx::query_as("SELECT id FROM events WHERE id = $1")
             .bind(id)
             .fetch_optional(pool)
             .await?;
@@ -353,11 +356,12 @@ pub(crate) const TASK_SELECT: &str =
     CASE WHEN tasks.description IS NULL
          THEN (SELECT body_md FROM items WHERE items.id = tasks.item_id)
          ELSE NULLIF(tasks.description, '') END AS description,
-    due_all_day, recurrence, estimate_minutes, event_id, position, origin, updated_at, trashed_at
+    due_all_day, recurrence, estimate_minutes, event_id, position, origin, updated_at, trashed_at,
+    scheduled_date, start_date
     FROM tasks";
 
 /// A task snoozed with "Me le rappeler" stays out of the active lists until then.
-const NOT_SNOOZED: &str = "(remind_at IS NULL OR julianday(remind_at) <= julianday('now'))";
+const NOT_SNOOZED: &str = "(remind_at IS NULL OR remind_at <= now())";
 
 // ---------- list ----------
 
@@ -404,17 +408,21 @@ fn status_filter(q: &TaskQuery, w: RecentWindows) -> Result<String, AppError> {
     if let Some(view) = q.view.as_deref() {
         return Ok(match view {
             "active" => format!("status IN ('open', 'late') AND {NOT_SNOOZED}"),
-            "review" => format!("status = 'open' AND due_at IS NOT NULL AND julianday(due_at) < julianday('now') AND {NOT_SNOOZED}"),
+            "review" => format!(
+                "status = 'open' AND due_at IS NOT NULL AND due_at < now() AND {NOT_SNOOZED}"
+            ),
             "late" => format!("status = 'late' AND {NOT_SNOOZED}"),
-            "reminders" => "status IN ('open', 'late') AND remind_at IS NOT NULL AND julianday(remind_at) > julianday('now')".into(),
+            "reminders" => {
+                "status IN ('open', 'late') AND remind_at IS NOT NULL AND remind_at > now()".into()
+            }
             "done" => "status = 'done'".into(),
             "dismissed" => "status = 'dismissed'".into(),
             "history" => "status IN ('done', 'dismissed')".into(),
             // With recent_done, done and retired tasks past their window go to the Corbeille.
             "all" if q.recent_done => format!(
                 "(status NOT IN ('done', 'dismissed')
-                  OR (status = 'done' AND julianday(done_at) >= julianday('now', '-{} hours'))
-                  OR (status = 'dismissed' AND julianday(dismissed_at) >= julianday('now', '-{} hours')))",
+                  OR (status = 'done' AND done_at >= now() - interval '{} hours')
+                  OR (status = 'dismissed' AND dismissed_at >= now() - interval '{} hours'))",
                 w.done_hours, w.retired_hours
             ),
             "all" => "1 = 1".into(),
@@ -445,12 +453,12 @@ fn status_filter(q: &TaskQuery, w: RecentWindows) -> Result<String, AppError> {
     ))
 }
 
-fn iso(raw: &str) -> Result<String, AppError> {
+fn iso(raw: &str) -> Result<DateTime<Utc>, AppError> {
     if let Ok(d) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
-        return Ok(format!("{d}T00:00:00Z"));
+        return Ok(d.and_time(NaiveTime::MIN).and_utc());
     }
     DateTime::parse_from_rfc3339(raw)
-        .map(|d| d.with_timezone(&Utc).to_rfc3339())
+        .map(|d| d.with_timezone(&Utc))
         .map_err(|_| AppError::bad("date de filtre invalide"))
 }
 
@@ -459,13 +467,13 @@ pub async fn list(
     Query(q): Query<TaskQuery>,
 ) -> Result<Json<Vec<TaskView>>, AppError> {
     let windows = recent_windows(&state).await?;
-    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(format!("{TASK_SELECT} WHERE "));
+    let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(format!("{TASK_SELECT} WHERE "));
     qb.push("trashed_at IS NULL AND purged = 0 AND ((")
         .push(status_filter(&q, windows)?)
         .push(")");
     if q.recent_done {
         qb.push(format!(
-            " OR (status = 'done' AND julianday(done_at) >= julianday('now', '-{} hours'))",
+            " OR (status = 'done' AND done_at >= now() - interval '{} hours')",
             windows.done_hours
         ));
     }
@@ -477,7 +485,7 @@ pub async fn list(
         qb.push(" AND priority >= ").push_bind(p);
     }
     if let Some(tag) = q.tag.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        qb.push(" AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(tasks.labels) THEN tasks.labels ELSE '[]' END) WHERE lower(value) = lower(")
+        qb.push(" AND EXISTS (SELECT 1 FROM json_list(tasks.labels) AS value WHERE lower(value) = lower(")
             .push_bind(tag.trim_start_matches('#').to_string())
             .push("))");
     }
@@ -485,12 +493,12 @@ pub async fn list(
         qb.push(" AND category = ").push_bind(c.to_string());
     }
     if let Some(f) = q.due_from.as_deref() {
-        qb.push(" AND due_at IS NOT NULL AND julianday(due_at) >= julianday(")
+        qb.push(" AND due_at IS NOT NULL AND due_at >= (")
             .push_bind(iso(f)?)
             .push(")");
     }
     if let Some(t) = q.due_to.as_deref() {
-        qb.push(" AND due_at IS NOT NULL AND julianday(due_at) <= julianday(")
+        qb.push(" AND due_at IS NOT NULL AND due_at <= (")
             .push_bind(iso(t)?)
             .push(")");
     }
@@ -507,17 +515,15 @@ pub async fn list(
         qb.push(" AND event_id = ").push_bind(e);
     }
     if let Some(text) = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        let like = format!(
-            "%{}%",
-            text.replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_")
-        );
-        qb.push(" AND (title LIKE ")
-            .push_bind(like.clone())
-            .push(" ESCAPE '\\' OR coalesce(description, '') LIKE ")
-            .push_bind(like)
-            .push(" ESCAPE '\\')");
+        // Folded, then escaped: folding turns `％`, `＿` and `＼` into LIKE wildcards.
+        const PATTERN: &str = r"), '([\\%_])', '\\\1', 'g') || '%'";
+        qb.push(" AND (fold_text(title) LIKE '%' || regexp_replace(fold_text(")
+            .push_bind(text)
+            .push(PATTERN)
+            .push(" OR fold_text(description) LIKE '%' || regexp_replace(fold_text(")
+            .push_bind(text)
+            .push(PATTERN)
+            .push(")");
     }
     let desc = match q.order.as_deref() {
         None => None,
@@ -534,15 +540,15 @@ pub async fn list(
     };
     let order = match q.sort.as_deref().unwrap_or("due") {
         "due" => format!(
-            "CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, julianday(due_at) {}, priority DESC, id",
+            "CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at {}, priority DESC, id",
             dir(false)
         ),
         "priority" => format!(
-            "priority {}, CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, julianday(due_at), id",
+            "priority {}, CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at, id",
             dir(true)
         ),
         "created" => format!("id {}", dir(true)),
-        "title" => format!("title COLLATE NOCASE {}, id", dir(false)),
+        "title" => format!("lower(title) {}, id", dir(false)),
         "manual" => format!("position {}, id", dir(false)),
         _ => {
             return Err(AppError::bad(
@@ -563,7 +569,7 @@ pub async fn list(
 pub async fn tags(State(state): State<AppState>) -> Result<Json<Vec<Value>>, AppError> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
         // Case-insensitive: "Urgent" and "urgent" are one tag (first spelling wins).
-        "SELECT min(value), count(*) FROM tasks, json_each(CASE WHEN json_valid(tasks.labels) THEN tasks.labels ELSE '[]' END)
+        "SELECT min(value COLLATE \"C\"), count(*) FROM tasks, json_list(tasks.labels) AS value
          WHERE status IN ('open', 'late') AND trashed_at IS NULL AND purged = 0 GROUP BY lower(value) ORDER BY count(*) DESC, lower(value) LIMIT 200",
     )
     .fetch_all(&state.pool)
@@ -627,7 +633,7 @@ pub async fn create(
     let tags = clean_tags(req.tags)?;
     let estimate = clean_estimate(req.estimate_minutes)?;
     let due = resolve_due(req.due_at.as_deref(), req.due_date.as_deref(), tz)?;
-    let recurrence = clean_recurrence(req.recurrence, due.as_ref().map(|d| d.0.as_str()), tz)?;
+    let recurrence = clean_recurrence(req.recurrence, due.as_ref().map(|d| &*d.0), tz)?;
     check_event(&state.pool, req.event_id).await?;
     if req.checklist.len() > 100 {
         return Err(AppError::bad("100 points de liste au maximum"));
@@ -639,7 +645,7 @@ pub async fn create(
         .collect::<Result<Vec<_>, AppError>>()?;
 
     if let Some(item_id) = req.item_id {
-        let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM items WHERE id = ?")
+        let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM items WHERE id = $1")
             .bind(item_id)
             .fetch_optional(&state.pool)
             .await?;
@@ -647,7 +653,7 @@ pub async fn create(
             return Err(AppError::not_found());
         }
         let existing: Option<(i64,)> =
-            sqlx::query_as("SELECT id FROM tasks WHERE item_id = ? LIMIT 1")
+            sqlx::query_as("SELECT id FROM tasks WHERE item_id = $1 LIMIT 1")
                 .bind(item_id)
                 .fetch_optional(&state.pool)
                 .await?;
@@ -661,16 +667,16 @@ pub async fn create(
         "INSERT INTO tasks
          (item_id, title, description, due_at, due_all_day, priority, category, labels, recurrence,
           estimate_minutes, event_id, status, managed_by_source, origin, position, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0, 'manual',
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'open', 0, 'manual',
                  (SELECT coalesce(max(position), 0) + 1 FROM tasks),
-                 strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+                 now())
          RETURNING id",
     )
     .bind(req.item_id)
     .bind(title)
     .bind(description)
     .bind(due.as_ref().map(|d| d.0.clone()))
-    .bind(due.as_ref().is_some_and(|d| d.1))
+    .bind(due.as_ref().is_some_and(|d| d.1) as i64)
     .bind(priority)
     .bind(category)
     .bind(tags)
@@ -681,7 +687,7 @@ pub async fn create(
     .await?;
     for (pos, (text, done)) in checklist.into_iter().enumerate() {
         sqlx::query(
-            "INSERT INTO task_checklist (task_id, text, done, position) VALUES (?, ?, ?, ?)",
+            "INSERT INTO task_checklist (task_id, text, done, position) VALUES ($1, $2, $3, $4)",
         )
         .bind(id)
         .bind(text)
@@ -734,7 +740,7 @@ pub async fn update(
 ) -> Result<Json<TaskView>, AppError> {
     let Json(p) =
         body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
-    let current: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = ?")
+    let current: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -751,7 +757,7 @@ pub async fn update(
     let tz = state.notifier.timezone();
 
     // Due date: either field may be sent; null on either clears.
-    let due_change: Option<Option<(String, bool)>> = match (&p.due_at, &p.due_date) {
+    let due_change: Option<Option<(Stamp, bool)>> = match (&p.due_at, &p.due_date) {
         (None, None) => None,
         (Some(Some(at)), Some(Some(date))) => resolve_due(Some(at), Some(date), tz).map(Some)?,
         (Some(Some(at)), _) => Some(resolve_due(Some(at), None, tz)?),
@@ -764,8 +770,7 @@ pub async fn update(
         || p.priority.is_some()
         || p.tags.is_some();
 
-    let mut qb: QueryBuilder<Sqlite> =
-        QueryBuilder::new("UPDATE tasks SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')");
+    let mut qb: QueryBuilder<Postgres> = QueryBuilder::new("UPDATE tasks SET updated_at = now()");
     if let Some(t) = p.title {
         qb.push(", title = ").push_bind(clean_title(&t)?);
     }
@@ -778,7 +783,7 @@ pub async fn update(
         qb.push(", due_at = ")
             .push_bind(due.as_ref().map(|d| d.0.clone()));
         qb.push(", due_all_day = ")
-            .push_bind(due.as_ref().is_some_and(|d| d.1));
+            .push_bind(due.as_ref().is_some_and(|d| d.1) as i64);
         // A new date reopens a task kept "late" and drops its snooze.
         qb.push(", status = ").push_bind(transition(
             &task_state,
@@ -851,8 +856,8 @@ pub async fn delete(
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
     let done = sqlx::query(
-        "UPDATE tasks SET trashed_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), remind_at = NULL
-         WHERE id = ? AND trashed_at IS NULL AND purged = 0",
+        "UPDATE tasks SET trashed_at = now(), remind_at = NULL
+         WHERE id = $1 AND trashed_at IS NULL AND purged = 0",
     )
     .bind(id)
     .execute(&state.pool)
@@ -890,16 +895,16 @@ pub struct CheckOrder {
     ids: Vec<i64>,
 }
 
-async fn require_task(pool: &SqlitePool, id: i64) -> Result<(), AppError> {
-    let found: Option<(i64,)> = sqlx::query_as("SELECT id FROM tasks WHERE id = ?")
+async fn require_task(pool: &PgPool, id: i64) -> Result<(), AppError> {
+    let found: Option<(i64,)> = sqlx::query_as("SELECT id FROM tasks WHERE id = $1")
         .bind(id)
         .fetch_optional(pool)
         .await?;
     found.map(|_| ()).ok_or_else(AppError::not_found)
 }
 
-async fn touch(pool: &SqlitePool, id: i64) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE tasks SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?")
+async fn touch(pool: &PgPool, id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE tasks SET updated_at = now() WHERE id = $1")
         .bind(id)
         .execute(pool)
         .await
@@ -914,7 +919,7 @@ pub async fn check_add(
     let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
     require_task(&state.pool, id).await?;
     let text = clean_check_text(&req.text)?;
-    let (count,): (i64,) = sqlx::query_as("SELECT count(*) FROM task_checklist WHERE task_id = ?")
+    let (count,): (i64,) = sqlx::query_as("SELECT count(*) FROM task_checklist WHERE task_id = $1")
         .bind(id)
         .fetch_one(&state.pool)
         .await?;
@@ -923,7 +928,7 @@ pub async fn check_add(
     }
     sqlx::query(
         "INSERT INTO task_checklist (task_id, text, position)
-         VALUES (?, ?, (SELECT coalesce(max(position), -1) + 1 FROM task_checklist WHERE task_id = ?))",
+         VALUES ($1, $2, (SELECT coalesce(max(position), -1) + 1 FROM task_checklist WHERE task_id = $3))",
     )
     .bind(id)
     .bind(text)
@@ -946,8 +951,8 @@ pub async fn check_update(
     let Json(p) = body.map_err(|_| AppError::bad("requête invalide"))?;
     let text = p.text.as_deref().map(clean_check_text).transpose()?;
     let done = sqlx::query(
-        "UPDATE task_checklist SET text = coalesce(?, text), done = coalesce(?, done), position = coalesce(?, position)
-         WHERE id = ? AND task_id = ?",
+        "UPDATE task_checklist SET text = coalesce($1, text), done = coalesce($2, done), position = coalesce($3, position)
+         WHERE id = $4 AND task_id = $5",
     )
     .bind(text)
     .bind(p.done)
@@ -970,7 +975,7 @@ pub async fn check_delete(
     State(state): State<AppState>,
     Path((id, item)): Path<(i64, i64)>,
 ) -> Result<Json<TaskView>, AppError> {
-    let done = sqlx::query("DELETE FROM task_checklist WHERE id = ? AND task_id = ?")
+    let done = sqlx::query("DELETE FROM task_checklist WHERE id = $1 AND task_id = $2")
         .bind(item)
         .bind(id)
         .execute(&state.pool)
@@ -992,7 +997,7 @@ pub async fn check_order(
 ) -> Result<Json<TaskView>, AppError> {
     let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
     require_task(&state.pool, id).await?;
-    let existing: Vec<(i64,)> = sqlx::query_as("SELECT id FROM task_checklist WHERE task_id = ?")
+    let existing: Vec<(i64,)> = sqlx::query_as("SELECT id FROM task_checklist WHERE task_id = $1")
         .bind(id)
         .fetch_all(&state.pool)
         .await?;
@@ -1007,7 +1012,7 @@ pub async fn check_order(
     }
     let mut tx = state.pool.begin().await?;
     for (pos, item) in req.ids.iter().enumerate() {
-        sqlx::query("UPDATE task_checklist SET position = ? WHERE id = ? AND task_id = ?")
+        sqlx::query("UPDATE task_checklist SET position = $1 WHERE id = $2 AND task_id = $3")
             .bind(pos as i64)
             .bind(item)
             .bind(id)
@@ -1026,7 +1031,7 @@ pub async fn check_order(
 
 /// Mark a task done. If it repeats, create the next occurrence (same fields,
 /// checklist reset, next future due date) and return its id. Already done: no effect.
-pub async fn complete(pool: &SqlitePool, tz: Tz, task: &Task) -> Result<Option<i64>, AppError> {
+pub async fn complete(pool: &PgPool, tz: Tz, task: &Task) -> Result<Option<i64>, AppError> {
     let id = task.id;
     let status = transition(&task.state(), TaskAction::Complete, Utc::now())?;
     if status == task.status {
@@ -1035,9 +1040,9 @@ pub async fn complete(pool: &SqlitePool, tz: Tz, task: &Task) -> Result<Option<i
     let mut tx = pool.begin().await?;
     let changed = sqlx::query(
         // Still active: two requests at once must not create two next occurrences.
-        "UPDATE tasks SET status = ?, done_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'),
-         remind_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
-         WHERE id = ? AND status IN ('open', 'late')",
+        "UPDATE tasks SET status = $1, done_at = now(),
+         remind_at = NULL, updated_at = now()
+         WHERE id = $2 AND status IN ('open', 'late')",
     )
     .bind(status)
     .bind(id)
@@ -1058,20 +1063,20 @@ pub async fn complete(pool: &SqlitePool, tz: Tz, task: &Task) -> Result<Option<i
                 "INSERT INTO tasks
                  (title, description, due_at, due_all_day, priority, category, labels, recurrence,
                   estimate_minutes, event_id, status, managed_by_source, origin, position, updated_at)
-                 SELECT title, description, ?, due_all_day, priority, category, labels, ?,
+                 SELECT title, description, $1, due_all_day, priority, category, labels, $2,
                         estimate_minutes, NULL, 'open', 0, 'manual', position,
-                        strftime('%Y-%m-%dT%H:%M:%SZ','now')
-                 FROM tasks WHERE id = ?
+                        now()
+                 FROM tasks WHERE id = $3
                  RETURNING id",
             )
-            .bind(next_due.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .bind(next_due)
             .bind(serde_json::to_string(&rule).unwrap_or_default())
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
             sqlx::query(
                 "INSERT INTO task_checklist (task_id, text, done, position)
-                 SELECT ?, text, 0, position FROM task_checklist WHERE task_id = ? ORDER BY position",
+                 SELECT $1, text, false, position FROM task_checklist WHERE task_id = $2 ORDER BY position",
             )
             .bind(new_id)
             .bind(id)
@@ -1094,7 +1099,7 @@ pub async fn complete(pool: &SqlitePool, tz: Tz, task: &Task) -> Result<Option<i
 /// would otherwise fire right away for the new date. The overdue push then
 /// comes when the new time passes (dedupe key includes the due time).
 pub async fn reschedule_to(
-    pool: &SqlitePool,
+    pool: &PgPool,
     tz: Tz,
     task: &Task,
     due: DateTime<Utc>,
@@ -1102,11 +1107,11 @@ pub async fn reschedule_to(
     let id = task.id;
     let status = transition(&task.state(), TaskAction::Reschedule, Utc::now())?;
     let changed = sqlx::query(
-        "UPDATE tasks SET due_at = ?, due_all_day = 0, status = ?, done_at = NULL,
-         remind_at = NULL, managed_by_source = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
-         WHERE id = ? AND status IN ('open', 'late')",
+        "UPDATE tasks SET due_at = $1, due_all_day = 0, status = $2, done_at = NULL,
+         remind_at = NULL, managed_by_source = 0, updated_at = now()
+         WHERE id = $3 AND status IN ('open', 'late')",
     )
-    .bind(due.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    .bind(due)
     .bind(status)
     .bind(id)
     .execute(pool)
@@ -1119,8 +1124,9 @@ pub async fn reschedule_to(
     let days = (due.with_timezone(&tz).date_naive() - Utc::now().with_timezone(&tz).date_naive())
         .num_days();
     sqlx::query(
-        "INSERT OR IGNORE INTO notifications (task_id, kind, title, status, dedupe_key)
-         SELECT id, 'reminder', 'Reporté : ' || title, 'skipped', ? FROM tasks WHERE id = ?",
+        "INSERT INTO notifications (task_id, kind, title, status, dedupe_key)
+         SELECT id, 'reminder', 'Reporté : ' || title, 'skipped', $1 FROM tasks WHERE id = $2
+                 ON CONFLICT DO NOTHING",
     )
     .bind(format!("task:{id}:{}:{days}", due.date_naive()))
     .bind(id)

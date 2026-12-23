@@ -1,0 +1,33 @@
+//! The page script, served as one `/app.js`. The files are consecutive slices of a single closure, not modules:
+//! they share one scope and the order below matters. `scripts/js.sh` reads its list here.
+
+pub const APP_JS: &str = concat!(
+    include_str!("../assets/js/core.js"),
+    include_str!("../assets/js/i18n.js"),
+    include_str!("../assets/js/shell.js"),
+    include_str!("../assets/js/navigation.js"),
+    include_str!("../assets/js/shared.js"),
+    include_str!("../assets/js/today.js"),
+    include_str!("../assets/js/tasks.js"),
+    include_str!("../assets/js/task-sheet.js"),
+    include_str!("../assets/js/quick-add.js"),
+    include_str!("../assets/js/agenda.js"),
+    include_str!("../assets/js/agenda-month.js"),
+    include_str!("../assets/js/agenda-day.js"),
+    include_str!("../assets/js/event-dialog.js"),
+    include_str!("../assets/js/item-dialog.js"),
+    include_str!("../assets/js/trash.js"),
+    include_str!("../assets/js/inbox.js"),
+    include_str!("../assets/js/documents.js"),
+    include_str!("../assets/js/notes.js"),
+    include_str!("../assets/js/knowledge.js"),
+    include_str!("../assets/js/stats.js"),
+    include_str!("../assets/js/settings.js"),
+    include_str!("../assets/js/notifications.js"),
+    include_str!("../assets/js/startup.js"),
+    include_str!("../assets/js/sources.js"),
+    include_str!("../assets/js/installer.js"),
+    include_str!("../assets/js/palette.js"),
+    include_str!("../assets/js/end-of-day.js"),
+    include_str!("../assets/js/main.js"),
+);

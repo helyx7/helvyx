@@ -1,0 +1,134 @@
+/* Tasks in the Agenda, the shared creation panel and the reminder chips. Tokens: almanach.css. */
+
+/* A task: dashed outline, no fill, a circle to tick. Late adds red, and always the words. */
+.agenda-task { display: grid; grid-template-columns: 44px minmax(0, 1fr); min-width: 0; border: 1px dashed var(--ctl); border-radius: var(--r-event); color: var(--ink); }
+.agenda-task.is-overdue { border-color: var(--rub); color: var(--rub); }
+.agenda-task.is-done { color: var(--ink2); }
+.agenda-tick, .agenda-task-open { min-width: 0; margin: 0; border: 0; background: none; color: inherit; font: inherit; }
+.agenda-tick { display: grid; place-items: center; min-height: 44px; padding: 0; border-radius: var(--r-event); }
+.agenda-tick > span { display: grid; place-items: center; width: 22px; height: 22px; border: 1.5px solid currentColor; border-radius: 50%; }
+.agenda-tick svg { width: 14px; height: 14px; visibility: hidden; }
+.agenda-tick:hover svg { visibility: visible; opacity: .5; }
+.agenda-tick[aria-checked="true"] > span { border-color: var(--ink); background: var(--ink); color: var(--card); }
+.agenda-tick[aria-checked="true"] svg { visibility: visible; opacity: 1; }
+.agenda-task-open { min-height: 44px; padding: 10px 8px 8px 0; text-align: start; }
+.agenda-task-title { display: block; font: 500 14px/20px var(--font); overflow-wrap: anywhere; }
+.agenda-task-open:hover .agenda-task-title { text-decoration: underline; text-underline-offset: 3px; }
+.agenda-task.is-done .agenda-task-title { text-decoration: line-through; }
+.agenda-task-facts { display: block; color: var(--ink2); font: 13px/18px var(--font); }
+.agenda-task.is-overdue .agenda-task-facts { color: inherit; }
+.agenda-task-facts strong { font-weight: 600; }
+.agenda-task :is(.agenda-tick, .agenda-task-open):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* With a mouse and seven narrow days, the words need the room. */
+@media (min-width: 768px) { .agenda-week .agenda-task { grid-template-columns: 32px minmax(0, 1fr); } .agenda-week .agenda-task-open { padding-inline-end: 4px; } }
+@media (min-width: 1200px) and (max-width: 1279px) { .agenda-week .agenda-task { grid-template-columns: 28px minmax(0, 1fr); } .agenda-week .agenda-task-open { padding-inline-end: 2px; } } /* seven days: a long word stays whole */
+
+/* One line: in the month, and at its hour in the day. */
+.agenda-task.is-line { grid-template-columns: 26px minmax(0, 1fr); min-height: 24px; border-radius: var(--r-small); }
+.agenda-task.is-line :is(.agenda-tick, .agenda-task-open) { min-height: 0; height: 100%; }
+.agenda-task.is-line .agenda-tick > span { width: 14px; height: 14px; }
+.agenda-task.is-line .agenda-tick svg { width: 10px; height: 10px; }
+.agenda-task.is-line .agenda-task-open { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 0; }
+.agenda-task.is-line .agenda-task-title { flex: 0 1 auto; min-width: 0; overflow: hidden; font: 500 13px/18px var(--font); text-overflow: ellipsis; white-space: nowrap; }
+.agenda-task.is-line .agenda-task-facts { flex: none; }
+
+@media (max-width: 767px) { .agenda-task.is-line { grid-template-columns: 44px minmax(0, 1fr); } }
+/* A finger, whatever the width: 44 px each way, inside the outline. */
+@media (pointer: coarse) {
+  .agenda-task, .agenda-week .agenda-task, .agenda-task.is-line { grid-template-columns: 44px minmax(0, 1fr); }
+  .agenda-task.is-line { min-height: 46px; }
+}
+
+/* The creation panel. */
+.sheet-body [hidden] { display: none; }
+.kind-switch { display: grid; grid-template-columns: 1fr 1fr; }
+.kind-switch label { min-height: var(--tap); gap: 8px; }
+.event-span { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
+.event-span input { min-height: var(--tap); }
+.event-join { justify-self: start; }
+
+/* Chips to choose from: one (radios) or several (aria-pressed). The chosen ones are inked. */
+.pick-field { min-width: 0; margin: 0; padding: 0; border: 0; }
+.pick-field legend { margin-bottom: 6px; padding: 0; }
+.pick-chips { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.pick-chip { position: relative; display: inline-flex; align-items: center; gap: 6px; justify-content: center; max-width: 100%; min-width: var(--tap); min-height: var(--tap); padding: 8px 14px; border: 1px solid var(--ctl); border-radius: var(--r-ctl); background: none; color: var(--ink); font: 500 14px/20px var(--font); text-align: start; cursor: pointer; }
+.pick-chip svg { flex: none; width: 16px; height: 16px; }
+.pick-chip:hover { border-color: var(--ink); background: var(--hover); }
+.pick-chip:is([aria-pressed="true"], :has(:checked)) { border-color: var(--ink); background: var(--ink); color: var(--bg); }
+.pick-chip:is(:focus-visible, :has(:focus-visible)) { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Show or hide something: a checkbox drawn as a chip. On: solid dot and a check. Off: hollow dot (utility "dot"), softer words. */
+.agenda-toggle { position: relative; display: inline-flex; flex: none; align-items: center; gap: 8px; min-height: var(--tap); padding: 0 14px; border: 1px solid var(--ctl); border-radius: var(--r-ctl); color: var(--ink2); font: 500 14px/20px var(--font); cursor: pointer; }
+.agenda-toggle input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+.agenda-toggle svg { width: 16px; height: 16px; visibility: hidden; }
+.agenda-toggle:hover { border-color: var(--ink); color: var(--ink); }
+.agenda-toggle:has(:checked) { border-color: var(--ink); background: var(--up); color: var(--ink); }
+.agenda-toggle:has(:checked) svg { visibility: visible; }
+.agenda-toggle:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.agenda-bars { display: grid; gap: 12px; margin-bottom: 12px; }
+@media (min-width: 768px) {
+  .agenda-bars { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; }
+  .page-head:has(.agenda-views) { flex-wrap: nowrap; margin-bottom: 12px; }
+  .page-head:has(.agenda-views) .page-subtitle { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+.reminder-field { display: grid; gap: 8px; min-width: 0; }
+.reminder-field .form-error:empty { display: none; }
+.reminder-other summary { display: inline-flex; align-items: center; gap: 6px; min-height: var(--tap); color: var(--ink2); font: 500 14px/20px var(--font); cursor: pointer; list-style: none; }
+.reminder-other summary::-webkit-details-marker { display: none; }
+.reminder-other summary:hover { color: var(--ink); }
+.reminder-other summary svg { width: 16px; height: 16px; }
+.reminder-other[open] summary svg { transform: rotate(45deg); }
+.reminder-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.reminder-add input[type="number"] { width: 84px; min-height: var(--tap); }
+.reminder-add :is(.btn, .segmented label) { min-width: var(--tap); min-height: var(--tap); }
+.settings-row[data-wide] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.settings-row[data-wide] .settings-control { justify-content: flex-start; justify-self: stretch; width: 100%; max-width: none; }
+.settings-row[data-wide] .reminder-field { width: 100%; }
+
+.settings-row[hidden] { display: none; }
+/* A wide settings page: two columns of settings, never one stretched line. */
+@container (min-width: 1100px) {
+  .settings-pane:not([hidden]),
+  .settings-pane > .settings-group:only-of-type,
+  #cleanupBlock,
+  .settings-pane > .settings-group:has(> .settings-group) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 0 48px; }
+  .settings-pane > :is(.settings-back, .settings-title, .settings-intro, .health-state, .health-problems, #sourcesPanel, #cleanupBlock, .settings-group:only-of-type, .settings-group:has(> .settings-group)),
+  .settings-group > :is(.settings-group-title, .settings-intro, .theme-choice, .save-status, .activity-list, .settings-actions, .rollmenu) { grid-column: 1 / -1; }
+}
+.settings-control:has([data-days]) { gap: 12px; }
+
+.discover { display: grid; justify-items: start; gap: 8px; } .discover .field-hint { margin: 0; } .discover[hidden] { display: none; }
+
+/* A new link for a source. */
+.replace-dialog { width: min(520px, calc(100vw - 32px)); }
+.replace-dialog .form-field input { min-height: var(--tap); }
+.replace-confirm { display: flex; align-items: center; gap: 10px; min-height: var(--tap); font: 14px/20px var(--font); }
+.replace-confirm[hidden], .replace-dialog .form-error:empty { display: none; }
+.replace-confirm input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; }
+.tag.is-planned { display: inline-flex; align-items: center; gap: 4px; }
+.tag.is-planned svg { width: 14px; height: 14px; }
+
+/* A search field and what it finds. */
+.pick-search { display: grid; gap: 4px; }
+.pick-search input { min-height: var(--tap); }
+.pick-list { max-height: 264px; overflow-y: auto; border: 1px solid var(--ink); background: var(--up); }
+.pick-list > div { display: flex; align-items: center; gap: 10px; min-height: var(--tap); padding: 8px 12px; border-inline-start: 3px solid transparent; font: 14px/20px var(--font); cursor: pointer; }
+.pick-list > div > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pick-list svg { flex: none; width: 16px; height: 16px; }
+.pick-list small { color: var(--ink2); font-size: 13px; }
+.pick-list > div:hover { background: var(--hover); }
+.pick-list > [aria-selected="true"] { border-inline-start-color: var(--ink); background: var(--hover); }
+.pick-list .field-hint { margin: 0; padding: 12px; }
+
+/* Scrolling: a thin bar, and nothing behind moves at the end of a list. */
+.sheet-body, .pick-list, .settings-content .activity-list, .provider-grid, .dialog-body { overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ctl) transparent; }
+.sheet-body { scroll-padding-block: 16px; }
+@media (prefers-reduced-motion: no-preference) { .sheet-body { scroll-behavior: smooth; } }
+@media (max-width: 767px) {
+  .pick-chips.is-row { flex-wrap: nowrap; margin-inline: calc(-1 * var(--space-4)); padding: 2px var(--space-4); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; }
+  .pick-chips.is-row .pick-chip { flex: none; scroll-snap-align: center; }
+}
+@media (forced-colors: active) { .agenda-tick[aria-checked="true"] > span { background: Highlight; } }

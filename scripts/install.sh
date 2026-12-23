@@ -3,14 +3,85 @@
 #
 #   ./scripts/install.sh          # user install (desktop, no sudo)
 #   ./scripts/install.sh system   # system install (Pi, needs sudo)
+#   --log <file>                  # where to write the log; --no-log: no log
+#
+# Default log: ~/.local/state/helvyx/install.log, or /var/log/helvyx-install.log for a system
+# install that may write there. Secrets are removed from it, never from the screen.
 #
 # What it does: build --release, install the binary, create config/data dirs,
 # install and start a systemd unit, then print the readiness checklist.
 
 set -euo pipefail
 
+MODE="" LOG="" USE_LOG=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --log)
+      LOG="${2:-}"
+      [ -n "$LOG" ] || { echo "!! --log demande un fichier" >&2; exit 2; }
+      case "$LOG" in /*) ;; *) LOG="$PWD/$LOG" ;; esac
+      shift ;;
+    --no-log) USE_LOG=0 ;;
+    user|system|"") MODE="$1" ;;
+    *) echo "!! option inconnue : $1 (user, system, --log <fichier>, --no-log)" >&2; exit 2 ;;
+  esac
+  shift
+done
+MODE="${MODE:-user}"
 cd "$(dirname "$0")/.."
-MODE="${1:-user}"
+
+# Can this log be written? A new file is private: it describes the machine.
+log_ready() { (umask 077; : >> "$1") 2>/dev/null; }
+
+if [ "$USE_LOG" = 1 ]; then
+  if [ -n "$LOG" ]; then
+    log_ready "$LOG" || { echo "!! journal impossible à écrire : $LOG" >&2; exit 2; }
+  else
+    LOG=/var/log/helvyx-install.log
+    if [ "$MODE" != system ] || ! log_ready "$LOG"; then
+      # systemd starts the automatic update without HOME.
+      LOG="${XDG_STATE_HOME:-${HOME:-/root}/.local/state}/helvyx/install.log"
+      (umask 077; mkdir -p "$(dirname "$LOG")") 2>/dev/null || true
+      log_ready "$LOG" || { echo "!! pas de journal : $LOG impossible à écrire" >&2; USE_LOG=0; }
+    fi
+  fi
+fi
+
+# Hide secrets. Each rule hides too much rather than too little: after a secret's name, the rest
+# of the line goes. In the C locale "." matches any byte, even broken UTF-8.
+redact() {
+  LC_ALL=C sed -u -E \
+    -e 's#://[^[:space:]"'\'']*@#://***@#g' \
+    -e 's#/cal/[^/[:space:]"'\''?]+#/cal/***#gI' \
+    -e 's#(ntfy\.sh/)[^[:space:]"'\'']+#\1***#gI' \
+    -e 's#(bearer|basic)[[:space:]]+.*#\1 ***#I' \
+    -e 's#((pass|pwd|token|jeton|secret|topic|cookie|authorization|credential|api[_-]?key|[_-]key)[A-Za-z0-9_.-]*[^A-Za-z0-9=:]*[=:]).*#\1 ***#I' \
+    -e 's#(--?[a-z0-9_-]*(pass|token|secret|key)[a-z0-9_-]*)[[:space:]].*#\1 ***#I'
+}
+stamp() { while IFS= read -r line || [ -n "$line" ]; do TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T %s\n' -1 "$line"; done; }
+
+# Run the installation itself (below, --no-log) and copy what it prints to the log. No temporary
+# file. A log that fails (full disk) never stops the installation: `cat` keeps reading.
+if [ "$USE_LOG" = 1 ]; then
+  echo "=== début : install.sh $MODE, version $(cat VERSION 2>/dev/null)" | stamp >> "$LOG" || true
+  set +e
+  {
+    bash scripts/install.sh --no-log "$MODE" 2>&1 | tee /dev/fd/3 3>&1 >&4 \
+      | { redact | stamp >> "$LOG"; cat >/dev/null; } 2>/dev/null
+    code=${PIPESTATUS[0]}
+  } 4>&1
+  echo "=== fin : code $code" | stamp 2>/dev/null >> "$LOG"
+  echo "==> journal : $LOG"
+  exit "$code"
+fi
+
+# No database address: stop before anything is replaced, the running version keeps working.
+if [ "$MODE" = system ]; then secrets=/srv/helvyx/secrets; else secrets="$HOME/.config/helvyx/secrets"; fi
+if ! { [ "$MODE" = system ] && sudo test -s "$secrets/database.env"; } && ! [ -s "$secrets/database.env" ]; then
+  echo "!! $secrets/database.env manque : Helvyx a besoin d'une base PostgreSQL." >&2
+  echo "   Étapes : docs/exploitation/SERVER.md, « Base de données »." >&2
+  exit 1
+fi
 
 # Binaire déjà compilé (self-update.sh, sans droits) ou compilation ici.
 if [ -n "${HELVYX_PREBUILT_BIN:-}" ]; then
@@ -43,20 +114,20 @@ if [ "$MODE" = "system" ]; then
   sudo install -d -o helvyx -g helvyx -m 750 "$DATA/data"
   # The hub writes config.toml on first run; create it helvyx-owned so that works.
   [ -e "$CONF" ] || sudo install -m600 -o helvyx -g helvyx /dev/null "$CONF"
-  # Secrets (#33): config.toml 640 helvyx, data/ 750, secrets/ root:helvyx 750 with root:helvyx 640 files.
+  # Secrets: config.toml 640 helvyx, data/ 750, secrets/ root:helvyx 750 with root:helvyx 640 files.
   # The hub reads them, it never writes there. Values are never printed.
   sudo install -d -o root -g helvyx -m 750 "$DATA/secrets"
   sudo chown helvyx:helvyx "$CONF" && sudo chmod 640 "$CONF"
   sudo chmod 750 "$DATA/data"
   # Installation neuve (#106) : le jeton ICS naît dans secrets/, avant que le premier lancement n'en écrive un dans config.toml.
   sudo bash scripts/calendar-token.sh init
-  for f in ntfy.env calendar.env; do
+  for f in ntfy.env calendar.env database.env; do
     [ -e "$DATA/secrets/$f" ] && sudo chown root:helvyx "$DATA/secrets/$f" && sudo chmod 640 "$DATA/secrets/$f"
   done
   # Fail loudly if the hub user cannot read what it needs: a silent failure here
   # would only show up as a broken calendar feed or missing notifications later.
   sudo runuser -u helvyx -- test -r "$CONF" || { echo "!! helvyx ne peut pas lire $CONF (droits à corriger)" >&2; exit 1; }
-  for f in ntfy.env calendar.env; do
+  for f in ntfy.env calendar.env database.env; do
     [ -e "$DATA/secrets/$f" ] || continue
     sudo runuser -u helvyx -- test -r "$DATA/secrets/$f" || { echo "!! helvyx ne peut pas lire $DATA/secrets/$f (droits à corriger)" >&2; exit 1; }
   done
@@ -64,6 +135,8 @@ if [ "$MODE" = "system" ]; then
   sudo install -m644 deploy/helvyx.service /etc/systemd/system/helvyx.service
   sudo install -Dm755 scripts/calendar-token.sh /usr/local/lib/helvyx/calendar-token.sh
   sudo install -Dm755 scripts/backup.sh /usr/local/lib/helvyx/backup.sh
+  sudo install -Dm755 scripts/restore-db.sh /usr/local/lib/helvyx/restore-db.sh
+  sudo install -Dm644 scripts/pg-env.sh /usr/local/lib/helvyx/pg-env.sh
   sudo install -Dm755 scripts/self-update.sh /usr/local/lib/helvyx/self-update.sh
   sudo install -Dm755 scripts/backup-status.sh /usr/local/lib/helvyx/backup-status.sh
   sudo install -Dm755 scripts/offsite.sh /usr/local/lib/helvyx/offsite.sh
@@ -75,7 +148,7 @@ if [ "$MODE" = "system" ]; then
   sudo install -m644 deploy/helvyx-backup.service deploy/helvyx-offsite.service deploy/helvyx-backup.timer \
     deploy/helvyx-update.service deploy/helvyx-update.timer deploy/helvyx-alert@.service \
     /etc/systemd/system/
-  # Drop-in for the off-site unit (#38): ProtectSystem=strict makes the USB key
+  # Drop-in for the off-site unit: ProtectSystem=strict makes the USB key
   # (mp0 bind) read-only in the unit namespace; restic needs to write there.
   if [ -d deploy/helvyx-offsite.service.d ]; then
     sudo install -d -m 755 /etc/systemd/system/helvyx-offsite.service.d
