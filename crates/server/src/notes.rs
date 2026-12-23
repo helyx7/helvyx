@@ -5,6 +5,8 @@ use crate::tasks::{clean_category, nullable};
 use crate::{AppError, AppState, documents_view};
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use helvyx_core::db;
 use helvyx_core::models::Note;
 use serde::Deserialize;
@@ -168,6 +170,7 @@ pub async fn list(
     )
     .fetch_all(&state.pool)
     .await?;
+    let notes: Vec<Note> = notes.into_iter().map(Note::versioned).collect();
     Ok(Json(json!({
         "notes": notes,
         "tags": all_tags.into_iter().map(|(t, n)| json!({"tag": t, "count": n})).collect::<Vec<_>>(),
@@ -199,6 +202,7 @@ pub async fn create(
     let tags = serde_json::to_string(&clean_tags(req.tags)?).map_err(AppError::internal)?;
     let category = clean_category(req.category)?.unwrap_or_default();
     check_links(&state.pool, req.event_id, req.document_id).await?;
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
     let id = sqlx::query(
         "INSERT INTO notes (item_id, document_id, title, body_md, tags, pinned, event_id, category)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -211,19 +215,21 @@ pub async fn create(
     .bind(req.pinned)
     .bind(req.event_id)
     .bind(category)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?
     .last_insert_rowid();
-    let note = load(&state, id).await?;
+    let note = load(&mut *tx, id).await?;
+    tx.commit().await?;
     let _ = state.tx.send("refresh".into());
     Ok(Json(note))
 }
 
-async fn load(state: &AppState, id: i64) -> Result<Note, AppError> {
+async fn load(db: impl sqlx::SqliteExecutor<'_>, id: i64) -> Result<Note, AppError> {
     sqlx::query_as(&format!("{NOTE_SELECT} WHERE n.id = ?"))
         .bind(id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(db)
         .await?
+        .map(Note::versioned)
         .ok_or_else(AppError::not_found)
 }
 
@@ -240,13 +246,15 @@ pub struct NotePatch {
     document_id: Option<Option<i64>>,
     #[serde(default, deserialize_with = "nullable")]
     category: Option<Option<String>>,
+    /// The `version` the page started from. Given and no longer the stored one: 409, nothing written.
+    base_version: Option<String>,
 }
 
 pub async fn update(
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(p): Json<NotePatch>,
-) -> Result<Json<Note>, AppError> {
+) -> Result<Response, AppError> {
     if let Some(body) = &p.body_md {
         clean_body(body)?;
     }
@@ -264,7 +272,16 @@ pub async fn update(
         .transpose()?
         .map(Option::unwrap_or_default);
     check_links(&state.pool, p.event_id.flatten(), p.document_id.flatten()).await?;
-    let done = sqlx::query(
+    // Check, write and reply in one write transaction: of two requests at once, the second sees the
+    // first. The reply never carries the version of someone else's later write.
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let current = load(&mut *tx, id).await?;
+    if p.base_version.is_some_and(|base| base != current.version) {
+        let error = "cette note a été modifiée ailleurs : rien n'a été enregistré";
+        let body = Json(json!({ "error": error, "note": current }));
+        return Ok((StatusCode::CONFLICT, body).into_response());
+    }
+    sqlx::query(
         "UPDATE notes SET title = coalesce(?, title), body_md = coalesce(?, body_md),
          tags = coalesce(?, tags), pinned = coalesce(?, pinned),
          event_id = CASE WHEN ? THEN ? ELSE event_id END,
@@ -282,14 +299,12 @@ pub async fn update(
     .bind(p.document_id.flatten())
     .bind(category)
     .bind(id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
-    if done.rows_affected() == 0 {
-        return Err(AppError::not_found());
-    }
-    let note = load(&state, id).await?;
+    let note = load(&mut *tx, id).await?;
+    tx.commit().await?;
     let _ = state.tx.send("refresh".into());
-    Ok(Json(note))
+    Ok(Json(note).into_response())
 }
 
 pub async fn delete(
@@ -348,7 +363,7 @@ pub async fn backlinks(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
-    let note = load(&state, id).await?;
+    let note = load(&state.pool, id).await?;
     let mut found = Vec::new();
     let stem = documents_view::link_search_stem(&note.title);
     if !stem.is_empty() {

@@ -97,6 +97,21 @@ async fn quick_add_requires_login_and_creates_task_or_event() {
     assert_eq!(body["kind"], "event");
     assert_eq!(body["event"]["title"], "Cours");
 
+    assert!(body.get("warning").is_none());
+
+    // An impossible date never becomes another one, and the answer says so.
+    let odd = send(
+        &app,
+        Some(&cookie),
+        json!({"text": "Dossier 31 février 14h"}),
+    )
+    .await;
+    assert_eq!(odd.status(), StatusCode::CREATED);
+    let body = json_of(odd).await;
+    assert_eq!(body["task"]["title"], "Dossier 31 février 14h");
+    assert_eq!(body["task"]["due_at"], Value::Null);
+    assert_eq!(body["warning"], "« 31 février » n’existe pas");
+
     let empty = send(&app, Some(&cookie), json!({"text": "   demain"})).await;
     assert_eq!(empty.status(), StatusCode::BAD_REQUEST);
 }

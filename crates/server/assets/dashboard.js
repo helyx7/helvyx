@@ -44,7 +44,7 @@
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helvyx-shell-v28";
+  const PWA_CACHE_VERSION = "helvyx-shell-v29";
 
   const icons = {
     helvyx: '<svg viewBox="0 0 40 40" aria-hidden="true"><path fill="var(--ink)" d="M0 0h40v40H0z"/><path fill="var(--leaf)" d="M6 7h12v1.500h-2.500V19h9V8.500H22V7h12v1.500h-2.500v23H34V33H22v-1.500h2.500V20.500h-9v11H18V33H6v-1.500h2.500v-23H6z"/><circle cx="20" cy="19.700" r="4" fill="var(--sun)"/></svg>',
@@ -738,6 +738,7 @@
       window.addEventListener("pagehide", () => { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); });
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "hidden") { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); }
+        else if (state.user) sendStoredDecisions();
       });
       window.addEventListener("offline", () => setServerOnline(false));
       window.addEventListener("online", () => retryConnection());
@@ -750,7 +751,7 @@
       state.openComposer = false;
       openTaskComposer();
     }
-    checkUnsentAction();
+    sendStoredDecisions();
     if (state.timer) clearInterval(state.timer);
     state.timer = setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -1539,54 +1540,57 @@
     const yearDay = (date) => Math.round((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(date.getFullYear(), 0, 0)) / 86400000);
 
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
-    const rubric = (id, title, side = "") => `<header class="panel-header"><h2 class="panel-title" id="${id}">${title}</h2>${side !== "" ? `<span class="panel-count">${side}</span>` : ""}</header>`;
-    page.innerHTML = `<div class="td">
-      <div class="td-col">
-        <section class="panel decide-block o2" aria-labelledby="reviewHeading">
-          ${rubric("reviewHeading", "À décider", decideTotal ? plural(decideTotal, "date passée", "dates passées") : "")}
+    const col = "grid min-w-0 content-start gap-8 border-s border-line px-(--col) first:border-0 first:ps-0 last:pe-0 max-tablet:contents";
+    const foot = "mt-2 flex flex-wrap items-center gap-x-3 gap-y-1";
+    const rubric = (id, title, side = "", red = false) => `<header class="panel-header ${red ? "border-0 border-b-3 border-double border-rub" : ""}"><h2 class="panel-title ${red ? "text-rub" : ""}" id="${id}">${title}</h2>${side !== "" ? `<span class="panel-count">${side}</span>` : ""}</header>`;
+    page.innerHTML = `<div class="td grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1fr)] tablet:max-wide:grid-cols-[1fr_1fr] tablet:max-wide:gap-y-8 max-tablet:flex max-tablet:flex-col max-tablet:gap-7">
+      <div class="${col} tablet:max-wide:row-start-2">
+        <section class="panel max-tablet:order-2" aria-labelledby="reviewHeading">
+          ${rubric("reviewHeading", "À décider", decideTotal ? plural(decideTotal, "date passée", "dates passées") : "", true)}
           ${needsDecision.length ? `<div class="list">${needsDecision.map((task) => taskRow(task, "review")).join("")}</div>` : ""}
           ${pastEventsBlock(pastEvents)}
           ${decideTotal ? "" : `<div class="empty-state all-clear"><strong>Rien à rattraper</strong><p>Toutes tes échéances passées ont une suite.</p></div>`}
         </section>
-        ${late.length ? `<section class="panel o6" aria-labelledby="lateHeading">${rubric("lateHeading", "Gardées en retard", late.length)}<div class="list">${late.map((task) => taskRow(task)).join("")}</div></section>` : ""}
-        <div class="o9 td-notices" data-fold="notices">${notificationsPanel(notices || [], notifyStatus, { limit: 3, compact: true, exclude: new Set(needsDecision.map((task) => Number(task.id))) })}</div>
+        ${late.length ? `<section class="panel max-tablet:order-6" aria-labelledby="lateHeading">${rubric("lateHeading", "Gardées en retard", late.length)}<div class="list">${late.map((task) => taskRow(task)).join("")}</div></section>` : ""}
+        <div class="max-tablet:order-9 max-tablet:-mt-7" data-fold="notices">${notificationsPanel(notices || [], notifyStatus, { limit: 3, compact: true, exclude: new Set(needsDecision.map((task) => Number(task.id))) })}</div>
       </div>
-      <div class="td-col is-day">
-        <section class="dt o1"><span class="dt-num" aria-hidden="true">${now.getDate()}</span>
-          <h1><span class="visually-hidden">Aujourd’hui, </span>${capitalize(new Intl.DateTimeFormat("fr-CH", { weekday: "long" }).format(now))} <span class="visually-hidden">${now.getDate()}</span><br>${new Intl.DateTimeFormat("fr-CH", { month: "long", year: "numeric" }).format(now)}</h1>
-          <p>Semaine ${Math.ceil(yearDay(thursday) / 7)}, jour ${yearDay(now)} de l’année</p>
-          <div class="engraving" data-engraving="sun" aria-hidden="true"></div></section>
-        <section class="panel o4" aria-labelledby="todayHeading">
+      <div class="${col} max-wide:contents">
+        <section class="text-center max-tablet:order-1 max-tablet:grid max-tablet:grid-cols-[auto_minmax(0,1fr)] max-tablet:items-center max-tablet:gap-x-3.5 max-tablet:text-left">
+          <span class="-ms-[.04em] block pt-2 pb-[.12em] font-display text-[clamp(200px,17vw,320px)]/[.74] font-medium tracking-[-.03em] normal-nums max-wide:text-[180px] max-tablet:row-[1/3] max-tablet:pt-1.5 max-tablet:pb-3.5 max-tablet:text-[124px] max-narrow:text-[100px]" aria-hidden="true">${now.getDate()}</span>
+          <h1 class="m-0 font-display text-[40px]/11 normal-nums max-tablet:self-end max-tablet:text-[30px]/8 max-narrow:text-[26px]/7"><span class="visually-hidden">Aujourd’hui, </span>${capitalize(new Intl.DateTimeFormat("fr-CH", { weekday: "long" }).format(now))} <span class="visually-hidden">${now.getDate()}</span><br>${new Intl.DateTimeFormat("fr-CH", { month: "long", year: "numeric" }).format(now)}</h1>
+          <p class="m-0 text-ink2 max-tablet:type-small max-tablet:self-start">Semaine ${Math.ceil(yearDay(thursday) / 7)}, jour ${yearDay(now)} de l’année</p>
+          <div class="mt-4 empty:hidden max-tablet:col-span-full max-tablet:mt-1" data-engraving="sun" aria-hidden="true"></div></section>
+        <section class="panel tablet:max-wide:ps-(--col) max-tablet:order-4" aria-labelledby="todayHeading">
           ${rubric("todayHeading", "Agenda", todayEvents.length ? plural(todayEvents.length, "événement") : "Rien de prévu")}
           ${dayAgenda(todayEvents, nextEvent, now)}
-          ${hiddenCalendars().size ? `<p class="calendar-hidden-note">${plural(hiddenCalendars().size, "agenda masqué", "agendas masqués")}</p>` : ""}
-          <div class="day-foot"><button class="btn btn-quiet" type="button" onclick="HelvyxUI.navigate('calendar')">Voir l’agenda</button><button class="btn btn-quiet" type="button" onclick="HelvyxUI.openShutdown()">Clore la journée</button></div>
+          ${hiddenCalendars().size ? `<p class="mt-0 mb-3 text-ink2">${plural(hiddenCalendars().size, "agenda masqué", "agendas masqués")}</p>` : ""}
+          <div class="${foot}"><button class="btn btn-quiet -ms-[9px]" type="button" onclick="HelvyxUI.navigate('calendar')">Voir l’agenda</button><button class="btn btn-quiet" type="button" onclick="HelvyxUI.openShutdown()">Clore la journée</button></div>
         </section>
-        <section class="panel o7 td-sync" data-fold="sync" aria-labelledby="sourceHealthHeading">
+        <section class="panel tablet:max-wide:col-span-full tablet:max-wide:row-start-3 max-tablet:order-7" data-fold="sync" aria-labelledby="sourceHealthHeading">
           ${rubric("sourceHealthHeading", "Synchronisation", latestSync ? relativeAgo(latestSync) : "")}
-          ${sources.length ? `<div class="sync-text"><p>${sourceErrors.length ? `<span class="rub p">${plural(sourceErrors.length, "source en erreur", "sources en erreur")}</span>` : esc(sourceSummary)}</p>
+          ${sources.length ? `<div class="sync-text pt-3 *:m-0"><p>${sourceErrors.length ? `<span class="rub p">${plural(sourceErrors.length, "source en erreur", "sources en erreur")}</span>` : esc(sourceSummary)}</p>
             ${sourceErrors.slice(0, 2).map((source) => `<p>${esc(source.name)} : ${esc(source.last_error_info?.message || source.last_error || "échec de synchronisation")}</p>`).join("")}
             ${sourceWarnings.slice(0, 2).map((source) => `<p>${esc(source.name)} : ${esc(source.unreadable_note)}</p>`).join("")}
-            <p class="sub">${dashboard.sync?.next_sync_at ? `Prochain passage : ${formatDate(dashboard.sync.next_sync_at, { weekday: "short" })}` : "Prochain passage selon le planning"}</p></div>
-            <div class="day-foot"><button class="btn btn-quiet" type="button" onclick="HelvyxUI.navigate('settings')">Voir dans Réglages</button></div>` : sourcesEmptyState()}
+            <p class="type-small text-ink2">${dashboard.sync?.next_sync_at ? `Prochain passage : ${formatDate(dashboard.sync.next_sync_at, { weekday: "short" })}` : "Prochain passage selon le planning"}</p></div>
+            <div class="${foot}"><button class="btn btn-quiet -ms-[9px]" type="button" onclick="HelvyxUI.navigate('settings')">Voir dans Réglages</button></div>` : sourcesEmptyState()}
         </section>
       </div>
-      <div class="td-col">
-        <section class="panel o3" aria-labelledby="towerHeading">
+      <div class="${col} tablet:max-wide:row-start-2">
+        <section class="panel max-tablet:order-3" aria-labelledby="towerHeading">
           ${rubric("towerHeading", "À faire", `${plural(dueToday.length, "restante")}, ${plural(doneCount, "faite")}`)}
-          <form class="quick-line" id="quickLine"><label class="visually-hidden" for="quickLineText">Ajout rapide</label><input id="quickLineText" name="title" maxlength="300" autocomplete="off" placeholder="Rapport lundi 14h !2 #stage"><button class="btn btn-quiet" type="submit">Ajouter</button></form>
+          <form class="grid grid-cols-[minmax(0,1fr)_auto] border-b border-ink" id="quickLine"><label class="visually-hidden" for="quickLineText">Ajout rapide</label><input class="min-h-12 border-0 px-0 py-2 text-[16px]" id="quickLineText" name="title" maxlength="300" autocomplete="off" placeholder="Rapport lundi 14h !2 #stage"><button class="btn btn-quiet" type="submit">Ajouter</button></form>
           <div class="list">${dayTasks.map(dayTaskRow).join("") || '<div class="empty-state"><strong>Rien de prévu aujourd’hui</strong></div>'}</div>
         </section>
-        <section class="panel o5" aria-labelledby="weekHeading">
+        <section class="panel max-tablet:order-5" aria-labelledby="weekHeading">
           ${rubric("weekHeading", "Prochains jours", plural(dueWeek.length, "échéance"))}
-          <div class="list">${dueWeek.map((task) => `<div class="week-row" data-task-id="${Number(task.id)}"><time class="week-date" datetime="${esc(task.due_at)}">${dueChip(task, now, { weekday: "short", day: "numeric", month: "short" })}</time><span><button type="button" onclick="HelvyxUI.openTask(${Number(task.id)})">${esc(task.title)}</button>${task.category ? `<span class="sub">${esc(task.category)}</span>` : ""}</span></div>`).join("") || '<div class="empty-state"><strong>Aucune échéance cette semaine</strong></div>'}</div>
-          <div class="day-foot"><button class="btn btn-quiet" type="button" onclick="HelvyxUI.navigate('tasks')">Toutes les tâches</button>${unscheduled.length ? `<span class="panel-count">dont ${unscheduled.length} sans échéance</span>` : ""}</div>
+          <div class="list">${dueWeek.map((task) => `<div class="grid min-h-12 grid-cols-[88px_minmax(0,1fr)] items-center gap-x-3 border-b border-line py-2" data-task-id="${Number(task.id)}"><time class="type-small min-w-0 self-start leading-6 text-ink2 capitalize" datetime="${esc(task.due_at)}">${dueChip(task, now, { weekday: "short", day: "numeric", month: "short" })}</time><span><button class="min-h-6 border-0 bg-transparent p-0 text-start wrap-anywhere decoration-1 underline-offset-3 hover:underline max-tablet:relative max-tablet:max-w-full max-tablet:after:absolute max-tablet:after:inset-x-0 max-tablet:after:-inset-y-2.5" type="button" onclick="HelvyxUI.openTask(${Number(task.id)})">${esc(task.title)}</button>${task.category ? `<span class="block type-meta text-ink2">${esc(task.category)}</span>` : ""}</span></div>`).join("") || '<div class="empty-state"><strong>Aucune échéance cette semaine</strong></div>'}</div>
+          <div class="${foot}"><button class="btn btn-quiet -ms-[9px]" type="button" onclick="HelvyxUI.navigate('tasks')">Toutes les tâches</button>${unscheduled.length ? `<span class="panel-count">dont ${unscheduled.length} sans échéance</span>` : ""}</div>
         </section>
-        ${stats?.days?.length ? `<section class="panel o8" data-fold="week" aria-labelledby="weekGraphHeading">${rubric("weekGraphHeading", "Sept derniers jours")}${dayBars(stats.days.slice(-7))}</section>` : ""}
-        <section class="panel o9" data-fold="recent" aria-labelledby="recentHeading">
+        ${stats?.days?.length ? `<section class="panel max-tablet:order-8 max-tablet:-mt-7" data-fold="week" aria-labelledby="weekGraphHeading">${rubric("weekGraphHeading", "Sept derniers jours")}${dayBars(stats.days.slice(-7))}</section>` : ""}
+        <section class="panel max-tablet:order-9 max-tablet:-mt-7" data-fold="recent" aria-labelledby="recentHeading">
           ${rubric("recentHeading", "Récemment reçu", plural(dashboard.totals.items, "élément"))}
           <div class="activity-list">${recent.map((item) => itemRow(item, true)).join("") || emptyHtml("Rien de reçu pour l’instant.", "Les éléments de tes sources arrivent ici après une synchro.", "Voir les sources", () => navigate("settings"))}</div>
-          <div class="day-foot"><button class="btn btn-quiet" type="button" onclick="HelvyxUI.navigate('inbox')">Tout voir</button><span class="panel-count">${plural(Number(dashboard.totals.unread) || 0, "non lu", "non lus")}</span></div>
+          <div class="${foot}"><button class="btn btn-quiet -ms-[9px]" type="button" onclick="HelvyxUI.navigate('inbox')">Tout voir</button><span class="panel-count">${plural(Number(dashboard.totals.unread) || 0, "non lu", "non lus")}</span></div>
         </section>
       </div>
     </div>`;
@@ -1654,9 +1658,9 @@
     if (!Array.isArray(list) || !list.length) return "";
     const shown = PHONE.matches ? 3 : list.length;
     const rest = list.length - shown;
-    return `<div class="decide-sub">
-      <div class="decide-sub-head">
-        <h3 class="decide-sub-title">Événements passés <span class="panel-count is-danger">${list.length}</span></h3>
+    return `<div>
+      <div class="mt-2 flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-line">
+        <h3 class="type-title m-0 flex items-center gap-2">Événements passés <span class="panel-count is-danger">${list.length}</span></h3>
         ${list.length > 1 ? '<button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.archiveAllPastEvents(this)">Tout archiver</button>' : ""}
       </div>
       <div class="list">${list.slice(0, shown).map(pastEventRow).join("")}</div>
@@ -1676,16 +1680,15 @@
     const id = Number(event.id);
     const ended = occEnd(event) || occStart(event);
     const title = esc(event.title);
-    return `<article class="event-decide-row" data-past-event-id="${id}">
-      <span class="task-mark is-decide" aria-hidden="true">${icons.clock}</span>
-      <div class="event-decide-copy">
-        <div class="event-title">${title}</div>
-        <div class="event-meta"><time class="is-overdue" datetime="${esc(ended)}">Passé · ${esc(pastEventWhen(event))}</time>${event.location ? ` · ${esc(event.location)}` : ""}</div>
+    return `<article class="border-b border-line py-3" data-past-event-id="${id}">
+      <div class="grid min-w-0 gap-1">
+        <div class="type-h3 leading-6.5 wrap-anywhere">${title}</div>
+        <div class="mt-[3px] text-[14px] wrap-anywhere text-ink2"><time class="rub p" datetime="${esc(ended)}">Passé · ${esc(pastEventWhen(event))}</time>${event.location ? ` · ${esc(event.location)}` : ""}</div>
       </div>
-      <div class="task-actions event-decide-actions">
-        <button class="btn btn-small" type="button" onclick="HelvyxUI.createTaskFromPastEvent(${id})">${icons.add}<span>Créer une tâche</span></button>
-        <button class="btn btn-small btn-quiet" type="button" onclick="HelvyxUI.decideEvent(${id},'archive',this)">Archiver</button>
-        <button class="btn btn-small btn-quiet source-remove" type="button" onclick="HelvyxUI.decideEvent(${id},'trash',this)">Supprimer</button>
+      <div class="mt-2.5 flex flex-wrap gap-2 max-tablet:flex-nowrap max-tablet:gap-1.5 max-narrow:flex-wrap">
+        <button class="btn btn-small max-tablet:px-[9px] max-tablet:text-[15px] max-tablet:whitespace-normal" type="button" onclick="HelvyxUI.createTaskFromPastEvent(${id})">Créer une tâche</button>
+        <button class="btn btn-small max-tablet:text-[15px]" type="button" onclick="HelvyxUI.decideEvent(${id},'archive',this)">Archiver</button>
+        <button class="btn btn-small btn-quiet max-tablet:px-[5px] max-tablet:text-[15px]" type="button" onclick="HelvyxUI.decideEvent(${id},'trash',this)">Supprimer</button>
       </div>
     </article>`;
   }
@@ -1769,10 +1772,10 @@
     const done = task.status === "done";
     state.taskIndex.set(id, task);
     const facts = [task.category, Number(task.priority) > 0 ? PRIORITY_LABEL[task.priority] : ""].filter(Boolean).map(esc).join(" · ");
-    return `<div class="day-task ${done ? "is-done" : ""}" data-task-id="${id}">
-      <button class="task-mark ${done ? "is-checked" : ""}" type="button" aria-label="${done ? "Rouvrir" : "Marquer"} « ${esc(task.title)} »${done ? "" : " comme terminée"}" onclick="HelvyxUI.taskAction(${id},'${done ? "reopen" : "complete"}',this,'list')">${icons.check}</button>
-      <span><button class="task-title" type="button" onclick="HelvyxUI.openTaskDetail(${id})">${esc(task.title)}</button>${facts || checklistBadge(task) ? `<span class="sub">${facts} ${checklistBadge(task)}</span>` : ""}</span>
-      <time datetime="${esc(task.due_at)}">${task.due_all_day && !done ? "" : timeLabel(task.due_at)}</time>
+    return `<div class="grid min-h-13 grid-cols-[34px_minmax(0,1fr)_auto] items-center border-b border-line py-1.5" data-task-id="${id}">
+      <button class="task-mark m-0 ${done ? "is-checked" : ""}" type="button" aria-label="${done ? "Rouvrir" : "Marquer"} « ${esc(task.title)} »${done ? "" : " comme terminée"}" onclick="HelvyxUI.taskAction(${id},'${done ? "reopen" : "complete"}',this,'list')">${icons.check}</button>
+      <span><button class="task-title min-h-6 ${done ? "type-body" : "type-title"}" type="button" onclick="HelvyxUI.openTaskDetail(${id})">${esc(task.title)}</button>${facts || checklistBadge(task) ? `<span class="block type-meta text-ink2">${facts} ${checklistBadge(task)}</span>` : ""}</span>
+      <time class="ms-3" datetime="${esc(task.due_at)}">${task.due_all_day && !done ? "" : timeLabel(task.due_at)}</time>
     </div>`;
   }
 
@@ -1802,12 +1805,12 @@
   // Events of the day in order, with the "now" line between them. The next event counts down, even on another day.
   function dayAgenda(events, next, now) {
     const list = [...events].sort((a, b) => Number(Boolean(b.all_day)) - Number(Boolean(a.all_day)) || new Date(occStart(a)) - new Date(occStart(b)));
-    const nowRow = `<li class="day-now"><time class="rub" data-now-time>${timeLabel(now)}</time><i role="img" aria-label="Maintenant"></i></li>`;
+    const nowRow = `<li class="grid grid-cols-[64px_minmax(0,1fr)] items-center gap-3 border-b border-line py-1"><time class="rub" data-now-time>${timeLabel(now)}</time><i class="h-0.5 bg-rub" role="img" aria-label="Maintenant"></i></li>`;
     const row = (event, day = "") => {
       const past = !event.all_day && new Date(occEnd(event) || occStart(event)) < now;
       const facts = [event.location, event.all_day ? "toute la journée" : past ? "terminé" : occEnd(event) ? `jusqu’à ${timeLabel(occEnd(event))}` : ""].filter(Boolean).map(esc).join(" · ");
       const soon = event === next && !event.all_day ? `<span class="rub p" data-countdown="${esc(occStart(event))}" data-countdown-end="${esc(occEnd(event) || "")}">${esc(countdownText(event, now))}</span>` : "";
-      return `<li><button class="day-event ${past ? "is-past" : ""}" type="button" onclick="HelvyxUI.openEventDialog(${Number(event.id)})"><time datetime="${esc(occStart(event))}">${event.all_day ? "Journée" : timeLabel(occStart(event))}</time><span><b>${esc(event.title)}</b><span class="sub">${day}${facts}</span>${soon}</span></button></li>`;
+      return `<li class="border-b border-line"><button class="group grid min-h-14 w-full grid-cols-[64px_minmax(0,1fr)] gap-3 border-0 bg-transparent px-0 py-2 text-start max-tablet:min-h-11" type="button" onclick="HelvyxUI.openEventDialog(${Number(event.id)})"><time datetime="${esc(occStart(event))}">${event.all_day ? "Journée" : timeLabel(occStart(event))}</time><span><b class="block wrap-anywhere decoration-1 underline-offset-3 group-hover:underline ${past ? "font-normal text-ink2" : "font-medium"}">${esc(event.title)}</b><span class="block type-meta text-ink2">${day}${facts}</span>${soon}</span></button></li>`;
     };
     let placed = false;
     const rows = list.map((event) => {
@@ -1815,7 +1818,7 @@
       return line + row(event);
     }).join("") + (placed ? "" : nowRow);
     const later = next && !events.includes(next) ? row(next, `${esc(capitalize(formatDay(occStart(next))))} · `) : "";
-    return `<ol class="day-list">${rows}${later}</ol>`;
+    return `<ol class="m-0 list-none p-0">${rows}${later}</ol>`;
   }
 
   // Moves the clock and the countdown every 30 s without re-rendering the page.
@@ -1954,8 +1957,8 @@
 
   function taskPassesFilters(task) {
     const filters = state.taskFilters;
-    const query = (state.taskQuery || "").trim().toLocaleLowerCase("fr");
-    if (query && !`${task.title} ${task.category || ""} ${taskTags(task).join(" ")} ${task.description || ""}`.toLocaleLowerCase("fr").includes(query)) return false;
+    const query = fold((state.taskQuery || "").trim());
+    if (query && !fold(`${task.title} ${task.category || ""} ${taskTags(task).join(" ")} ${task.description || ""}`).includes(query)) return false;
     if (filters.priority !== "" && String(Number(task.priority) || 0) !== filters.priority) return false;
     if (filters.category && (task.category || "") !== filters.category) return false;
     if (filters.tag && !taskTags(task).includes(filters.tag)) return false;
@@ -2263,9 +2266,10 @@
   const UNDOABLE = ["complete", "keep_overdue", "dismiss"];
 
   function hidePendingRows() {
-    const pending = state.pendingAction;
+    const waiting = new Set(storedDecisions().map((entry) => entry.id));
+    if (state.pendingAction) waiting.add(state.pendingAction.id);
     document.querySelectorAll("#pageView [data-task-id]").forEach((row) => {
-      row.hidden = Boolean(pending && Number(row.dataset.taskId) === pending.id);
+      row.hidden = waiting.has(Number(row.dataset.taskId));
       row.classList.remove("is-completing");
       row.querySelector(".task-mark")?.classList.remove("is-popping");
     });
@@ -2277,53 +2281,104 @@
     if (!pending) return null;
     clearTimeout(pending.timer);
     state.pendingAction = null;
-    const body = JSON.stringify({ action: pending.action });
+    // From here "Annuler" is over: any start may send it again (sendStoredDecisions).
+    storeDecision({ ...pending.entry, until: 0 });
+    const request = { method: "POST", body: JSON.stringify({ action: pending.action }) };
     if (keepalive) {
-      // The page may die before the reply: remember the action, clear it on success,
-      // and check it against the server on the next start (checkUnsentAction).
-      storeUnsentAction(pending);
-      fetch(`/api/tasks/${pending.id}/action`, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" }, body })
-        .then((response) => { if (response.ok) storeUnsentAction(null); })
+      // The page may die before the reply: the decision stays stored until the server has it.
+      fetch(`/api/tasks/${pending.id}/action`, { ...request, credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" } })
+        .then((response) => { if (response.ok) forgetDecision(pending.id); })
         .catch(() => {});
       return null;
     }
-    return api(`/api/tasks/${pending.id}/action`, { method: "POST", body })
-      .then(() => refresh({ quiet: true }))
+    return api(`/api/tasks/${pending.id}/action`, request)
+      .then(() => {
+        forgetDecision(pending.id);
+        return refresh({ quiet: true });
+      })
       .catch((failure) => {
+        if (canRetry(failure) && storedDecisions().some((entry) => entry.id === pending.id)) {
+          toast("Serveur injoignable : ton action est gardée sur cet appareil et partira dès son retour.");
+          return;
+        }
+        forgetDecision(pending.id);
         hidePendingRows();
         toast(`L’action n’a pas pu être enregistrée : ${failure.message}`);
       });
   }
 
+  // Decisions the server has not confirmed yet, kept on this device from the click on:
+  // { id, action, until: end of the "Annuler" delay (0 once it is over), before: the task as it was seen }.
   const UNSENT_KEY = "helvyx-unsent-action";
   const ACTION_RESULT = { complete: "done", keep_overdue: "late", dismiss: "dismissed" };
 
-  function storeUnsentAction(pending) {
+  function storedDecisions() {
     try {
-      if (pending) localStorage.setItem(UNSENT_KEY, JSON.stringify({ id: pending.id, action: pending.action }));
-      else localStorage.removeItem(UNSENT_KEY);
-    } catch { /* storage unavailable: nothing to remember */ }
+      // Up to v0.3.1.6 the key held one object.
+      return [JSON.parse(localStorage.getItem(UNSENT_KEY) || "[]")].flat().filter((entry) => entry?.id);
+    } catch { return []; }
   }
 
-  // After boot: if a decision sent while the app was closing never reached the server, say so.
-  async function checkUnsentAction() {
-    let unsent = null;
-    try { unsent = JSON.parse(localStorage.getItem(UNSENT_KEY) || "null"); } catch { return; }
-    if (!unsent) return;
+  function writeDecisions(list) {
     try {
-      const tasks = await api("/api/tasks?view=all&recent_done=true");
-      const task = tasks.find((item) => Number(item.id) === Number(unsent.id));
-      storeUnsentAction(null);
-      if (task && task.status !== ACTION_RESULT[unsent.action]) {
-        toast(`Une action sur « ${task.title} » n’a pas été enregistrée à la fermeture. Refais-la si besoin.`);
+      if (list.length) localStorage.setItem(UNSENT_KEY, JSON.stringify(list));
+      else localStorage.removeItem(UNSENT_KEY);
+    } catch { /* storage unavailable: the decision is only sent the normal way */ }
+  }
+
+  const forgetDecision = (id) => writeDecisions(storedDecisions().filter((entry) => entry.id !== id));
+  const storeDecision = (decision) => writeDecisions([...storedDecisions().filter((entry) => entry.id !== decision.id), decision]);
+  const taskStamp = (task) => JSON.stringify([task.status, task.due_at ?? null, task.updated_at ?? null]);
+  const canRetry = (failure) => failure.offline || failure.unauthorized || failure.status >= 500;
+
+  // At each start, reconnection and return to the app: sends what the server does not have. It reads the task first, so a
+  // decision that arrived is never sent twice and a change made elsewhere since then wins.
+  async function sendStoredDecisions() {
+    if (state.sendingDecisions || !storedDecisions().length) return;
+    state.sendingDecisions = true;
+    clearTimeout(state.decisionTimer);
+    let sent = false;
+    try {
+      for (const { id, action, until, before } of storedDecisions()) {
+        if (until > Date.now()) continue; // another tab may still cancel it
+        try {
+          const task = await api(`/api/tasks/${id}`);
+          if (task.status !== ACTION_RESULT[action]) {
+            if (task.trashed_at || !before || taskStamp(task) !== before) {
+              toast(`« ${task.title} » a changé entre-temps : ton action faite avant la fermeture n’a pas été appliquée.`);
+            } else {
+              await api(`/api/tasks/${id}/action`, { method: "POST", body: JSON.stringify({ action }) });
+              toast(TASK_MESSAGES[action]);
+            }
+          }
+        } catch (failure) {
+          if (canRetry(failure)) return; // kept for the next start
+        }
+        forgetDecision(id);
+        sent = true;
       }
-    } catch { /* offline: keep the flag for the next start */ }
+      const next = Math.min(...storedDecisions().map((entry) => entry.until || Infinity));
+      // A clock set back must not hold a decision for longer than the delay itself.
+      if (Number.isFinite(next)) state.decisionTimer = setTimeout(releaseDecisions, Math.min(Math.max(next - Date.now(), 0), UNDO_DELAY) + 1000);
+    } finally {
+      state.sendingDecisions = false;
+      if (sent) refresh({ quiet: true });
+    }
+  }
+
+  // The delay of a page that died (crash, battery) is over: its decision may go. A cancelled one is no longer stored.
+  function releaseDecisions() {
+    writeDecisions(storedDecisions().map((entry) => (entry.id === state.pendingAction?.id ? entry : { ...entry, until: 0 })));
+    sendStoredDecisions();
   }
 
   // Today and Tâches: hide the row, wait UNDO_DELAY, then send. "Annuler" in the toast cancels.
   function deferTaskAction(id, action) {
     commitPendingAction();
-    state.pendingAction = { id, action, timer: setTimeout(() => commitPendingAction(), UNDO_DELAY) };
+    const task = state.taskIndex.get(id);
+    const entry = { id, action, until: Date.now() + UNDO_DELAY, before: task ? taskStamp(task) : null };
+    storeDecision(entry);
+    state.pendingAction = { id, action, entry, timer: setTimeout(() => commitPendingAction(), UNDO_DELAY) };
     const rows = action === "complete" ? document.querySelectorAll(`#pageView .task-row[data-task-id="${id}"]`) : [];
     rows.forEach((row) => {
       row.classList.add("is-completing");
@@ -2340,6 +2395,7 @@
         }
         clearTimeout(state.pendingAction.timer);
         state.pendingAction = null;
+        forgetDecision(id);
         hidePendingRows();
         toast("Action annulée. Rien n’a changé.");
       },
@@ -2799,12 +2855,13 @@
   // ---------- Quick add: natural French input ----------
   const MONTHS = ["janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre"];
   const WEEKDAYS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
-  const fold = (text) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  // For comparing text: no accents, no capitals, and the typographic apostrophe is the straight one.
+  const fold = (text) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[’‘ʼ]/g, "'").toLowerCase();
 
   // "rapport lundi 14h !2 #stage" -> { title: "rapport", due, priority: 2, tags: ["stage"] }
   function parseQuickTask(input, now = new Date()) {
-    let text = ` ${String(input || "")} `;
-    const result = { title: "", due: null, hasTime: false, priority: null, tags: [] };
+    let text = ` ${String(input || "").normalize("NFC")} `; // NFC: fold() keeps the length, so its positions fit the text
+    const result = { title: "", due: null, hasTime: false, priority: null, tags: [], impossible: null };
     const take = (regex, handler) => {
       text = text.replace(regex, (...match) => { handler(match); return " "; });
     };
@@ -2820,6 +2877,22 @@
       handler(match);
       text = text.slice(0, match.index) + " ".repeat(match[0].length) + text.slice(match.index + match[0].length);
     };
+    // "1er mars", "18/12/2027". Without a year: this year or the next, whichever has that day and is not over.
+    const numericDate = /\s(?:le\s+)?(0?[1-9]|[12]\d|3[01])[/.](0?[1-9]|1[0-2])(?:[/.](\d{4}|\d{2}))?(?=\s)/;
+    const writtenDate = new RegExp(`\\s(?:le\\s+)?(\\d{1,2})(?:er|eme|e)?\\s+(${MONTHS.join("|")})(?:\\s+(\\d{4}|\\d{2}))?(?=\\s)`);
+    const dateOf = ([, dayOfMonth, month, year]) => {
+      const index = MONTHS.includes(month) ? MONTHS.indexOf(month) : Number(month) - 1;
+      const years = year ? [year.length === 2 ? 2000 + Number(year) : Number(year)] : [now.getFullYear(), now.getFullYear() + 1];
+      return years.map((value) => new Date(value, index, Number(dayOfMonth)))
+        .find((date) => date.getMonth() === index && date.getDate() === Number(dayOfMonth) && (year || date >= startOfLocalDay(now))) || null;
+    };
+    // A day that does not exist (31 février) never becomes another one: no date at all, and the form says so.
+    const impossible = [numericDate, writtenDate].map((regex) => folded().match(regex)).find((match) => match && !dateOf(match));
+    if (impossible) {
+      result.impossible = text.slice(impossible.index, impossible.index + impossible[0].length).trim().replace(/^le\s+/i, "");
+      result.title = text.replace(/\s+/g, " ").trim();
+      return result;
+    }
     // Répétitions : "tous les lundis", "chaque jour", "toutes les 2 semaines", "le 1er du mois".
     const WEEKDAY_ISO = { lundi: 1, mardi: 2, mercredi: 3, jeudi: 4, vendredi: 5, samedi: 6, dimanche: 7 };
     const every = "(?:tous\\s+les|toutes\\s+les|chaque)";
@@ -2851,23 +2924,17 @@
     takeFolded(new RegExp(`\\s${every}\\s+jours?(?=\\s)`), () => { result.recurrence = { freq: "daily", interval: 1 }; });
     takeFolded(new RegExp(`\\s${every}\\s+semaines?(?=\\s)`), () => { result.recurrence = { freq: "weekly", interval: 1 }; });
     takeFolded(new RegExp(`\\s${every}\\s+mois(?=\\s)`), () => { result.recurrence = { freq: "monthly", interval: 1 }; });
-    takeFolded(/\s(?:a\s+)?(\d{1,2})\s*h\s*(\d{2})?(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2] || 0); });
-    if (hours === null) takeFolded(/\s(?:a\s+)?(\d{1,2}):(\d{2})(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2]); });
+    // Only an hour that exists: "24h du Mans" stays in the title.
+    takeFolded(/\s(?:a\s+)?([01]?\d|2[0-3])\s*h\s*([0-5]\d)?(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2] || 0); });
+    if (hours === null) takeFolded(/\s(?:a\s+)?([01]?\d|2[0-3]):([0-5]\d)(?=\s)/, (m) => { hours = Number(m[1]); minutes = Number(m[2]); });
     if (hours === null) takeFolded(/\s(?:a\s+)?midi(?=\s)/, () => { hours = 12; });
     takeFolded(/\sce\s+soir(?=\s)/, () => { day = startOfLocalDay(now); if (hours === null) hours = 19; });
     takeFolded(/\s(?:aujourd'?hui|auj)(?=\s)/, () => { day = startOfLocalDay(now); });
     takeFolded(/\sapres[-\s]demain(?=\s)/, () => { day = startOfDay(2); });
     takeFolded(/\sdemain(?=\s)/, () => { day = startOfDay(1); });
     takeFolded(/\sdans\s+(\d{1,2})\s+(jours?|semaines?)(?=\s)/, (m) => { day = startOfDay(Number(m[1]) * (m[2].startsWith("semaine") ? 7 : 1)); });
-    takeFolded(/\s(?:le\s+)?(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?(?=\s)/, (m) => {
-      const year = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : now.getFullYear();
-      day = new Date(year, Number(m[2]) - 1, Number(m[1]));
-      if (!m[3] && day < startOfLocalDay(now)) day.setFullYear(year + 1);
-    });
-    takeFolded(new RegExp(`\\s(?:le\\s+)?(\\d{1,2})\\s+(${MONTHS.join("|")})(?=\\s)`), (m) => {
-      day = new Date(now.getFullYear(), MONTHS.indexOf(m[2]), Number(m[1]));
-      if (day < startOfLocalDay(now)) day.setFullYear(now.getFullYear() + 1);
-    });
+    takeFolded(numericDate, (m) => { day = dateOf(m); });
+    takeFolded(writtenDate, (m) => { day = dateOf(m); });
     takeFolded(new RegExp(`\\s(${WEEKDAYS.join("|")})(\\s+prochain)?(?=\\s)`), (m) => {
       const target = WEEKDAYS.indexOf(m[1]);
       const delta = ((target - now.getDay() + 7) % 7) || 7;
@@ -2877,7 +2944,6 @@
     if (!day && repeatWeekdays) day = nextRepeatDay(repeatWeekdays, startOfLocalDay(now));
     if (!day && repeatMonthDay !== null) day = monthDayFrom(repeatMonthDay, startOfLocalDay(now));
     if (!day && result.recurrence) day = startOfLocalDay(now);
-    if (hours !== null && hours > 23) hours = null;
     if (day || hours !== null) {
       let due = new Date(day || startOfLocalDay(now));
       due.setHours(hours ?? 18, hours === null ? 0 : minutes, 0, 0);
@@ -3000,6 +3066,7 @@
       if (!touched.has("due")) {
         form.elements.due_date.value = parsed.due ? dateInputValue(parsed.due) : "";
         form.elements.due_time.value = parsed.due && parsed.hasTime ? timeInputValue(parsed.due) : "";
+        errorBox.textContent = parsed.impossible ? `« ${parsed.impossible} » n’existe pas. La tâche sera ajoutée sans date.` : "";
       }
       if (!touched.has("priority")) form.querySelector(`[name="priority"][value="${parsed.priority ?? 0}"]`).checked = true;
       if (!touched.has("category")) form.elements.category.value = categoryFromTag || "";
@@ -3007,11 +3074,12 @@
       return parsed;
     };
     quick.addEventListener("input", () => { errorBox.textContent = ""; update(); });
-    form.querySelectorAll('[name="due_date"], [name="due_time"]').forEach((field) => field.addEventListener("input", () => touched.add("due")));
+    form.querySelectorAll('[name="due_date"], [name="due_time"]').forEach((field) => field.addEventListener("input", () => { touched.add("due"); errorBox.textContent = ""; }));
     form.querySelectorAll('[name="priority"]').forEach((field) => field.addEventListener("change", () => touched.add("priority")));
     form.elements.category.addEventListener("input", () => touched.add("category"));
     form.querySelectorAll(".due-shortcuts button").forEach((button) => button.addEventListener("click", () => {
       touched.add("due");
+      errorBox.textContent = "";
       form.elements.due_date.value = button.dataset.date;
       if (!button.dataset.date) form.elements.due_time.value = "";
     }));
@@ -3878,17 +3946,23 @@
   async function inboxAct(action, extra = {}, ids = inboxTargets()) {
     if (!ids.length) return toast("Choisis d’abord un élément.");
     const meta = INBOX_ACTIONS[action];
+    // On screen the rows are grouped by source, so "next" is read from the page: the first row left after the last one treated.
+    const rows = [...document.querySelectorAll(".inbox-row")].map((row) => Number(row.dataset.id));
+    const last = rows.findLastIndex((id) => ids.includes(id));
+    const next = rows.slice(last + 1)[0] ?? rows.filter((id) => !ids.includes(id)).at(-1);
     try {
       await api("/api/inbox/action", { method: "POST", body: JSON.stringify({ ids, action, ...extra }) });
       // Keep the cursor where it was: the next item slides into place.
       inbox.selected.clear();
-      inbox.active = null;
+      inbox.active = inboxWide() ? next ?? null : null;
       document.querySelector("dialog.inbox-sheet")?.remove();
       const undo = meta.undo ? { label: "Annuler", run: async () => {
         try { await api("/api/inbox/action", { method: "POST", body: JSON.stringify({ ids, action: "restore" }) }); await refresh(); } catch (failure) { toast(failure.message); }
       } } : null;
       toast(ids.length > 1 ? `${meta.done.replace(/\.$/, "")} (${ids.length}).` : meta.done, undo);
       await refresh();
+      // The list was drawn again: the keyboard goes on from the next row, or from the page when nothing is left.
+      if (state.view === "inbox" && !document.querySelector("dialog[open]")) (document.querySelector(`.inbox-row[data-id="${next}"] .inbox-open`) || document.getElementById("pageView"))?.focus();
     } catch (failure) {
       toast(failure.message);
     }
@@ -4927,7 +5001,7 @@
       return `<div class="cat-row"><span class="cat-name">${esc(r.category)}</span><span class="cat-bar" aria-hidden="true">${segs}</span><span class="cat-count">${r.total}</span></div>`;
     }).join("");
     return `<section class="panel stats-panel" aria-labelledby="catHeading">
-      <header class="panel-header"><div><h2 class="panel-title" id="catHeading">Charge par catégorie</h2></div><span class="panel-count">${total} tâches</span></header>
+      <header class="panel-header"><div><h2 class="panel-title" id="catHeading">Charge par catégorie</h2></div><span class="panel-count">${plural(total, "tâche")}</span></header>
       <div class="cat-list">${bars}</div>
     </section>`;
   }
@@ -6071,7 +6145,8 @@
   ];
 
   function typingTarget(target) {
-    return target && (target.isContentEditable || target.matches?.("input, textarea, select"));
+    // A checkbox or a radio button takes no letters: the shortcuts stay alive on it.
+    return target && (target.isContentEditable || target.matches?.("input:not([type=checkbox], [type=radio]), textarea, select"));
   }
 
   const PALETTE_RECENT_KEY = "helvyx-palette-recent";

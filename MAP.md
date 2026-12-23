@@ -1,5 +1,5 @@
 # MAP — Helvyx
-Updated: 2026-12-22 (v0.3.1.6: phone pass, PWA cache v28; v0.3.1.5: Almanach look with themes Noir and Blanc, new H mark; v0.3.1.4: #34 signed updates, source passwords in files, CalDAV removals; v0.3.1.3: #81 source dates, first-run `/setup`, #94 responsive + phone Back + shared editor + origin chips, PWA cache v26, migrations up to 0023)
+Updated: 2026-12-23 (v0.3.1.7: PC widget, PWA cache v29; v0.3.1.6: phone pass; v0.3.1.5: Almanach look with themes Noir and Blanc, new H mark; v0.3.1.4: #34 signed updates, source passwords in files, CalDAV removals; v0.3.1.3: #81 source dates, first-run `/setup`, #94 responsive + phone Back + shared editor + origin chips, PWA cache v26, migrations up to 0023)
 
 ## What it is
 Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Moodle/Obsidian/ICS/local folders into a web dashboard + installable PWA with calendar, documents, notes, tasks and ntfy notifications. UI text in French. Full guide: `AGENTS.md`.
@@ -19,9 +19,10 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - `crates/ingest/` — sync engine (dedup, blobs, categories); `src/sources/` = one file per source kind + registry (`ics.rs`, `rss.rs`, `caldav.rs`, `webdav.rs`, `local.rs`; `vault_tasks.rs` turns Obsidian « Échéances » tables and `- [ ] … 📅 date` lines into tasks); `src/dav_secret.rs` = CalDAV/WebDAV passwords in private files (ADR-017); `src/scheduler.rs` = automatic sync loop; `src/reminders.rs` = reminders, digest, dispatcher
 - `crates/notify/` — ntfy (JSON, action buttons, token) + desktop + quiet hours
 - `crates/server/` — axum API, sessions, SSE, ICS export; `src/setup.rs` + `assets/setup.html` (first-run « Créer un compte » `/setup`, `/api/setup/status`, `POST /api/setup`); `src/tasks.rs`, `src/events.rs` (RRULE occurrences), `src/trash.rs` (Corbeille, past-events inbox; also trashed inbox items); `src/inbox.rs` (Boîte de réception triage, `/api/inbox`); `src/quick_add.rs` (ajout rapide : phrase française → tâche ou événement, `POST /api/quick-add`, parseur pur + tests); `src/notes.rs` (Notes: tags, pin, FTS search, `/api/notes/render` preview, section settings; migration 0020; UI = `viewNotes` in `assets/dashboard.js`); `src/dashboard.html` = PWA shell
-- `crates/server/assets/` — `dashboard.css`, `dashboard.js`, `engrave.js`, `fonts/` (Playfair, Libre Franklin, with their OFL texts), `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
+- `crates/server/assets/` — `css/` (style sources), `dashboard.css` (compiled from them by `scripts/css.sh`, never edited), `dashboard.js`, `engrave.js`, `fonts/` (Playfair, Libre Franklin, with their OFL texts), `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
 - `crates/cli/src/main.rs` — `helvyx` binary (serve, user, source, sync, doctor, notify, connect), agent (lecture seule, #6)
-- `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV, #34), `test-ux.mjs` (headless Chromium UI check across 7 widths, #94)
+- `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV, #34), `css.sh` (compiles the styles), `test-ux.mjs` (headless Chromium UI check across 7 widths, #94), `test-leave.mjs` (a ticked task is not lost), `test-filters.mjs`, `test-quick-add.mjs`
+- `scripts/widget/helvyx_widget.py` — tâches et agenda du jour dans Waybar ou SwiftBar (#93), lecture seule ; `--self-check` ; guide `docs/guides/WIDGET.md`
 - `.greptile/config.json` — revue automatique Greptile : ignore `target/`, `web/node_modules/`, `data/` ; règles = garde-fous de `AGENTS.md` (#31)
 - `deploy/` — `helvyx.service` (system), `helvyx-user.service`, `Caddyfile`, `wg0.conf.example`, `davmail.service` + `davmail.properties.example` (DavMail, #34)
 - `docs/` — `GLOSSARY.md` (meaning of every domain word)
@@ -42,9 +43,9 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - Secrets (#33) → `crates/core/src/config.rs` (env > `secrets/*.env` > config.toml, redacted Debug), `scripts/calendar-token.sh` (migrate/rotate ICS token), `scripts/ntfy-token.sh`; steps in `docs/exploitation/SERVER.md`
 - Réglages (#27) → `viewSettings` + `SETTINGS_SECTIONS`, `cleanupBlock` (all `/api/defaults` delays + morning hour), `appearancePane` (per-device prefs in localStorage), `aboutPane` (`/api/config` version + update status), `versionPill` (live version: rail footer, « Plus », Réglages) in `assets/dashboard.js`
 - Sync errors in plain French (#28) → `crates/core/src/syncerr.rs` (`explain(raw) -> Friendly{code,message,action,detail}`), used by `core/src/mask.rs` (`mask_urls`, `url_hint`, re-exported by ingest/manage), `ingest/src/manage.rs` (SourceView.last_error_info), `core/src/health.rs` (problem detail + `technical`), `core/src/stats.rs` (errors[].friendly), `server` outcome_json (`error_info`); UI `friendlyError` in `assets/dashboard.js`
-- Syntax coloring (#25) → `crates/server/src/highlight.rs` (hand-written tokenizer, `span.tok-*`), used by `documents_view.rs` (text documents, Markdown fences; shared with the notes preview); colors = `.tok-*` in `assets/dashboard.css`
+- Syntax coloring (#25) → `crates/server/src/highlight.rs` (hand-written tokenizer, `span.tok-*`), used by `documents_view.rs` (text documents, Markdown fences; shared with the notes preview); colors = `.tok-*` in `assets/css/almanach.css`
 - API route → `crates/server/src/lib.rs` (trash: `crates/server/src/trash.rs` + `crates/core/src/trash.rs`)
-- UI look/behaviour → `crates/server/assets/dashboard.css` / `dashboard.js` / `src/dashboard.html`
+- UI look/behaviour → `crates/server/assets/css/` (then `bash scripts/css.sh`, never edit `dashboard.css`) / `dashboard.js` / `src/dashboard.html`
 - PWA cache name → `CACHE` in `assets/sw.js` + `PWA_CACHE_VERSION` in `assets/dashboard.js` (same value, now `helvyx-shell-v27`, checked by a test)
 - notifications → `crates/notify/src/lib.rs`, `crates/ingest/src/reminders.rs`
 - CLI command → `crates/cli/src/main.rs`

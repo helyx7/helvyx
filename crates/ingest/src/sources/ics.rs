@@ -424,6 +424,7 @@ pub(super) fn event_items(body: &str, tz: Tz, category: Option<&str>) -> Fetched
         complete,
         keep,
         unreadable,
+        skipped: Vec::new(),
     }
 }
 

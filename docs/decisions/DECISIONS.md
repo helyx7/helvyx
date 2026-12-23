@@ -332,3 +332,35 @@ peut pas y écrire.
 **Conséquence** : `backup.sh` copie ce dossier (archive en 600), et la copie hors site le chiffre.
 Les sauvegardes faites avant cette version contiennent encore l'ancien mot de passe jusqu'à leur
 rotation.
+
+## ADR-019 — Tailwind CSS pour les styles, fichier compilé dans Git
+
+**Date :** 2026-12-22. **État :** acceptée pour les nouveaux blocs seulement.
+
+**Contexte** : `dashboard.css` faisait 1 939 lignes. Le style d'un bloc y était écrit à plusieurs endroits (règle
+partagée, règle Almanach, règle téléphone), et il fallait les lire tous pour changer une marge. L'ADR-003 excluait
+toute étape de build.
+
+**Décision** :
+- Les sources sont dans `crates/server/assets/css/`. `scripts/css.sh` écrit `crates/server/assets/dashboard.css`, qui
+  est dans Git : `cargo build` n'a besoin ni de Node, ni du réseau, et le serveur ne change pas.
+- Tailwind 4.3.5, programme autonome, fixé par version et SHA-256. Pas de `devDependency` : un seul fichier à vérifier,
+  pas de `node_modules` ni de fichier de verrouillage, et le projet reste sans dépendance npm.
+- Les couleurs restent des variables d'`almanach.css`. Le thème Tailwind leur donne seulement un nom ; ses propres
+  couleurs et tailles ne sont pas chargées.
+- Pas de « preflight » : la remise à zéro existante reste seule.
+- L'ancien CSS est dans la couche `almanach`, avant `utilities` : une classe utilitaire gagne,
+  sauf contre une règle `!important` de l'ancien CSS.
+
+- Tailwind sert aux nouveaux blocs. Les anciens écrans restent comme ils sont : le propriétaire du projet l'a décidé après
+  le pilote sur Aujourd'hui, qui reste en place.
+
+**Bilan du pilote** : aucun gain de taille. Le CSS passe de 214 667 à 185 760 octets, mais l'ancien fichier seulement
+minifié en fait 185 953. Le style d'un bloc se lit à un seul endroit, au prix de longues listes de classes et d'une étape
+de plus. Ce n'est pas assez pour convertir le reste.
+
+**Rejeté** : le préfixe `tw:` (aucun nom ne se croise aujourd'hui) ; `@apply` partout (le même CSS, écrit autrement).
+
+**Conséquence** : une étape de plus pour qui change un style, et `bash scripts/css.sh --check` pour voir un oubli. Les
+composants partagés restent des classes. Cette décision remplace « sans étape de compilation front » de l'ADR-003 pour
+le CSS seulement ; le JavaScript reste sans build.

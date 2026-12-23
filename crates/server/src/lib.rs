@@ -944,6 +944,7 @@ async fn get_item(
         .bind(id)
         .fetch_all(&state.pool)
         .await?;
+    let notes: Vec<Note> = notes.into_iter().map(Note::versioned).collect();
     let events: Vec<Event> =
         sqlx::query_as("SELECT * FROM events WHERE item_id = ? ORDER BY start_at")
             .bind(id)
@@ -1383,6 +1384,7 @@ fn outcome_json(o: &helvyx_ingest::SyncOutcome) -> Value {
         "updated": o.updated,
         "skipped": o.skipped,
         "failed": o.failed,
+        "warning": o.warning,
         "error": o.error.as_deref().map(helvyx_ingest::manage::mask_urls),
         "error_info": o
             .error

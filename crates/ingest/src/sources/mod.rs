@@ -107,6 +107,27 @@ pub struct Fetched {
     pub keep: Vec<String>,
     /// Number of unreadable entries, shown to the user after the sync.
     pub unreadable: usize,
+    /// Files that were not imported, each with its reason in French.
+    pub skipped: Vec<String>,
+}
+
+impl Fetched {
+    /// The files left out, in one sentence; `None` when nothing was.
+    pub fn skipped_note(&self) -> Option<String> {
+        const SHOWN: usize = 5;
+        let count = self.skipped.len();
+        let names = self.skipped.iter().take(SHOWN).cloned().collect::<Vec<_>>();
+        let more = match count.saturating_sub(SHOWN) {
+            0 => String::new(),
+            n => format!(" et {n} autre(s)"),
+        };
+        (count > 0).then(|| {
+            format!(
+                "{count} fichier(s) non importé(s) : {}{more}",
+                names.join(", ")
+            )
+        })
+    }
 }
 
 /// Contract every source implements.
