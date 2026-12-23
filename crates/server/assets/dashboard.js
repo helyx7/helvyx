@@ -2895,7 +2895,9 @@
     const take = (regex, handler) => {
       text = text.replace(regex, (...match) => { handler(match); return " "; });
     };
-    take(/\s!([1-3])(?=\s)/g, (m) => { result.priority = { 1: 3, 2: 2, 3: 1 }[m[1]]; });
+    const urge = (level) => { result.priority = Math.max(result.priority ?? 0, level); };
+    take(/\s!([1-3])[,;:?.]*(?=\s)/g, (m) => urge({ 1: 3, 2: 2, 3: 1 }[m[1]]));
+    take(/\s(?:urgent!*|!+)[,;:?.]*(?=\s)/gi, () => urge(3));
     take(/\s#([\p{L}\p{N}_-]+)/gu, (m) => { result.tags.push(m[1]); });
     const startOfDay = (offsetDays) => {
       const date = startOfLocalDay(now);
@@ -2909,10 +2911,11 @@
     const folded = () => fold(text).replace(/[,;:?.]+(?=\s)/g, (marks) => " ".repeat(marks.length));
     const takeFolded = (regex, handler) => {
       const match = folded().match(regex);
-      if (!match) return;
-      handler(match);
+      if (!match || handler(match) === false) return; // false: the words stay
+      // "de" or "vers" just before a date or an hour goes with it, as on the server.
+      const before = text.slice(0, match.index).replace(/\s(?:de|vers)$/i, "");
       const after = text.slice(match.index + match[0].length).replace(/^[,;:?.]+/, "");
-      text = text.slice(0, match.index) + " ".repeat(match[0].length) + after;
+      text = before + " ".repeat(match[0].length) + after;
     };
     // "1er mars", "18/12/2027". Without a year: this year or the next, whichever has that day and is not over.
     const numericDate = /\s(?:le\s+)?(0?[1-9]|[12]\d|3[01])[/.](0?[1-9]|1[0-2])(?:[/.](\d{4}|\d{2}))?(?=\s)/;
@@ -2943,7 +2946,7 @@
     const otherMonth = `(?!\\s+(?:dernier|prochain|de\\s+(?:${MONTHS.join("|")})|d['’](?:${MONTHS.join("|")}))(?=\\s))`;
     takeFolded(new RegExp(`\\s(?:(?:le\\s+)?(\\d{1,2})(?:er|e|eme)?\\s+de\\s+chaque|(?:le\\s+(\\d{1,2})(?:er|e|eme)?|(1)er|${afterHour}(\\d{1,2})(?:e|eme)?)\\s+du)\\s+mois${otherMonth}(?=\\s)`), (m) => {
       const monthDay = Number(m[1] || m[2] || m[3] || m[4]);
-      if (monthDay < 1 || monthDay > 31) return;
+      if (monthDay < 1 || monthDay > 31) return false;
       repeatMonthDay = monthDay;
       result.recurrence = { freq: "monthly", interval: 1, month_day: monthDay };
     });
@@ -2991,8 +2994,9 @@
       const today = startOfLocalDay(now);
       for (let k = 0; k <= 12 && wanted >= 1 && wanted <= 31; k += 1) {
         const date = new Date(today.getFullYear(), today.getMonth() + k, wanted);
-        if (date.getDate() === wanted && date >= today) { day = date; return; }
+        if (date.getDate() === wanted && date >= today) { day = date; return true; }
       }
+      return false;
     });
     takeFolded(numericDate, (m) => { day = dateOf(m); });
     takeFolded(writtenDate, (m) => { day = dateOf(m); });

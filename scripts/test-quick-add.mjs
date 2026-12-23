@@ -18,9 +18,9 @@ const MONDAY = "2026-12-14T10:00"; // when a case gives no "now"
 const cases = JSON.parse(readFileSync(new URL("quick-add-cases.json", import.meta.url), "utf8"));
 const repeatText = (rule) => rule ? [rule.freq, rule.interval, rule.month_day ? `day ${rule.month_day}` : "", rule.weekdays?.length ? `weekdays ${rule.weekdays.join(",")}` : ""].filter(Boolean).join(" ") : null;
 const wrong = cases.flatMap((row) => {
-  const { text, now = MONDAY, title, date, time, repeat, impossible = null, page = {}, why } = row;
+  const { text, now = MONDAY, title, date, time, repeat, impossible = null, priority, page = {}, why } = row;
   assert.equal(Boolean(why), "page" in row || "server" in row, `${text}: a difference needs its "why", and only then`);
-  const expected = JSON.stringify({ title, date, time, repeat, impossible, ...page });
+  const expected = JSON.stringify({ title, date, time, repeat, impossible, ...(priority === undefined ? {} : { priority }), ...page });
   const read = parse(text, new Date(now));
   const got = JSON.stringify({
     title: read.title,
@@ -28,6 +28,8 @@ const wrong = cases.flatMap((row) => {
     time: read.due && read.hasTime ? `${two(read.due.getHours())}:${two(read.due.getMinutes())}` : null,
     repeat: repeatText(read.recurrence),
     impossible: read.impossible,
+    // Checked only where the case gives it. The page counts as the server does: 3 is the most urgent.
+    ...(priority === undefined ? {} : { priority: read.priority ?? 0 }),
   });
   return got === expected ? [] : [`${text}\n    expected ${expected}\n    got      ${got}`];
 });

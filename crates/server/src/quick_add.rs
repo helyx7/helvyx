@@ -40,7 +40,7 @@ pub struct Quick {
     /// Event only: local end time.
     pub end: Option<NaiveDateTime>,
     pub tags: Vec<String>,
-    /// 0..=3, as tasks store it. "!" and "urgent" give 3.
+    /// 0..=3, as tasks store it. "!", "urgent" and "!1" give 3, "!2" gives 2, "!3" gives 1.
     pub priority: i64,
     /// Task only: "tous les lundis", "chaque jour", "le 1er du mois"… (the task's `recurrence`).
     pub recurrence: Option<Recurrence>,
@@ -67,7 +67,7 @@ enum Piece {
     Time(NaiveTime),
     Range(NaiveTime, NaiveTime),
     Tag(String),
-    Urgent,
+    Priority(i64),
     /// A repeat rule, and the first date it implies when the line gives none.
     Repeat(Recurrence, Option<NaiveDate>),
 }
@@ -108,7 +108,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         let found = piece_at(&toks, i, today)
             .or_else(|| filler_at(&toks, i, today))
             .filter(|(_, piece)| {
-                impossible.is_none() || matches!(piece, Piece::Tag(_) | Piece::Urgent)
+                impossible.is_none() || matches!(piece, Piece::Tag(_) | Piece::Priority(_))
             });
         let Some((used, piece)) = found else {
             kept.push(toks[i].orig);
@@ -132,7 +132,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
                 end = (b > a || (b < a && a.hour() >= 18)).then_some(b);
             }
             Piece::Tag(t) => tags.push(t),
-            Piece::Urgent => priority = 3,
+            Piece::Priority(p) => priority = priority.max(p),
             Piece::Repeat(rule, start) => {
                 repeat.get_or_insert(rule);
                 repeat_start = repeat_start.or(start);
@@ -279,9 +279,13 @@ fn piece_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> 
     let t = toks.get(i)?;
     let n = t.n.as_str();
 
+    // "!1" is the most urgent, as on the page.
+    if let Some(level) = ["!3", "!2", "!1"].iter().position(|mark| *mark == n) {
+        return Some((1, Piece::Priority(level as i64 + 1)));
+    }
     // "!" and "urgent" (also "urgent!", "!!").
     if n.trim_end_matches('!') == "urgent" || (!n.is_empty() && n.chars().all(|c| c == '!')) {
-        return Some((1, Piece::Urgent));
+        return Some((1, Piece::Priority(3)));
     }
     if let Some(tag) = tag_of(t.orig) {
         return Some((1, Piece::Tag(tag)));
@@ -1031,8 +1035,10 @@ mod tests {
                 ("time", json!(time)),
                 ("repeat", json!(repeat)),
                 ("impossible", json!(q.impossible)),
+                ("priority", json!(q.priority)),
             ] {
-                if got != field(key) {
+                // "priority" is checked only where the case gives it.
+                if got != field(key) && !(key == "priority" && field(key).is_null()) {
                     wrong.push(format!("{text}: {key} {got}, expected {}", field(key)));
                 }
             }
