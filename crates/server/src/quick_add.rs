@@ -276,7 +276,7 @@ fn normalize(token: &str) -> String {
 
 /// A piece starting at token `i`: how many tokens it uses, and what it means.
 fn piece_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> {
-    let t = &toks[i];
+    let t = toks.get(i)?;
     let n = t.n.as_str();
 
     // "!" and "urgent" (also "urgent!", "!!").
@@ -1162,5 +1162,26 @@ mod tests {
                     .unwrap()
             ))
         );
+    }
+
+    #[test]
+    fn no_text_can_stop_the_server() {
+        // The release build aborts on a panic: "Vitamine A" used to stop the whole server.
+        for (input, title) in [("Vitamine A", "Vitamine A"), ("Aller à", "Aller à")] {
+            assert_eq!(parse_quick_add(input, now(), TZ).title, title, "{input}");
+        }
+        let words = [
+            "a", "à", "le", "de", "du", "vers", "chaque", "tous", "toutes", "les", "lundi", "au",
+            "dans", "2", "12", "14h", "14h-16h", "-", "h", "jours", "mois", "ce", "soir", "mars",
+            "1er", "3/3", "#x", "#", "!", "!1", "urgent", "x", "",
+        ];
+        for a in words {
+            for b in words {
+                for c in words {
+                    parse_quick_add(&format!("{a} {b} {c}"), now(), TZ);
+                    parse_quick_add(&format!("x {a} {b} {c}"), now(), TZ);
+                }
+            }
+        }
     }
 }

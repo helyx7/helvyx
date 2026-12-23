@@ -105,11 +105,15 @@ noctalia msg plugins enable local/helvyx
 Ajoute ensuite le widget « Helvyx » à ta barre. Dans les réglages du **plugin**, mets l'adresse de ton Helvyx (elle
 commence par `https://` ou `http://`). Sans adresse, le panneau s'affiche mais ses liens sont désactivés.
 
-- **Au survol** : le prochain événement, ce qui est « À décider » ou « Gardées en retard », et les tâches « À faire ».
+- **Dans la barre** : le H et « Helvyx ». Quand quelque chose attend (« À décider » ou « Gardées en retard »),
+  « Helvyx · 2 » en rouge.
+- **Au survol** : « Helvyx » et la date, le prochain événement, « À décider », « Gardées en retard » et « À faire ».
   Trois lignes par rubrique, puis « et N autres ».
-- **Au clic** : le panneau s'ouvre sous la barre ; un second clic le ferme. Il montre la date, « À décider »,
-  « Gardées en retard », « À faire » et « Agenda » du jour. Une ligne ouvre l'élément dans Helvyx. En bas :
-  Aujourd'hui, Tâches, Agenda, Boîte de réception. Le bouton en haut actualise.
+- **Au clic** : le panneau s'ouvre sous la barre ; un second clic le ferme. Il ressemble à la page Aujourd'hui :
+  la date, les rubriques « À décider », « Gardées en retard », « À faire » et « Agenda », même quand la journée est vide.
+  Une ligne ouvre l'élément dans Helvyx. En bas : Aujourd'hui, Tâches, Agenda, Boîte. La flèche en haut actualise.
+- **Thème** (réglage du plugin) : automatique (suit le mode clair ou sombre de Noctalia), Noir ou Blanc.
+- Les polices de l'app (Playfair, Libre Franklin, licences OFL) sont dans `noctalia/fonts/`.
 - Le panneau montre d'abord les données déjà lues, puis les relit. La barre relit toutes les 5 minutes.
 - Il ne modifie rien : on ne peut pas cocher une tâche.
 
