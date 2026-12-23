@@ -54,7 +54,12 @@ try {
     const waiting = new Map();
     let last = 0;
     socket.onmessage = (message) => { const data = JSON.parse(message.data); waiting.get(data.id)?.(data.result); waiting.delete(data.id); };
-    const send = (method, params = {}) => new Promise((done) => { waiting.set(++last, done); socket.send(JSON.stringify({ id: last, method, params })); });
+    // The browser may never answer (a page that crashes): fail with the name of the call, do not hang.
+    const send = (method, params = {}) => new Promise((done, fail) => {
+      const limit = setTimeout(() => fail(new Error(`the browser gave no answer to ${method} in 10 s: ${JSON.stringify(params).slice(0, 200)}`)), 10000);
+      waiting.set(++last, (result) => { clearTimeout(limit); done(result); });
+      socket.send(JSON.stringify({ id: last, method, params }));
+    });
     const js = async (expression) => (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }))?.result?.value;
     return { send, js, close: () => fetch(`http://127.0.0.1:${cdp}/json/close/${target.id}`) };
   };
@@ -96,7 +101,10 @@ try {
     await show(page, crash.id);
     await type(page, " tapé");
     await sleep(200);
-    page.send("Page.crash");
+    // Its service worker shares the process: killed with it, it holds the next navigation for about 40 s (Chromium 159).
+    await page.send("ServiceWorker.enable");
+    await page.send("ServiceWorker.stopAllWorkers");
+    page.send("Page.crash").catch(() => {}); // a dead page does not answer
     await sleep(500);
     const dead = page;
     page = await open("about:blank");
