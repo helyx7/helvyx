@@ -378,7 +378,11 @@ fn filler_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
         return None;
     }
     // "a" without its accent is a filler only before an hour: "groupe A demain" keeps its A.
-    let bare_a = toks[i].orig.to_lowercase() == "a";
+    let bare_a = toks[i]
+        .orig
+        .trim_end_matches([',', ';', ':', '?', '.'])
+        .to_lowercase()
+        == "a";
     if let Some((used, piece)) = piece_at(toks, i + 1, today)
         && (!bare_a || matches!(piece, Piece::Time(_) | Piece::Range(..)))
     {

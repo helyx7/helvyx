@@ -122,5 +122,7 @@
   {"text": "le", "title": "le", "date": null, "time": null, "repeat": null},
   {"text": "de", "title": "de", "date": null, "time": null, "repeat": null},
   {"text": "vers", "title": "vers", "date": null, "time": null, "repeat": null},
-  {"text": "À", "title": "À", "date": null, "time": null, "repeat": null}
+  {"text": "À", "title": "À", "date": null, "time": null, "repeat": null},
+  {"text": "Après-midi 12 du mois", "title": "Après-midi 12 du mois", "date": null, "time": null, "repeat": null},
+  {"text": "Groupe A, demain", "title": "Groupe A,", "date": "2026-12-15", "time": null, "repeat": null}
 ]
