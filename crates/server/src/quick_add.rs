@@ -374,6 +374,12 @@ fn filler_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
     if let Some((used, piece)) = piece_at(toks, i + 1, today) {
         return Some((used + 1, piece));
     }
+    // "le 5 de ce mois" is one date.
+    let w = |k: usize| toks.get(i + k).map(|t| t.n.as_str());
+    if word == "le" && (w(2), w(3), w(4)) == (Some("de"), Some("ce"), Some("mois")) {
+        let day_no = ordinal(w(1)?).filter(|d| (1..=31).contains(d))?;
+        return day_of_month(day_no, today).map(|d| (5, Piece::Day(d)));
+    }
     // "le 12 du mois dernier" keeps all its words.
     if word == "le" && of_month(toks, i + 2).is_none() {
         let day_no = toks
@@ -420,7 +426,9 @@ fn repeat_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
         .and_then(ordinal)
         .zip(of_month(toks, i + le + 1))
         .filter(|(_, words)| {
-            (le == 1 || w(0) == Some("1er") || after_hour) && !other_month(toks, i + le + 1 + words)
+            // "de chaque mois" says it repeats by itself; "du mois" needs a sign.
+            (*words == 3 || le == 1 || w(0) == Some("1er") || after_hour)
+                && !other_month(toks, i + le + 1 + words)
         })
     {
         let used = le + 1 + words;
@@ -1167,12 +1175,6 @@ mod tests {
             ("Top 10 du mois", "Top 10 du mois", "-", None),
             ("Facture n° 7 du mois", "Facture n° 7 du mois", "-", None),
             (
-                "Bilan 12 de chaque mois",
-                "Bilan 12 de chaque mois",
-                "-",
-                None,
-            ),
-            (
                 "Loyer le 1er du mois prochain",
                 "Loyer le 1er du mois prochain",
                 "-",
@@ -1216,6 +1218,17 @@ mod tests {
                 "2026-12-14 14:00",
                 None,
             ),
+            ("Payer 2 de chaque mois", "Payer", "2027-01-02", None),
+            ("Bilan 12 de chaque mois", "Bilan", "2027-01-12", None),
+            ("Payer le 20 de ce mois", "Payer", "2026-12-20", None),
+            ("Payer le 5 de ce mois", "Payer", "2027-01-05", None),
+            ("Payer le 1er de ce mois", "Payer", "2027-01-01", None),
+            (
+                "Payer le 20 de ce mois 14h",
+                "Payer",
+                "2026-12-20 14:00",
+                None,
+            ),
             // Accents typed as separate characters.
             ("Dossier 1er fe\u{301}vrier", "Dossier", "2027-02-01", None),
         ];
@@ -1234,6 +1247,23 @@ mod tests {
         };
         for (input, title, due, warning) in cases {
             check(input, now(), title, due, *warning);
+        }
+        check(
+            "Payer le 31 de ce mois",
+            DateTime::parse_from_rfc3339("2027-04-10T09:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+            "Payer",
+            "2027-05-31",
+            None,
+        );
+        for (input, repeats) in [
+            ("Payer le 20 de ce mois", false),
+            ("Payer le 1er de ce mois", false),
+            ("Payer 2 de chaque mois", true),
+        ] {
+            let q = parse_quick_add(input, now(), TZ);
+            assert_eq!(q.recurrence.is_some(), repeats, "{input}");
         }
         check(
             "Dossier 29 février",

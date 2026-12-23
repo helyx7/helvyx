@@ -94,7 +94,6 @@ const cases = [
   ["Lire chapitre 12 du mois", "Lire chapitre 12 du mois | -"],
   ["Top 10 du mois", "Top 10 du mois | -"],
   ["Facture n° 7 du mois", "Facture n° 7 du mois | -"],
-  ["Bilan 12 de chaque mois", "Bilan 12 de chaque mois | -"],
   ["Loyer le 1er du mois prochain", "Loyer le 1er du mois prochain | -"],
   ["Bilan le 12 du mois dernier", "Bilan le 12 du mois dernier | -"],
   ["Bilan le 3 du mois de mars", "Bilan le 3 du mois de mars | -"],
@@ -104,6 +103,13 @@ const cases = [
   ["Payer 1er du mois", "Payer | 2027-01-01"],
   ["Loyer 14h30 12 de chaque mois", "Loyer | 2027-01-12 14:30"],
   ["Appel 14h 12 du mois prochain", "Appel 12 du mois prochain | 2026-12-14 14:00"],
+  ["Payer 2 de chaque mois", "Payer | 2027-01-02"],
+  ["Bilan 12 de chaque mois", "Bilan | 2027-01-12"],
+  ["Payer le 20 de ce mois", "Payer | 2026-12-20"],
+  ["Payer le 5 de ce mois", "Payer | 2027-01-05"],
+  ["Payer le 1er de ce mois", "Payer | 2027-01-01"],
+  ["Payer le 20 de ce mois 14h", "Payer | 2026-12-20 14:00"],
+  ["Payer le 31 de ce mois", "Payer | 2027-05-31", "2027-04-10T10:00"],
   // From one hour to another: the task is due at the first, and the title tells the second.
   ["Cours 3 mars 14 h - 16 h", "Cours (jusqu’à 16 h) | 2027-03-03 14:00"],
   ["Cours 3 mars 14h-16h", "Cours (jusqu’à 16 h) | 2027-03-03 14:00"],
@@ -132,6 +138,15 @@ for (const [part, gap, end] of [["1h", "   ", "x"], ["1 h", "   ", "x"], ["1h 30
   parse(line, new Date(MONDAY));
   const took = performance.now() - start;
   if (took >= 100) wrong.push(`slow (${took.toFixed(0)} ms): ${JSON.stringify(part)} x18, ${gap.length} spaces`);
+}
+for (const line of [`x${" pour le".repeat(26)} x`, `x${" avant d'ici pour le".repeat(16)} x`]) {
+  const start = performance.now();
+  parse(line, new Date(MONDAY));
+  const took = performance.now() - start;
+  if (took >= 100) wrong.push(`slow (${took.toFixed(0)} ms): ${JSON.stringify(line.slice(0, 30))}…`);
+}
+for (const [input, repeats] of [["Payer le 20 de ce mois", false], ["Payer le 1er de ce mois", false], ["Payer 2 de chaque mois", true]]) {
+  if (Boolean(parse(input, new Date(MONDAY)).recurrence) !== repeats) wrong.push(`${input}: repeat expected ${repeats}`);
 }
 console.log(wrong.length ? `${wrong.length} of ${cases.length} wrong\n  ${wrong.join("\n  ")}` : `test-quick-add: ok (${cases.length} cases)`);
 process.exit(wrong.length ? 1 : 0);
