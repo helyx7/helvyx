@@ -764,6 +764,9 @@ try {
           const expected = mode === "day" ? 2 : 4; // Jour holds Monday only
           if (seen.filter((e) => e.marked).length !== expected) faults.push(`${mode} ${at}: ${seen.filter((e) => e.marked).length} marked`);
           for (const e of seen) if (e.marked !== ["Examen de réseau", "Entretien de stage", "Appel", "Point rapide"].includes(e.title) || e.marked !== e.mark || e.marked !== e.says) faults.push(`${mode} ${at}: ${e.title} ${e.marked}/${e.mark}/${e.says}`);
+          // The badge stays whole in its block, and on the phone the header keeps no key cap.
+          faults.push(...await evaluate(`[...document.querySelectorAll("#pageView .conflict-mark:not(.is-icon)")].filter((m) => { const r = m.getBoundingClientRect(), box = m.closest("[data-event-id]").getBoundingClientRect(); return m.scrollWidth > m.clientWidth || r.right > box.right + 1; }).map(() => "badge clipped")`).then((list) => list.map((f) => `${mode} ${at}: ${f}`)));
+          if (width < 768 && await evaluate(`[...document.querySelectorAll(".topbar kbd")].some((k) => k.getClientRects().length)`)) faults.push(`${mode} ${at}: key cap in the phone header`);
           const wide = await overflow();
           faults.push(...await evaluate(CONTRAST).then((list) => list.map((f) => `${mode} ${at}: ${f}`)), ...(wide.ok ? [] : [`${mode} ${at}: overflow`]));
           await shot(`conflict-${mode}-${at}`);

@@ -21,13 +21,12 @@
 .agenda-task :is(.agenda-tick, .agenda-task-open):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
 /* A badge: a short fact in a small square frame. Overlap is the one in red, with a red edge on its event. */
-.badge { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 6px; border: 1px solid var(--ctl); border-radius: var(--r-small); font: 500 13px/18px var(--font); white-space: nowrap; }
+.badge { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; overflow: hidden; padding: 0 6px; border: 1px solid var(--ctl); border-radius: var(--r-small); font: 500 13px/18px var(--font); white-space: nowrap; }
 .conflict-mark { color: var(--rub); border-color: var(--rub); font-weight: 600; }
 .conflict-mark svg { flex: none; width: 12px; height: 12px; }
 .conflict-mark.is-icon { display: inline-block; vertical-align: -1px; }
 .is-conflict { box-shadow: inset 3px 0 0 var(--rub); }
 .page-subtitle:empty { display: none; }
-.btn kbd { display: inline-block; text-decoration: none; } /* the underline of a quiet button stops at its key */
 .panel-count.is-danger { color: var(--rub); font-weight: 600; }
 /* One control system: every button and choice strip is a finger high, and answers the same way. */
 .btn.btn-small, .segmented button, .segmented label { min-height: var(--tap); }

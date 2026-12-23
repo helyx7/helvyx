@@ -123,7 +123,7 @@ Nothing scrolls sideways from 320 to 3840 px, except the board, the filters and 
   Primary: red fill. Secondary: outlined, the default. Quiet: underlined text, also for what goes to the Corbeille.
   Destructive (`.btn-danger`, red edge): only what cannot be undone. No screen restyles a button.
   Hover and choice change over `--t-touch`; reduced motion removes it.
-- **Badge** (`.badge`): a short fact in a small square frame, words first.
+- **Badge** (`.badge`): a short fact in a small frame with rounded corners (8), words first.
 - **Overlap** (`.conflict-mark`): two timed events that share time get the badge « Chevauchement » and a red edge, in Jour,
   Semaine and Liste. A low block of Jour keeps the sign and the edge; its label and tooltip say the word.
 - **Page titles** carry no explaining sentence. A subtitle is for a fact (the counts of the Boîte), else it is empty.

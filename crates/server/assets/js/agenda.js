@@ -181,7 +181,7 @@
 
   // Two timed events that share some time (`conflict`, from the server): words and a red edge, never the colour alone.
   const OVERLAP_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 2h8v8H2zM6 6h8v8H6z"/></svg>';
-  const conflictMark = () => `<span class="badge conflict-mark">${OVERLAP_ICON}${t("Chevauchement")}</span>`;
+  const conflictMark = () => `<span class="badge conflict-mark">${OVERLAP_ICON}<span class="min-w-0 overflow-hidden text-ellipsis">${t("Chevauchement")}</span></span>`;
 
   function eventCard(event, linkedItems, day) {
     const linked = event.item_id && linkedItems.has(event.item_id);
