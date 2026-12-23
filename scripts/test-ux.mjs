@@ -5,7 +5,7 @@
 //
 //   cargo build -p helvyx-cli && node scripts/test-ux.mjs [screenshot-dir]
 //
-// Starts a throwaway server (temp data, free ports unless PORT / CDP_PORT are set; UX_ONLY=base|history|phone|theme|look|month|day|agenda-look|actions;
+// Starts a throwaway server (temp data, free ports unless PORT / CDP_PORT are set; UX_ONLY=base|history|phone|theme|look|month|day|agenda-look|event-form|actions;
 // UX_WIDTHS=320,390 and, for look, UX_PAGES=today,login and UX_THEMES=noir (agenda-look takes the widths and themes too) run a part alone; HELVYX_BIN picks another binary) with sample data, drives Chromium over the
 // DevTools protocol (no npm package), writes one PNG per page and width plus results.json.
 // Needs `chromium` (or CHROMIUM=/path) and `sqlite3`. Exit code 1 when a check fails.
@@ -117,10 +117,13 @@ const evaluate = async (expression) => {
   return r.result.value;
 };
 // Wait until `expression` is true (10 s at most): a busy machine renders late.
+// Fails with its expression when it never becomes true: a wait that gives up in silence hides a fault and costs 10 s.
 const until = async (expression) => {
-  for (let i = 0; i < 50; i++) { if (await evaluate(`Boolean(${expression})`).catch(() => false)) return; await sleep(200); }
+  let cause = "";
+  for (let i = 0; i < 50; i++) { try { if (await evaluate(`Boolean(${expression})`)) return; cause = ""; } catch (error) { cause = ` (${error.message || error})`; } await sleep(200); }
+  throw new Error(`never true in 10 s: ${expression}${cause}`);
 };
-const loaded = '!document.querySelector("#pageView .skeleton, #pageView [aria-busy=\\"true\\"]") && document.querySelector("#pageView h1")';
+const loaded = '!document.querySelector("#pageView .skeleton, #pageView [aria-busy=\\"true\\"]") && document.querySelector("#pageView h1, #loginForm")';
 const go = async (url) => { await send("Page.navigate", { url }); await sleep(400); await until(loaded); await sleep(300); };
 const shot = async (name) => {
   const { data } = await send("Page.captureScreenshot", { format: "png" });
@@ -257,6 +260,14 @@ try {
     await sleep(1000);
     record("390-no-side-swipe", { ok: before === (await evaluate(state)) });
   });
+  }
+  // A page that is left closes its live stream. Six left open used up the browser's connections: the seventh page took a minute.
+  if (!only || only === "history") {
+    await step("many-pages", async () => {
+      const took = [];
+      for (const view of ["today", "tasks", "calendar", "inbox", "today", "tasks", "calendar", "inbox", "today"]) { const from = Date.now(); await send("Page.navigate", { url: `${BASE}/?view=${view}` }); await sleep(400); for (let i = 0; i < 350 && !await evaluate(`Boolean(${loaded})`).catch(() => false); i++) await sleep(200); took.push(Date.now() - from); }
+      record("many-pages", { ok: Math.max(...took) < 5000, took });
+    });
   }
   if (!only || ["history", "phone", "theme"].includes(only)) {
   // Theme set by the page itself before first paint: noir unless blanc, or auto on a light system.
@@ -458,8 +469,9 @@ try {
       ('a1', 'Camp', ${at(6)}, ${at(12)}, 1, 1, NULL), ('a2', 'Voyage', ${at(7, 9)}, ${at(9, 17)}, 0, 1, NULL),
       ('a3', 'Fête', ${at(20, 22)}, ${at(21, 2)}, 0, 1, NULL), ('a4', 'Congé', ${at(18)}, ${at(19)}, 1, 1, NULL),
       ('a5', 'Chorale', ${at(4, 18)}, ${at(4, 19)}, 0, 1, 'FREQ=WEEKLY'),
-      ('b1', 'Minuit', ${at(13, 22)}, ${at(14, 0)}, 0, 1, NULL), ('a6', '<b>R&D</b>', ${at(26, 9)}, ${at(26, 10)}, 0, 1, NULL), ('a7', 'B', ${at(26, 10)}, ${at(26, 11)}, 0, 1, NULL),
+      ('b2', 'Stage', ${at(14, 9)}, ${at(17, 0)}, 0, 1, NULL), ('b1', 'Minuit', ${at(13, 22)}, ${at(14, 0)}, 0, 1, NULL), ('a6', '<b>R&D</b>', ${at(26, 9)}, ${at(26, 10)}, 0, 1, NULL), ('a7', 'B', ${at(26, 10)}, ${at(26, 11)}, 0, 1, NULL),
       ('a8', 'C', ${at(26, 11)}, ${at(26, 12)}, 0, 1, NULL), ('a9', 'D', ${at(26, 12)}, ${at(26, 13)}, 0, 1, NULL);
+      INSERT INTO events (uid, title, start_at, all_day, manual) VALUES ('c1', 'Rameaux', '${new Date(2027, 2, 28).toISOString()}', 1, 1);
       INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Rendre le dossier', ${at(28, 23, 59)}, 1, 'manual'), ('Relire', ${at(26, 14)}, 0, 'manual');`);
     const month = async (day) => { await evaluate(`localStorage.setItem("helvyx-agenda-mode", "month")`); await go(`${BASE}/?view=calendar`); await evaluate(`HelvyxUI.openAgendaDay("${day}").then(() => HelvyxUI.backToMonth())`); await until(`document.activeElement?.dataset.day === "${day}"`); await sleep(200); };
     const pressed = () => evaluate(`document.querySelector('.agenda-views [aria-pressed="true"]')?.textContent.trim()`);
@@ -494,7 +506,10 @@ try {
       const cell = await evaluate(`document.querySelector('[data-day="2030-06-21"]').closest("td").querySelector("li button")?.textContent.trim()`);
       await evaluate(`HelvyxUI.setAgendaMode("week")`); await until(`document.querySelector(".agenda-week")`); await sleep(300);
       const week = await evaluate(`[...document.querySelectorAll(".agenda-week .agenda-day")].filter((day) => day.innerText.includes("Fête")).map((day) => day.querySelector(".agenda-day-num").textContent + " " + day.querySelector(".event-card-time").textContent.trim()).join(" | ")`);
-      record("agenda-month-after-midnight", { ok: cell === "jusqu’à 02:00" && week === "20 22:00–02:00 | 21 jusqu’à 02:00", cell, week });
+      // Three days that end at midnight: the last one is Sunday, not Monday.
+      await evaluate("HelvyxUI.shiftAgenda(-1)"); await sleep(900);
+      const stage = await evaluate(`[...document.querySelectorAll(".agenda-week .event-card")].filter((card) => card.innerText.includes("Stage")).map((card) => card.querySelector(".event-card-time").textContent.trim()).join(" | ")`);
+      record("agenda-month-after-midnight", { stage, ok: stage === "09:00, jusqu’au dim. 16 juin minuit | Jusqu’au dim. 16 juin minuit | jusqu’à minuit" && cell === "jusqu’à 02:00" && week === "20 22:00–02:00 | 21 jusqu’à 02:00", cell, week });
     });
     await step("agenda-month-more", async () => {
       await month("2030-06-10");
@@ -557,6 +572,10 @@ try {
         const seen = await evaluate(`[...document.querySelectorAll("#pageView [data-day]")].map((b) => b.dataset.day)`);
         if (seen.length !== count || new Set(seen).size !== count || seen.some((value, index) => (new Date(value + "T12:00:00").getDay() + 6) % 7 !== index % 7)) faults.push(`${day}: ${seen.length} days`);
       }
+      // 28 March 2027 lasts 23 hours: an event of that day, stored without an end, is not on the 29th too.
+      await month("2027-03-28");
+      const short = await days("Rameaux");
+      if (short !== "03-28") faults.push(`Rameaux: ${short}`);
       record("agenda-month-clock-change", { ok: !faults.length, faults });
     });
     }
@@ -636,6 +655,56 @@ try {
     }
     }
     await evaluate(`localStorage.removeItem("helvyx-agenda-mode")`);
+  }
+
+  // ---------- event form: an end earlier than the start is the next day ----------
+  if (!only || only === "event-form") {
+    const local = (value) => { const d = new Date(value); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+    const stored = async (title) => { const list = await evaluate(`fetch("/api/events?from=2030-08-01T00:00:00Z&to=2030-08-31T00:00:00Z").then((r) => r.json())`); const found = list.find((event) => event.title === title); return found && { id: found.id, span: `${local(found.start_at)} - ${found.end_at ? local(found.end_at) : ""}` }; };
+    const set = (values) => evaluate(`(() => { const form = document.querySelector("#eventDialog form"); for (const [name, value] of Object.entries(${JSON.stringify(values)})) { form.elements[name].value = value; form.elements[name].dispatchEvent(new Event("input", { bubbles: true })); } })()`);
+    const hint = () => evaluate(`document.querySelector("#eventEndDay")?.textContent`);
+    const save = async () => { await evaluate(`document.querySelector('#eventDialog [type="submit"]').click()`); await sleep(900); };
+    const edit = async (id) => { await evaluate(`HelvyxUI.openEventDialog(${id})`); await until(`document.querySelector("#eventDialog[open]")`); await sleep(400); };
+    for (const width of picked("UX_WIDTHS", ["390", "1280"]).map(Number)) {
+      await step(`event-form-${width}`, async () => {
+        await size(width, height(width)); await go(`${BASE}/`); await login(); await go(`${BASE}/?view=calendar`);
+        const seen = {};
+        const night = `Soirée ${width}`;
+        await edit("null");
+        await set({ title: night, date: "2030-08-10", start: "22:00", end: "02:00" });
+        seen.says = await hint();
+        await save();
+        const made = await stored(night);
+        seen.created = made?.span;
+        await edit(made.id);
+        seen.opened = await hint();
+        await set({ title: `${night} b` }); await save();
+        seen.kept = (await stored(`${night} b`))?.span;
+        await edit(made.id);
+        await set({ end: "23:30" });
+        seen.sameDay = await hint();
+        await save();
+        seen.shortened = (await stored(`${night} b`))?.span;
+        await edit(made.id);
+        await set({ end: "01:00" }); await save();
+        seen.lengthened = (await stored(`${night} b`))?.span;
+        // Three days: saving another field keeps the last day.
+        const trip = await evaluate(`fetch("/api/events", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Trajet ${width}", start_at: new Date(2030, 7, 20, 9).toISOString(), end_at: new Date(2030, 7, 22, 17).toISOString() }) }).then((r) => r.json())`);
+        await go(`${BASE}/?view=calendar`);
+        await edit(trip.id); seen.trip = await hint();
+        await set({ location: "Gare" }); await save();
+        seen.tripKept = (await stored(`Trajet ${width}`))?.span;
+        // The error is on screen, wherever the form was scrolled.
+        await edit(trip.id);
+        await set({ title: "" });
+        await evaluate(`document.querySelectorAll("#eventDialog, #eventDialog *").forEach((el) => { el.scrollTop = 0; })`);
+        await save();
+        seen.error = await evaluate(`(() => { const box = document.querySelector("#eventDialog .form-error"); const r = box.getBoundingClientRect(); const top = document.elementFromPoint(r.left + 5, r.top + r.height / 2); return box.textContent + (box.contains(top) ? " (on screen)" : " (hidden)"); })()`);
+        await evaluate(`(() => { const d = document.querySelector("#eventDialog"); delete d.querySelector("form").dataset.dirty; d.close(); })()`);
+        const expected = { says: "Finit le lendemain, dimanche 11 août.", created: "8/10 22:00 - 8/11 02:00", opened: "Finit le lendemain, dimanche 11 août.", kept: "8/10 22:00 - 8/11 02:00", sameDay: "", shortened: "8/10 22:00 - 8/10 23:30", lengthened: "8/10 22:00 - 8/11 01:00", trip: "Finit le jeudi 22 août.", tripKept: "8/20 09:00 - 8/22 17:00", error: "Donne un titre à l’événement. (on screen)" };
+        record(`event-form-${width}`, { ok: Object.keys(expected).every((name) => seen[name] === expected[name]), wrong: Object.keys(expected).filter((name) => seen[name] !== expected[name]).map((name) => [name, seen[name], expected[name]]) });
+      });
+    }
   }
 
   // ---------- actions: the things the app is for, on PC and phone ----------
