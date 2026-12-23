@@ -667,6 +667,15 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
     if events.iter().any(|e| zone_of(e).is_some()) {
         s.push_str(&vtimezone(tz, Utc::now().year()));
     }
+    // Days whose occurrence is written as a moved row. Excluding them too would hide the row in some readers.
+    let moved_days: std::collections::HashSet<(&str, NaiveDate)> = events
+        .iter()
+        .filter_map(|e| {
+            let (master, moved_from) = split_moved_uid(&e.uid);
+            let original = e.recurrence_id.or(moved_from)?;
+            Some((master, original.with_timezone(&tz).date_naive()))
+        })
+        .collect();
     for e in events {
         let zone = zone_of(e);
         s.push_str("BEGIN:VEVENT\r\n");
@@ -739,7 +748,12 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
                 s.push_str(&fold(&format!("RRULE:{r}")));
             }
         }
+        let is_series = e.recurrence_id.or(moved_from).is_none();
+        let moved = |day: NaiveDate| is_series && moved_days.contains(&(master, day));
         for x in &e.exdates {
+            if moved(x.with_timezone(&tz).date_naive()) {
+                continue;
+            }
             if e.all_day {
                 s.push_str(&fold(&format!(
                     "EXDATE;VALUE=DATE:{}",
@@ -750,6 +764,9 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
             }
         }
         for d in &e.exdate_days {
+            if moved(*d) {
+                continue;
+            }
             if e.all_day {
                 s.push_str(&fold(&format!("EXDATE;VALUE=DATE:{}", d.format("%Y%m%d"))));
             } else if let Some(at) = local_start_on(e.start, *d, tz) {
@@ -866,6 +883,10 @@ BEGIN:VEVENT\r\nUID:once\r\nDTSTART:20270204T223000Z\r\nEND:VEVENT\r\nEND:VCALEN
             assert!(out.contains(&format!("{line}\r\n")), "{line}\n{out}");
         }
         assert_eq!(out.matches("BEGIN:VTIMEZONE").count(), 1);
+        assert!(
+            !out.contains("EXDATE;TZID=Europe/Zurich:20271104T233000"),
+            "{out}"
+        );
         // Same UIDs and same instants read back: a subscriber sees no new event.
         let back = parse(&out, chrono_tz::UTC).events;
         // The reader adds a moved slot to the excluded ones again: compare them as a set.
@@ -882,6 +903,37 @@ BEGIN:VEVENT\r\nUID:once\r\nDTSTART:20270204T223000Z\r\nEND:VEVENT\r\nEND:VCALEN
         // No time zone block when nothing uses it.
         assert!(!calendar("Test", &events[2..3], tz).contains("VTIMEZONE"));
         assert!(!calendar("Test", &events, chrono_tz::UTC).contains("TZID"));
+    }
+
+    #[test]
+    fn a_moved_date_is_not_also_excluded_and_a_deleted_one_stays() {
+        let tz = chrono_tz::Europe::Zurich;
+        // A timed and an all-day series, each with one date deleted and one moved; and a move given by date only.
+        let input = "BEGIN:VCALENDAR\r\n\
+BEGIN:VEVENT\r\nUID:t\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20270204T180000Z\r\nEXDATE:20270218T180000Z\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:t\r\nRECURRENCE-ID:20270211T180000Z\r\nDTSTART:20270212T090000Z\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:d\r\nRRULE:FREQ=WEEKLY\r\nDTSTART;VALUE=DATE:20270307\r\nEXDATE;VALUE=DATE:20270321\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:d\r\nRECURRENCE-ID;VALUE=DATE:20270404\r\nDTSTART;VALUE=DATE:20270406\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:p\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20270301T070000Z\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:p\r\nRECURRENCE-ID;VALUE=DATE:20270405\r\nDTSTART:20270406T120000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let events = parse(input, tz).events;
+        let out = calendar("Test", &events, tz);
+        let excluded: Vec<&str> = out.lines().filter(|l| l.starts_with("EXDATE")).collect();
+        assert_eq!(
+            excluded,
+            [
+                "EXDATE;TZID=Europe/Zurich:20270218T190000",
+                "EXDATE;VALUE=DATE:20270321"
+            ],
+            "{out}"
+        );
+        assert_eq!(out.matches("RECURRENCE-ID").count(), 3, "{out}");
+        // A moved row that is not exported (deleted here) leaves its slot excluded.
+        let master = calendar("Test", &events[..1], tz);
+        assert!(
+            master.contains("EXDATE;TZID=Europe/Zurich:20270211T190000"),
+            "{master}"
+        );
     }
 
     #[test]
