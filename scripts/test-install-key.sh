@@ -17,7 +17,9 @@ stub() { # $1 = nom, $2 = corps ; chaque appel est noté, pour vérifier que le 
 stub sudo '[ "$1" = -u ] && shift 2; exec "$@"'
 stub runuser 'shift 3; exec "$@"'
 stub install 'a=(); while [ $# -gt 0 ]; do case $1 in -o|-g) shift 2;; *) a+=("$1"); shift;; esac; done; exec /usr/bin/install "${a[@]}"'
-for c in chown id useradd systemctl; do stub $c 'exit 0'; done
+for c in chown id useradd; do stub $c 'exit 0'; done
+# « systemctl show » répond ce que le test a mis dans $T/show (les variables de l'unité, dépôts compris).
+stub systemctl "[ \"\$1\" != show ] || cat '$T/show' 2>/dev/null || true"
 # Comme Config::load : sans jeton ailleurs, le premier lancement en écrit un dans config.toml.
 stub helvyx 'd=$(dirname "$HELVYX_CONFIG"); grep -qs "^HELVYX_CALENDAR_TOKEN=." "$d/secrets/calendar.env" || grep -q "^token = \"." "$HELVYX_CONFIG" || printf "[calendar]\ntoken = \"generated\"\n" >> "$HELVYX_CONFIG"'
 bin=${HELVYX_BIN:-$T/bin/helvyx}; [[ $bin = /* ]] || bin=$PWD/$bin
@@ -26,7 +28,7 @@ fails=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=1; fi; }
 conf=$T/fs/srv/helvyx/config.toml
 env_file=$T/fs/srv/helvyx/secrets/calendar.env
-fresh() { rm -rf "$T/fs/srv" "$T/calls" "$T/out"; mkdir -p "$T/fs/srv"; }
+fresh() { rm -rf "$T/fs/srv" "$T/calls" "$T/out" "$T/show" "$T/dropin.env"; mkdir -p "$T/fs/srv"; }
 seed() { mkdir -p "$(dirname "$1")"; printf '%s\n' "$2" > "$1"; }
 run() { (cd "$T" && env -u HELVYX_CALENDAR_TOKEN -u HELVYX_SECRETS_DIR PATH="$T/bin:$PATH" HELVYX_PREBUILT_BIN="$bin" bash "$T/repo/scripts/install.sh" system) >> "$T/out" 2>&1 || { echo "FAIL install.sh"; cat "$T/out"; exit 1; }; }
 value() { sed -n 's/^HELVYX_CALENDAR_TOKEN=//p' "$env_file" 2>/dev/null || true; }
@@ -53,4 +55,17 @@ fresh; seed "$(dirname "$env_file")/ntfy.env" $'HELVYX_NTFY_TOKEN=n\nHELVYX_CALE
 check "jeton dans un autre fichier de secrets/ : pas de second jeton" '[ ! -e "$env_file" ]'
 fresh; seed "$env_file" '# à compléter'; run
 check "calendar.env rempli d'autre chose : jamais écrasé" '[ "$(cat "$env_file")" = "# à compléter" ]'
+echo "== jeton mis par un réglage de systemd"
+std="EnvironmentFiles=$T/fs/srv/helvyx/secrets/ntfy.env (ignore_errors=yes)
+EnvironmentFiles=$T/fs/srv/helvyx/secrets/calendar.env (ignore_errors=yes)"
+for line in 'Environment=RUST_LOG=info HELVYX_CALENDAR_TOKEN=secret-depose' 'Environment=A=1 "HELVYX_CALENDAR_TOKEN=secret-depose"'; do
+  fresh; printf '%s\n%s\n' "$line" "$std" > "$T/show"; run
+  check "Environment= : pas de second jeton" '[ ! -e "$env_file" ]'
+  check "sa valeur n'apparaît nulle part" '! grep -q secret-depose "$T/out" "$T/calls"'
+done
+fresh; seed "$T/dropin.env" 'HELVYX_CALENDAR_TOKEN=secret-depose'; printf 'EnvironmentFiles=%s (ignore_errors=no)\n%s\n' "$T/dropin.env" "$std" > "$T/show"; run
+check "autre EnvironmentFile= : pas de second jeton" '[ ! -e "$env_file" ]'
+check "sa valeur n'apparaît nulle part" '! grep -q secret-depose "$T/out" "$T/calls"'
+fresh; seed "$T/dropin.env" 'RUST_LOG=debug'; printf 'Environment=RUST_LOG=info HELVYX_CALENDAR_TOKEN=\nEnvironmentFiles=%s (ignore_errors=no)\n%s\n' "$T/dropin.env" "$std" > "$T/show"; run
+check "réglages sans jeton : le jeton est écrit" '[[ $(value) =~ ^[0-9a-f]{48}$ ]]'
 exit $fails

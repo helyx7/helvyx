@@ -41,6 +41,27 @@ blank_config_token() {
 
 new_token() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
+# Un jeton posé par un réglage de systemd (Environment= ou un autre EnvironmentFile=) compte aussi. Les valeurs lues
+# restent dans le shell : rien n'est affiché. Vrai aussi quand la lecture échoue : dans le doute, on n'écrit pas.
+in_unit() {
+  local shown line path f found
+  shown=$(systemctl show helvyx -p Environment -p EnvironmentFiles 2>/dev/null) || return 0
+  while IFS= read -r line; do
+    case $line in
+      Environment=*)
+        [[ ${line#Environment=} =~ (^|[[:space:]])\"?HELVYX_CALENDAR_TOKEN=[^[:space:]\"] ]] && return 0 ;;
+      EnvironmentFiles=*)
+        path=${line#EnvironmentFiles=}; path=${path% (ignore_errors=*}
+        while IFS= read -r f; do
+          found=0
+          grep -Eqs "HELVYX_CALENDAR_TOKEN[[:space:]]*=[[:space:]]*[\"']*[^\"'[:space:]]" "$f" || found=$?
+          [ "$found" = 1 ] || return 0
+        done < <(compgen -G "$path") ;;
+    esac
+  done <<< "$shown"
+  return 1
+}
+
 case "${1:-status}" in
   status)
     if [ -s "$file" ]; then echo "jeton dans $file"; else echo "pas de fichier $file"; fi
@@ -64,6 +85,7 @@ case "${1:-status}" in
     found=0
     grep -ERqs "HELVYX_CALENDAR_TOKEN[[:space:]]*=[[:space:]]*[\"']*[^\"'[:space:]]" "$dir" || found=$?
     [ "$found" = 1 ] || exit 0
+    if in_unit; then exit 0; fi
     write_token "$(new_token)"
     echo "Jeton ICS écrit dans $file."
     ;;
