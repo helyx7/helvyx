@@ -4,8 +4,8 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-notes.mjs
 //
 // Throwaway server and browser profile, notes created through the API. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks
-// another binary. UX_ONLY=draft|conflict|list|abandoned|create runs one part alone.
-// All but "draft" need a server that gives each note a "version"; on an older one they are reported as skipped.
+// another binary. UX_ONLY=draft|same-id|conflict|list|abandoned|create runs one part alone.
+// All but "draft" and "same-id" need a server that gives each note a "version"; on an older one they are reported as skipped.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -144,6 +144,25 @@ try {
     await until(() => page.js(`document.activeElement?.id === "noteTitle"`));
     await type(page, "Deux", "noteTitle");
     check("a new note takes the typed title alone", await until(async () => (await all()).some((entry) => entry.title === "Deux"), 4000), (await all()).map((entry) => entry.title).filter((title) => title.includes("Deux")));
+  }
+
+  // A note and a document can have the same number: saving one leaves the row of the other alone.
+  if (!only || only === "same-id") {
+    const { id } = await add("same number", "Voir [[fiche_de_cours]]");
+    psql(`\\c ${DB}\nINSERT INTO documents (id, title, path, mime, sha256, size) VALUES (${id}, 'fiche_de_cours.md', 'blobs/none', 'text/markdown', 'x', 12);`);
+    await show(page, id);
+    await page.js(`document.querySelector('[data-kfilter="all"]').click()`);
+    // Above the note in the list, where a selector on the number alone finds it first.
+    await page.js(`(() => { const row = (type) => document.querySelector('.note-row[data-type="' + type + '"][data-id="${id}"]'); row("note").before(row("doc")); })()`);
+    const name = (type) => page.js(`document.querySelector('.note-row[data-type="${type}"][data-id="${id}"] .note-row-name')?.textContent`);
+    await type(page, " bis", "noteTitle");
+    check("same number: the row of the note follows its title", await until(async () => await name("note") === "same number bis"), await name("note"));
+    check("same number: the row of the document keeps its own", await name("doc") === "Fiche de cours", await name("doc"));
+    await page.js(`document.querySelector('[data-kfilter="notes"]').click()`);
+    await page.js(`document.getElementById("noteTabPreview").click()`);
+    await until(() => page.js(`!!document.querySelector("#notePreview .doc-wikilink")`));
+    await page.js(`document.querySelector("#notePreview .doc-wikilink").click()`);
+    check("a link to a document opens it, with its row marked in the list", await until(() => page.js(`document.querySelector('.note-row[data-type="doc"][data-id="${id}"]')?.getAttribute("aria-current") === "true" && document.querySelector(".knowledge-doc")?.dataset.doc === "${id}"`)));
   }
 
   if (!only || only === "conflict") {

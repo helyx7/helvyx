@@ -1,5 +1,6 @@
   // ---------- Knowledge workspace: notes and documents in one list, one reader ----------
-  const KNOWLEDGE_TABS = [["all", t("Tout")], ["notes", t("Notes")], ["documents", t("Documents")], ["linked", t("Liés à un événement")]];
+  const knowledgeTabs = () => [["all", t("Tout")], ["notes", t("Notes")], ["documents", t("Documents")], ["linked", t("Liés"), t("Liés à un événement")]];
+  const docPath = (doc) => (doc.folder ? `${doc.folder}/${doc.title}` : doc.title);
   const docCategory = (doc) => doc.category || doc.module_label || "";
   // shortcut: the documents list carries no links of its own on an older server; then only documents named by an event-linked note count.
   const docLinked = (doc) => Boolean(doc.event_ids?.length) || notesUI.notes.some((note) => note.event_id && note.document_id === doc.id);
@@ -14,22 +15,23 @@
     // Tags exist only on notes, so a tag filter hides documents. The server already searched the notes.
     const docs = filter === "notes" || tag ? [] : notesUI.docs
       .filter((doc) => filter !== "linked" || docLinked(doc))
-      .filter((doc) => !query || fold(`${doc.title} ${doc.description || ""} ${doc.module || ""} ${doc.module_label || ""}`).includes(query))
-      .map((doc) => ({ type: "doc", item: doc, title: doc.title, category: docCategory(doc), date: doc.created_at, pinned: false }));
+      .filter((doc) => !query || fold(`${doc.title} ${docTitle(doc.title)} ${doc.folder || ""} ${doc.description || ""} ${doc.module || ""} ${doc.module_label || ""}`).includes(query))
+      .map((doc) => ({ type: "doc", item: doc, title: docTitle(doc.title), category: docCategory(doc), date: doc.created_at, pinned: false }));
     return [...notes, ...docs]
       .filter((entry) => !category || entry.category === category)
       .sort((a, b) => Number(b.pinned) - Number(a.pinned)
         || (sort === "title" ? a.title.localeCompare(b.title, "fr") : String(b.date).localeCompare(String(a.date))));
   }
 
-  function knowledgeRowHtml({ type, item, category, date, pinned }) {
+  function knowledgeRowHtml({ type, item, title, category, date, pinned }) {
     const note = type === "note";
-    const excerpt = note ? noteExcerpt(item.body_md) || t("Note vide") : item.description || `${DOCUMENT_KINDS[documentKind(item)].label} · ${formatBytes(item.size)}`;
+    const excerpt = note ? noteExcerpt(item.body_md) || t("Note vide") : item.description;
+    const folder = note ? "" : String(item.folder || "").split("/").pop();
     const current = note ? item.id === notesUI.active : item.id === notesUI.doc;
     return `<button class="note-row" type="button" data-type="${type}" data-id="${Number(item.id)}" data-pattern="${categoryPattern(type, category)}" aria-current="${current}">
-      <span class="note-row-title">${pinned ? `<span class="note-pin" role="img" aria-label="${t("Épinglée")}">${icons.pin}</span>` : ""}<span class="note-row-name">${esc(item.title)}</span></span>
-      <span class="note-row-excerpt">${esc(excerpt)}</span>
-      <span class="note-row-meta"><span class="tag is-quiet">${note ? t("Note") : t("Document")}</span>${category ? `<span class="tag">${esc(category)}</span>` : ""}${note ? noteTags(item).map((t) => `<span class="tag">${esc(t)}</span>`).join("") : ""}<span>${esc(formatDate(date, { dateOnly: true }))}</span></span>
+      <span class="note-row-title"${note ? "" : ` title="${esc(docPath(item))}"`}>${pinned ? `<span class="note-pin" role="img" aria-label="${t("Épinglée")}">${icons.pin}</span>` : ""}<span class="note-row-name">${esc(title)}</span></span>
+      ${excerpt ? `<span class="note-row-excerpt">${esc(excerpt)}</span>` : ""}
+      <span class="note-row-meta"><span class="doc-kind">${note ? t("Note") : docKindLabel(item)}</span>${folder ? `<span class="note-row-folder">${esc(folder)}</span>` : ""}${category ? `<span class="tag">${esc(category)}</span>` : ""}${note ? noteTags(item).map((t) => `<span class="tag">${esc(t)}</span>`).join("") : ""}${note ? "" : `<span>${formatBytes(item.size)}</span>`}<span>${esc(formatDate(date, { dateOnly: true }))}</span></span>
     </button>`;
   }
 
@@ -48,7 +50,7 @@
   }
 
   function noteChipsHtml(note) {
-    return `${note.event_id ? linkChip("event", note.event_id, note.event_title || t("Événement lié")) : ""}${note.document_id ? linkChip("doc", note.document_id, note.document_title || t("Document lié")) : ""}`;
+    return `${note.event_id ? linkChip("event", note.event_id, note.event_title || t("Événement lié")) : ""}${note.document_id ? linkChip("doc", note.document_id, docTitle(note.document_title) || t("Document lié")) : ""}`;
   }
   function paintNoteChips(note) {
     const box = document.getElementById("noteChips");
@@ -90,7 +92,7 @@
   // Reader for one document, inside the workspace. .md and other previews come sanitized from the server.
   async function openDocReader(main, doc) {
     const kind = documentKind(doc);
-    const meta = DOCUMENT_KINDS[kind];
+    const title = docTitle(doc.title);
     const fileUrl = `/api/documents/${Number(doc.id)}/file`;
     const category = docCategory(doc);
     const related = (doc.related || []).map((item) => `<li><strong>${esc(item.title)}</strong><span>${esc(item.excerpt || "")}</span></li>`).join("");
@@ -100,19 +102,23 @@
     ].join("");
     main.innerHTML = `<article class="knowledge-doc" data-doc="${Number(doc.id)}" data-pattern="${categoryPattern("doc", category)}">
       <div class="note-editor-bar"><button class="btn btn-quiet note-back" type="button" data-back>${t("← Liste")}</button></div>
-      <header class="doc-viewer-head"><div class="doc-viewer-title"><span class="doc-kind ${meta.className}">${meta.label}</span><h2>${esc(doc.title)}</h2><p>${formatBytes(doc.size)}${category ? ` · ${esc(category)}` : ""} · ${formatDate(doc.created_at, { dateOnly: true })}</p></div></header>
+      <header class="doc-viewer-head">
+        <h2 title="${esc(docPath(doc))}">${esc(title)}</h2>
+        <p class="doc-facts"><span class="doc-kind">${docKindLabel(doc)}</span><span>${formatBytes(doc.size)}</span><span>${formatDate(doc.created_at, { dateOnly: true, year: "numeric" })}</span>${category ? `<span>${esc(category)}</span>` : ""}${doc.folder ? `<span>${esc(doc.folder.split("/").join(" › "))}</span>` : ""}</p>
+        ${title === doc.title ? "" : `<p class="doc-file"><span class="visually-hidden">${t("Fichier")} : </span>${esc(doc.title)}</p>`}
+        <div class="doc-viewer-actions">
+          <a class="btn btn-small" href="${fileUrl}" target="_blank" rel="noopener noreferrer">${t("Ouvrir le fichier")}</a>
+          <a class="btn btn-small" href="${fileUrl}?download=1" rel="noreferrer">${t("Télécharger")}</a>
+          <button class="btn btn-small btn-quiet" type="button" data-doc-task>${t("Créer une tâche")}</button>
+        </div>
+      </header>
       ${chips ? `<div class="link-chips">${chips}</div>` : ""}
-      <div class="doc-viewer-actions">
-        <a class="btn btn-small" href="${fileUrl}?download=1" rel="noreferrer">${icons.documents}<span>${t("Télécharger")}</span></a>
-        <a class="btn btn-small" href="${fileUrl}" target="_blank" rel="noopener noreferrer">${icons.documents}<span>${t("Ouvrir la source")}</span></a>
-        <button class="btn btn-small" type="button" data-doc-task>${icons.add}<span>${t("Créer une tâche")}</span></button>
-      </div>
       <div class="doc-viewer-body"><p class="doc-preview-loading">${t("Chargement de l’aperçu…")}</p></div>
       ${related ? `<footer class="doc-viewer-foot"><h3 class="panel-title">${t("Références")}</h3><ul class="doc-related">${related}</ul></footer>` : ""}
     </article>`;
     main.querySelector("[data-doc-task]").addEventListener("click", () => {
       if (doc.item_id) createTaskFromItem(doc.item_id);
-      else openTaskComposer({ title: doc.title, due_at: "", category });
+      else openTaskComposer({ title, due_at: "", category });
     });
     const body = main.querySelector(".doc-viewer-body");
     if (kind === "pdf" || kind === "image") return renderDocBody(body, doc, { kind }, fileUrl);
@@ -137,13 +143,13 @@
     if (!notesUI.notes.some((n) => n.id === notesUI.active)) notesUI.active = null;
     if (!docs.some((doc) => doc.id === notesUI.doc)) notesUI.doc = null;
     const hasActive = () => notesUI.active != null || notesUI.doc != null;
-    page.innerHTML = `${pageHeader(t("Notes &amp; Docs"), t("{0} · {1}. Tout ce que tu gardes, au même endroit.", [plural(notesUI.notes.length, "note"), plural(docs.length, "document")]), `<button class="btn btn-small" type="button" id="noteNew">${icons.add}<span>${t("Nouvelle note")}</span></button>`)}
+    page.innerHTML = `${pageHeader(t("Notes &amp; Docs"), `${plural(notesUI.notes.length, "note")} · ${plural(docs.length, "document")}`, `<button class="btn btn-small" type="button" id="noteNew">${icons.add}<span>${t("Nouvelle note")}</span></button>`)}
       <div class="knowledge-shell notes-layout${hasActive() ? " has-active" : ""}" id="knowledgeView">
         <section class="notes-side" aria-label="${t("Liste des notes et documents")}">
           <div class="search-bar">${icons.search}<label class="visually-hidden" for="noteSearch">${t("Rechercher")}</label><input id="noteSearch" type="search" value="${esc(notesUI.q)}" placeholder="${t("Rechercher…")}"></div>
           <div class="docs-filters knowledge-tabs" role="group" aria-label="${t("Type de contenu")}" id="knowledgeTabs"></div>
-          <div class="docs-filters knowledge-categories" role="group" aria-label="${t("Filtrer par catégorie")}" id="knowledgeCategories"></div>
           <div class="notes-filters">
+            <div class="docs-filters knowledge-categories" role="group" aria-label="${t("Filtrer par catégorie")}" id="knowledgeCategories"></div>
             <label class="docs-sort"><span>${t("Trier")}</span><select id="noteSort"><option value="updated"${notesUI.sort === "updated" ? " selected" : ""}>${t("Récents")}</option><option value="title"${notesUI.sort === "title" ? " selected" : ""}>${t("Titre A–Z")}</option></select></label>
             <div class="docs-filters" role="group" aria-label="${t("Filtrer par étiquette")}" id="noteTagFilters"></div>
           </div>
@@ -160,11 +166,11 @@
     const layout = document.getElementById("knowledgeView");
     const paintList = () => {
       list.innerHTML = knowledgeListHtml();
-      const tab = (attr, value, label, pressed) => `<button class="filter-tab" type="button" data-${attr}="${esc(value)}" aria-pressed="${pressed}">${label}</button>`;
-      document.getElementById("knowledgeTabs").innerHTML = KNOWLEDGE_TABS.map(([key, label]) => tab("kfilter", key, label, key === notesUI.filter)).join("");
-      const categories = [...new Set([...notesUI.notes.map((note) => note.category), ...notesUI.docs.map(docCategory)].filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
+      const tab = (attr, value, label, pressed, full = "") => `<button class="filter-tab" type="button"${full ? ` aria-label="${full}" title="${full}"` : ""} data-${attr}="${esc(value)}" aria-pressed="${pressed}">${label}</button>`;
+      document.getElementById("knowledgeTabs").innerHTML = knowledgeTabs().map(([key, label, full]) => tab("kfilter", key, label, key === notesUI.filter, full)).join("");
+      const categories = [...new Set([notesUI.category, ...(notesUI.filter === "documents" ? [] : notesUI.notes.map((note) => note.category)), ...(notesUI.filter === "notes" ? [] : notesUI.docs.map(docCategory))].filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
       document.getElementById("knowledgeCategories").innerHTML = categories.map((name) => tab("category", name, esc(name), name === notesUI.category)).join("");
-      document.getElementById("noteTagFilters").innerHTML = notesUI.tags.map(({ tag, count }) => tab("tag", tag, `${esc(tag)} <span>${count}</span>`, tag === notesUI.tag)).join("");
+      document.getElementById("noteTagFilters").innerHTML = (notesUI.filter === "documents" && !notesUI.tag ? [] : notesUI.tags).map(({ tag, count }) => tab("tag", tag, `${esc(tag)} <span>${count}</span>`, tag === notesUI.tag)).join("");
     };
     const reload = async () => { await loadNotesList(); paintList(); };
     const markCurrent = () => list.querySelectorAll(".note-row").forEach((row) => row.setAttribute("aria-current", String(Number(row.dataset.id) === (row.dataset.type === "note" ? notesUI.active : notesUI.doc))));
@@ -287,12 +293,16 @@
       const row = event.target.closest(".note-row");
       if (!row) return;
       notesUI.tab = "preview";
+      main.classList.add("is-new");
+      setTimeout(() => main.classList.remove("is-new"), 600);
       (row.dataset.type === "doc" ? openDoc : open)(Number(row.dataset.id));
     });
     document.getElementById("knowledgeTabs").addEventListener("click", (event) => {
       const button = event.target.closest("[data-kfilter]");
       if (!button) return;
       notesUI.filter = button.dataset.kfilter;
+      // Documents have no tags: a tag chosen before would leave an empty list.
+      if (notesUI.filter === "documents" && notesUI.tag) { notesUI.tag = ""; return reload(); }
       paintList();
     });
     document.getElementById("knowledgeCategories").addEventListener("click", (event) => {

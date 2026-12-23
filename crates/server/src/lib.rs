@@ -1260,13 +1260,25 @@ async fn list_documents(
     for (document, event) in links {
         event_ids.entry(document).or_default().push(event);
     }
+    // Only these sources name an item by its path; the folder is what tells two files of the same name apart.
+    let paths: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT i.id, i.external_id FROM items i JOIN sources s ON s.id = i.source_id
+         WHERE s.kind IN ('local', 'webdav') AND i.id = ANY($1)",
+    )
+    .bind(rows.iter().filter_map(|d| d.item_id).collect::<Vec<_>>())
+    .fetch_all(&state.pool)
+    .await?;
+    let paths: HashMap<i64, String> = paths.into_iter().collect();
     let library = state.enrichment.library();
     let documents = rows
         .into_iter()
         .map(|document| {
             let extra = library.document(&document.title, document.mime.as_deref());
+            let path = document.item_id.and_then(|id| paths.get(&id));
+            let folder = path.and_then(|p| p.rsplit_once('/')).map(|(dir, _)| dir);
             let mut value = serde_json::to_value(&document).unwrap_or_else(|_| json!({}));
             if let Value::Object(map) = &mut value {
+                map.insert("folder".into(), json!(folder));
                 map.insert("description".into(), json!(extra.description));
                 map.insert("module".into(), json!(extra.module));
                 map.insert("module_label".into(), json!(extra.module_label));

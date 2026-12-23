@@ -97,13 +97,13 @@
     const at = notesUI.notes.findIndex((n) => n.id === id);
     if (at >= 0) notesUI.notes[at] = { ...notesUI.notes[at], ...fresh };
     if ("title" in patch) {
-      const name = document.querySelector(`.note-row[data-id="${id}"] .note-row-name`);
+      const name = document.querySelector(`.note-row[data-type="note"][data-id="${id}"] .note-row-name`);
       if (name) name.textContent = saved.title;
     }
     if ("event_id" in patch) paintNoteChips(notesUI.notes[at]);
     if ("body_md" in patch) {
       // Same excerpt as the list render, from the body now held (a newer typed body wins).
-      const row = document.querySelector(`.note-row[data-id="${id}"] .note-row-excerpt`);
+      const row = document.querySelector(`.note-row[data-type="note"][data-id="${id}"] .note-row-excerpt`);
       const body = notesUI.notes[at >= 0 ? at : -1]?.body_md ?? saved.body_md ?? "";
       if (row) row.textContent = noteExcerpt(body) || t("Note vide");
     }

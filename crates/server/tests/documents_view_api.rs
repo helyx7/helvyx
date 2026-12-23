@@ -389,3 +389,42 @@ async fn file_route_streams_with_length_and_rfc5987_name() {
     let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
     assert_eq!(&body[..], &bytes[..]);
 }
+
+#[tokio::test]
+async fn the_list_gives_the_folder_of_a_file() {
+    let temp = TestDir::new();
+    let files: &[(&str, &str, &[u8])] = &[
+        ("a.md", "text/markdown", b"# a"),
+        ("b.md", "text/markdown", b"# b"),
+        ("c.md", "text/markdown", b"# c"),
+        ("d.md", "text/markdown", b"# d"),
+    ];
+    let (state, app, cookie, ids) = setup(&temp, files).await;
+    // In a folder, at the root, from a source whose ids are not paths; the last document has no item.
+    for (doc, kind, external_id) in [
+        (ids[0], "local", "Cours/Module 123/a.md"),
+        (ids[1], "webdav", "b.md"),
+        (ids[2], "rss", "https://example.org/c.md"),
+    ] {
+        sqlx::query(
+            "WITH s AS (INSERT INTO sources (kind, name, config) VALUES ($1, $1, '{}') RETURNING id),
+             i AS (INSERT INTO items (source_id, external_id, kind, title) SELECT id, $2, 'document', 'x' FROM s RETURNING id)
+             UPDATE documents SET item_id = (SELECT id FROM i) WHERE id = $3",
+        )
+        .bind(kind)
+        .bind(external_id)
+        .bind(doc)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    }
+    let docs = json_of(send(&app, "GET", "/api/documents", Some(&cookie), None).await).await;
+    let folder = |id: i64| {
+        let docs = docs.as_array().unwrap();
+        docs.iter().find(|d| d["id"] == id).unwrap()["folder"].clone()
+    };
+    assert_eq!(folder(ids[0]), "Cours/Module 123");
+    for id in &ids[1..] {
+        assert_eq!(folder(*id), Value::Null);
+    }
+}
