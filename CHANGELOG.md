@@ -3,7 +3,7 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
-## [Non publié]
+## [0.3.2.0] - 2026-12-23
 
 - **Notes** : ce que tu écris n’est plus perdu si la page est rechargée, si le navigateur se ferme d’un coup ou si le serveur est coupé ; le texte reste sur l’appareil et part dès que possible.
 - **Note modifiée sur deux appareils** : Helvyx le dit et te laisse choisir, garder les deux textes ou prendre l’autre version. Une note sans titre ne s’appelle plus « Sans titre » pour de vrai.
@@ -14,6 +14,9 @@ sont en haut.
 - **Serveur** : guide de première installation, étape par étape (`docs/exploitation/SERVER.md`).
 - **Agenda : vues Mois et Jour (#107)** : le mois en grille, le jour heure par heure ; un événement se voit sur chaque jour qu’il couvre.
 - **Ajout rapide (#105)** : « 3 mars 14 personnes » garde ses mots, et une longue ligne ne fige plus la page.
+- **Événements après minuit (#104)** : une fin plus tôt que le début veut dire le lendemain, et le formulaire le dit.
+- **Brouillon en attente (#108)** : la note ouverte dit qu’un autre texte non enregistré attend, et permet de le voir.
+- **Pages plus rapides** : en HTTP simple, la septième page ouverte attendait jusqu’à une minute ; ce n’est plus le cas.
 - **Changements d’heure (#109, #110)** : dans une application abonnée au calendrier, un événement répété garde son heure ; une journée entière ne déborde plus sur le lendemain.
 - **Calendrier exporté (#112)** : une date déplacée d’une série ne disparaît plus dans les applications abonnées.
 
