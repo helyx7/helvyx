@@ -736,6 +736,8 @@ try {
           const across = await evaluate(`document.querySelector(".agenda").getBoundingClientRect().width / innerWidth`);
           if (width >= 1280 && across < 0.9) faults.push(`only ${Math.round(across * 100)} % of the width`);
           faults.push(...await evaluate(`${LAYOUT}(${width <= 390})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`]));
+          const card = await evaluate(`Math.max(...[...document.querySelectorAll(".agenda-day")].map((d) => d.getBoundingClientRect().width))`);
+          if (mode === "list" && card > 800) faults.push(`a day ${Math.round(card)} px wide`);
           faults.push(...await evaluate(`[...document.querySelectorAll(".agenda-day *")].filter((e) => !e.closest(".visually-hidden") && e.getBoundingClientRect().right > e.closest(".agenda-day").getBoundingClientRect().right - 7).map((e) => "wider than its day by " + Math.round(e.getBoundingClientRect().right - e.closest(".agenda-day").getBoundingClientRect().right + 8) + " " + (e.getAttribute("class") || e.tagName).split(" ")[0])`));
           await shot(`agenda-${mode}${value ? "" : "-today"}-${width}-${theme}`);
         }
