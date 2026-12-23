@@ -239,7 +239,7 @@ pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at,
         coalesce(description, (SELECT body_md FROM items WHERE items.id = item_id)) AS description,
         (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
         (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name,
-        (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
+        (SELECT CASE WHEN s.color IN ('185','350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
     FROM events";
 
 pub async fn list(
@@ -318,7 +318,7 @@ async fn fetch(pool: &SqlitePool, id: i64) -> Result<Event, AppError> {
         "SELECT *,
          (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
          (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name,
-         (SELECT CASE WHEN s.color IN ('350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
+         (SELECT CASE WHEN s.color IN ('185','350','22','42','285','205','150') THEN CAST(s.color AS INTEGER) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
          FROM events WHERE id = ?",
     )
         .bind(id)

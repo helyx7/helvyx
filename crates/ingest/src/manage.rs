@@ -55,7 +55,7 @@ pub fn clean_name(raw: &str) -> Result<String, SourceError> {
 }
 
 /// Hues a calendar may take: the DESIGN.md data palette. Anything else is refused.
-pub const CALENDAR_HUES: [i64; 6] = [350, 22, 42, 285, 205, 150];
+pub const CALENDAR_HUES: [i64; 6] = [185, 22, 42, 285, 205, 150];
 
 /// `None` means the automatic colour; a hue must be one of `CALENDAR_HUES`.
 pub fn clean_color(hue: Option<i64>) -> Result<Option<String>, SourceError> {
