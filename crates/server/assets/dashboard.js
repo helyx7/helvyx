@@ -3475,7 +3475,7 @@
       </div>
       ${caps.write ? `<button class="btn new-task-action" type="button" onclick="HelvyxUI.openEventDialog()">${icons.add}<span>Nouvel événement</span></button>` : ""}`;
     // Phone: this week starts at today, the days before are one tap away.
-    const past = PHONE.matches && !inDay ? days.filter((day) => day.getTime() < today && days.at(-1).getTime() >= today) : [];
+    const past = PHONE.matches ? days.filter((day) => day.getTime() < today && days.at(-1).getTime() >= today) : [];
     const pastDays = past.map(dayHtml).join("");
     const body = `${pastDays ? `<details class="past-days"><summary>Jours passés</summary>${pastDays}</details>` : ""}${days.slice(past.length).map(dayHtml).join("")}`;
     const chips = `<nav class="agenda-chips" aria-label="Jours de la semaine">${days.map((day, index) => {
@@ -3487,7 +3487,7 @@
     const allCalendarsHidden = hiddenCalendars().size > 0 && weekInRange.length > 0 && !visibleEvents(weekInRange).length && !weekTasks.length;
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     const [before, now, after] = inDay ? ["Jour précédent", "Aujourd’hui", "Jour suivant"] : inMonth ? ["Mois précédent", "Ce mois", "Mois suivant"] : ["Semaine précédente", "Cette semaine", "Semaine suivante"];
-    const shown = inMonth ? monthGrid(days, chosen, weekEvents, weekTasks) : body;
+    const shown = inMonth ? monthGrid(days, chosen, weekEvents, weekTasks) : inDay ? dayGrid(chosen, weekEvents, weekTasks, linkedItems) : body;
     page.innerHTML = `${pageHeader("Agenda", `Rendez-vous et échéances ${inDay ? "du jour" : inMonth ? "du mois" : "de la semaine"}. Transforme un événement en tâche quand une action est nécessaire.`, actions)}
       <div class="agenda-toolbar">
         ${inDay && state.agendaFrom ? `<button class="btn btn-small agenda-back" type="button" onclick="HelvyxUI.backToMonth()">${icons.chevronLeft}<span>Retour au mois</span></button>` : ""}
@@ -3501,7 +3501,7 @@
       </div>
       ${calendarFilterBar(calendarFilters(events))}
       ${inMonth || inDay ? "" : chips}
-      <div class="agenda agenda-${inDay ? "list" : mode}">${allCalendarsHidden ? `<section class="panel">${emptyHtml("Tous les agendas sont masqués.", "Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.", "Tout afficher", () => showAllCalendars())}</section>` : shown || `<section class="panel">${emptyHtml("Rien de prévu cette semaine.", "Les calendriers Moodle et Outlook apparaissent après leur synchronisation.", "Ajouter une tâche", () => openTaskComposer())}</section>`}</div>`;
+      <div class="agenda agenda-${mode}">${allCalendarsHidden ? `<section class="panel">${emptyHtml("Tous les agendas sont masqués.", "Affiche un agenda depuis le filtre ci-dessus pour voir ses événements.", "Tout afficher", () => showAllCalendars())}</section>` : shown || `<section class="panel">${emptyHtml("Rien de prévu cette semaine.", "Les calendriers Moodle et Outlook apparaissent après leur synchronisation.", "Ajouter une tâche", () => openTaskComposer())}</section>`}</div>`;
     hydrateMarkdown(page);
     rememberOpen(page, ".past-days", "pastDaysOpen");
     if (state.focusEvent) {
@@ -3523,7 +3523,7 @@
     const isNow = direction === 0 || (mode === "month" ? next.getFullYear() === today.getFullYear() && next.getMonth() === today.getMonth() : sameDay(mode === "day" ? next : mondayOf(next), mode === "day" ? today : mondayOf(today)));
     state.agendaDay = isNow ? null : next.toISOString();
     // Quiet: the focus stays on the arrow, and the way back to the month stays in place.
-    return refresh({ quiet: mode === "month" || mode === "day" });
+    return refresh({ quiet: mode === "month" || mode === "day" }).then(() => { if (direction === 0) placeDay(); });
   }
 
   function agendaDay() {
@@ -3606,8 +3606,83 @@
       </table>`;
   }
 
+  // ---------- Agenda: Jour ----------
+  // What has hours goes in the grid, cut at midnight; whole days and due tasks stay above it.
+  function dayGrid(day, events, tasks, linkedItems) {
+    const HOUR = 56; // px
+    const LOW = PHONE.matches ? 46 : 26; // px, the lowest block: with its gap, a touch target of 44 on the phone
+    const from = day.getTime();
+    const to = addDays(day, 1).getTime();
+    const now = new Date();
+    const isToday = sameDay(day, now);
+    const minutes = (date) => date.getHours() * 60 + date.getMinutes(); // as the clock says, also when it changes
+    const whole = [];
+    const timed = [];
+    for (const event of events) {
+      const start = new Date(occStart(event)).getTime();
+      const end = occEnd(event) ? new Date(occEnd(event)).getTime() : start;
+      if (!eventOnDay(event, day)) continue;
+      if (event.all_day || (start <= from && end >= to)) whole.push(event);
+      else {
+        const top = start <= from ? 0 : minutes(new Date(start));
+        const bottom = end >= to ? 1440 : end <= start ? top + 30 : minutes(new Date(end));
+        // Low blocks collide as they are drawn, not as they last. At the end of the day they move up.
+        const height = Math.max((bottom - top) * HOUR / 60, LOW);
+        const at = Math.min(top * HOUR / 60, 24 * HOUR - height);
+        timed.push({ event, at, end: at + height });
+      }
+    }
+    // Side by side: each block takes the first free column; a group of blocks that touch shares the width.
+    timed.sort((a, b) => a.at - b.at || b.end - a.end);
+    let group = [];
+    let reach = 0;
+    const close = () => { const columns = Math.max(...group.map((block) => block.column)) + 1; group.forEach((block) => { block.columns = columns; }); };
+    for (const block of timed) {
+      if (group.length && block.at >= reach) { close(); group = []; }
+      const taken = new Set(group.filter((other) => other.end > block.at).map((other) => other.column));
+      block.column = 0;
+      while (taken.has(block.column)) block.column += 1;
+      group.push(block);
+      reach = Math.max(group.length > 1 ? reach : 0, block.end);
+    }
+    if (group.length) close();
+    // 7 h to 21 h, and further when something is earlier or later.
+    const first = Math.min(7, ...timed.map((block) => Math.floor(block.at / HOUR)), ...(isToday ? [now.getHours()] : []));
+    const last = Math.max(21, ...timed.map((block) => Math.ceil(block.end / HOUR)), ...(isToday ? [now.getHours() + 1] : []));
+    const y = (px) => px - first * HOUR;
+    const blocks = timed.map(({ event, at, end, column, columns }) => {
+      const undecided = state.pastEventIds.has(Number(event.id));
+      const label = `${eventTime(event, day)} : ${event.title}${event.location ? `, ${event.location}` : ""}${event.recurring ? ", répété" : ""}${undecided ? ", à décider" : ""}${event.hidden ? ", masqué" : ""}`;
+      const low = end - at < 46;
+      return `<li class="absolute p-px" style="top:${y(at)}px;height:${end - at}px;left:${100 * column / columns}%;width:${100 / columns}%"><button type="button" class="day-event group flex size-full min-w-0 overflow-hidden border ${undecided ? "border-rub" : "border-ink"} bg-leaf px-2 py-0.5 text-start text-ink ${low ? "items-center gap-2" : "flex-col items-stretch gap-0"} ${event.hidden ? "border-dashed" : ""}" title="${esc(label)}" aria-label="${esc(label)}" data-event-id="${Number(event.id)}" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
+        <span class="flex min-w-0 items-center gap-1.5 type-small font-medium ${low ? "" : "w-full"}"><span class="category-dot flex-none" style="--hue:${eventHue(event)}"></span><span class="min-w-0 truncate group-hover:underline">${esc(event.title)}</span></span>
+        <span class="type-meta min-w-0 truncate text-ink2">${undecided ? '<span class="rub">¶ </span>' : ""}${esc(eventTime(event, day))}${event.location ? ` · ${esc(event.location)}` : ""}</span>
+      </button></li>`;
+    }).join("");
+    const dues = tasks.filter((task) => sameDay(task.due_at, day));
+    const above = `${whole.map((event) => eventCard(event, linkedItems, day)).join("")}${dues.length ? `<div class="agenda-tasks"><span class="agenda-tasks-label">Échéances</span>${dues.map(agendaTaskChip).join("")}</div>` : ""}`;
+    const nowAt = y(minutes(now) * HOUR / 60);
+    return `${above ? `<section class="day-whole mb-4 border-b border-line pb-3" aria-label="Toute la journée">${above}</section>` : ""}
+      ${timed.length || above ? "" : '<p class="board-empty">Rien de prévu.</p>'}
+      <section class="relative mt-3 border-t border-ink" data-hours="${isoDate(day)}" data-from="${first}" style="height:${(last - first) * HOUR}px" aria-label="Heure par heure">
+        <div aria-hidden="true">${[...Array(last - first)].map((_, index) => `<div class="absolute inset-x-0 ${index ? "border-t border-line" : ""}" style="top:${index * HOUR}px"><span class="type-meta block w-12 pt-1 text-ink2">${String(first + index).padStart(2, "0")}:00</span></div>`).join("")}</div>
+        <ul class="absolute inset-y-0 end-0 start-14 m-0 list-none p-0">${blocks}</ul>
+        ${isToday ? `<div class="day-now pointer-events-none absolute inset-x-0 border-t-2 border-rub" style="top:${nowAt}px"><span class="type-meta absolute start-0 bottom-0 bg-leaf pe-1 font-semibold text-rub"><span class="visually-hidden">Maintenant, </span>${timeLabel(now)}</span></div>` : ""}
+      </section>`;
+  }
+
   const setAgendaDay = (day) => { state.agendaDay = sameDay(day, new Date()) ? null : startOfLocalDay(day).toISOString(); };
-  const focusMonthDay = (value) => document.querySelector(`#pageView [data-day="${value}"]`)?.focus({ preventScroll: true });
+  const focusMonthDay = (value) => document.querySelector(`#pageView [data-day="${value}"]`)?.focus();
+
+  // A day opens at its date; today goes down to the present hour when that is out of sight.
+  function placeDay() {
+    const main = root.querySelector(".app-main");
+    if (!main || state.agendaMode !== "day") return;
+    main.scrollTop = 0;
+    const now = document.querySelector("#pageView .day-now");
+    const top = now ? now.getBoundingClientRect().top - main.getBoundingClientRect().top : 0;
+    if (top > main.clientHeight * 0.75) main.scrollTop = top - main.clientHeight / 3;
+  }
 
   // A day of the month opens in the Jour view. The view kept on the device stays Mois: Back returns to it.
   async function openAgendaDay(value) {
@@ -3615,6 +3690,7 @@
     state.agendaMode = "day";
     state.agendaFrom = "month";
     await refresh();
+    placeDay();
     document.querySelector("#pageView .agenda-title")?.focus({ preventScroll: true });
   }
 
@@ -3653,7 +3729,7 @@
     state.agendaMode = mode;
     state.agendaFrom = null;
     writePref("agenda-mode", mode);
-    refresh();
+    refresh().then(placeDay);
   }
 
   function toggleHiddenEvents(show) {

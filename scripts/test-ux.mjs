@@ -5,7 +5,7 @@
 //
 //   cargo build -p helvyx-cli && node scripts/test-ux.mjs [screenshot-dir]
 //
-// Starts a throwaway server (temp data, free ports unless PORT / CDP_PORT are set; UX_ONLY=base|history|phone|theme|look|month|agenda-look|actions;
+// Starts a throwaway server (temp data, free ports unless PORT / CDP_PORT are set; UX_ONLY=base|history|phone|theme|look|month|day|agenda-look|actions;
 // UX_WIDTHS=320,390 and, for look, UX_PAGES=today,login and UX_THEMES=noir (agenda-look takes the widths and themes too) run a part alone; HELVYX_BIN picks another binary) with sample data, drives Chromium over the
 // DevTools protocol (no npm package), writes one PNG per page and width plus results.json.
 // Needs `chromium` (or CHROMIUM=/path) and `sqlite3`. Exit code 1 when a check fails.
@@ -452,7 +452,7 @@ try {
   }
 
   // ---------- agenda: the Mois and Jour views, on fixed dates far from today ----------
-  if (!only || ["month", "agenda-look"].includes(only)) {
+  if (!only || ["month", "day", "agenda-look"].includes(only)) {
     const at = (day, hour = 0, minute = 0) => `'${new Date(2030, 5, day, hour, minute).toISOString()}'`;
     sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual, rrule) VALUES
       ('a1', 'Camp', ${at(6)}, ${at(12)}, 1, 1, NULL), ('a2', 'Voyage', ${at(7, 9)}, ${at(9, 17)}, 0, 1, NULL),
@@ -467,6 +467,17 @@ try {
     const desk = async () => { await size(1280, 800); await send("Emulation.setTouchEmulationEnabled", { enabled: false }); };
     const key = async (name) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: { Enter: 13, PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[name], ...(name === "Enter" ? { text: "\r" } : {}) }); await sleep(150); };
     const days = (title) => evaluate(`[...document.querySelectorAll("#pageView td")].filter((td) => [...td.querySelectorAll("li button")].some((b) => b.title === ${JSON.stringify(title)})).map((td) => td.querySelector("[data-day]").dataset.day.slice(5)).join(" ")`);
+    // Mid-July: a full day, with an evening that ends after midnight.
+    const on = (day, hour = 0, minute = 0) => `'${new Date(2030, 6, day, hour, minute).toISOString()}'`;
+    sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual, location) VALUES
+      ('d1', 'Foire', ${on(10)}, ${on(11)}, 1, 1, NULL), ('d2', 'Atelier', ${on(10, 9)}, ${on(10, 11)}, 0, 1, 'Salle B204'),
+      ('d3', 'Réunion', ${on(10, 10)}, ${on(10, 12)}, 0, 1, NULL), ('d4', 'Point', ${on(10, 10, 30)}, ${on(10, 10, 45)}, 0, 1, NULL),
+      ('d5', 'Repas', ${on(10, 12)}, ${on(10, 13)}, 0, 1, NULL), ('d6', 'Concert', ${on(10, 22)}, ${on(11, 2)}, 0, 1, NULL),
+      ('d7', 'Bref', ${on(11, 23, 50)}, ${on(12)}, 0, 1, NULL);
+      INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Envoyer la facture', ${on(10, 16)}, 0, 'manual');`);
+    const day = async (value) => { await evaluate(`localStorage.setItem("helvyx-agenda-mode", "day")`); await go(`${BASE}/?view=calendar`); await evaluate(`HelvyxUI.openAgendaDay("${value}")`); await until(`document.querySelector("[data-hours]")?.dataset.hours === "${value}"`); await sleep(300); };
+    // Each block of the hour grid: title, hours from midnight as drawn, column / width in tenths.
+    const blocks = () => evaluate(`(() => { const grid = document.querySelector("[data-hours]"); const zero = Number(grid.dataset.from); const box = grid.querySelector("ul").getBoundingClientRect(); return [...grid.querySelectorAll(".day-event")].map((b) => { const r = b.parentElement.getBoundingClientRect(); const hour = (y) => Math.round(((y - box.top) / 56 + zero) * 100) / 100; return { title: b.querySelector(".truncate").textContent, from: hour(r.top), to: hour(r.bottom), left: Math.round(100 * (r.left - box.left) / box.width), width: Math.round(100 * r.width / box.width), text: b.innerText.replace(/\\s+/g, " ") }; }); })()`);
     await desk(); await login();
     if (!only || only === "month") {
     await step("agenda-month-events", async () => {
@@ -487,10 +498,12 @@ try {
     });
     await step("agenda-month-more", async () => {
       await month("2030-06-10");
-      const more = await evaluate(`(() => { const b = [...document.querySelectorAll("#pageView td li button")].find((e) => e.textContent.startsWith("et ")); b?.click(); return b?.textContent; })()`);
+      const more = await evaluate(`(() => { const b = [...document.querySelectorAll("#pageView td li button")].find((e) => e.textContent.startsWith("et ")); b?.scrollIntoView(); b?.click(); return b?.textContent; })()`);
       await until(`document.querySelector(".agenda-title")?.textContent.startsWith("Mercredi")`);
+      await sleep(400);
       const day = [await heading(), await pressed()].join(" | ");
-      record("agenda-month-more", { ok: more === "et 2 autres" && day === "Mercredi 26 juin 2030 | Jour", more, day });
+      const inView = await evaluate(`(() => { const top = document.querySelector(".agenda-title").getBoundingClientRect().top; return top > 0 && top < innerHeight; })()`);
+      record("agenda-month-more", { inView, ok: inView && more === "et 2 autres" && day === "Mercredi 26 juin 2030 | Jour", more, day });
     });
     // A day opens Jour; the browser's Back (the phone's too) returns to the month, on that day. The view kept is Mois.
     await step("agenda-month-back", async () => {
@@ -547,6 +560,56 @@ try {
       record("agenda-month-clock-change", { ok: !faults.length, faults });
     });
     }
+    if (!only || only === "day") {
+    await step("agenda-day-hours", async () => {
+      await day("2030-07-10");
+      const seen = (await blocks()).map((b) => `${b.title} ${b.from}-${b.to} ${b.left}/${b.width}`).join(" | ");
+      const above = await evaluate(`document.querySelector(".day-whole").innerText.replace(/\\s+/g, " ")`);
+      const expected = "Atelier 9-11 0/33 | Réunion 10-12 33/33 | Point 10.5-10.96 67/33 | Repas 12-13 0/100 | Concert 22-24 0/100";
+      record("agenda-day-hours", { ok: seen === expected && above.includes("Foire") && above.includes("Envoyer la facture") && await heading() === "Mercredi 10 juillet 2030", seen, expected, above });
+    });
+    await step("agenda-day-after-midnight", async () => {
+      await day("2030-07-11");
+      const seen = (await blocks()).map((b) => `${b.title} ${b.from}-${b.to} ${b.text.includes("jusqu’à 02:00")}`).join(" | ");
+      const above = await evaluate(`document.querySelector(".day-whole")?.innerText || ""`);
+      await day("2030-07-12");
+      const next = (await blocks()).length;
+      record("agenda-day-after-midnight", { ok: seen === "Concert 0-2 true | Bref 23.54-24 false" && !above && next === 0, seen, above, next });
+    });
+    await step("agenda-day-several-days", async () => {
+      const seen = [];
+      for (const value of ["2030-06-07", "2030-06-08", "2030-06-09"]) { await day(value); const found = (await blocks()).find((b) => b.title === "Voyage"); seen.push(found ? `${found.from}-${found.to}` : await evaluate(`document.querySelector(".day-whole")?.innerText.includes("Voyage") ? "above" : "-"`)); }
+      record("agenda-day-several-days", { ok: seen.join(" ") === "9-24 above 0-17", seen });
+    });
+    await step("agenda-day-navigation", async () => {
+      await day("2030-07-31");
+      const trail = [];
+      const press = async (label) => { await evaluate(`[...document.querySelectorAll(".agenda-nav button")].find((b) => (b.getAttribute("aria-label") || b.textContent) === "${label}").focus()`); await key("Enter"); await sleep(700); trail.push(await heading()); };
+      await press("Jour suivant"); await press("Jour suivant"); await press("Jour précédent");
+      const focus = await evaluate(`document.activeElement.getAttribute("aria-label")`);
+      const line = await evaluate(`!!document.querySelector(".day-now")`);
+      await press("Aujourd’hui");
+      const now = await evaluate(`(() => { const line = document.querySelector(".day-now"); if (!line) return null; const grid = line.closest("[data-hours]"); const drawn = (line.getBoundingClientRect().top - grid.getBoundingClientRect().top) / 56 + Number(grid.dataset.from); const d = new Date(); return { late: Math.abs(drawn - d.getHours() - d.getMinutes() / 60), seen: line.getBoundingClientRect().top < innerHeight && line.getBoundingClientRect().top > 0 }; })()`);
+      record("agenda-day-navigation", { ok: trail.slice(0, 3).join(" | ") === "Jeudi 1 août 2030 | Vendredi 2 août 2030 | Jeudi 1 août 2030" && focus === "Jour précédent" && !line && now?.late < 0.05 && now.seen, trail, focus, line, now });
+    });
+    // The same event sheet as elsewhere; Back closes it, and Jour is still the view after a reload.
+    await step("agenda-day-sheet-and-view", async () => {
+      await size(390, height(390));
+      await evaluate(`localStorage.removeItem("helvyx-agenda-mode")`); await go(`${BASE}/?view=calendar`);
+      await evaluate(`HelvyxUI.setAgendaMode("day")`); await until(`document.querySelector("[data-hours]")`); await sleep(400);
+      const alone = await evaluate(`!document.querySelector(".agenda-back")`);
+      await go(`${BASE}/?view=calendar`);
+      const kept = await pressed();
+      await day("2030-07-10");
+      await evaluate(`document.querySelector(".day-event").click()`); await until(`document.querySelector("#eventDialog[open]")`); await sleep(500);
+      const title = await evaluate(`document.querySelector("#eventDialogTitle").value`);
+      await evaluate("history.back()"); await sleep(700);
+      const closed = await evaluate(`!document.querySelector("dialog[open]")`);
+      const still = await heading();
+      record("agenda-day-sheet-and-view", { ok: alone && kept === "Jour" && title === "Atelier" && closed && still === "Mercredi 10 juillet 2030", alone, kept, title, closed, still });
+      await desk();
+    });
+    }
     if (!only || only === "agenda-look") {
     for (const width of picked("UX_WIDTHS", ["320", "390", "768", "1280"]).map(Number)) for (const theme of picked("UX_THEMES", ["noir", "blanc"])) {
       await step(`agenda-month-${width}-${theme}`, async () => {
@@ -557,6 +620,18 @@ try {
         const faults = [...await evaluate(`${LAYOUT}(${width <= 390})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`])];
         record(`agenda-month-${width}-${theme}`, { ok: !faults.length, faults });
         await shot(`agenda-month-${width}-${theme}`);
+      });
+      await step(`agenda-day-${width}-${theme}`, async () => {
+        const faults = [];
+        for (const value of ["2030-07-10", "2030-07-11"]) {
+          await day(value);
+          const wide = await overflow();
+          faults.push(...await evaluate(`${LAYOUT}(${width <= 390})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`]));
+          if (value === "2030-07-10") await shot(`agenda-day-${width}-${theme}`);
+        }
+        await evaluate(`HelvyxUI.setAgendaMode("day")`); await evaluate("HelvyxUI.shiftAgenda(0)"); await sleep(500);
+        await shot(`agenda-day-today-${width}-${theme}`);
+        record(`agenda-day-${width}-${theme}`, { ok: !faults.length, faults });
       });
     }
     }
