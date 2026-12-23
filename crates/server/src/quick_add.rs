@@ -374,7 +374,8 @@ fn filler_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
     if let Some((used, piece)) = piece_at(toks, i + 1, today) {
         return Some((used + 1, piece));
     }
-    if word == "le" {
+    // "le 12 du mois dernier" keeps all its words.
+    if word == "le" && of_month(toks, i + 2).is_none() {
         let day_no = toks
             .get(i + 1)
             .and_then(|x| num(&x.n))
@@ -394,13 +395,34 @@ fn of_month(toks: &[Tok], i: usize) -> Option<usize> {
     }
 }
 
+/// Whether the words at token `i`, after "du mois", say which month: then nothing repeats.
+fn other_month(toks: &[Tok], i: usize) -> bool {
+    let w = |k: usize| toks.get(i + k).map(|t| t.n.as_str());
+    match w(0) {
+        Some("dernier" | "prochain") => true,
+        Some("de") => w(1).and_then(month_of).is_some(),
+        Some(word) => word.strip_prefix("d'").and_then(month_of).is_some(),
+        None => false,
+    }
+}
+
 /// Repeats: "tous les lundis", "chaque jour", "toutes les 2 semaines", "chaque mois",
 /// "le 1er du mois", "du lundi au vendredi". Same rules as the browser quick add.
 fn repeat_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> {
     let w = |k: usize| toks.get(i + k).map(|t| t.n.as_str());
-    // "le 1er du mois", "31 de chaque mois": « le » is optional, as on the page.
+    // "le 12 du mois", "1er du mois", "14 h 12 du mois". Not "Top 10 du mois", and never
+    // "du mois dernier", "du mois prochain", "du mois de mars".
+    let after_hour = i > 0
+        && ((0..i).any(|j| time_at(toks, j).is_some_and(|(used, _)| j + used == i))
+            || split_range(&toks[i - 1].n).is_some());
     let le = usize::from(w(0) == Some("le"));
-    if let Some((day_no, words)) = w(le).and_then(ordinal).zip(of_month(toks, i + le + 1)) {
+    if let Some((day_no, words)) = w(le)
+        .and_then(ordinal)
+        .zip(of_month(toks, i + le + 1))
+        .filter(|(_, words)| {
+            (le == 1 || w(0) == Some("1er") || after_hour) && !other_month(toks, i + le + 1 + words)
+        })
+    {
         let used = le + 1 + words;
         if !(1..=31).contains(&day_no) {
             return None;
@@ -434,6 +456,11 @@ fn repeat_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
         (Some("chaque"), _) => 1,
         _ => return None,
     };
+    // "12 de chaque mois" without « le » is not « chaque mois » either.
+    let numbered = i >= 2 && toks[i - 1].n == "de" && ordinal(&toks[i - 2].n).is_some();
+    if numbered && w(lead) == Some("mois") {
+        return None;
+    }
     let x = w(lead)?;
     // "tous les 2 mois", "toutes les 2 semaines".
     if let Some(n) = num(x).filter(|n| (1..=365).contains(n)) {
@@ -1129,6 +1156,64 @@ mod tests {
                 "Appel 14h 12 de chaque mois",
                 "Appel",
                 "2027-01-12 14:00",
+                None,
+            ),
+            (
+                "Lire chapitre 12 du mois",
+                "Lire chapitre 12 du mois",
+                "-",
+                None,
+            ),
+            ("Top 10 du mois", "Top 10 du mois", "-", None),
+            ("Facture n° 7 du mois", "Facture n° 7 du mois", "-", None),
+            (
+                "Bilan 12 de chaque mois",
+                "Bilan 12 de chaque mois",
+                "-",
+                None,
+            ),
+            (
+                "Loyer le 1er du mois prochain",
+                "Loyer le 1er du mois prochain",
+                "-",
+                None,
+            ),
+            (
+                "Bilan le 12 du mois dernier",
+                "Bilan le 12 du mois dernier",
+                "-",
+                None,
+            ),
+            (
+                "Bilan le 3 du mois de mars",
+                "Bilan le 3 du mois de mars",
+                "-",
+                None,
+            ),
+            (
+                "Rapport 1er du mois d’août",
+                "Rapport 1er du mois d’août",
+                "-",
+                None,
+            ),
+            (
+                "Top 10 du mois dernier",
+                "Top 10 du mois dernier",
+                "-",
+                None,
+            ),
+            ("Payer le 12 du mois", "Payer", "2027-01-12", None),
+            ("Payer 1er du mois", "Payer", "2027-01-01", None),
+            (
+                "Loyer 14h30 12 de chaque mois",
+                "Loyer",
+                "2027-01-12 14:30",
+                None,
+            ),
+            (
+                "Appel 14h 12 du mois prochain",
+                "Appel 12 du mois prochain",
+                "2026-12-14 14:00",
                 None,
             ),
             // Accents typed as separate characters.

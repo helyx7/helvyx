@@ -2920,8 +2920,11 @@
     const every = "(?:tous\\s+les|toutes\\s+les|chaque)";
     let repeatWeekdays = null;
     let repeatMonthDay = null;
-    takeFolded(/\s(?:le\s+)?(\d{1,2})(?:er|e|eme)?\s+(?:de\s+chaque|du|de\s+ce)\s+mois(?=\s)/, (m) => {
-      const monthDay = Number(m[1]);
+    // "N du mois" repeats only after "le", after an hour, or as "1er"; never "du mois dernier", "prochain", "de mars".
+    const afterHour = "(?<=[\\s–-](?:[01]?\\d|2[0-3])(?:\\s*h(?:\\s*[0-5]\\d)?|:[0-5]\\d)\\s+)";
+    const otherMonth = `(?!\\s+(?:dernier|prochain|de\\s+(?:${MONTHS.join("|")})|d['’](?:${MONTHS.join("|")}))(?=\\s))`;
+    takeFolded(new RegExp(`\\s(?:le\\s+(\\d{1,2})(?:er|e|eme)?|(1)er|${afterHour}(\\d{1,2})(?:e|eme)?)\\s+(?:de\\s+chaque|du|de\\s+ce)\\s+mois${otherMonth}(?=\\s)`), (m) => {
+      const monthDay = Number(m[1] || m[2] || m[3]);
       if (monthDay < 1 || monthDay > 31) return;
       repeatMonthDay = monthDay;
       result.recurrence = { freq: "monthly", interval: 1, month_day: monthDay };
@@ -2945,10 +2948,10 @@
     });
     takeFolded(new RegExp(`\\s${every}\\s+jours?(?=\\s)`), () => { result.recurrence = { freq: "daily", interval: 1 }; });
     takeFolded(new RegExp(`\\s${every}\\s+semaines?(?=\\s)`), () => { result.recurrence = { freq: "weekly", interval: 1 }; });
-    takeFolded(new RegExp(`\\s${every}\\s+mois(?=\\s)`), () => { result.recurrence = { freq: "monthly", interval: 1 }; });
+    takeFolded(new RegExp(`(?<!\\d(?:er|e|eme)?\\s+de)\\s${every}\\s+mois(?=\\s)`), () => { result.recurrence = { freq: "monthly", interval: 1 }; });
     // Only an hour that exists: "24h du Mans" stays in the title.
     // In "8h 12 mars" the 12 is the day, not the minutes.
-    const hour = `([01]?\\d|2[0-3])(?:\\s*h(?:([0-5]\\d)|\\s+([0-5]\\d)(?!\\s+(?:${MONTHS.join("|")})\\s))?|:([0-5]\\d))`;
+    const hour = `([01]?\\d|2[0-3])(?:\\s*h(?:([0-5]\\d)|\\s+([0-5]\\d)(?!\\s+(?:${MONTHS.join("|")}|du\\s+mois|de\\s+chaque\\s+mois)\\s))?|:([0-5]\\d))`;
     const takeHour = (m) => { hours = Number(m[1]); minutes = Number(m[2] || m[3] || m[4] || 0); };
     // "14h - 16h", "de 14h à 16h": a task has one hour, the first. The title tells the other.
     let until = "";
