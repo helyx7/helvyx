@@ -4,7 +4,7 @@
 -- up to the 150 000 characters of search_vector: one tsvector holds 1 MB at most.
 -- Names are qualified: a restore computes the stored columns with an empty search_path.
 CREATE FUNCTION search_ranked(title text, tags text, body text) RETURNS tsvector
-LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+LANGUAGE sql IMMUTABLE AS $$
     SELECT setweight(public.search_vector(left(coalesce(title, ''), 1000)), 'A')
         || setweight(public.search_vector(left(coalesce(tags, ''), 4000)), 'B')
         || public.search_vector(left(coalesce(body, ''), 145000))
@@ -56,9 +56,9 @@ CREATE INDEX sync_runs_errors ON sync_runs (started_at) WHERE status = 'error';
 -- Optional, as in 0005: speed only, for a search inside a word.
 DO $$
 BEGIN
-    CREATE INDEX tasks_description_trgm ON tasks USING gin (fold_text(description) gin_trgm_ops);
-    CREATE INDEX documents_title_trgm ON documents USING gin (fold_text(title) gin_trgm_ops);
-EXCEPTION WHEN undefined_object THEN
+    CREATE INDEX tasks_description_trgm ON tasks USING gin (public.fold_text(description) gin_trgm_ops);
+    CREATE INDEX documents_title_trgm ON documents USING gin (public.fold_text(title) gin_trgm_ops);
+EXCEPTION WHEN insufficient_privilege OR undefined_file OR feature_not_supported OR undefined_object THEN
     RAISE NOTICE 'pg_trgm absent: text search stays without its indexes';
 END
 $$;

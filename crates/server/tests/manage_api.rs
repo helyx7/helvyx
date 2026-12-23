@@ -2901,6 +2901,24 @@ async fn search_puts_the_best_match_first() {
         ["Échéances_2025.pdf"]
     );
     assert!(titles("/api/documents?q=2025_ech").await.is_empty());
+    // Such a search has no rank: the usual order stays, even when a row also has the whole words.
+    sqlx::raw_sql(
+        "INSERT INTO documents (title, path, sha256, created_at) VALUES
+             ('Bilan2026.pdf', 'p', 'd', '2026-12-04T00:00Z');
+         INSERT INTO tasks (title, due_at) VALUES
+             ('Remise2100%', '2026-12-05T00:00Z'), ('100% fini', '2026-12-06T00:00Z');",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        titles("/api/documents?q=2026.pdf").await,
+        ["Bilan2026.pdf", "Échéances_2026.pdf"]
+    );
+    assert_eq!(
+        titles("/api/tasks?q=100%25").await,
+        ["Remise2100%", "100% fini"]
+    );
     // The stored vector stays in the database.
     for path in ["/api/documents", "/api/tasks"] {
         assert!(app.ok("GET", path, None).await[0].get("search").is_none());

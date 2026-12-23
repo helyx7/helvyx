@@ -462,6 +462,12 @@ fn iso(raw: &str) -> Result<DateTime<Utc>, AppError> {
         .map_err(|_| AppError::bad("date de filtre invalide"))
 }
 
+/// Letters and digits only: the search looks for words. With a sign, only for the text as written.
+fn only_words(text: &str) -> bool {
+    text.chars()
+        .all(|c| c.is_alphanumeric() || c.is_whitespace())
+}
+
 /// Rows with `text` as written anywhere in one of `columns`. Words alone also find the rows that have every
 /// one of them (start of a word or French stem, column `search`); « 100% » or « doc-12 » stay literal.
 pub(crate) fn push_search<'a>(
@@ -470,10 +476,7 @@ pub(crate) fn push_search<'a>(
     columns: &[&str],
 ) {
     qb.push(" AND (false");
-    if text
-        .chars()
-        .all(|c| c.is_alphanumeric() || c.is_whitespace())
-    {
+    if only_words(text) {
         // In a subquery, search_query runs once. Written directly, it runs again for every row.
         qb.push(" OR search @@ (SELECT search_query(")
             .push_bind(text)
@@ -491,10 +494,13 @@ pub(crate) fn push_search<'a>(
 }
 
 /// First sort key of a search: the best match. A row found by a part of a word only has rank 0.
+/// Nothing for a text with a sign: the usual order stays.
 pub(crate) fn push_rank<'a>(qb: &mut QueryBuilder<'a, Postgres>, text: &'a str) {
-    qb.push("ts_rank(search, (SELECT search_query(")
-        .push_bind(text)
-        .push("))) DESC, ");
+    if only_words(text) {
+        qb.push("ts_rank(search, (SELECT search_query(")
+            .push_bind(text)
+            .push("))) DESC, ");
+    }
 }
 
 pub async fn list(

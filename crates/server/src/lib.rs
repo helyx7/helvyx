@@ -1012,11 +1012,14 @@ async fn get_item(
             .bind(id)
             .fetch_all(&state.pool)
             .await?;
-    let notes: Vec<Note> =
-        sqlx::query_as("SELECT * FROM notes WHERE item_id = $1 ORDER BY id DESC")
-            .bind(id)
-            .fetch_all(&state.pool)
-            .await?;
+    // Not `*`: the search vector is as long as the note.
+    let notes: Vec<Note> = sqlx::query_as(
+        "SELECT id, item_id, document_id, title, body_md, tags, pinned, created_at, updated_at, event_id, category
+         FROM notes WHERE item_id = $1 ORDER BY id DESC",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
     let notes: Vec<Note> = notes.into_iter().map(Note::versioned).collect();
     let events: Vec<Event> =
         sqlx::query_as("SELECT * FROM events WHERE item_id = $1 ORDER BY start_at, id")

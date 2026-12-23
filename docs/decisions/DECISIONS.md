@@ -467,7 +467,8 @@ PostgreSQL recalculait le vecteur de chaque texte au lieu d'utiliser l'index.
 - Sans tri demandé, une recherche est triée par `ts_rank`. Un `sort` donné dans la requête gagne. Les notes épinglées restent
   en tête.
 - Tâches et documents : le texte est aussi cherché tel quel, même au milieu d'un mot. Ces résultats viennent en dernier. Avec
-  un signe (« 100% », « doc-12 »), seule cette recherche exacte s'applique.
+  un signe (« 100% », « doc-12 »), seule cette recherche exacte s'applique, dans
+  l'ordre habituel.
 - Une requête écrit `@@ (SELECT search_query($1))`. Sans la sous-requête, la fonction est recalculée à chaque ligne et l'index
   peut être ignoré.
 
