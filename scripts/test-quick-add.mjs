@@ -74,6 +74,22 @@ const cases = [
   ["Réunion 3 mars 2027 14 h", "Réunion | 2027-03-03 14:00"],
   ["Réunion 3 mars 27", "Réunion | 2027-03-03"],
   ["Révision 24 h du Mans", "Révision 24 h du Mans | -"],
+  // #105: two digits are a year only when nothing but times, tags, priority or the end follows.
+  ["Réunion 3 mars 14 personnes", "Réunion 14 personnes | 2027-03-03"],
+  ["Garde 3 mars 24 h", "Garde 24 h | 2027-03-03"],
+  ["Réunion 3 mars 28 salle B", "Réunion 28 salle B | 2027-03-03"],
+  ["Dîner 3 mars 14 personnes 20h", "Dîner 14 personnes | 2027-03-03 20:00"],
+  ["Réunion 3 mars 28", "Réunion | 2028-03-03"],
+  ["Réunion 3 mars 28.", "Réunion | 2028-03-03"],
+  ["Réunion 3 mars 28 14h", "Réunion | 2028-03-03 14:00"],
+  ["Réunion 3 mars 28 à 14 h", "Réunion | 2028-03-03 14:00"],
+  ["Réunion 3 mars 28 de 14h à 16h", "Réunion (jusqu’à 16 h) | 2028-03-03 14:00"],
+  ["Réunion 3 mars 28 14h-16h", "Réunion (jusqu’à 16 h) | 2028-03-03 14:00"],
+  ["Réunion 3 mars 28 #cours !2", "Réunion | 2028-03-03"],
+  ["Réunion 3 mars 28 urgent", "Réunion urgent | 2028-03-03"], // the page has no « urgent » word
+  ["Bal 29 février 28 14h", "Bal | 2028-02-29 14:00"],
+  ["Appel 14 h 12 du mois", "Appel | 2027-01-12 14:00"],
+  ["Appel 14h 12 de chaque mois", "Appel | 2027-01-12 14:00"],
   // From one hour to another: the task is due at the first, and the title tells the second.
   ["Cours 3 mars 14 h - 16 h", "Cours (jusqu’à 16 h) | 2027-03-03 14:00"],
   ["Cours 3 mars 14h-16h", "Cours (jusqu’à 16 h) | 2027-03-03 14:00"],

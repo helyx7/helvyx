@@ -2898,7 +2898,10 @@
     };
     // "1er mars", "18/12/2027". Without a year: this year or the next, whichever has that day and is not over.
     const numericDate = /\s(?:le\s+)?(0?[1-9]|[12]\d|3[01])[/.](0?[1-9]|1[0-2])(?:[/.](\d{4}|\d{2}))?(?=\s)/;
-    const writtenDate = new RegExp(`\\s(?:le\\s+)?(\\d{1,2})(?:er|eme|e)?\\s+(${MONTHS.join("|")})(?:\\s+(\\d{4}|\\d{2}))?(?=\\s)`);
+    // Two digits are a year only when nothing but times, tags, priority or the end follows (#105).
+    const clock = "(?:[01]?\\d|2[0-3])(?:\\s*h\\s*(?:[0-5]\\d)?|:[0-5]\\d)";
+    const extras = `(?:\\s+(?:#[\\p{L}\\p{N}_-]+|![1-3]|!+|urgent!*|a|de|vers|[-–]|${clock}(?:[-–]${clock})?))*\\s*$`;
+    const writtenDate = new RegExp(`\\s(?:le\\s+)?(\\d{1,2})(?:er|eme|e)?\\s+(${MONTHS.join("|")})(?:\\s+(\\d{4}|\\d{2}(?=${extras})))?(?=\\s)`, "u");
     const dateOf = ([, dayOfMonth, month, year]) => {
       const index = MONTHS.includes(month) ? MONTHS.indexOf(month) : Number(month) - 1;
       const years = year ? [year.length === 2 ? 2000 + Number(year) : Number(year)] : [now.getFullYear(), now.getFullYear() + 1];
