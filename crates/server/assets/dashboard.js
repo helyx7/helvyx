@@ -3555,51 +3555,55 @@
   }
 
   function monthSlot(slot) {
-    const line = "h-6 w-full min-w-0 items-center gap-1.5 border-0 bg-transparent px-2 py-0 text-start type-meta max-tablet:hidden";
-    if (!slot) return `<li class="h-6 max-tablet:hidden" aria-hidden="true"></li>`;
+    const line = "h-6 w-full min-w-0 items-center gap-1.5 rounded-small border-0 px-2 py-0 text-start type-meta";
+    if (!slot) return '<li class="h-6" aria-hidden="true"></li>';
     const name = "min-w-0 flex-1 truncate group-hover:underline";
     if (slot.task) {
       const { task } = slot;
       const late = isOverdue(task);
       const time = task.due_all_day ? "" : ` à ${timeLabel(task.due_at)}`;
-      return `<li><button type="button" class="group flex ${line}" title="${esc(task.title)}" aria-label="Échéance${time} : ${esc(task.title)}${late ? ", à décider" : task.status === "done" ? ", terminée" : ""}" onclick="HelvyxUI.openTaskDetail(${Number(task.id)})">${late ? '<span class="rub">¶</span>' : `<span class="size-2.5 flex-none rounded-full border border-ink2 ${task.status === "done" ? "bg-ink2" : ""}"></span>`}<span class="${name} ${task.status === "done" ? "text-ink2 line-through" : ""}">${esc(task.title)}</span></button></li>`;
+      return `<li><button type="button" class="group flex ${line} bg-up ${late ? "text-rub" : ""}" title="${esc(task.title)}" aria-label="Échéance${time} : ${esc(task.title)}${late ? ", à décider" : task.status === "done" ? ", terminée" : ""}" onclick="HelvyxUI.openTaskDetail(${Number(task.id)})"><span class="ring-dot"></span>${late ? '<span class="font-semibold">¶</span>' : ""}<span class="${name} ${task.status === "done" ? "text-ink2 line-through" : ""}">${esc(task.title)}</span></button></li>`;
     }
     const { event } = slot;
     const long = "first" in slot;
     const until = long && !event.all_day && slot.last && !slot.first ? eventTime(event, slot.day) : "";
     const time = event.all_day || (long && !slot.first) ? "" : timeLabel(occStart(event));
     const label = `${time ? `${time} ` : event.all_day && !long ? "Journée : " : ""}${event.title}${long ? `${slot.first ? ", premier jour" : slot.last ? `, dernier jour${until ? `, ${until}` : ""}` : ", suite"}` : ""}${event.recurring ? ", répété" : ""}`;
-    const rule = long ? `border-b-2 border-ink ${slot.first ? "ms-2 ps-0" : "-ms-px"} ${slot.last ? "me-2" : "-me-px"}` : "";
-    return `<li class="${long ? "flex" : ""}"><button type="button" class="group flex ${line} ${rule}" title="${esc(event.title)}" aria-label="${esc(label)}" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">${long && !slot.title ? "" : `<span class="category-dot" style="--hue:${eventHue(event)}"></span>${time ? `<time class="flex-none text-ink2 max-wide:hidden">${time}</time>` : ""}<span class="${name}">${esc(event.title)}</span>`}${until ? `<span class="flex-none text-ink2 ${slot.title ? "max-wide:hidden" : ""}">${until}</span>` : ""}</button></li>`;
+    // One bar: a part runs over the padding of its cell and into the gap, up to the edge of the grid.
+    const bar = long ? `flex-1 ${slot.first ? "" : `rounded-s-none ${slot.day.getDay() === 1 ? "-ms-1.5" : "-ms-2.5"}`} ${slot.last ? "" : `rounded-e-none ${slot.day.getDay() === 0 ? "-me-1.5" : "-me-2.5"}`}` : "";
+    return `<li class="${long ? "flex" : ""}"><button type="button" class="group flex ${line} tint ${bar}" style="--hue:${eventHue(event)}" title="${esc(event.title)}" aria-label="${esc(label)}" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">${long && !slot.title ? "" : `<span class="dot"></span>${time ? `<time class="flex-none text-ink2 max-wide:hidden">${time}</time>` : ""}<span class="${name} font-semibold">${esc(event.title)}</span>`}${until ? `<span class="flex-none text-ink2 ${slot.title ? "max-wide:hidden" : ""}">${until}</span>` : ""}</button></li>`;
   }
 
-  // PC: titles in the grid. Phone: one stroke per entry. A day opens in the Jour view.
+  // PC: titles in the grid. Phone: one dot per entry. A day opens in the Jour view.
   function monthGrid(days, chosen, events, tasks) {
     const fmt = (date, options) => new Intl.DateTimeFormat("fr-CH", options).format(date);
     const now = new Date();
     const weeks = [];
     for (let index = 0; index < days.length; index += 7) weeks.push(days.slice(index, index + 7));
+    // The weeks share the height of the window: a tall screen shows more lines before « et N autres ».
+    const row = Math.max(120, Math.floor((window.innerHeight - 470) / weeks.length));
+    const lines = Math.floor((row - 36) / 28) + 1;
     const cell = (day, slots) => {
       const items = slots.filter(Boolean);
-      const visible = slots.length > 4 ? slots.slice(0, 3) : slots;
+      const visible = slots.length > lines ? slots.slice(0, lines - 1) : slots;
       const more = items.length - visible.filter(Boolean).length;
       const isToday = sameDay(day, now);
       const eventCount = items.filter((item) => item.event).length;
       const late = items.filter((item) => item.task && isOverdue(item.task)).length;
       const facts = [eventCount ? plural(eventCount, "événement") : "", items.length - eventCount ? plural(items.length - eventCount, "échéance") : "", late ? `${late} à décider` : ""].filter(Boolean).join(", ");
       const outside = day.getMonth() !== chosen.getMonth();
-      return `<td class="relative border border-line p-0 align-top first:border-s-0 last:border-e-0 ${isToday ? "is-now" : ""}">
-        <button type="button" class="month-day group flex min-h-8 w-full items-center gap-2 border-0 bg-transparent px-1.5 pt-1.5 pb-0.5 text-start max-tablet:min-h-13 max-tablet:flex-col max-tablet:gap-1 max-tablet:px-0" data-day="${isoDate(day)}" tabindex="${sameDay(day, chosen) ? 0 : -1}" ${isToday ? 'aria-current="date"' : ""} aria-label="${esc(`${capitalize(formatDay(day))}${isToday ? ", aujourd’hui" : ""} : ${facts || "rien de prévu"}`)}" onclick="HelvyxUI.openAgendaDay('${isoDate(day)}')">
-          <span class="min-w-7 px-1 text-center font-display text-[18px]/6 normal-nums group-hover:underline ${outside ? "text-ink2" : ""} ${isToday ? "font-semibold" : "font-medium"}">${day.getDate()}</span>${day.getDate() === 1 ? `<span class="type-meta text-ink2 max-tablet:hidden">${esc(fmt(day, { month: "long" }))}</span>` : ""}
-          <span class="flex h-2 items-end gap-0.5 tablet:hidden">${items.slice(0, 4).map((item) => `<i class="w-1 ${item.task && isOverdue(item.task) ? "h-2 bg-rub" : item.task ? "h-1 bg-ink2" : "h-2 bg-ink"}"></i>`).join("")}</span>
+      return `<td class="rounded-ctl p-0 align-top ${isToday ? "bg-up" : outside ? "" : "bg-card"}">
+        <button type="button" class="month-day group flex focus-visible:-outline-offset-3 min-h-8 w-full items-center gap-2 rounded-ctl border-0 bg-transparent px-1.5 pt-1.5 pb-1 text-start max-tablet:min-h-14 max-tablet:flex-col max-tablet:gap-1 max-tablet:px-0" data-day="${isoDate(day)}" tabindex="${sameDay(day, chosen) ? 0 : -1}" ${isToday ? 'aria-current="date"' : ""} aria-label="${esc(`${capitalize(formatDay(day))}${isToday ? ", aujourd’hui" : ""} : ${facts || "rien de prévu"}`)}" onclick="HelvyxUI.openAgendaDay('${isoDate(day)}')">
+          <span class="min-w-7 px-1 text-center font-display text-[18px]/6 normal-nums group-hover:underline font-medium ${isToday ? "rounded-small bg-fill text-fill-ink" : outside ? "text-ink2" : ""}">${day.getDate()}</span>${day.getDate() === 1 ? `<span class="type-meta text-ink2 max-tablet:hidden">${esc(fmt(day, { month: "long" }))}</span>` : ""}
+          <span class="flex h-2 items-center gap-1 tablet:hidden">${items.slice(0, 4).map((item) => (item.event ? `<i class="dot" style="--hue:${eventHue(item.event)}"></i>` : isOverdue(item.task) ? '<b class="type-meta leading-2 font-semibold text-rub">!</b>' : '<i class="ring-dot"></i>')).join("")}</span>
         </button>
-        <ul class="m-0 list-none p-0 pb-1.5 max-tablet:hidden">${Array.from(visible, monthSlot).join("")}${more > 0 ? `<li><button type="button" class="type-meta h-6 border-0 bg-transparent px-2 py-0 text-ink2 underline underline-offset-3 hover:text-ink" aria-label="et ${plural(more, "autre")}, ${esc(formatDay(day))}" onclick="HelvyxUI.openAgendaDay('${isoDate(day)}')">et ${plural(more, "autre")}</button></li>` : ""}</ul>
+        <ul class="m-0 grid list-none grid-cols-[minmax(0,1fr)] gap-1 p-0 px-1.5 pb-2 max-tablet:hidden">${Array.from(visible, monthSlot).join("")}${more > 0 ? `<li><button type="button" class="type-meta h-6 border-0 bg-transparent px-2 py-0 text-ink2 underline underline-offset-3 hover:text-ink" aria-label="et ${plural(more, "autre")}, ${esc(formatDay(day))}" onclick="HelvyxUI.openAgendaDay('${isoDate(day)}')">et ${plural(more, "autre")}</button></li>` : ""}</ul>
       </td>`;
     };
-    return `<table class="w-full table-fixed border-collapse border-y border-ink" onkeydown="HelvyxUI.agendaMonthKey(event)">
+    return `<table class="-mx-1.5 w-[calc(100%+12px)] table-fixed border-separate border-spacing-1.5 max-tablet:-mx-1 max-tablet:w-[calc(100%+8px)] max-tablet:border-spacing-1" onkeydown="HelvyxUI.agendaMonthKey(event)">
         <caption class="visually-hidden">${esc(capitalize(fmt(chosen, { month: "long", year: "numeric" })))}. Flèches : jour. Entrée : ouvrir le jour. Page précédente et Page suivante : mois.</caption>
         <thead><tr>${days.slice(0, 7).map((day) => `<th scope="col" class="type-meta px-2 py-1 text-start text-ink2 max-tablet:px-0 max-tablet:text-center" abbr="${esc(fmt(day, { weekday: "long" }))}">${esc(capitalize(fmt(day, { weekday: "short" }).replace(".", "")))}</th>`).join("")}</tr></thead>
-        <tbody>${weeks.map((week) => `<tr class="h-32 max-tablet:h-auto">${monthWeek(week, events, tasks).map((slots, index) => cell(week[index], slots)).join("")}</tr>`).join("")}</tbody>
+        <tbody>${weeks.map((week) => `<tr class="max-tablet:h-auto!" style="height:${row}px">${monthWeek(week, events, tasks).map((slots, index) => cell(week[index], slots)).join("")}</tr>`).join("")}</tbody>
       </table>`;
   }
 

@@ -605,6 +605,19 @@ try {
       await evaluate(`Object.keys(localStorage).filter((k) => k.includes("calendar")).forEach((k) => localStorage.removeItem(k))`);
       record("agenda-month-hidden-calendar", { ok: before && after === 0, before, after, keys });
     });
+    await step("agenda-month-bar", async () => {
+      await month("2030-06-10");
+      const seen = await evaluate(`(() => {
+        const parts = [...document.querySelectorAll('#pageView td li button[title="Camp"]')].map((b) => ({ box: b.getBoundingClientRect(), ground: getComputedStyle(b).backgroundColor, round: getComputedStyle(b).borderStartStartRadius + " " + getComputedStyle(b).borderEndEndRadius }));
+        const [thu, fri, sat, sun, mon, tue] = parts;
+        const legend = getComputedStyle(document.querySelector(".calendar-filter .dot")).backgroundColor;
+        return { parts: parts.length, joined: [[thu, fri], [fri, sat], [sat, sun], [mon, tue]].every(([a, b]) => a.box.right >= b.box.left && Math.abs(a.box.top - b.box.top) < 1), ends: [thu.round, fri.round, tue.round].join(" | "), one: new Set(parts.map((p) => p.ground)).size, dot: getComputedStyle(document.querySelector('#pageView td li button[title="Camp"] .dot')).backgroundColor === legend };
+      })()`);
+      await size(390, 844);
+      const phone = await evaluate(`(() => { const day = document.querySelector('[data-day="2030-06-07"]'); return [...day.querySelectorAll(".dot")].filter((d) => d.checkVisibility()).length; })()`);
+      await desk();
+      record("agenda-month-bar", { ok: seen.parts === 6 && seen.joined && seen.ends === "8px 0px | 0px 0px | 0px 8px" && seen.one === 1 && seen.dot && phone === 2, ...seen, phone });
+    });
     await step("agenda-month-keyboard", async () => {
       await month("2030-05-31");
       const trail = [];
@@ -685,7 +698,9 @@ try {
         await evaluate(`localStorage.setItem("helvyx-theme", "${theme}")`);
         await month("2030-06-26");
         const wide = await overflow();
+        const across = await evaluate(`document.querySelector(".agenda").getBoundingClientRect().width / innerWidth`);
         const faults = [...await evaluate(`${LAYOUT}(${width <= 390})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`])];
+        if (width >= 1280 && across < 0.9) faults.push(`only ${Math.round(across * 100)} % of the width`);
         record(`agenda-month-${width}-${theme}`, { ok: !faults.length, faults });
         await shot(`agenda-month-${width}-${theme}`);
       });
