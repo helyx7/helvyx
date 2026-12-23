@@ -3752,8 +3752,9 @@
           <label class="switch-field is-inline"><span>Journée entière</span><span class="switch"><input type="checkbox" role="switch" name="all_day" ${event?.all_day ? "checked" : ""}><span class="visually-hidden">Journée entière</span></span></label>
           <div class="form-grid">
             ${field("Début", `<input name="start" type="time" value="${event?.all_day ? "09:00" : timeInputValue(start)}">`)}
-            ${field("Fin", `<input name="end" type="time" value="${end && !event?.all_day ? timeInputValue(end) : ""}">`)}
+            ${field("Fin", `<input name="end" type="time" aria-describedby="eventEndDay" value="${end && !event?.all_day ? timeInputValue(end) : ""}">`)}
           </div>
+          <p class="field-hint" id="eventEndDay" aria-live="polite"></p>
           <div class="due-shortcuts" aria-label="Durée">${[[30, "30 min"], [60, "1 h"], [90, "1 h 30"], [120, "2 h"]].map(([minutes, label]) => `<button type="button" data-duration="${minutes}">${label}</button>`).join("")}</div>
           <label class="form-field all-day-end" ${event?.all_day ? "" : "hidden"}>Dernier jour<input name="last_day" type="date" value="${lastAllDay}"></label>`
           : `<p class="event-summary">${icons.clock}${esc(relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, new Date()))}${event.location ? ` · ${icons.pin}${esc(event.location)}` : ""}</p>`}
@@ -3798,12 +3799,33 @@
     });
     const form = dialog.querySelector("form");
     const errorBox = form.querySelector(".form-error");
+    // An error is said where the user looks, also when the form is longer than the screen.
+    new MutationObserver(() => { if (errorBox.textContent) errorBox.scrollIntoView({ block: "center" }); }).observe(errorBox, { childList: true });
     const allDay = form.elements.all_day;
+    // Whole days between the start and the end of the event as it was opened, the night over midnight not counted.
+    const clock = (value) => timeInputValue(value);
+    let longDays = event && end && !event.all_day
+      ? Math.max(0, Math.round((startOfLocalDay(new Date(end)) - startOfLocalDay(new Date(start))) / 86400000) - (clock(end) < clock(start) ? 1 : 0))
+      : 0;
+    // The day the event ends: the day it starts, or the next one when the end is earlier than the start.
+    const endDay = () => {
+      const { date, start: from, end: to } = form.elements;
+      if (!date.value || !to.value) return date.value;
+      return isoDate(addDays(new Date(`${date.value}T12:00:00`), longDays + (to.value < (from.value || "09:00") ? 1 : 0)));
+    };
+    const sayEndDay = () => {
+      const last = allDay && !allDay.checked ? endDay() : "";
+      const next = last && last !== form.elements.date.value;
+      const text = next ? `Finit ${last === isoDate(addDays(new Date(`${form.elements.date.value}T12:00:00`), 1)) ? "le lendemain, " : "le "}${formatDay(new Date(`${last}T12:00:00`))}.` : "";
+      const hint = form.querySelector("#eventEndDay");
+      if (hint && hint.textContent !== text) hint.textContent = text;
+    };
     const syncAllDay = () => {
       if (!allDay) return;
       form.elements.start.disabled = allDay.checked;
       form.elements.end.disabled = allDay.checked;
       form.querySelector(".all-day-end").hidden = !allDay.checked;
+      sayEndDay();
     };
     allDay?.addEventListener("change", syncAllDay);
     syncAllDay();
@@ -3811,16 +3833,19 @@
     dialog.querySelectorAll('[data-due-target="event"] button').forEach((button) => button.addEventListener("click", () => {
       form.elements.date.value = button.dataset.date;
       form.dataset.dirty = "1";
+      sayEndDay();
     }));
     dialog.querySelectorAll("[data-duration]").forEach((button) => button.addEventListener("click", () => {
       if (allDay.checked) { allDay.checked = false; syncAllDay(); }
       const [hours, minutes] = (form.elements.start.value || "09:00").split(":").map(Number);
-      const endMinutes = Math.min(hours * 60 + minutes + Number(button.dataset.duration), 23 * 60 + 59);
+      longDays = 0;
+      const endMinutes = (hours * 60 + minutes + Number(button.dataset.duration)) % 1440;
       form.elements.start.value ||= "09:00";
       form.elements.end.value = `${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`;
       form.dataset.dirty = "1";
+      sayEndDay();
     }));
-    form.addEventListener("input", () => { form.dataset.dirty = "1"; });
+    form.addEventListener("input", () => { form.dataset.dirty = "1"; sayEndDay(); });
     const noteTab = bindEventNote(form);
     if (event) bindEventLinks(dialog, event);
     const send = async (path, options, message) => {
@@ -3874,7 +3899,7 @@
         endAt = last && last !== date ? last : null;
       } else {
         startAt = combineDue(date, values.get("start") || "09:00");
-        endAt = values.get("end") ? combineDue(date, values.get("end")) : null;
+        endAt = values.get("end") ? combineDue(endDay(), values.get("end")) : null;
         if (endAt && new Date(endAt) <= new Date(startAt)) { errorBox.textContent = "La fin doit être après le début."; return; }
       }
       const body = {

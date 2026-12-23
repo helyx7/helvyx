@@ -5,7 +5,7 @@
 //
 //   cargo build -p helvyx-cli && node scripts/test-ux.mjs [screenshot-dir]
 //
-// Starts a throwaway server (temp data, free ports unless PORT / CDP_PORT are set; UX_ONLY=base|history|phone|theme|look|month|day|agenda-look|actions;
+// Starts a throwaway server (temp data, free ports unless PORT / CDP_PORT are set; UX_ONLY=base|history|phone|theme|look|month|day|agenda-look|event-form|actions;
 // UX_WIDTHS=320,390 and, for look, UX_PAGES=today,login and UX_THEMES=noir (agenda-look takes the widths and themes too) run a part alone; HELVYX_BIN picks another binary) with sample data, drives Chromium over the
 // DevTools protocol (no npm package), writes one PNG per page and width plus results.json.
 // Needs `chromium` (or CHROMIUM=/path) and `sqlite3`. Exit code 1 when a check fails.
@@ -636,6 +636,56 @@ try {
     }
     }
     await evaluate(`localStorage.removeItem("helvyx-agenda-mode")`);
+  }
+
+  // ---------- event form: an end earlier than the start is the next day ----------
+  if (!only || only === "event-form") {
+    const local = (value) => { const d = new Date(value); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+    const stored = async (title) => { const list = await evaluate(`fetch("/api/events?from=2030-08-01T00:00:00Z&to=2030-08-31T00:00:00Z").then((r) => r.json())`); const found = list.find((event) => event.title === title); return found && { id: found.id, span: `${local(found.start_at)} - ${found.end_at ? local(found.end_at) : ""}` }; };
+    const set = (values) => evaluate(`(() => { const form = document.querySelector("#eventDialog form"); for (const [name, value] of Object.entries(${JSON.stringify(values)})) { form.elements[name].value = value; form.elements[name].dispatchEvent(new Event("input", { bubbles: true })); } })()`);
+    const hint = () => evaluate(`document.querySelector("#eventEndDay")?.textContent`);
+    const save = async () => { await evaluate(`document.querySelector('#eventDialog [type="submit"]').click()`); await sleep(900); };
+    const edit = async (id) => { await evaluate(`HelvyxUI.openEventDialog(${id})`); await until(`document.querySelector("#eventDialog[open]")`); await sleep(400); };
+    for (const width of picked("UX_WIDTHS", ["390", "1280"]).map(Number)) {
+      await step(`event-form-${width}`, async () => {
+        await size(width, height(width)); await go(`${BASE}/`); await login(); await go(`${BASE}/?view=calendar`);
+        const seen = {};
+        const night = `Soirée ${width}`;
+        await edit("null");
+        await set({ title: night, date: "2030-08-10", start: "22:00", end: "02:00" });
+        seen.says = await hint();
+        await save();
+        const made = await stored(night);
+        seen.created = made?.span;
+        await edit(made.id);
+        seen.opened = await hint();
+        await set({ title: `${night} b` }); await save();
+        seen.kept = (await stored(`${night} b`))?.span;
+        await edit(made.id);
+        await set({ end: "23:30" });
+        seen.sameDay = await hint();
+        await save();
+        seen.shortened = (await stored(`${night} b`))?.span;
+        await edit(made.id);
+        await set({ end: "01:00" }); await save();
+        seen.lengthened = (await stored(`${night} b`))?.span;
+        // Three days: saving another field keeps the last day.
+        const trip = await evaluate(`fetch("/api/events", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Trajet ${width}", start_at: new Date(2030, 7, 20, 9).toISOString(), end_at: new Date(2030, 7, 22, 17).toISOString() }) }).then((r) => r.json())`);
+        await go(`${BASE}/?view=calendar`);
+        await edit(trip.id); seen.trip = await hint();
+        await set({ location: "Gare" }); await save();
+        seen.tripKept = (await stored(`Trajet ${width}`))?.span;
+        // The error is on screen, wherever the form was scrolled.
+        await edit(trip.id);
+        await set({ title: "" });
+        await evaluate(`document.querySelectorAll("#eventDialog, #eventDialog *").forEach((el) => { el.scrollTop = 0; })`);
+        await save();
+        seen.error = await evaluate(`(() => { const box = document.querySelector("#eventDialog .form-error"); const r = box.getBoundingClientRect(); const top = document.elementFromPoint(r.left + 5, r.top + r.height / 2); return box.textContent + (box.contains(top) ? " (on screen)" : " (hidden)"); })()`);
+        await evaluate(`(() => { const d = document.querySelector("#eventDialog"); delete d.querySelector("form").dataset.dirty; d.close(); })()`);
+        const expected = { says: "Finit le lendemain, dimanche 11 août.", created: "8/10 22:00 - 8/11 02:00", opened: "Finit le lendemain, dimanche 11 août.", kept: "8/10 22:00 - 8/11 02:00", sameDay: "", shortened: "8/10 22:00 - 8/10 23:30", lengthened: "8/10 22:00 - 8/11 01:00", trip: "Finit le jeudi 22 août.", tripKept: "8/20 09:00 - 8/22 17:00", error: "Donne un titre à l’événement. (on screen)" };
+        record(`event-form-${width}`, { ok: Object.keys(expected).every((name) => seen[name] === expected[name]), wrong: Object.keys(expected).filter((name) => seen[name] !== expected[name]).map((name) => [name, seen[name], expected[name]]) });
+      });
+    }
   }
 
   // ---------- actions: the things the app is for, on PC and phone ----------
