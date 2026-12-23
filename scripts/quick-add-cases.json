@@ -110,5 +110,17 @@
   {"text": "Fête 5 mai 28 à midi", "title": "Fête", "date": "2028-05-05", "time": "12:00", "repeat": null},
   {"text": "Fête 5 mai 28 lundi", "title": "Fête 28", "date": "2027-05-05", "time": null, "repeat": null},
   {"text": "Fête lundi 5 mai", "title": "Fête", "date": "2027-05-05", "time": null, "repeat": null},
-  {"text": "Appel demain lundi", "title": "Appel", "date": "2026-12-15", "time": null, "repeat": null}
+  {"text": "Appel demain lundi", "title": "Appel", "date": "2026-12-15", "time": null, "repeat": null},
+  {"text": "Vitamine A", "title": "Vitamine A", "date": null, "time": null, "repeat": null},
+  {"text": "Aller à", "title": "Aller à", "date": null, "time": null, "repeat": null, "page": {"title": "Aller"}, "why": "La page retire un « à » ou « le » resté au bout du titre ; le serveur le garde."},
+  {"text": "Aller le", "title": "Aller le", "date": null, "time": null, "repeat": null, "page": {"title": "Aller"}, "why": "La page retire un « à » ou « le » resté au bout du titre ; le serveur le garde."},
+  {"text": "Aller de", "title": "Aller de", "date": null, "time": null, "repeat": null},
+  {"text": "Aller vers", "title": "Aller vers", "date": null, "time": null, "repeat": null},
+  {"text": "Aller a", "title": "Aller a", "date": null, "time": null, "repeat": null},
+  {"text": "à", "title": "à", "date": null, "time": null, "repeat": null},
+  {"text": "a", "title": "a", "date": null, "time": null, "repeat": null},
+  {"text": "le", "title": "le", "date": null, "time": null, "repeat": null},
+  {"text": "de", "title": "de", "date": null, "time": null, "repeat": null},
+  {"text": "vers", "title": "vers", "date": null, "time": null, "repeat": null},
+  {"text": "À", "title": "À", "date": null, "time": null, "repeat": null}
 ]
