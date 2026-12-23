@@ -101,6 +101,9 @@ try {
     await show(page, crash.id);
     await type(page, " tapé");
     await sleep(200);
+    // Its service worker shares the process: killed with it, it holds the next navigation for about 40 s (Chromium 159).
+    await page.send("ServiceWorker.enable");
+    await page.send("ServiceWorker.stopAllWorkers");
     page.send("Page.crash").catch(() => {}); // a dead page does not answer
     await sleep(500);
     const dead = page;

@@ -153,6 +153,9 @@ try {
     // The page dies without a word: no pagehide, no request. The decision goes after its delay.
     const crash = await add("crash");
     await tick(page, crash);
+    // Its service worker shares the process: killed with it, it holds the next navigation for about 40 s (Chromium 159).
+    await page.send("ServiceWorker.enable");
+    await page.send("ServiceWorker.stopAllWorkers");
     page.send("Page.crash").catch(() => {}); // a dead page does not answer
     await sleep(500);
     const dead = page;
