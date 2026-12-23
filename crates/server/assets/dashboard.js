@@ -5125,8 +5125,10 @@
     };
     const open = async (id) => { await flushNoteSave(); paint(id); };
     const paint = (id) => {
-      const note = notesUI.notes.find((n) => n.id === id);
-      if (!note) return close();
+      const held = notesUI.notes.find((n) => n.id === id);
+      if (!held) return close();
+      // The page may have taken a waiting draft since the list was read: what is shown is what a key press adds to.
+      const note = withDraft(held);
       notesUI.active = id;
       notesUI.doc = null;
       notesUI.tagError = "";
