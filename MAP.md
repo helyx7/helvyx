@@ -6,7 +6,7 @@ Self-hosted personal hub (Rust, axum, PostgreSQL). Pulls Outlook/Teams/SharePoin
 
 ## Run / build / test
 - check: `cargo check --workspace --all-targets` (must stay silent)
-- test: `scripts/test-db.sh start` (throwaway PostgreSQL in docker, port 55432), then `cargo test --workspace`
+- test: `scripts/test-db.sh start` (throwaway PostgreSQL 17 in docker, port 55432; `HELVYX_TEST_PG=18` for 18), then `cargo test --workspace`
 - run (dev): `cargo run -p helvyx-cli -- serve` (http://127.0.0.1:8787) or `npm run helvyx` (http://helvyx.localhost:8790)
 - build: `npm run build` = `cargo build --release -p helvyx-cli`
 - install as service: `./scripts/install.sh` (user service) or `./scripts/install.sh system` (system service, used on the server)
@@ -15,7 +15,7 @@ Self-hosted personal hub (Rust, axum, PostgreSQL). Pulls Outlook/Teams/SharePoin
 
 ## Layout
 - `crates/core/` — config (TOML + env), PostgreSQL pool (`db.rs`), `stamp.rs` (`timestamptz` read as `…Z` text), `testdb.rs` (one database per test), `sqlite_import.rs` (`helvyx db import-sqlite`), models, argon2 auth, ICS parser, readiness, `stats.rs` (Statistiques: agrégats de `GET /api/stats`, vue `viewStats` dans `assets/js/stats.js`)
-- `crates/core/migrations-pg/` — append-only PostgreSQL schema (never edit an applied file); baseline `0001_init.sql` = SQLite 0023 (ADR-018); `0002_long_keys.sql`, `0003_events_notifs.sql` (event details + task/event notification settings), `0004_obsidian_meta.sql` (planned/start dates + « absente de la note »), `0005_pg_dates_search.sql` (indexes for event spans and for search without accents)
+- `crates/core/migrations-pg/` — append-only PostgreSQL schema (never edit an applied file); baseline `0001_init.sql` = SQLite 0023 (ADR-018); `0002_long_keys.sql`, `0003_events_notifs.sql` (event details + task/event notification settings), `0004_obsidian_meta.sql` (planned/start dates + « absente de la note »), `0005_pg_dates_search.sql` (indexes for event spans and for search without accents), `0006_pg_search_indexes.sql` (ranked search: stored `search` columns, ADR-021; indexes for the inbox and `sync_runs`)
 - `crates/core/migrations/` — old SQLite schema, frozen at 0023, used only by the import
 - `crates/ingest/` — sync engine (dedup, blobs, categories); `src/sources/` = one file per source kind + registry (`ics.rs`, `rss.rs`, `caldav.rs`, `caldav_discovery.rs` (finds the calendars of an account from the server address), `webdav.rs`, `local.rs`, `forge.rs` (GitHub / GitLab issues and pull requests, read-only); `obsidian_parse.rs` reads one note's frontmatter/Dataview/tasks/links, shared with `enrichment.rs`; `vault_tasks.rs` turns task lines into tasks and tracks them across syncs); `src/dav_secret.rs` = CalDAV/WebDAV passwords in private files (ADR-017); `src/scheduler.rs` = automatic sync loop; `src/reminders.rs` = reminders, digest, dispatcher
 - `crates/notify/` — ntfy (JSON, action buttons, token) + desktop + quiet hours

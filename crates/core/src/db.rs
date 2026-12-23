@@ -326,4 +326,56 @@ mod tests {
             assert_eq!(text(index).await.len(), usize::from(trigrams));
         }
     }
+
+    /// 0006 on a database in use, with or without `pg_trgm`: same rows, and the vector follows each change.
+    #[tokio::test]
+    async fn ranked_search_migration_keeps_old_data() {
+        for trigrams in [true, false] {
+            let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
+            for migration in MIGRATOR.iter().filter(|m| m.version < 6) {
+                let sql = if trigrams {
+                    migration.sql.to_string()
+                } else {
+                    migration
+                        .sql
+                        .replace("EXISTS pg_trgm", "EXISTS pg_trgm_absent")
+                };
+                sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+            }
+            // The longest vectors: every word once, in letters of 1 and 3 bytes.
+            sqlx::raw_sql(
+                r#"INSERT INTO notes (title, body_md, tags) VALUES
+                       ('Réseau', 'texte', '["cours"]'),
+                       ('Long', (SELECT string_agg(to_hex(i), ' ') FROM generate_series(65536, 100000) i), 'pas du json'),
+                       ('漢字', (SELECT string_agg(chr(19968 + i % 20000) || chr(19968 + i / 7), ' ') FROM generate_series(1, 66000) i), '[]');
+                   INSERT INTO tasks (title, description) VALUES ('Tâche', NULL), ('Vide', '');
+                   INSERT INTO documents (title, path, sha256) VALUES (repeat('Très long ', 2000), 'p', 'h');"#,
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let text = async |sql: &str| -> Vec<String> {
+                sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap()
+            };
+            let all = "SELECT md5((to_jsonb(n) - 'search')::text) FROM notes n
+                       UNION ALL SELECT md5((to_jsonb(t) - 'search')::text) FROM tasks t
+                       UNION ALL SELECT md5((to_jsonb(d) - 'search')::text) FROM documents d ORDER BY 1";
+            let before = text(all).await;
+            assert_eq!(before.len(), 6);
+            let migration = MIGRATOR.iter().find(|m| m.version == 6).unwrap();
+            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+            assert_eq!(text(all).await, before);
+
+            let found = "SELECT title FROM notes WHERE search @@ search_query('reseau')";
+            assert_eq!(text(found).await, ["Réseau"]);
+            sqlx::raw_sql("UPDATE notes SET title = 'Autre' WHERE title = 'Réseau'")
+                .execute(&pool)
+                .await
+                .unwrap();
+            assert!(text(found).await.is_empty());
+            let index = "SELECT indexname::text FROM pg_indexes
+                         WHERE indexname IN ('tasks_description_trgm', 'documents_title_trgm')";
+            assert_eq!(text(index).await.len(), if trigrams { 2 } else { 0 });
+        }
+    }
 }

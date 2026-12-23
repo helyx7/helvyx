@@ -452,3 +452,32 @@ qui avaient le même événement s'écrasaient à chaque synchro, et un événem
 deux fois le même UID.
 
 **Conséquence** : le titre affiché est celui de la première source ajoutée, même si l'autre est plus récente.
+
+## ADR-021 — Recherche classée par pertinence
+
+**Date :** 2026-12-23. **État :** acceptée. Complète la partie « Recherche » de l'ADR-018.
+
+**Contexte** : la recherche triait par date. Un mot présent dans presque toutes les notes prenait 2,8 s sur 2 000 notes :
+PostgreSQL recalculait le vecteur de chaque texte au lieu d'utiliser l'index.
+
+**Décision** (migration 0006) :
+
+- `notes`, `tasks` et `documents` ont une colonne `search`, un `tsvector` calculé et stocké par PostgreSQL. Un mot du titre
+  pèse plus qu'une étiquette, et une étiquette plus que le texte.
+- Sans tri demandé, une recherche est triée par `ts_rank`. Un `sort` donné dans la requête gagne. Les notes épinglées restent
+  en tête.
+- Tâches et documents : le texte est aussi cherché tel quel, même au milieu d'un mot. Ces résultats viennent en dernier. Avec
+  un signe (« 100% », « doc-12 »), seule cette recherche exacte s'applique.
+- Une requête écrit `@@ (SELECT search_query($1))`. Sans la sous-requête, la fonction est recalculée à chaque ligne et l'index
+  peut être ignoré.
+
+**Rejeté** :
+
+- `ts_rank_cd` : il additionne les répétitions. Une note qui répète un mot 60 fois passait devant celle qui le porte en titre,
+  et le calcul était 3 à 25 fois plus lent.
+- Une colonne `search` dans `items` : les listes lisent `SELECT *` et transporteraient le vecteur. Les éléments gardent leur
+  index de 0001 et leur tri par date.
+- Une colonne virtuelle : PostgreSQL 18 seulement, et recalculée à chaque lecture.
+
+**Conséquence** : la migration réécrit trois tables (5 à 8 s pour 2 000 notes, 6 000 tâches et 5 000 documents). Si les règles de
+`unaccent` ou la configuration de recherche changent, les vecteurs stockés doivent être recalculés.
