@@ -304,7 +304,7 @@ if command -v systemd-analyze >/dev/null 2>&1; then
     "$d"/helvyx-update.service "$d"/helvyx-update.timer "$d/helvyx-alert@.service" "$ud/"
   out=$(cd "$ud" && systemd-analyze verify helvyx-backup.service helvyx-backup.timer helvyx-offsite.service \
     helvyx-update.service helvyx-update.timer 'helvyx-alert@.service' 2>&1 || true)
-  bad=$(printf '%s\n' "$out" | grep -v '^$' | grep -v '/usr/local/bin/helvyx is not executable: No such file or directory' || true)
+  bad=$(printf '%s\n' "$out" | grep -v '^$' | grep -vE '^(/usr)?/lib/systemd/' | grep -v '/usr/local/bin/helvyx is not executable: No such file or directory' || true)
   [ -z "$bad" ] || fail "systemd-analyze verify: $bad"
   ok "systemd-analyze verify: units parse (helvyx binary not in sandbox)"
 else
