@@ -2364,7 +2364,10 @@
         forgetDecision(id);
         sent = true;
       }
-      const next = Math.min(...storedDecisions().map((entry) => entry.until || Infinity));
+      const waiting = storedDecisions().filter((entry) => entry.until);
+      const known = decisionsSeen;
+      decisionsSeen = new Map(waiting.map((entry) => [decisionKey(entry), known.get(decisionKey(entry)) ?? performance.now()]));
+      const next = Math.min(...waiting.map((entry) => entry.until));
       // A clock set back must not hold a decision for longer than the delay itself.
       if (Number.isFinite(next)) state.decisionTimer = setTimeout(releaseDecisions, Math.min(Math.max(next - Date.now(), 0), UNDO_DELAY) + 1000);
     } finally {
@@ -2373,9 +2376,15 @@
     }
   }
 
-  // The delay of a page that died (crash, battery) is over: its decision may go. A cancelled one is no longer stored.
+  // When this page first saw each waiting decision, on a clock that nobody sets.
+  let decisionsSeen = new Map();
+  const decisionKey = (entry) => `${entry.id}:${entry.until}`;
+  const delayOver = (entry) => entry.until <= Date.now() || performance.now() - decisionsSeen.get(decisionKey(entry)) >= UNDO_DELAY;
+
+  // The delay of a page that died (crash, battery) is over: its decision may go. A cancelled one is no longer stored, and
+  // one whose own delay still runs waits for the next turn: another window may still cancel it.
   function releaseDecisions() {
-    writeDecisions(storedDecisions().map((entry) => (entry.id === state.pendingAction?.id ? entry : { ...entry, until: 0 })));
+    writeDecisions(storedDecisions().map((entry) => (entry.id === state.pendingAction?.id || !delayOver(entry) ? entry : { ...entry, until: 0 })));
     sendStoredDecisions();
   }
 
@@ -2396,7 +2405,8 @@
     toast(TASK_MESSAGES[action], {
       label: "Annuler",
       run: () => {
-        if (state.pendingAction?.id !== id) {
+        // Past the delay another window may have sent it, even if this page's timer is late (the computer slept).
+        if (state.pendingAction?.id !== id || Date.now() >= state.pendingAction.entry.until) {
           toast("Trop tard : l’action est déjà envoyée.");
           return;
         }
