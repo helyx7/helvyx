@@ -287,15 +287,15 @@ fn piece_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> 
     if let Some((a, b)) = split_range(n) {
         return Some((1, Piece::Range(a, b)));
     }
-    if let Some(a) = parse_time(n) {
+    if let Some((used, a)) = time_at(toks, i) {
         // "14h - 16h", "14h à 16h", "14:00-16:00" spaced out.
         let sep_ok = toks
-            .get(i + 1)
+            .get(i + used)
             .is_some_and(|sep| matches!(sep.n.as_str(), "-" | "–" | "a"));
-        if let (true, Some(b)) = (sep_ok, toks.get(i + 2).and_then(|x| parse_time(&x.n))) {
-            return Some((3, Piece::Range(a, b)));
+        if let (true, Some((more, b))) = (sep_ok, time_at(toks, i + used + 1)) {
+            return Some((used + 1 + more, Piece::Range(a, b)));
         }
-        return Some((1, Piece::Time(a)));
+        return Some((used, Piece::Time(a)));
     }
 
     match n {
@@ -333,7 +333,11 @@ fn date_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Option<Na
     }
     let day_no = ordinal(n).filter(|d| *d < 100)?;
     let month = month_of(&toks.get(i + 1)?.n)?;
-    let year = toks.get(i + 2).and_then(|y| year_of(&y.n));
+    // The 14 of "3 mars 14 h" is an hour, not 2014.
+    let year = toks
+        .get(i + 2)
+        .filter(|_| time_at(toks, i + 2).is_none())
+        .and_then(|y| year_of(&y.n));
     let used = if year.is_some() { 3 } else { 2 };
     Some((used, full_date(day_no, month, year, today)))
 }
@@ -506,6 +510,27 @@ fn tag_of(orig: &str) -> Option<String> {
 fn split_range(n: &str) -> Option<(NaiveTime, NaiveTime)> {
     let (a, b) = n.split_once(['-', '–'])?;
     Some((parse_time(a)?, parse_time(b)?))
+}
+
+/// A time at token `i`, also spaced out like on the page ("14 h", "14 h 30", "14h 30"):
+/// how many tokens it uses, and the time.
+fn time_at(toks: &[Tok], i: usize) -> Option<(usize, NaiveTime)> {
+    let mut text = toks.get(i)?.n.clone();
+    let mut used = 1;
+    let next = |used: usize| toks.get(i + used).map(|t| t.n.as_str());
+    if num(&text).is_some() {
+        let h = next(used).filter(|h| h.starts_with('h'))?;
+        text.push_str(h);
+        used += 1;
+    }
+    if text.ends_with('h')
+        && parse_time(&text).is_some()
+        && let Some(m) = next(used).filter(|m| m.len() == 2 && num(m).is_some_and(|m| m < 60))
+    {
+        text.push_str(m);
+        used += 1;
+    }
+    parse_time(&text).map(|t| (used, t))
 }
 
 /// "14h", "14h30", "14:30". Hours 0–23, minutes 0–59.
@@ -990,6 +1015,31 @@ mod tests {
             ("Facture 18/12/2027", "Facture", "2027-12-18", None),
             ("Déclaration 18.12", "Déclaration", "2026-12-18", None),
             ("Payer le 1er du mois", "Payer", "2027-01-01", None),
+            ("Réunion 3 mars 14 h", "Réunion", "2027-03-03 14:00", None),
+            (
+                "Réunion 3 mars à 14 h 30",
+                "Réunion",
+                "2027-03-03 14:30",
+                None,
+            ),
+            ("Réunion 3 mars 14 h30", "Réunion", "2027-03-03 14:30", None),
+            ("Réunion 3 mars 14h 30", "Réunion", "2027-03-03 14:30", None),
+            ("Dossier 3 mars, 14h", "Dossier", "2027-03-03 14:00", None),
+            ("Réunion 3 mars 2027", "Réunion", "2027-03-03", None),
+            (
+                "Réunion 3 mars 2027 14 h",
+                "Réunion",
+                "2027-03-03 14:00",
+                None,
+            ),
+            ("Réunion 3 mars 27", "Réunion", "2027-03-03", None),
+            (
+                "Cours 3 mars 14 h - 16 h",
+                "Cours",
+                "2027-03-03 14:00",
+                None,
+            ),
+            ("Révision 24 h du Mans", "Révision 24 h du Mans", "-", None),
             // Accents typed as separate characters.
             ("Dossier 1er fe\u{301}vrier", "Dossier", "2027-02-01", None),
         ];
