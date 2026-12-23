@@ -251,6 +251,7 @@ pub async fn test_source(
     let latency_ms = started.elapsed().as_millis() as u64;
     Ok(match result {
         Ok(fetched) => {
+            let skipped = fetched.skipped_note();
             let items = fetched.items.unwrap_or_default();
             TestReport {
                 ok: true,
@@ -267,7 +268,8 @@ pub async fn test_source(
                     n => format!("Connexion réussie : {n} éléments trouvés."),
                 },
                 detail: (fetched.unreadable > 0)
-                    .then(|| format!("{} élément(s) illisible(s)", fetched.unreadable)),
+                    .then(|| format!("{} élément(s) illisible(s)", fetched.unreadable))
+                    .or(skipped),
             }
         }
         Err(e) => {

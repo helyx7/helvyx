@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="Licence AGPL-3.0-or-later" src="https://img.shields.io/badge/licence-AGPL--3.0--or--later-ff5268"></a>
-  <img alt="Version 0.3.1.6" src="https://img.shields.io/badge/version-0.3.1.6-ff5268">
+  <img alt="Version 0.3.1.7" src="https://img.shields.io/badge/version-0.3.1.7-ff5268">
   <a href="https://github.com/helyx7/helvyx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/helyx7/helvyx/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
@@ -22,6 +22,8 @@ réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’aff
 <table><tr><td width="40%"><img src="docs/screenshots/today-desktop-blanc.png" alt="Le même écran Aujourd’hui en thème Blanc" width="100%"></td>
 <td width="40%"><img src="docs/screenshots/agenda-desktop.png" alt="L’agenda de la semaine en thème Noir, avec les échéances sous chaque jour" width="100%"></td>
 <td width="20%"><img src="docs/screenshots/today-phone.png" alt="L’écran Aujourd’hui sur téléphone, avec la barre de menu en bas" width="100%"></td></tr></table>
+
+<p align="center"><img src="docs/screenshots/notes-desktop.png" alt="La page Notes en thème Noir : la liste des notes à gauche, le plan d’un exposé ouvert à droite" width="100%"></p>
 
 ## Fonctionnalités
 
@@ -43,6 +45,7 @@ réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’aff
 
 **Partout**
 - **PWA et APK Android** : installable sur Chrome, Android, Safari et iOS avec vue hors ligne ; APK TWA signée, mêmes données que la PWA
+- **Widget pour PC** : les tâches et l’agenda du jour dans Waybar (Linux) ou SwiftBar (macOS), voir [docs/guides/WIDGET.md](docs/guides/WIDGET.md)
 - **Téléphone** : barre de menu en bas, menu « Plus », bouton de recherche dédié
 - **Palette `Ctrl K` et raccourcis** : chercher dans tâches, événements, notes et documents, ou créer une tâche ; `?` ouvre la liste, `g` puis une lettre change de page
 

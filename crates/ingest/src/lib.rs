@@ -29,6 +29,8 @@ pub struct SyncOutcome {
     pub skipped: i64,
     pub failed: i64,
     pub error: Option<String>,
+    /// What the source holds but could not be imported; the sync itself went well.
+    pub warning: Option<String>,
 }
 
 pub struct Engine {
@@ -237,7 +239,17 @@ impl Engine {
         // 304 Not Modified: the stored items are still the feed. Nothing is
         // upserted and nothing is removed, so an unchanged feed never deletes events.
         let mut outcome = SyncOutcome::default();
-        let unreadable = fetched.unreadable;
+        for file in &fetched.skipped {
+            tracing::warn!("{} : fichier non importé : {file}", source.name);
+        }
+        outcome.warning = (fetched.unreadable > 0)
+            .then(|| {
+                format!(
+                    "{} événement(s) illisible(s) dans le flux",
+                    fetched.unreadable
+                )
+            })
+            .or_else(|| fetched.skipped_note());
         let refreshed = fetched.items.is_some();
         if let Some(items) = fetched.items {
             // An ICS feed or a CalDAV answer is a full snapshot: remember what it still contains,
@@ -319,7 +331,7 @@ impl Engine {
                  WHERE id = ?",
             )
             .bind(refreshed)
-            .bind((unreadable > 0).then(|| format!("{unreadable} événement(s) illisible(s) dans le flux")))
+            .bind(&outcome.warning)
             .bind(source.id)
             .execute(&self.pool)
             .await;
@@ -1720,6 +1732,40 @@ mod http_cache_tests {
             .await
             .unwrap()
             .0
+    }
+
+    #[tokio::test]
+    async fn a_file_too_large_is_named_in_the_result_of_the_sync() {
+        let (engine, pool) = feed_engine(1).await;
+        let dir = std::env::temp_dir().join(format!("helvyx-large-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Cours")).unwrap();
+        std::fs::write(dir.join("petit.txt"), "ok").unwrap();
+        std::fs::create_dir_all(engine.cfg.blobs_dir()).unwrap();
+        // Sparse: a size, no data on the disk.
+        let film = std::fs::File::create(dir.join("Cours/film.pdf")).unwrap();
+        film.set_len((50 << 20) + 1).unwrap();
+        sqlx::query("UPDATE sources SET kind = 'local', config = ? WHERE id = 1")
+            .bind(serde_json::json!({ "path": dir }).to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let reload =
+            || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
+        let expected = "1 fichier(s) non importé(s) : Cours/film.pdf (51 Mo, 50 Mo au plus)";
+        let outcome = engine.sync_source(&reload().await.unwrap()).await;
+        assert_eq!((outcome.new, outcome.failed), (1, 0));
+        assert_eq!(outcome.warning.as_deref(), Some(expected));
+        // Kept on the source: the page and `helvyx doctor` show it.
+        let stored = reload().await.unwrap().unreadable_note;
+        assert_eq!(stored.as_deref(), Some(expected));
+        // Gone with the file.
+        std::fs::remove_file(dir.join("Cours/film.pdf")).unwrap();
+        assert_eq!(
+            engine.sync_source(&reload().await.unwrap()).await.warning,
+            None
+        );
+        assert_eq!(reload().await.unwrap().unreadable_note, None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

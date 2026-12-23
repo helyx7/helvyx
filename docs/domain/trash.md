@@ -37,7 +37,10 @@ tâches terminées ou retirées.
 - Élément : pierre tombale `status = 'purged'`.
 
 La synchro n'écrit jamais `trashed_at`, `decided_at`, `archived` ni `purged` (champs locaux d'un
-événement : [events.md](events.md#manuel-ou-synchronisé)).
+événement : [events.md](events.md#manuel-ou-synchronisé)). Une exception : si l'utilisateur avait
+choisi une date d'échéance différente de celle de la source, que la source change ensuite sa propre
+date, et que les deux dates diffèrent, la synchro remet l'élément lié en `new` et efface son
+`decided_at`.
 
 ## Délais
 

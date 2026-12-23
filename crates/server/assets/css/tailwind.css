@@ -1,0 +1,30 @@
+/* Entry of the web styles. Build: bash scripts/css.sh. It writes ../dashboard.css, which is committed: never edit that file.
+   No preflight: almanach.css has its own reset. Both parts are layers, so a utility wins over an older rule. */
+@layer almanach, utilities;
+@import "./almanach.css" layer(almanach);
+@import "tailwindcss/utilities" layer(utilities) source(none);
+@source "../dashboard.js";
+@source "../../src/dashboard.html";
+/* Plain JavaScript words, not classes. Take one out of this list before using it as a utility. */
+@source not inline("{filter,resize,table,transform,transition,visible}");
+
+/* hover: is plain :hover, as in almanach.css. Tailwind limits it to devices that report a hover pointer. */
+@custom-variant hover (&:hover);
+
+/* Names only: the values stay in almanach.css, so a theme change reaches the utilities. Tailwind's own theme is not loaded. */
+@theme inline reference {
+  --*: initial;
+  --spacing: 4px;
+  --breakpoint-narrow: 360px; --breakpoint-tablet: 801px; --breakpoint-wide: 1241px;
+  --color-ink: var(--ink); --color-ink2: var(--ink2); --color-line: var(--line); --color-rub: var(--rub); --color-transparent: transparent;
+  --font-display: var(--font-display);
+  --font-weight-normal: 400; --font-weight-medium: 500;
+}
+
+/* Type roles of DESIGN.md, section 3. One shorthand each, as in almanach.css: it also resets the figures to those of the font.
+   A leading-* utility beside a role changes its line height. */
+@utility type-h3 { font: 500 20px/var(--tw-leading, 24px) var(--font-display); }
+@utility type-title { font: 500 16px/var(--tw-leading, 24px) var(--font); }
+@utility type-body { font: 16px/var(--tw-leading, 24px) var(--font); }
+@utility type-small { font: 14px/var(--tw-leading, 20px) var(--font); }
+@utility type-meta { font: 13px/var(--tw-leading, 18px) var(--font); }

@@ -527,6 +527,20 @@ try {
         await click('dialog[open] button[type="submit"]');
         return eventually(() => evaluate(`fetch("/api/events").then((r) => r.text()).then((t) => t.includes(${JSON.stringify(`${title} événement`)}))`));
       });
+      // Keyboard triage: Space on a checkbox, then the letter; the focus goes to the next row, never to the top of the page.
+      for (const [name, key] of [["inbox-e", "e"], ["inbox-trash", "#"]]) await act(name, async () => {
+        sql(`PRAGMA busy_timeout = 5000; INSERT INTO items (source_id, external_id, kind, title) SELECT 50, '${at}-${name}-' || value, 'mail', '${name} ' || value FROM json_each('[1,2,3]')`);
+        await go(`${BASE}/?view=inbox`);
+        const row = (which) => `[...document.querySelectorAll(".inbox-row")][${which}]`;
+        await until(`${row(2)}`);
+        const [first, second] = await evaluate(`[${row(0)}.dataset.id, ${row(1)}.dataset.id]`);
+        await evaluate(`${row(0)}.querySelector("input").focus()`);
+        for (const [pressed, text] of [["Space", " "], [key, key]]) {
+          await send("Input.dispatchKeyEvent", { type: "keyDown", key: text, code: pressed === "Space" ? "Space" : "", text, windowsVirtualKeyCode: pressed === "Space" ? 32 : 0 });
+          await send("Input.dispatchKeyEvent", { type: "keyUp", key: text, code: pressed === "Space" ? "Space" : "", windowsVirtualKeyCode: pressed === "Space" ? 32 : 0 });
+        }
+        return eventually(() => evaluate(`!document.querySelector('.inbox-row[data-id="${first}"]') && document.activeElement.closest(".inbox-row")?.dataset.id === "${second}"`));
+      });
       await act("theme-kept", async () => {
         await go(`${BASE}/?view=settings`);
         await evaluate(`HelvyxUI.showSettingsSection("appearance")`);

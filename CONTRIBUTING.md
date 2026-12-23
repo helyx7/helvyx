@@ -17,11 +17,24 @@ cargo test --workspace
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 bash scripts/test-self-update.sh     # si tu touches à la mise à jour
-node --check crates/server/assets/dashboard.js   # si tu touches à l'interface
 ```
 
-L'interface est en JavaScript et CSS simples, embarqués dans le binaire : pas de build,
-pas de dépendance npm. Garde-le comme ça.
+Si tu touches à l'interface :
+
+```bash
+node --check crates/server/assets/dashboard.js
+bash scripts/css.sh                  # après un changement de style : recompile dashboard.css
+node scripts/test-filters.mjs        # recherches
+node scripts/test-quick-add.mjs      # dates de l'ajout rapide
+node scripts/test-leave.mjs          # une tâche cochée survit au départ de la page
+```
+
+`test-leave` a besoin de Chromium et de Node 22 ou plus. La CI ne le lance pas : lance-le toi-même.
+
+L'interface est embarquée dans le binaire. `cargo build` n'a besoin ni de Node, ni du réseau. Le
+JavaScript est servi tel quel, sans dépendance npm : garde-le comme ça. Le CSS est compilé par
+`scripts/css.sh` et le résultat est dans Git : change les sources dans `crates/server/assets/css/`,
+jamais `dashboard.css` (ADR-019).
 
 ## Commits et pull requests
 
