@@ -54,7 +54,7 @@ const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--r
   "--disable-backgrounding-occluded-windows", "--disable-gpu", `--user-data-dir=${join(tmp, "chrome")}`, "about:blank"], { stdio: "ignore", detached: true });
 // `chromium` is often a wrapper script: kill the whole process group, or the browser outlives the check.
 const killGroup = (child) => { try { process.kill(-child.pid, "SIGTERM"); } catch { /* already gone */ } };
-const stop = () => { killGroup(chrome); killGroup(server); if (firstRun) killGroup(firstRun.child); rmSync(tmp, { recursive: true, force: true }); };
+const stop = () => { killGroup(chrome); killGroup(server); if (firstRun) killGroup(firstRun.child); rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); };
 process.on("SIGINT", () => { stop(); process.exit(130); });
 process.on("SIGTERM", () => { stop(); process.exit(143); });
 
@@ -354,7 +354,7 @@ try {
   });
   }
   const login = () => evaluate(`fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
-  const height = (w) => (w <= 800 ? (w === 320 ? 640 : 844) : w === 768 ? 1024 : 900);
+  const height = (w) => (w <= 800 ? (w === 320 ? 640 : 844) : w === 768 ? 1024 : w >= 1920 ? w * 9 / 16 : 900);
 
   // ---------- look: contrast, touch targets, overflow, cut text, in both themes ----------
   // Ported from the design checks (almanach-v2/_build/check.mjs). Only the open dialog is read when there is one.
@@ -389,19 +389,20 @@ try {
         // As in the design check: a title in a row of 44 px or more counts the row.
         const row = el.matches(".task-title, .task-card-title") && el.closest("li, article, .task-row")?.getBoundingClientRect();
         // Seven day buttons cannot each be 44 px wide on the narrowest phones: 36 px is accepted there.
-        const narrowest = el.matches(".agenda-chip, .month-day") && innerWidth < 360 ? 35.5 : 43.5;
+        const narrowest = el.matches(".month-day") && innerWidth < 360 ? 35.5 : 43.5;
         if ((box.height < 43.5 || box.width < narrowest) && !(row && row.height >= 43.5)) out.push("target " + Math.round(box.width) + "x" + Math.round(box.height) + " " + name(el));
       }
     }
     return [...new Set(out)];
   })`;
   // Every text against the colour really behind it. A canvas turns any CSS colour (oklab, color-mix) into bytes.
-  const CONTRAST = `(() => {
-    const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+  const COLOURS = `const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
     const rgba = (css) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1); const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data; return [r, g, b, a / 255]; };
     const mix = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3])).concat(1);
     const lum = (c) => { const f = c.slice(0, 3).map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
-    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };`;
+  const CONTRAST = `(() => {
+    ${COLOURS}
     const behind = (el) => {
       const layers = [];
       for (let n = el; n; n = n.parentElement) { const c = rgba(getComputedStyle(n).backgroundColor); if (c[3]) layers.push(c); if (c[3] === 1 || n.matches("dialog")) break; }
@@ -463,7 +464,7 @@ try {
   }
 
   // ---------- agenda: the Mois and Jour views, on fixed dates far from today ----------
-  if (!only || ["month", "day", "agenda-look"].includes(only)) {
+  if (!only || ["month", "day", "agenda-look", "agenda-cards"].includes(only)) {
     const at = (day, hour = 0, minute = 0) => `'${new Date(2030, 5, day, hour, minute).toISOString()}'`;
     sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual, rrule) VALUES
       ('a1', 'Camp', ${at(6)}, ${at(12)}, 1, 1, NULL), ('a2', 'Voyage', ${at(7, 9)}, ${at(9, 17)}, 0, 1, NULL),
@@ -491,6 +492,65 @@ try {
     // Each block of the hour grid: title, hours from midnight as drawn, column / width in tenths.
     const blocks = () => evaluate(`(() => { const grid = document.querySelector("[data-hours]"); const zero = Number(grid.dataset.from); const box = grid.querySelector("ul").getBoundingClientRect(); return [...grid.querySelectorAll(".day-event")].map((b) => { const r = b.parentElement.getBoundingClientRect(); const hour = (y) => Math.round(((y - box.top) / 56 + zero) * 100) / 100; return { title: b.querySelector(".truncate").textContent, from: hour(r.top), to: hour(r.bottom), left: Math.round(100 * (r.left - box.left) / box.width), width: Math.round(100 * r.width / box.width), text: b.innerText.replace(/\\s+/g, " ") }; }); })()`);
     await desk(); await login();
+    // Week and list, from Monday 9 September 2030. Sources 61, 67 and 62 have automatic colours that would meet; 63 is chosen, violet.
+    const sept = (day, hour = 0) => `'${new Date(2030, 8, day, hour).toISOString()}'`;
+    sql(`INSERT INTO sources (id, kind, name, config, color) VALUES (61, 'ics', 'Cours', '{"n":61}', NULL), (67, 'ics', 'Sport', '{"n":67}', NULL), (62, 'ics', 'Famille', '{"n":62}', NULL), (63, 'ics', 'Travail', '{"n":63}', '285');
+      INSERT INTO items (id, source_id, kind, external_id, title) VALUES (961, 61, 'event', 'k61', 'Mathématiques'), (967, 67, 'event', 'k67', 'Course à pied'), (962, 62, 'event', 'k62', 'Souper'), (963, 63, 'event', 'k63', 'Réunion de projet');
+      INSERT INTO events (uid, item_id, title, start_at, end_at, all_day, location) VALUES ('k61', 961, 'Mathématiques', ${sept(9, 8)}, ${sept(9, 10)}, 0, 'Salle B204'), ('k67', 967, 'Course à pied', ${sept(10, 12)}, ${sept(10, 13)}, 0, 'Bord du lac'),
+        ('k62', 962, 'Souper', ${sept(13, 19)}, ${sept(13, 22)}, 0, NULL), ('k63', 963, 'Réunion de projet', ${sept(11, 10)}, ${sept(11, 12)}, 0, 'Salle 12');
+      INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('k1', 'Marché', ${sept(13)}, ${sept(15)}, 1, 1);
+      INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Réserver le train', ${sept(13, 16)}, 0, 'manual');
+      INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Payer le loyer', '${new Date(new Date().setHours(0, 1, 0, 0)).toISOString()}', 0, 'manual');`);
+    const view = async (mode, value) => { await evaluate(`localStorage.setItem("helvyx-agenda-mode", "${mode}")`); await go(`${BASE}/?view=calendar`); if (value) { await evaluate(`HelvyxUI.openAgendaDay("${value}").then(() => HelvyxUI.setAgendaMode("${mode}"))`); await until(`document.querySelector('.agenda-views [aria-pressed="true"]').textContent.trim() !== "Jour" && document.querySelector("#pageView").innerText.includes("Mathématiques")`); } await sleep(300); };
+    if (!only || only === "agenda-cards") {
+    await step("agenda-cards-colours", async () => {
+      await view("week", "2030-09-09");
+      const seen = await evaluate(`(() => {
+        const hue = (el) => Number(getComputedStyle(el).getPropertyValue("--hue")), colour = (el) => getComputedStyle(el).backgroundColor;
+        const legend = Object.fromEntries([...document.querySelectorAll(".calendar-filter")].map((l) => [l.innerText.trim(), { hue: hue(l), dot: colour(l.querySelector(".dot")) }]));
+        const cards = Object.fromEntries([...document.querySelectorAll(".event-card")].map((c) => [c.querySelector(".event-card-title").textContent, { hue: hue(c), dot: colour(c.querySelector(".dot")), ground: colour(c), says: c.innerText, bold: Number(getComputedStyle(c.querySelector(".event-card-title")).fontWeight), icon: c.querySelector("svg")?.getBoundingClientRect().height || 0 }]));
+        const task = [...document.querySelectorAll(".agenda-task")].find((t) => t.innerText.includes("Réserver"));
+        return { legend, cards, task: { ring: getComputedStyle(task.querySelector(".ring-dot")).boxShadow, ground: colour(task) } };
+      })()`);
+      const faults = [];
+      const pairs = { Mathématiques: "Cours", "Course à pied": "Sport", Souper: "Famille", "Réunion de projet": "Travail" };
+      for (const [title, name] of Object.entries(pairs)) {
+        const card = seen.cards[title], entry = seen.legend[name];
+        if (!card || !entry || card.dot !== entry.dot) faults.push(`${title}: not the dot of ${name}`);
+        if (!card?.says.includes(name)) faults.push(`${title}: does not say ${name}`);
+      }
+      if (Object.values(seen.cards).some((card) => card.bold < 600 || card.icon > 16)) faults.push("a title is not bold, or an icon is too big");
+      const hues = Object.values(seen.legend).map((entry) => entry.hue);
+      hues.forEach((a, i) => hues.slice(i + 1).forEach((b) => { const gap = Math.min(Math.abs(a - b), 360 - Math.abs(a - b)); if (gap < 25) faults.push(`hues ${a} and ${b}`); }));
+      if (seen.legend.Travail?.hue !== 285) faults.push("a chosen colour moved");
+      if (new Set(Object.values(seen.cards).map((card) => card.ground)).size < 5) faults.push("two calendars with one ground");
+      if (!seen.task.ring.includes("inset") || Object.values(seen.cards).some((card) => card.ground === seen.task.ground)) faults.push("a task looks like an event");
+      record("agenda-cards-colours", { ok: !faults.length, faults, hues: Object.fromEntries(Object.entries(seen.legend).map(([name, entry]) => [name, entry.hue])) });
+    });
+    await step("agenda-cards-late", async () => {
+      await view("week");
+      const seen = await evaluate(`(() => { const t = [...document.querySelectorAll(".agenda-task")].find((x) => x.innerText.includes("Payer le loyer")); const probe = Object.assign(document.createElement("i"), { style: "color:var(--rub)" }); document.body.append(probe); const rub = getComputedStyle(probe).color; probe.remove(); return { text: t.innerText, red: getComputedStyle(t).color === rub, today: document.querySelectorAll(".agenda-day.is-today").length }; })()`);
+      record("agenda-cards-late", { ok: seen.text.includes("à décider") && seen.red && seen.today === 1, ...seen });
+    });
+    // Any hue can come from a calendar: every text of a card, on each of them.
+    for (const theme of ["noir", "blanc"]) await step(`agenda-cards-contrast-${theme}`, async () => {
+      await evaluate(`localStorage.setItem("helvyx-theme", "${theme}")`);
+      await view("week", "2030-09-09");
+      const faults = await evaluate(`(() => { const cards = [...document.querySelectorAll(".event-card")], out = []; for (const soft of [false, true]) for (let hue = 0; hue < 360; hue += 10) { cards.forEach((c, i) => { c.style.setProperty("--hue", (hue + i) % 360); c.classList.toggle("tint", !soft); c.classList.toggle("tint-past", soft); c.style.transition = "none"; if (i === 0) c.querySelector(".event-card-title").style.color = "var(--rub)"; }); for (const fault of ${CONTRAST}) out.push(hue + (soft ? " past " : " ") + fault); } return out; })()`);
+      // A dot is a sign, not a text: 3:1 on both tints, and in the filter.
+      faults.push(...await evaluate(`(() => { ${COLOURS}
+        const card = document.querySelector(".event-card"), filter = document.querySelector(".calendar-filter"), out = [];
+        for (let hue = 0; hue < 360; hue += 5) for (const kind of ["tint", "tint-past", "filter"]) {
+          const box = kind === "filter" ? filter : card, mark = box.querySelector(".dot");
+          box.style.setProperty("--hue", hue); if (box === card) { card.classList.toggle("tint", kind === "tint"); card.classList.toggle("tint-past", kind === "tint-past"); }
+          const value = ratio(rgba(getComputedStyle(mark).backgroundColor), rgba(getComputedStyle(box).backgroundColor));
+          if (value < 3) out.push("dot " + hue + " " + kind + " " + value.toFixed(2));
+        }
+        return out; })()`));
+      record(`agenda-cards-contrast-${theme}`, { ok: !faults.length, count: faults.length, faults: faults.slice(0, 12) });
+      await evaluate(`localStorage.removeItem("helvyx-theme")`);
+    });
+    }
     if (!only || only === "month") {
     await step("agenda-month-events", async () => {
       await month("2030-06-26");
@@ -556,6 +616,19 @@ try {
       await evaluate(`Object.keys(localStorage).filter((k) => k.includes("calendar")).forEach((k) => localStorage.removeItem(k))`);
       record("agenda-month-hidden-calendar", { ok: before && after === 0, before, after, keys });
     });
+    await step("agenda-month-bar", async () => {
+      await month("2030-06-10");
+      const seen = await evaluate(`(() => {
+        const parts = [...document.querySelectorAll('#pageView td li button[title="Camp"]')].map((b) => ({ box: b.getBoundingClientRect(), ground: getComputedStyle(b).backgroundColor, round: getComputedStyle(b).borderStartStartRadius + " " + getComputedStyle(b).borderEndEndRadius }));
+        const [thu, fri, sat, sun, mon, tue] = parts;
+        const legend = getComputedStyle(document.querySelector(".calendar-filter .dot")).backgroundColor;
+        return { parts: parts.length, joined: [[thu, fri], [fri, sat], [sat, sun], [mon, tue]].every(([a, b]) => a.box.right >= b.box.left && Math.abs(a.box.top - b.box.top) < 1), ends: [thu.round, fri.round, tue.round].join(" | "), one: new Set(parts.map((p) => p.ground)).size, dot: getComputedStyle(document.querySelector('#pageView td li button[title="Camp"] .dot')).backgroundColor === legend };
+      })()`);
+      await size(390, 844);
+      const phone = await evaluate(`(() => { const day = document.querySelector('[data-day="2030-06-07"]'); return [...day.querySelectorAll(".dot")].filter((d) => d.checkVisibility()).length; })()`);
+      await desk();
+      record("agenda-month-bar", { ok: seen.parts === 6 && seen.joined && seen.ends === "8px 0px | 0px 0px | 0px 8px" && seen.one === 1 && seen.dot && phone === 2, ...seen, phone });
+    });
     await step("agenda-month-keyboard", async () => {
       await month("2030-05-31");
       const trail = [];
@@ -612,6 +685,19 @@ try {
       record("agenda-day-navigation", { ok: trail.slice(0, 3).join(" | ") === "Jeudi 1 août 2030 | Vendredi 2 août 2030 | Jeudi 1 août 2030" && focus === "Jour précédent" && !line && now?.late < 0.05 && now.seen, trail, focus, line, now });
     });
     // The same event sheet as elsewhere; Back closes it, and Jour is still the view after a reload.
+    // Today: beside the hours what is due and what comes next, above them on the phone. The present time covers no hour.
+    await step("agenda-day-beside", async () => {
+      const now = new Date(), later = new Date(Math.min(now.getTime() + 60000, new Date(now).setHours(23, 59, 0, 0)));
+      sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('n1', 'Tout à l’heure', '${new Date(later.getTime() + 59000).toISOString()}', '${new Date(later.getTime() + 3600000).toISOString()}', 0, 1)`);
+      const seen = [];
+      for (const width of [1280, 390]) {
+        await size(width, height(width));
+        await evaluate(`localStorage.setItem("helvyx-agenda-mode", "day")`); await go(`${BASE}/?view=calendar`); await sleep(400);
+        seen.push(await evaluate(`(() => { const side = document.querySelector(".day-whole"), grid = document.querySelector("[data-hours]"); const a = side.getBoundingClientRect(), b = grid.getBoundingClientRect(); const label = document.querySelector(".day-now .type-meta").getBoundingClientRect(); return { place: a.left >= b.right ? "beside" : a.bottom <= b.top ? "above" : "?", width: Math.round(a.width), parts: [...side.querySelectorAll("h3")].map((h) => h.textContent).join(), next: [...side.querySelectorAll("section")].at(-1).innerText.includes("Tout à l’heure"), covered: [...grid.querySelectorAll("[aria-hidden] span")].filter((h) => { const r = h.getBoundingClientRect(); return r.bottom - 1 > label.top && r.top + 5 < label.bottom; }).length }; })()`));
+      }
+      await desk(); sql("DELETE FROM events WHERE uid = 'n1'");
+      record("agenda-day-beside", { ok: seen[0].place === "beside" && seen[0].width >= 300 && seen[0].width <= 360 && seen[1].place === "above" && seen.every((s) => s.parts === "À rendre ce jour,Ensuite" && s.next && !s.covered), seen });
+    });
     await step("agenda-day-sheet-and-view", async () => {
       await size(390, height(390));
       await evaluate(`localStorage.removeItem("helvyx-agenda-mode")`); await go(`${BASE}/?view=calendar`);
@@ -630,15 +716,32 @@ try {
     });
     }
     if (!only || only === "agenda-look") {
-    for (const width of picked("UX_WIDTHS", ["320", "390", "768", "1280"]).map(Number)) for (const theme of picked("UX_THEMES", ["noir", "blanc"])) {
+    for (const width of picked("UX_WIDTHS", ["320", "390", "768", "801", "900", "950", "1280", "1920", "2560"]).map(Number)) for (const theme of picked("UX_THEMES", ["noir", "blanc"])) {
       await step(`agenda-month-${width}-${theme}`, async () => {
         await size(width, height(width)); await send("Emulation.setTouchEmulationEnabled", width <= 800 ? { enabled: true, maxTouchPoints: 1 } : { enabled: false });
         await evaluate(`localStorage.setItem("helvyx-theme", "${theme}")`);
         await month("2030-06-26");
         const wide = await overflow();
+        const across = await evaluate(`document.querySelector(".agenda").getBoundingClientRect().width / innerWidth`);
         const faults = [...await evaluate(`${LAYOUT}(${width <= 390})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`])];
+        if (width >= 1280 && across < 0.9) faults.push(`only ${Math.round(across * 100)} % of the width`);
         record(`agenda-month-${width}-${theme}`, { ok: !faults.length, faults });
         await shot(`agenda-month-${width}-${theme}`);
+      });
+      for (const mode of ["week", "list"]) await step(`agenda-${mode}-${width}-${theme}`, async () => {
+        const faults = [];
+        for (const value of ["", "2030-09-09"]) {
+          await view(mode, value);
+          const wide = await overflow();
+          const across = await evaluate(`document.querySelector(".agenda").getBoundingClientRect().width / innerWidth`);
+          if (width >= 1280 && across < 0.9) faults.push(`only ${Math.round(across * 100)} % of the width`);
+          faults.push(...await evaluate(`${LAYOUT}(${width <= 390})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`]));
+          const card = await evaluate(`Math.max(...[...document.querySelectorAll(".agenda-day")].map((d) => d.getBoundingClientRect().width))`);
+          if (mode === "list" && card > 800) faults.push(`a day ${Math.round(card)} px wide`);
+          faults.push(...await evaluate(`[...document.querySelectorAll(".agenda-day *")].filter((e) => !e.closest(".visually-hidden") && e.getBoundingClientRect().right > e.closest(".agenda-day").getBoundingClientRect().right - 7).map((e) => "wider than its day by " + Math.round(e.getBoundingClientRect().right - e.closest(".agenda-day").getBoundingClientRect().right + 8) + " " + (e.getAttribute("class") || e.tagName).split(" ")[0])`));
+          await shot(`agenda-${mode}${value ? "" : "-today"}-${width}-${theme}`);
+        }
+        record(`agenda-${mode}-${width}-${theme}`, { ok: !faults.length, faults });
       });
       await step(`agenda-day-${width}-${theme}`, async () => {
         const faults = [];

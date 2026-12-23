@@ -30,6 +30,7 @@ A page of a printed almanac, opened at today.
 - **Bright element:** the engraved sun, with the large date. One picture per screen at most.
 - **Signature:** red ink with a pilcrow (¶) on what needs a decision. Nothing else says "urgent".
 - **Quiet part:** everything else is ink on paper. No shadow, no rounded box, no gradient of colour.
+- **Agenda:** soft rounded blocks instead of rules, see section 5. It is the first page of the new look; the others follow later.
 
 ## 2. Themes
 
@@ -48,6 +49,10 @@ Old saved values `dark` and `light` become Noir and Blanc. A theme changes varia
 | `--fill`, `--fill-ink`, `--fill-up` | main button and current-page rule, text on it, hover |
 | `--hover`, `--focus`, `--veil` | hover ground, focus ring, veil behind a dialog |
 | `--sun` | the sun and its reflection |
+| `--page`, `--card`, `--up` | Agenda: the page, a card, what is raised (today, a task) |
+| `--soft` | Agenda: line between two hours |
+| `--tint`, `--dot` | Agenda: strength of an event's tint, lightness of its dot |
+| `--r-card`, `--r-ctl`, `--r-event`, `--r-small` | Agenda corners: 16, 12, 10, 8 px |
 
 Older names such as `--accent`, `--surface` or `--muted` are aliases of these. Use the names above in new code.
 
@@ -74,8 +79,8 @@ Both fonts are embedded in the binary, with their OFL texts. No request goes to 
 ## 4. Structure
 
 - Steps: 4, 8, 12, 16, 20, 24, 32, 40. Column padding `--col` is 28 on PC and 16 on phone.
-- Corners are square. Only the task circle, dots and the sun are round.
-- The sheet grows to 1840 px, with a margin of 16 to 24 px around it.
+- Corners are square, except in the Agenda. Elsewhere only the task circle, dots and the sun are round.
+- The sheet grows to 1840 px, with a margin of 16 to 24 px around it. The Agenda has no maximum: it takes the whole width.
 
 | Rule | Meaning |
 |---|---|
@@ -103,7 +108,13 @@ Nothing scrolls sideways at 320, 390, 768, 1440 or 1920 px, except the board and
 - **Selected row**: hover ground and a 3 px ink bar on the left, in Boîte and Notes only.
 - **Current settings section**: inverted ink on PC. Settings have no boxes and no icons.
 - **Priority**: the words Très importante, Importante and Basse, in the list and on the board.
-- **Calendar colour**: the user's colour fills a small square with an ink outline. It appears nowhere else.
+- **Agenda blocks**: a day is a card. An event has the soft tint and the round dot of its calendar (`tint`, `dot`, from `--hue`),
+  its hours, a bold title, its place. A past event has half the tint and softer ink, never transparency.
+  A task is neutral grey with a ring (`ring-dot`). Late is the red text **and** the words « à décider » (¶ in Mois, ! on the phone).
+- **Calendar colour**: one hue per calendar, manual events are one calendar. The filter is the legend. Automatic hues keep
+  30 degrees apart while there is room; a chosen colour never moves. Text reaches 4.5:1 on every tint, a dot 3:1.
+- **Agenda widths**: Semaine is 7 cards in a row from 1241 px, 4 + 3 from 801 px, one per line below. Liste fills columns of 380 px
+  or more. Beside the hours of Jour, 300 to 360 px hold whole days, due tasks and what comes next; on the phone they are above.
 - **Dialogs and sheets**: native `<dialog>`. Focus stays in, Escape and the phone Back close it, focus goes back.
 - **Permanent removal** always asks first.
 - **Words**: "Reporter" moves the due date. "Me rappeler" moves only the reminder (see `docs/GLOSSARY.md`).
@@ -148,7 +159,7 @@ The mark is a slab H on an ink square, with a red sun on its bar. The app, `crat
 | Do | Do not |
 |---|---|
 | Keep red for a decision, an error or the main action | Decorate with red |
-| Separate with a rule or with space | Put blocks in cards with a background |
+| Separate with a rule or with space | Put blocks in cards with a background, outside the Agenda |
 | Write the state in words, then mark it | Rely on colour alone |
 | Let a long title wrap, whole words | Cut it in a list or a sheet |
 | Keep touch targets at 44 x 44 or more, and respect safe areas | Shrink a target to fit a row |
