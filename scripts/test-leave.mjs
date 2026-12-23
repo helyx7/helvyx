@@ -5,7 +5,7 @@
 //   cargo build -p helvyx-cli && node scripts/test-leave.mjs
 //
 // Throwaway server and browser profile, data created through the API. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks
-// another binary. UX_ONLY=leave|offline runs one half, so the two can run side by side.
+// another binary. UX_ONLY=leave|offline|windows runs one part, so they can run side by side.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -30,7 +30,7 @@ const stopServer = () => new Promise((done) => { server.once("exit", done); serv
 const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--remote-debugging-port=${cdp}`, "--no-first-run", "--disable-gpu", `--user-data-dir=${join(tmp, "chrome")}`, "about:blank"], { stdio: "ignore", detached: true });
 const stop = (code) => { try { process.kill(-chrome.pid, "SIGKILL"); } catch { /* gone */ } server?.kill("SIGKILL"); setTimeout(() => { rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); process.exit(code); }, 500); };
 process.on("SIGTERM", () => stop(2));
-setTimeout(() => { console.log("FAIL timeout"); stop(2); }, 110000).unref();
+setTimeout(() => { console.log("FAIL timeout"); stop(2); }, 170000).unref();
 
 const failed = [];
 const check = (name, ok, seen = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ` ${JSON.stringify(seen)}`}`); if (!ok) failed.push(name); };
@@ -173,6 +173,30 @@ try {
     await startServer();
     await page.js(`document.querySelector(".offline-retry").click()`);
     check("server back: both ticks arrive", await until(async () => await status(down) === "done" && await status(second) === "done"), [await status(down), await status(second)]);
+  }
+
+  if (!only || only === "windows") {
+    // The other window waits for the end of an older decision: a newer one keeps its whole delay.
+    const [older, newer] = [await add("two windows, older"), await add("two windows, newer")];
+    await tick(page, older);
+    const from = Date.now();
+    const window2 = await open(`${BASE}/?view=today`, page);
+    await sleep(3500 - (Date.now() - from));
+    await tick(page, newer);
+    await sleep(3600);
+    const sent = await status(newer);
+    await undo(page);
+    const said = await page.js(`document.getElementById("helvyxToast").textContent`);
+    await sleep(3000);
+    check("two windows: Annuler tells the truth", sent === "open" && said.includes("Rien n’a changé") && await status(newer) === "open" && await status(older) === "done", [sent, said, await status(newer), await status(older)]);
+
+    // The delay is over by the clock (the computer slept): the other window may have sent it, so nothing is promised.
+    const slept = await add("two windows, slept");
+    await tick(page, slept);
+    await page.js(`(() => { const real = Date.now; Date.now = () => real() + 60000; })()`);
+    await undo(page);
+    const told = await page.js(`document.getElementById("helvyxToast").textContent`);
+    check("delay over by the clock: Annuler does not promise", told.includes("Trop tard") && await until(async () => await status(slept) === "done", 7000), [told, await status(slept)]);
   }
 } catch (failure) {
   console.log(failure);

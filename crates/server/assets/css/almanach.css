@@ -1840,6 +1840,9 @@ input[type="checkbox"]:not([role="switch"], .switch input) { appearance: none; f
   .palette-filters button, button.origin-chip { min-width: 44px; } button.origin-chip::after { inset-inline: -8px; }
 }
 
+/* « Non enregistré » does not fit between the buttons of a note: the state takes its own line. */
+@media (max-width: 400px) { .note-editor { grid-template-columns: minmax(0, 1fr); } .note-editor-bar { flex-wrap: wrap; } .note-editor-bar .note-status { order: 1; flex: 1 0 100%; } }
+
 /* Nine dates do not fit side by side on the narrowest phones: every second one shows. */
 @media (max-width: 380px) { .is-chart .ink-day:nth-child(2n):not(.is-today) .ink-name { visibility: hidden; } }
 

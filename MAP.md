@@ -21,7 +21,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - `crates/server/` — axum API, sessions, SSE, ICS export; `src/setup.rs` + `assets/setup.html` (first-run « Créer un compte » `/setup`, `/api/setup/status`, `POST /api/setup`); `src/tasks.rs`, `src/events.rs` (RRULE occurrences), `src/trash.rs` (Corbeille, past-events inbox; also trashed inbox items); `src/inbox.rs` (Boîte de réception triage, `/api/inbox`); `src/quick_add.rs` (ajout rapide : phrase française → tâche ou événement, `POST /api/quick-add`, parseur pur + tests); `src/notes.rs` (Notes: tags, pin, FTS search, `/api/notes/render` preview, section settings; migration 0020; UI = `viewNotes` in `assets/dashboard.js`); `src/dashboard.html` = PWA shell
 - `crates/server/assets/` — `css/` (style sources), `dashboard.css` (compiled from them by `scripts/css.sh`, never edited), `dashboard.js`, `engrave.js`, `fonts/` (Playfair, Libre Franklin, with their OFL texts), `sw.js`, `manifest.webmanifest`, icons (embedded in the binary)
 - `crates/cli/src/main.rs` — `helvyx` binary (serve, user, source, sync, doctor, notify, connect), agent (lecture seule, #6)
-- `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV, #34), `css.sh` (compiles the styles), `test-ux.mjs` (headless Chromium UI check across 7 widths, #94), `test-leave.mjs` (a ticked task is not lost), `test-filters.mjs`, `test-quick-add.mjs`
+- `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV, #34), `css.sh` (compiles the styles), `test-ux.mjs` (headless Chromium UI check across 7 widths, #94), `test-leave.mjs` / `test-notes.mjs` (nothing typed or ticked is lost), `test-filters.mjs`, `test-quick-add.mjs`
 - `scripts/widget/helvyx_widget.py` — tâches et agenda du jour dans Waybar ou SwiftBar (#93), lecture seule ; `--self-check` ; guide `docs/guides/WIDGET.md`
 - `scripts/widget/noctalia/` — plugin de barre Noctalia qui affiche la sortie de `helvyx-widget` ; adresse ouverte au clic = réglage `url` du widget
 - `.greptile/config.json` — revue automatique Greptile : ignore `target/`, `web/node_modules/`, `data/` ; règles = garde-fous de `AGENTS.md` (#31)
@@ -47,7 +47,7 @@ Self-hosted personal hub (Rust, axum, SQLite). Pulls Outlook/Teams/SharePoint/Mo
 - Syntax coloring (#25) → `crates/server/src/highlight.rs` (hand-written tokenizer, `span.tok-*`), used by `documents_view.rs` (text documents, Markdown fences; shared with the notes preview); colors = `.tok-*` in `assets/css/almanach.css`
 - API route → `crates/server/src/lib.rs` (trash: `crates/server/src/trash.rs` + `crates/core/src/trash.rs`)
 - UI look/behaviour → `crates/server/assets/css/` (then `bash scripts/css.sh`, never edit `dashboard.css`) / `dashboard.js` / `src/dashboard.html`
-- PWA cache name → `CACHE` in `assets/sw.js` + `PWA_CACHE_VERSION` in `assets/dashboard.js` (same value, now `helvyx-shell-v27`, checked by a test)
+- PWA cache name → `CACHE` in `assets/sw.js` + `PWA_CACHE_VERSION` in `assets/dashboard.js` (same value, now `helvyx-shell-v30`, checked by a test)
 - notifications → `crates/notify/src/lib.rs`, `crates/ingest/src/reminders.rs`
 - CLI command → `crates/cli/src/main.rs`
 - task statuses and allowed transitions → `crates/core/src/task.rs` (`transition`, snooze presets, `postponed_due`; pure); diagram in `docs/domain/tasks.md`

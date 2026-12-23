@@ -3,6 +3,15 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [Non publié]
+
+- **Notes** : ce que tu écris n’est plus perdu si la page est rechargée, si le navigateur se ferme d’un coup ou si le serveur est coupé ; le texte reste sur l’appareil et part dès que possible.
+- **Note modifiée sur deux appareils** : Helvyx le dit et te laisse choisir, garder les deux textes ou prendre l’autre version. Une note sans titre ne s’appelle plus « Sans titre » pour de vrai.
+- **« Annuler » avec deux fenêtres** : le message dit toujours si l’action est déjà partie.
+- **Synchronisation** : un événement retiré de son agenda reste dans Helvyx si une note ou un document y est lié.
+- **Widget** : plugin pour la barre Noctalia. Guide : `docs/guides/WIDGET.md`.
+- **Serveur** : guide de première installation, étape par étape (`docs/exploitation/SERVER.md`).
+
 ## [0.3.1.7] - 2026-12-23
 
 - **Tâche cochée** : elle reste cochée même si tu recharges ou fermes la page juste après ; « Annuler » marche toujours.
@@ -14,8 +23,6 @@ sont en haut.
 - **Petits défauts** : boutons des événements passés sur les téléphones étroits, « Retirer de Helvyx » aligné dans le menu Plus, « 1 tâche » au singulier.
 - **API des notes** : `base_version` permet de refuser l’écrasement d’une note modifiée ailleurs (réponse 409 avec la note actuelle). La page ne s’en sert pas encore.
 - **Code** : les nouveaux blocs de la page utilisent Tailwind, sans rien à installer pour compiler Helvyx (ADR-019).
-
-- **Synchronisation** : un événement retiré de son agenda reste dans Helvyx si une note y est liée depuis sa fiche.
 
 ## [0.3.1.6] - 2026-12-22
 

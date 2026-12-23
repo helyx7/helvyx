@@ -36,6 +36,7 @@ réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’aff
 **Lire et écrire**
 - **Documents** : consulter et annoter PDF, images, texte et fichiers Office dans le navigateur
 - **Notes** : Markdown, `[[liens]]` vers notes et documents, rétroliens, épingler, étiquettes
+- **Texte gardé** : ce que tu tapes dans une note reste sur l’appareil si la page ou le serveur s’arrête, puis part dès que possible ; si la note a été modifiée ailleurs, Helvyx le dit et te laisse choisir
 - **Boîte de réception** : trier ce que les sources ont importé — lire, créer une tâche, planifier, archiver
 
 **Être prévenu**
