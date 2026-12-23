@@ -2884,6 +2884,11 @@
     };
     take(/\s!([1-3])(?=\s)/g, (m) => { result.priority = { 1: 3, 2: 2, 3: 1 }[m[1]]; });
     take(/\s#([\p{L}\p{N}_-]+)/gu, (m) => { result.tags.push(m[1]); });
+    const startOfDay = (offsetDays) => {
+      const date = startOfLocalDay(now);
+      date.setDate(date.getDate() + offsetDays);
+      return date;
+    };
     let day = null;
     let hours = null;
     let minutes = 0;
@@ -2900,7 +2905,7 @@
     const numericDate = /\s(?:le\s+)?(0?[1-9]|[12]\d|3[01])[/.](0?[1-9]|1[0-2])(?:[/.](\d{4}|\d{2}))?(?=\s)/;
     // Two digits are a year only when nothing but times, tags, priority or the end follows (#105).
     const clock = "(?:[01]?\\d|2[0-3])(?:\\s*h(?:\\s*[0-5]\\d)?|:[0-5]\\d)";
-    const extras = `(?:\\s+(?:#[\\p{L}\\p{N}_-]+|![1-3]|!+|urgent!*|a|de|vers|[-–]|${clock}(?:[-–]${clock})?))*\\s*$`;
+    const extras = `(?:\\s+(?:#[\\p{L}\\p{N}_-]+|![1-3]|!+|urgent!*|a|de|vers|[-–]|midi|${clock}(?:[-–]${clock})?))*\\s*$`;
     const writtenDate = new RegExp(`\\s(?:le\\s+)?(\\d{1,2})(?:er|eme|e)?\\s+(${MONTHS.join("|")})(?:\\s+(\\d{4}|\\d{2}(?=${extras})))?(?=\\s)`, "u");
     const dateOf = ([, dayOfMonth, month, year]) => {
       const index = MONTHS.includes(month) ? MONTHS.indexOf(month) : Number(month) - 1;
@@ -2921,7 +2926,7 @@
     let repeatWeekdays = null;
     let repeatMonthDay = null;
     // "N du mois" repeats only after "le", after an hour, or as "1er"; never "du mois dernier", "prochain", "de mars".
-    const afterHour = "(?<=[\\s–-](?:[01]?\\d|2[0-3])(?:\\s*h(?:\\s*[0-5]\\d)?|:[0-5]\\d)\\s+)";
+    const afterHour = "(?<=[\\s–-](?:(?:[01]?\\d|2[0-3])(?:\\s*h(?:\\s*[0-5]\\d)?|:[0-5]\\d)|midi)\\s+)";
     const otherMonth = `(?!\\s+(?:dernier|prochain|de\\s+(?:${MONTHS.join("|")})|d['’](?:${MONTHS.join("|")}))(?=\\s))`;
     takeFolded(new RegExp(`\\s(?:(?:le\\s+)?(\\d{1,2})(?:er|e|eme)?\\s+de\\s+chaque|(?:le\\s+(\\d{1,2})(?:er|e|eme)?|(1)er|${afterHour}(\\d{1,2})(?:e|eme)?)\\s+du)\\s+mois${otherMonth}(?=\\s)`), (m) => {
       const monthDay = Number(m[1] || m[2] || m[3] || m[4]);
@@ -2979,6 +2984,7 @@
     takeFolded(numericDate, (m) => { day = dateOf(m); });
     takeFolded(writtenDate, (m) => { day = dateOf(m); });
     takeFolded(new RegExp(`\\s(${WEEKDAYS.join("|")})(\\s+prochain)?(?=\\s)`), (m) => {
+      if (day) return; // a written date, "demain"… wins over the name of a day
       const target = WEEKDAYS.indexOf(m[1]);
       const delta = ((target - now.getDay() + 7) % 7) || 7;
       day = startOfDay(delta);
@@ -3003,8 +3009,8 @@
       result.hasTime = hours !== null;
     }
     result.title = text.replace(/\s+/g, " ").trim()
-      .replace(/(?:\s+(?:à|a|le|pour|avant|d'ici))+$/i, "")
-      .replace(/^(?:(?:à|a|le|pour)\s+)+/i, "")
+      .replace(/(?:\s+(?:à|le|pour|avant|d'ici))+$/i, "")
+      .replace(/^(?:(?:à|le|pour)\s+)+/i, "")
       .trim();
     if (until && result.title) result.title += ` (jusqu’à ${until})`;
     return result;
