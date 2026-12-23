@@ -37,6 +37,8 @@ Retirer une source de Helvyx efface ses éléments, événements, documents et t
   `<data_dir>/sync.lock`, libéré par l'OS si le processus meurt. `helvyx sync` attend ; l'API
   répond 409.
 - L'échec d'une source n'arrête pas les autres.
+- L'historique (`sync_runs`) garde 90 jours. La synchro de toutes les sources efface le reste, sauf la dernière réussite et
+  la dernière erreur de chaque source.
 
 ## Sécurité des flux ICS
 

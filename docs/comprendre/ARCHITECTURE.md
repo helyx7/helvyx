@@ -84,7 +84,7 @@ Propriétés importantes :
 | `events` | titre, horaires, lieu, catégorie et `description` ICS conservée |
 | `notifications` | file d'envoi (canal, priorité, planification, `dedupe_key`, essais, erreur) |
 | `notification_actions` | jetons des boutons ntfy (SHA-256 seulement, usage unique) |
-| `sync_runs` | historique de synchro par source |
+| `sync_runs` | historique de synchro par source, 90 jours |
 | `categories` | nom, couleur, règles (liste de mots-clés) |
 | `settings` | préférences clé/valeur JSON |
 | `secrets` | tokens (Microsoft, Moodle) — prévu, pas encore utilisé |
