@@ -104,6 +104,7 @@ noctalia msg plugins enable local/helvyx
 Ajoute ensuite le widget « Helvyx » à ta barre. Dans ses réglages, mets l'adresse de ton Helvyx : un clic l'ouvre et
 relit la journée. Sans adresse, le clic relit seulement.
 
+## Limites
 
 - Le jour et les heures suivent le fuseau de ton ordinateur, comme dans la page Aujourd'hui.
 - Un événement commencé un autre jour reste affiché jusqu'à sa fin.
