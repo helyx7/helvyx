@@ -3,6 +3,16 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [Non publié]
+
+- **Agenda, nouvelle présentation** : blocs doux et arrondis, une couleur et un point par agenda, toute la largeur de l’écran, dans les vues Jour, Semaine, Mois et Liste.
+- **Vue Jour** : à côté des heures, les journées entières, ce qui est à rendre et la suite.
+- **Plusieurs onglets (#113)** : en HTTP simple, un septième onglet se charge ; un onglet caché ferme son flux et se met à jour quand il revient.
+- **Couleur turquoise** : choisir cette couleur pour un agenda n’est plus refusé.
+- **Changements d’heure** : un événement répété de nuit finit à la bonne heure, et reste affiché jusqu’à sa fin.
+- **Événement répété à minuit sans fin** : il apparaît bien sur son jour.
+- **Première installation (#106)** : le jeton du calendrier est rangé dans `secrets/` dès le départ ; une installation existante garde le sien.
+
 ## [0.3.2.0] - 2026-12-23
 
 - **Notes** : ce que tu écris n’est plus perdu si la page est rechargée, si le navigateur se ferme d’un coup ou si le serveur est coupé ; le texte reste sur l’appareil et part dès que possible.
