@@ -4,8 +4,8 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-notes.mjs
 //
 // Throwaway server and browser profile, notes created through the API. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks
-// another binary. UX_ONLY=draft|same-id|conflict|list|abandoned|create runs one part alone.
-// All but "draft" and "same-id" need a server that gives each note a "version"; on an older one they are reported as skipped.
+// another binary. UX_ONLY=draft|same-id|names|conflict|list|abandoned|create runs one part alone.
+// All but "draft", "same-id" and "names" need a server that gives each note a "version"; on an older one they are reported as skipped.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -163,6 +163,78 @@ try {
     await until(() => page.js(`!!document.querySelector("#notePreview .doc-wikilink")`));
     await page.js(`document.querySelector("#notePreview .doc-wikilink").click()`);
     check("a link to a document opens it, with its row marked in the list", await until(() => page.js(`document.querySelector('.note-row[data-type="doc"][data-id="${id}"]')?.getAttribute("aria-current") === "true" && document.querySelector(".knowledge-doc")?.dataset.doc === "${id}"`)));
+  }
+
+  // File names are shown as titles in every panel, and the details of the reader hold: focus ring, pin, motion.
+  if (!only || only === "names") {
+    psql(`\\c ${DB}
+      INSERT INTO sources (id, kind, name) VALUES (900, 'rss', 'names');
+      INSERT INTO items (id, source_id, external_id, kind, title) VALUES (900, 900, 'n1', 'mail', 'With a file');
+      INSERT INTO documents (id, item_id, title, path, mime, sha256, size) VALUES
+        (901, 900, 'Summary_final_v2.md', 'blobs/none', 'text/markdown', 'n1', 12), (902, NULL, 'Summary_final_v2.pdf', 'blobs/none', 'application/pdf', 'n2', 12),
+        (903, NULL, 'plan_reseau.png', 'blobs/none', 'image/png', 'n3', 12),
+        (904, NULL, 'server_notes.txt', 'blobs/none', 'text/plain', 'n4', 12), (905, NULL, 'server_notes.json', 'blobs/none', 'application/json', 'n5', 12);`);
+    const text = (selector) => page.js(`document.querySelector(${JSON.stringify(selector)})?.textContent.trim()`);
+    const tip = (selector) => page.js(`document.querySelector(${JSON.stringify(selector)})?.title`);
+    const search = (selector, value) => page.js(`(() => { const field = document.querySelector(${JSON.stringify(selector)}); field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    const shut = () => page.js(`document.querySelectorAll("dialog[open]").forEach((dialog) => { dialog.close(); dialog.remove(); })`);
+
+    // A recent item saved by an older version holds the raw name.
+    await page.js(`localStorage.setItem("helvyx-palette-recent", JSON.stringify([{ kind: "doc", id: 901, label: "Summary_final_v2.md" }])); HelvyxUI.openPalette()`);
+    check("palette: a recent document has a clean title", await until(async () => await text("#paletteList .palette-label") === "Summary final v2", 3000), await text("#paletteList .palette-label"));
+    const kinds = () => page.js(`[...document.querySelectorAll("#paletteList .palette-label[title]")].map((label) => label.nextElementSibling.textContent.trim()).sort().join()`);
+    check("palette: a recent document says its type", await kinds() === "Markdown", await kinds());
+    await search("#palette input", "server notes");
+    check("palette: two files with the same title differ by their type", await until(async () => await kinds() === "JSON,TXT", 4000), await kinds());
+    await search("#palette input", "summary final");
+    const labels = () => page.js(`[...document.querySelectorAll("#paletteList .palette-label")].filter((label) => label.title.startsWith("Summary")).map((label) => label.textContent + " < " + label.title).sort().join()`);
+    check("palette: the clean title is found and shown, the file name is the tooltip", await until(async () => await labels() === "Summary final v2 < Summary_final_v2.md,Summary final v2 < Summary_final_v2.pdf", 4000), await labels());
+    await search("#palette input", "summary_final");
+    check("palette: the file name is still found", await until(async () => (await labels()).includes("Summary_final_v2.md"), 3000), await labels());
+    await shut();
+
+    await page.js("HelvyxUI.openItem(900)");
+    const link = '.item-dialog a[href="/api/documents/901/file"]';
+    check("item: clean title, file name as tooltip", await until(async () => await text(link) === "Summary final v2", 4000) && await tip(link) === "Summary_final_v2.md", [await text(link), await tip(link)]);
+    check("item: the type tells two files with the same title apart", (await page.js(`document.querySelector('${link}').parentElement.textContent`)).includes("· Markdown ·"));
+    await shut();
+
+    const event = await api("/api/events", "POST", { title: "names", start_at: "2030-01-07T09:00:00Z", end_at: "2030-01-07T10:00:00Z", document_ids: [901] });
+    const eventId = event.id ?? event.event?.id;
+    await page.js(`HelvyxUI.openEventDialog(${eventId})`);
+    check("event: a linked document has a clean title, file name as tooltip", await until(async () => await text('[data-chip="doc:901"]') === "Summary final v2", 4000) && await tip('[data-chip="doc:901"]') === "Summary_final_v2.md", await text('[data-chip="doc:901"]'));
+    check("event: the list of documents to link says the type", await text('[data-pick] option[value="902"]') === "Summary final v2 · PDF", await text('[data-pick] option[value="902"]'));
+    await shut();
+
+    // The panel shows the title; the task keeps the exact name, or its [[link]] would lead nowhere.
+    await page.js(`HelvyxUI.openTaskComposer({ title: "names task" })`);
+    await until(() => page.js(`!!document.querySelector(".pick-search input")`));
+    await page.js(`document.querySelector(".pick-search input").click()`);
+    await search(".pick-search input", "summary final");
+    const options = () => page.js(`[...document.querySelectorAll("#linkOptions [role=option]")].map((option) => option.querySelector("span").textContent + " " + option.querySelector("small").textContent).sort().join()`);
+    check("new task: documents to link have a clean title and their type", await until(async () => await options() === "Summary final v2 Markdown,Summary final v2 PDF", 4000), await options());
+    await page.js(`[...document.querySelectorAll("#linkOptions [role=option]")].find((option) => option.textContent.includes("Markdown")).click()`);
+    check("new task: the picked document has a clean title", await text("[data-links] .link-chip > span") === "Summary final v2", await text("[data-links] .link-chip > span"));
+    await page.js(`document.querySelector("[data-links]").closest("form").requestSubmit()`);
+    const task = await until(async () => { const found = await api("/api/tasks"); return (found.tasks ?? found).find((entry) => entry.title === "names task"); });
+    check("new task: the link keeps the exact file name", (task?.description || "").includes("[[Summary_final_v2.md]]"), task);
+    await shut();
+
+    // The outline is 3 px wide, 2 px away: nothing that clips may stand closer than 5 px.
+    const pinned = await add("A pinned note with a title long enough to wrap on several lines of the list, whatever its width", "x", { pinned: true });
+    await elsewhere(pinned.id, { pinned: true });
+    await show(page, pinned.id);
+    await page.js(`document.querySelector('[data-kfilter="all"]').click()`);
+    const pin = await page.js(`(() => { const row = document.querySelector('.note-row[data-type="note"][data-id="${pinned.id}"]'); const [mark, name] = [".note-pin", ".note-row-name"].map((part) => row.querySelector(part).getBoundingClientRect()); return { wraps: name.height > 30, beside: name.left >= mark.right, first: mark.top >= name.top && mark.bottom <= name.top + 25 }; })()`);
+    check("a pinned title wraps beside its pin, not under it", pin.wraps && pin.beside && pin.first, pin);
+    await page.js(`document.querySelector('.note-row[data-type="doc"][data-id="903"]').click()`);
+    await until(() => page.js(`!!document.querySelector(".doc-viewer-body > .btn")`));
+    const cut = await page.js(`(() => { const button = document.querySelector(".doc-viewer-body > .btn"); const ring = button.getBoundingClientRect(); const cut = []; for (let box = button.parentElement; box && box !== document.body; box = box.parentElement) { const edge = box.getBoundingClientRect(); if (getComputedStyle(box).overflow !== "visible" && (ring.left - 5 < edge.left || ring.top - 5 < edge.top)) cut.push(box.className); } return cut; })()`);
+    check("image: the focus ring of the zoom button is not cut", cut.length === 0, cut);
+
+    // 700 ms after the first row and 350 ms after the second, the motion of the second is not over.
+    const moving = await page.js(`(async () => { const wait = (ms) => new Promise((done) => setTimeout(done, ms)); const row = (id) => document.querySelector('.note-row[data-type="doc"][data-id="' + id + '"]').click(); const main = document.getElementById("noteMain"); await wait(700); row(901); await wait(350); row(903); await wait(350); const during = main.classList.contains("is-new"); await wait(500); return [during, main.classList.contains("is-new")]; })()`);
+    check("two rows in a row: the motion of the second ends on its own time", moving[0] === true && moving[1] === false, moving);
   }
 
   if (!only || only === "conflict") {

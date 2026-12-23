@@ -9,7 +9,7 @@
         <div class="dialog-body">
           <div class="prose doc-rendered" data-md>${esc(item.body_md || item.summary || t("Pas de contenu détaillé."))}</div>
           ${item.url ? `<p>${sourceLink(item.url)}</p>` : ""}
-          ${detail.documents?.length ? `<h3 class="panel-title">${t("Documents")}</h3>${detail.documents.map((document) => `<p><a href="/api/documents/${Number(document.id)}/file" target="_blank" rel="noreferrer">${esc(document.title)}</a> ${t("· {0} Ko", [Math.round(document.size / 1024)])}</p>`).join("")}` : ""}
+          ${detail.documents?.length ? `<h3 class="panel-title">${t("Documents")}</h3>${detail.documents.map((document) => `<p><a href="/api/documents/${Number(document.id)}/file" target="_blank" rel="noreferrer" title="${esc(document.title)}">${esc(docTitle(document.title))}</a> · ${docKindLabel(document)} ${t("· {0} Ko", [Math.round(document.size / 1024)])}</p>`).join("")}` : ""}
           ${detail.tasks?.length ? `<p class="panel-description">${t("Une tâche est déjà liée à cet élément.")}</p>` : `<button class="btn btn-primary" type="button" onclick="HelvyxUI.createTaskFromItem(${Number(item.id)});this.closest('dialog').close();this.closest('dialog').remove()">${icons.add}<span>${t("Créer une tâche depuis cet élément")}</span></button>`}
           <button class="btn btn-quiet" type="button" onclick="HelvyxUI.markRead(${Number(item.id)},this)">${t("Marquer comme lu")}</button>
           <button class="btn btn-quiet" type="button" onclick="HelvyxUI.addNote(${Number(item.id)})">${t("Ajouter une note")}</button>

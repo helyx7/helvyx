@@ -41,7 +41,8 @@
     const next = [record, ...readRecent().filter((item) => recordKey(item) !== recordKey(record))].slice(0, 5);
     try { localStorage.setItem(PALETTE_RECENT_KEY, JSON.stringify(next)); } catch { /* private mode: recents are optional */ }
   }
-  const recordItem = (group, record, extra) => ({ group, label: record.label, hint: PALETTE_KINDS[record.kind].hint, icon: PALETTE_KINDS[record.kind].icon(record), record, run: () => PALETTE_KINDS[record.kind].open(record), ...extra });
+  // A record keeps the exact file name: only what is shown is cleaned, so recents saved before are clean too.
+  const recordItem = (group, record, extra) => ({ group, label: record.kind === "doc" ? docTitle(record.label) : record.label, tip: record.kind === "doc" ? record.label : "", hint: record.kind === "doc" ? docKindLabel({ title: record.label }) : PALETTE_KINDS[record.kind].hint, icon: PALETTE_KINDS[record.kind].icon(record), record, run: () => PALETTE_KINDS[record.kind].open(record), ...extra });
 
   // One row per event: its next occurrence, or the last one when all are past.
   function paletteEvents(list) {
@@ -108,8 +109,8 @@
           }))),
         ...pick("notes", () => data.notes.filter((note) => matches(note.title, note.category, ...noteTags(note))).slice(0, limit)
           .map((note) => recordItem(t("Notes"), { kind: "note", id: note.id, label: note.title || t("Sans titre") }))),
-        ...pick("notes", () => data.docs.filter((doc) => matches(doc.title, docCategory(doc))).slice(0, limit)
-          .map((doc) => recordItem(t("Documents"), { kind: "doc", id: doc.id, label: doc.title }, { hint: DOCUMENT_KINDS[documentKind(doc)].label }))),
+        ...pick("notes", () => data.docs.filter((doc) => matches(doc.title, docTitle(doc.title), docCategory(doc))).slice(0, limit)
+          .map((doc) => recordItem(t("Documents"), { kind: "doc", id: doc.id, label: doc.title }, { hint: docKindLabel(doc) }))),
         ...pick("events", () => paletteEvents(data.events.filter((event) => matches(event.title, event.category, event.location))).slice(0, limit)
           .map((event) => recordItem(t("Agenda"), { kind: "event", id: event.id, label: event.title, start: occStart(event) }, { hint: formatDate(occStart(event), { weekday: "short", dateOnly: Boolean(event.all_day) }) }))),
       ];
@@ -131,7 +132,7 @@
       list.innerHTML = items.map((item, i) => {
         const heading = item.group !== group ? `<li class="palette-group" role="presentation">${esc(item.group)}</li>` : "";
         group = item.group;
-        return `${heading}<li id="palette-${i}" role="option" aria-selected="${i === index}" data-index="${i}">${icons[item.icon] || ""}<span class="palette-label">${esc(item.label)}</span><span class="palette-kind">${esc(item.hint)}</span></li>`;
+        return `${heading}<li id="palette-${i}" role="option" aria-selected="${i === index}" data-index="${i}">${icons[item.icon] || ""}<span class="palette-label"${item.tip ? ` title="${esc(item.tip)}"` : ""}>${esc(item.label)}</span><span class="palette-kind">${esc(item.hint)}</span></li>`;
       }).join("")
         || `<li class="palette-empty" role="option" aria-disabled="true">${loading ? t("Recherche…") : t("Aucun résultat.")}</li>`;
       input.setAttribute("aria-activedescendant", items.length ? `palette-${index}` : "");

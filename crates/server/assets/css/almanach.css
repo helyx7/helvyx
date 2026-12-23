@@ -1703,13 +1703,14 @@ input[type="checkbox"]:not([role="switch"], .switch input) { appearance: none; f
 .note-backlink { min-height: 44px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); } .rollmenu { border: 0; border-block: 1px solid var(--line); background: none; } .rollmenu-trigger { padding-inline: 0; background: none; font: 500 16px/24px var(--font); } .rollmenu-panel { padding-inline: 0; } .rollmenu-chev { color: var(--ink2) !important; }
 
 .doc-kind { min-height: 20px; padding: 0 6px; border-color: var(--ctl); color: var(--ink); font: 500 13px/18px var(--font); }
-.note-row-title { overflow: visible; overflow-wrap: anywhere; } .note-row-meta { margin-top: 4px; font-variant-numeric: lining-nums tabular-nums; } .note-row-folder { overflow-wrap: anywhere; }
+.note-row-title { display: flex; gap: 8px; overflow: visible; overflow-wrap: anywhere; } .note-row-name { min-width: 0; } .note-row-title > .note-pin { flex: none; align-items: center; height: 24px; } /* the pin sits on the first line, the next lines start under the title */ .note-row-meta { margin-top: 4px; font-variant-numeric: lining-nums tabular-nums; } .note-row-folder { overflow-wrap: anywhere; }
 .notes-side .search-bar { margin: 0; } .notes-side .docs-filters:empty { display: none; } .notes-side .notes-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
 @media (min-width: 1800px) { .notes-side .knowledge-categories { flex-basis: 100%; } } /* the sort takes its own row, there is room */
 .note-list { grid-auto-rows: max-content; } /* else a list taller than the screen squeezes its rows to their min-height */
 .note-list .note-row { transition: background-color var(--t-touch) var(--e-in), box-shadow var(--t-in) var(--e-in); }
 .doc-sheet-tab { transition: background-color var(--t-touch), color var(--t-touch), scale var(--t-touch) var(--e-in); } .doc-sheet-tab:hover:not([aria-pressed="true"]) { background: var(--hover); } .doc-sheet-tab:active { scale: .97; }
 .notes-side .docs-sort select { min-height: 40px; }
+.knowledge-doc > .doc-viewer-body { overflow: visible; } /* wide tables and code scroll on their own; clipping here cuts focus rings */
 .knowledge-doc > .doc-viewer-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 20px 24px; border-radius: var(--r-card); background: var(--raised); }
 .doc-viewer-head h2 { margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
 .doc-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--ink2); font: 14px/20px var(--font); font-variant-numeric: lining-nums tabular-nums; } .doc-facts > * { overflow-wrap: anywhere; }
@@ -1721,6 +1722,8 @@ input[type="checkbox"]:not([role="switch"], .switch input) { appearance: none; f
   .page-head:has(+ .knowledge-shell.has-active) { display: none; }
   .note-title-input, .doc-viewer-head h2 { font-size: 26px; line-height: 32px; }
   .knowledge-doc > .doc-viewer-head { padding: 16px; }
+  /* Three actions do not fit on one line: two equal buttons, then the third over the full width. */
+  .doc-viewer-head > .doc-viewer-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .doc-viewer-actions > .btn.btn-small.btn-quiet { grid-column: 1 / -1; margin-inline-end: 0; }
   .knowledge-shell .link-chip { min-height: var(--tap); }
   .doc-toc { gap: 0 16px; border-bottom: 1px solid var(--line); } .doc-toc a { padding-inline-start: 0; }
 }

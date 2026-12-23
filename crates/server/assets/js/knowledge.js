@@ -289,12 +289,14 @@
     if (notesUI.active != null) await open(notesUI.active);
     else if (notesUI.doc != null) await openDoc(notesUI.doc);
     else main.innerHTML = noteEditorHtml(null);
+    let newTimer;
     list.addEventListener("click", (event) => {
       const row = event.target.closest(".note-row");
       if (!row) return;
       notesUI.tab = "preview";
       main.classList.add("is-new");
-      setTimeout(() => main.classList.remove("is-new"), 600);
+      clearTimeout(newTimer); // the row before must not end the motion of this one
+      newTimer = setTimeout(() => main.classList.remove("is-new"), 600);
       (row.dataset.type === "doc" ? openDoc : open)(Number(row.dataset.id));
     });
     document.getElementById("knowledgeTabs").addEventListener("click", (event) => {

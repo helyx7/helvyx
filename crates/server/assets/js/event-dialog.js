@@ -473,17 +473,17 @@
       if (current) search.setAttribute("aria-activedescendant", current.id); else search.removeAttribute("aria-activedescendant");
     };
     const open = () => {
-      const free = all.filter((entry) => !picked[entry.type].includes(entry) && plain(entry.title).includes(plain(search.value.trim())));
+      const free = all.filter((entry) => !picked[entry.type].includes(entry) && plain(`${entry.title} ${entry.label}`).includes(plain(search.value.trim())));
       shown = free.slice(0, 50);
       active = 0;
-      list.innerHTML = shown.map((entry, index) => `<div role="option" id="linkOption${index}" data-index="${index}">${icons[entry.type === "notes" ? "notes" : "documents"]}<span>${esc(entry.title)}</span><small>${entry.type === "notes" ? t("Note") : t("Document")}</small></div>`).join("")
+      list.innerHTML = shown.map((entry, index) => `<div role="option" id="linkOption${index}" data-index="${index}">${icons[entry.type === "notes" ? "notes" : "documents"]}<span title="${esc(entry.title)}">${esc(entry.label)}</span><small>${entry.kind}</small></div>`).join("")
         + (free.length > shown.length ? `<p class="field-hint">${t("Écris quelques lettres pour voir les autres.")}</p>` : shown.length ? "" : `<p class="field-hint">${t("Aucun résultat.")}</p>`);
       list.hidden = false;
       search.setAttribute("aria-expanded", "true");
       mark();
     };
     const paint = () => {
-      box.querySelector(".link-chips").innerHTML = Object.values(picked).flat().map((entry) => `<span class="link-chip">${icons[entry.type === "notes" ? "notes" : "documents"]}<span>${esc(entry.title)}</span><button type="button" data-unpick="${entry.type}:${entry.id}" aria-label="${t("Retirer « {0} »", [esc(entry.title)])}">${icons.close}</button></span>`).join("");
+      box.querySelector(".link-chips").innerHTML = Object.values(picked).flat().map((entry) => `<span class="link-chip">${icons[entry.type === "notes" ? "notes" : "documents"]}<span title="${esc(entry.title)}">${esc(entry.label)}</span><button type="button" data-unpick="${entry.type}:${entry.id}" aria-label="${t("Retirer « {0} »", [esc(entry.label)])}">${icons.close}</button></span>`).join("");
     };
     const pick = (entry) => {
       if (!entry) return;
@@ -525,8 +525,9 @@
       search.focus();
     });
     Promise.all([api("/api/notes?sort=updated"), api("/api/documents")]).then(([notes, docs]) => {
-      const named = (type, entries) => entries.map((entry) => ({ type, id: Number(entry.id), title: entry.title || t("Sans titre") }));
-      all = [...named("notes", (notes.notes || []).filter((note) => !note.event_id)), ...named("docs", docs)];
+      // `title` stays exact: a task writes it as a [[link]]. `label` is what the panel shows.
+      const named = (type, entries, clean, kind) => entries.map((entry) => ({ type, id: Number(entry.id), title: entry.title || t("Sans titre"), label: clean(entry.title) || t("Sans titre"), kind: kind(entry) }));
+      all = [...named("notes", (notes.notes || []).filter((note) => !note.event_id), (title) => title, () => t("Note")), ...named("docs", docs, docTitle, docKindLabel)];
       if (!all.length) box.textContent = "";
       else if (!list.hidden) open();
     }).catch(() => { box.textContent = t("Les notes et documents n’ont pas pu être chargés."); });
@@ -567,11 +568,12 @@
       const free = docs.filter((doc) => !linked.some((other) => other.id === doc.id));
       box.innerHTML = `<h3 class="panel-title">${t("Documents &amp; Notes liés")}</h3>
         <div class="link-chips">${detail.linked_notes.map((note) => linkChip("note", note.id, note.title)).join("")}${linked.map((doc) => {
-          const name = doc.filename || doc.title;
-          return `<span class="link-chip">${icons.documents}<span role="link" tabindex="0" data-chip="doc:${Number(doc.id)}">${esc(name)}</span><button type="button" data-detach="${Number(doc.id)}" aria-label="${t("Détacher « {0} »", [esc(name)])}" title="${t("Détacher")}">${icons.close}</button></span>`;
+          const file = doc.filename || doc.title;
+          const name = docTitle(file);
+          return `<span class="link-chip">${icons.documents}<span role="link" tabindex="0" data-chip="doc:${Number(doc.id)}" title="${esc(file)}">${esc(name)}</span><button type="button" data-detach="${Number(doc.id)}" aria-label="${t("Détacher « {0} »", [esc(name)])}" title="${t("Détacher")}">${icons.close}</button></span>`;
         }).join("")}${detail.linked_notes.length || linked.length ? "" : `<span class="panel-description">${t("Rien de lié pour l’instant.")}</span>`}</div>
         <div class="settings-actions">
-          ${free.length ? `<select data-pick aria-label="${t("Document à lier")}"><option value="">${t("Choisir un document…")}</option>${free.map((doc) => `<option value="${Number(doc.id)}">${esc(doc.title)}</option>`).join("")}</select>
+          ${free.length ? `<select data-pick aria-label="${t("Document à lier")}"><option value="">${t("Choisir un document…")}</option>${free.map((doc) => `<option value="${Number(doc.id)}" title="${esc(doc.title)}">${esc(docTitle(doc.title))} · ${docKindLabel(doc)}</option>`).join("")}</select>
           <button type="button" class="btn btn-small" data-attach>${t("Lier un document")}</button>` : ""}
           <button type="button" class="btn btn-small" data-new-note>${icons.add}<span>${t("Créer une note liée")}</span></button>
         </div>`;
