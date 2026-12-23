@@ -173,10 +173,16 @@ pub fn expand(
     let deleted = |s: DateTime<Utc>| is_excluded(s, e.all_day != 0, &excluded, tz);
     match e.rrule.as_deref().map(|r| RRule::parse(r, tz)) {
         Some(Ok(rule)) => rule
-            .occurrences(start, duration, tz, from, to, max)
+            // An occurrence may last an hour or two longer than the first (clock change): search a little further
+            // back, then keep those whose own end is after `from`.
+            .occurrences(start, duration, tz, from - Duration::hours(2), to, max)
             .into_iter()
             .filter(|s| !deleted(*s))
             .map(|s| view(e, s, end.map(|end| end_of(start, end, s, tz)), true, tz))
+            .filter(|v| {
+                let last = v.occurrence_end.as_deref().and_then(utc);
+                last.or_else(|| utc(&v.occurrence_start)) > Some(from)
+            })
             .collect(),
         // Unsupported synced rule: show the first instance only, flagged.
         Some(Err(err)) => {
@@ -1063,6 +1069,23 @@ mod tests {
                 .collect();
             assert_eq!(seen, ends, "{first}");
         }
+    }
+
+    #[test]
+    fn a_running_occurrence_is_listed_in_the_extra_hour_of_a_clock_change() {
+        // Saturdays 23:30 to 03:30; on 31 October 2027 that night has one hour more than the series' first.
+        let mut e = series("FREQ=WEEKLY;COUNT=2", "2027-10-23T21:30:00Z", "[]");
+        e.end_at = Some("2027-10-24T01:30:00Z".into());
+        let ends = |from: &str| -> Vec<String> {
+            let to = utc("2028-01-01T00:00:00Z").unwrap();
+            let out = expand(&e, TZ, utc(from).unwrap(), to, 100);
+            out.iter()
+                .map(|v| v.occurrence_end.clone().unwrap())
+                .collect()
+        };
+        // 03:00 in Zurich: still running. 03:30: over.
+        assert_eq!(ends("2027-10-31T02:00:00Z"), ["2027-10-31T02:30:00Z"]);
+        assert!(ends("2027-10-31T02:30:00Z").is_empty());
     }
 
     #[test]
