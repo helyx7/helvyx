@@ -220,6 +220,7 @@ else
 fi
 check "CSS compilé à jour" bash scripts/css.sh --check
 check "syntaxe du JavaScript de la page" page_syntax
+check "espacements sur l'échelle de 4 px" node scripts/test-spacing.mjs
 before=$fails; fails=0
 hygiene_checks
 private=$fails; [ "$before" = 0 ] || fails=1
@@ -243,7 +244,7 @@ if [ "$db$browser" != 00 ]; then
   if [ "$ready" = 1 ] && [ "$db" = 1 ]; then check "cargo test" cargo test --workspace; tests=lancé; fi
   if [ "$ready" = 1 ] && [ "$browser" = 1 ]; then
     check "helvyx compilé" cargo build -p helvyx-cli
-    for page in ${VERIFY_PAGES:-base history phone theme look month day agenda-look event-form create-panel actions}; do
+    for page in ${VERIFY_PAGES:-base history phone theme look shell sources month day agenda-cards agenda-look event-form create-panel actions}; do
       check "Chromium : $page" env UX_ONLY="$page" node scripts/test-ux.mjs
     done
     for page in tabs notes leave; do check "Chromium : test-$page" node "scripts/test-$page.mjs"; done

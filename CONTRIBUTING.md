@@ -29,6 +29,7 @@ bash scripts/js.sh --check
 bash scripts/css.sh                  # après un changement de style : recompile dashboard.css
 node scripts/test-filters.mjs        # recherches
 node scripts/test-quick-add.mjs      # dates de l'ajout rapide
+node scripts/test-spacing.mjs        # marges et écarts sur l'échelle de 4 px
 node scripts/test-leave.mjs          # une tâche cochée survit au départ de la page
 node scripts/test-notes.mjs          # le texte d'une note n'est jamais perdu
 ```

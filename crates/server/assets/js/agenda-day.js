@@ -61,20 +61,26 @@
       const { event, task, at, end } = block;
       if (task) return `<li class="absolute px-0.5 py-px" style="${place(block)}">${agendaTask(task, { line: true, className: "h-full bg-card" })}</li>`;
       const undecided = state.pastEventIds.has(Number(event.id));
-      const label = `${t("{0} : {1}", [eventTime(event, day), event.title])}${event.location ? `, ${event.location}` : ""}${event.recurring ? t(", répété") : ""}${event.conflict ? t(", chevauchement") : ""}${undecided ? t(", à décider") : ""}${event.hidden ? t(", masqué") : ""}`;
-      const low = end - at < 46;
-      const roomy = end - at >= 74;
+      const cal = calendarLabel(event);
+      const label = `${t("{0} : {1}", [eventTime(event, day), event.title])}${cal ? `, ${cal}` : ""}${event.location ? `, ${event.location}` : ""}${event.recurring ? t(", répété") : ""}${event.conflict ? t(", chevauchement") : ""}${undecided ? t(", à décider") : ""}${event.hidden ? t(", masqué") : ""}`;
+      const height = end - at;
+      const low = height < 46;
+      const roomy = height >= 74;
       const tight = PHONE.matches && block.columns > 1; // half a phone: the word does not fit, the sign stays
       const past = !undecided && new Date(occEnd(event) || occStart(event)).getTime() < now.getTime();
-      const time = `<span class="min-w-0 ${low ? "shrink-[99]" : ""} overflow-hidden text-ellipsis whitespace-nowrap type-meta text-ink2">${event.conflict && (!roomy || tight) ? `<span class="conflict-mark is-icon">${OVERLAP_ICON}</span> ` : ""}${undecided ? `<span class="font-semibold text-rub">${t("À décider")} · </span>` : ""}${esc(eventTime(event, day))}${event.location && !roomy ? ` · ${esc(event.location)}` : ""}</span>`;
-      const title = `<span class="min-w-0 truncate ${low ? "type-small" : "type-title leading-5"} group-hover:underline ${past || event.hidden ? "text-ink2" : "font-semibold"}">${esc(event.title)}</span>`;
-      return `<li class="absolute px-0.5 py-px" style="${place(block)}"><button type="button" class="day-event group flex size-full min-w-0 overflow-hidden rounded-event px-2.5 text-start text-ink ${past || event.hidden ? "tint-past" : "tint"} ${end - at < 56 ? "py-0.5" : "py-1.5"} ${low ? "items-center gap-2" : "flex-col items-stretch gap-0"} ${event.hidden ? "border border-dashed border-ink2" : "border-0"} ${event.conflict ? "is-conflict" : ""} ${crowded ? "focus-visible:-outline-offset-3" : ""}" style="--hue:${eventHue(event)}" title="${esc(label)}" aria-label="${esc(label)}" data-event-id="${Number(event.id)}" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
-        ${low ? `<span class="dot"></span>${title}${time}` : `<span class="flex min-w-0 items-center gap-1.5"><span class="dot"></span>${time}</span>${title}${event.conflict && roomy && !tight ? `<span class="min-w-0 overflow-hidden">${conflictMark()}</span>` : ""}${event.location && roomy ? `<span class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap type-meta text-ink2">${esc(event.location)}</span>` : ""}`}
+      // Calendar name shrinks with ellipsis so hours stay whole (dot always, full name always in label).
+      const showCal = cal && !low && !tight && !crowded && (roomy || block.columns === 1);
+      const calHtml = showCal ? `<span class="min-w-0 truncate font-medium text-ink">${esc(cal)}</span>` : "";
+      const time = `<span class="${low || tight || crowded ? `min-w-0 ${low ? "shrink-[99] " : ""}overflow-hidden text-ellipsis` : "flex-none"} whitespace-nowrap type-meta text-ink2">${event.conflict && (!roomy || tight) ? `<span class="conflict-mark is-icon">${OVERLAP_ICON}</span> ` : ""}${undecided ? `<span class="font-semibold text-rub">${t("À décider")} · </span>` : ""}${esc(eventTime(event, day))}</span>`;
+      const clamp = roomy ? (height >= 110 ? "line-clamp-3 wrap-anywhere" : "line-clamp-2 wrap-anywhere") : "truncate";
+      const title = `<span class="day-event-title min-w-0 ${clamp} ${low ? "type-small" : "type-title leading-5"} group-hover:underline ${past || event.hidden ? "text-ink2" : "font-semibold"}">${esc(event.title)}</span>`;
+      return `<li class="absolute px-0.5 py-px" style="${place(block)}"><button type="button" class="day-event cal-rail group flex size-full min-w-0 overflow-hidden rounded-event ps-3 pe-2 text-start text-ink ${past || event.hidden ? "tint-past" : "tint"} ${height < 56 ? "py-0.5" : "py-1"} ${low ? "items-center gap-2" : "flex-col items-stretch gap-0"} ${event.hidden ? "border border-dashed border-ink2" : "border-0"} ${event.conflict ? "is-conflict" : ""} ${crowded ? "focus-visible:-outline-offset-3" : ""}" style="--hue:${eventHue(event)}" title="${esc(label)}" aria-label="${esc(label)}" data-event-id="${Number(event.id)}" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
+        ${low ? `<span class="dot"></span>${title}${time}` : `<span class="flex min-w-0 items-center gap-2"><span class="dot"></span>${calHtml}${time}</span>${title}${event.conflict && roomy && !tight ? `<span class="min-w-0 overflow-hidden">${conflictMark()}</span>` : ""}${event.location && height >= 104 ? `<span class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap type-meta text-ink2">${esc(event.location)}</span>` : ""}`}
       </button></li>`;
     }).join("");
     const dues = tasks.filter((task) => task.due_all_day && sameDay(task.due_at, day));
     const next = isToday ? timed.flatMap(({ event }) => event || []).filter((event) => new Date(occStart(event)) > now) : [];
-    const part = (title, list) => (list.length ? `<section class="grid grid-cols-[minmax(0,1fr)] gap-1.5"><h3 class="m-0 mb-0.5 type-h3">${title}</h3>${list.join("")}</section>` : "");
+    const part = (title, list) => (list.length ? `<section class="grid grid-cols-[minmax(0,1fr)] gap-2"><h3 class="m-0 mb-0.5 type-h3">${title}</h3>${list.join("")}</section>` : "");
     const card = (event) => eventCard(event, linkedItems, day);
     const side = part(t("Toute la journée"), whole.map(card)) + part(t("À rendre ce jour"), dues.map((task) => agendaTask(task))) + part(t("Ensuite"), next.map(card));
     // The line is drawn before the blocks, so under them: it never crosses a title.
@@ -84,7 +90,7 @@
         ${timed.length || side ? "" : `<p class="m-0 mb-3 type-small text-ink2">${t("Rien de prévu.")}</p>`}
         <section class="relative" data-hours="${isoDate(day)}" data-from="${first}" style="height:${(last - first) * HOUR}px" aria-label="${t("Heure par heure")}">
           <div aria-hidden="true">${[...Array(last - first)].map((_, index) => `<div class="absolute inset-x-0 border-t border-soft" style="top:${index * HOUR}px">${isToday && Math.abs(nowAt - index * HOUR - 13) < 18 ? "" : `<span class="type-meta block w-12 pt-1 text-ink2">${String(first + index).padStart(2, "0")}:00</span>`}</div>`).join("")}</div>
-          ${isToday ? `<div class="day-now pointer-events-none absolute end-0 start-12 h-0.5 rounded-small bg-rub" style="top:${nowAt}px"><span class="absolute -start-1 -top-1 size-2.5 rounded-small bg-rub"></span><span class="type-meta absolute end-full -top-2 me-1.5 bg-card font-semibold text-rub"><span class="visually-hidden">Maintenant, </span>${timeLabel(now)}</span></div>` : ""}
+          ${isToday ? `<div class="day-now pointer-events-none absolute end-0 start-12 h-0.5 rounded-small bg-rub" style="top:${nowAt}px"><span class="absolute -start-1 -top-1 size-2.5 rounded-small bg-rub"></span><span class="type-meta absolute end-full -top-2 me-2 bg-card font-semibold text-rub"><span class="visually-hidden">Maintenant, </span>${timeLabel(now)}</span></div>` : ""}
           <ul class="absolute inset-y-0 end-0 start-14 m-0 list-none p-0"${crowded ? ' style="overflow:auto hidden"' : ""}>${blocks}</ul>
         </section>
       </div>

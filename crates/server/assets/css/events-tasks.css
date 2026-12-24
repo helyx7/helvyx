@@ -11,7 +11,7 @@
 .agenda-tick:hover svg { visibility: visible; opacity: .5; }
 .agenda-tick[aria-checked="true"] > span { border-color: var(--ink); background: var(--ink); color: var(--card); }
 .agenda-tick[aria-checked="true"] svg { visibility: visible; opacity: 1; }
-.agenda-task-open { min-height: 44px; padding: 10px 8px 8px 0; text-align: start; }
+.agenda-task-open { min-height: 44px; padding: var(--space-3) 8px 8px 0; text-align: start; }
 .agenda-task-title { display: block; font: 500 14px/20px var(--font); overflow-wrap: anywhere; }
 .agenda-task-open:hover .agenda-task-title { text-decoration: underline; text-underline-offset: 3px; }
 .agenda-task.is-done .agenda-task-title { text-decoration: line-through; }
@@ -20,12 +20,14 @@
 .agenda-task-facts strong { font-weight: 600; }
 .agenda-task :is(.agenda-tick, .agenda-task-open):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
-/* A badge: a short fact in a small square frame. Overlap is the one in red, with a red edge on its event. */
-.badge { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; overflow: hidden; padding: 0 6px; border: 1px solid var(--ctl); border-radius: var(--r-small); font: 500 13px/18px var(--font); white-space: nowrap; }
+/* A badge: a short fact in a small rounded frame. Overlap keeps its word and pairs with a red outline without hiding the calendar rail. */
+.badge { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; max-width: 100%; overflow: hidden; padding: 0 var(--space-1); border: 1px solid var(--ctl); border-radius: var(--r-small); font: 500 13px/18px var(--font); white-space: nowrap; }
+.cal-rail { box-shadow: inset 3px 0 0 hsl(var(--hue) 62% var(--dot)); }
 .conflict-mark { color: var(--rub); border-color: var(--rub); font-weight: 600; }
 .conflict-mark svg { flex: none; width: 12px; height: 12px; }
 .conflict-mark.is-icon { display: inline-block; vertical-align: -1px; }
-.is-conflict { box-shadow: inset 3px 0 0 var(--rub); }
+.is-conflict { box-shadow: inset 0 0 0 1.5px var(--rub); }
+.cal-rail.is-conflict { box-shadow: inset 3px 0 0 hsl(var(--hue) 62% var(--dot)), inset 0 0 0 1.5px var(--rub); }
 .page-subtitle:empty { display: none; }
 .panel-count.is-danger { color: var(--rub); font-weight: 600; }
 /* One control system: every button and choice strip is a finger high, and answers the same way. */
@@ -43,7 +45,7 @@
 .agenda-task.is-line :is(.agenda-tick, .agenda-task-open) { min-height: 0; height: 100%; }
 .agenda-task.is-line .agenda-tick > span { width: 14px; height: 14px; }
 .agenda-task.is-line .agenda-tick svg { width: 10px; height: 10px; }
-.agenda-task.is-line .agenda-task-open { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 0; }
+.agenda-task.is-line .agenda-task-open { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2) 0 0; }
 .agenda-task.is-line .agenda-task-title { flex: 0 1 auto; min-width: 0; overflow: hidden; font: 500 13px/18px var(--font); text-overflow: ellipsis; white-space: nowrap; }
 .agenda-task.is-line .agenda-task-facts { flex: none; }
 
@@ -64,16 +66,16 @@
 
 /* Chips to choose from: one (radios) or several (aria-pressed). The chosen ones are inked. */
 .pick-field { min-width: 0; margin: 0; padding: 0; border: 0; }
-.pick-field legend { margin-bottom: 6px; padding: 0; }
+.pick-field legend { margin-bottom: var(--space-2); padding: 0; }
 .pick-chips { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.pick-chip { position: relative; display: inline-flex; align-items: center; gap: 6px; justify-content: center; max-width: 100%; min-width: var(--tap); min-height: var(--tap); padding: 8px 14px; border: 1px solid var(--ctl); border-radius: var(--r-small); background: none; color: var(--ink); font: 500 14px/20px var(--font); text-align: start; cursor: pointer; }
+.pick-chip { position: relative; display: inline-flex; align-items: center; gap: var(--space-2); justify-content: center; max-width: 100%; min-width: var(--tap); min-height: var(--tap); padding: 8px var(--space-4); border: 1px solid var(--ctl); border-radius: var(--r-small); background: none; color: var(--ink); font: 500 14px/20px var(--font); text-align: start; cursor: pointer; }
 .pick-chip svg { flex: none; width: 16px; height: 16px; }
 .pick-chip:hover { border-color: var(--ink); background: var(--hover); }
 .pick-chip:is([aria-pressed="true"], :has(:checked)) { border-color: var(--ink); background: var(--ink); color: var(--bg); }
 .pick-chip:is(:focus-visible, :has(:focus-visible)) { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* Show or hide something: a checkbox drawn as a chip. On: solid dot and a check. Off: hollow dot (utility "dot"), softer words. */
-.agenda-toggle { position: relative; display: inline-flex; flex: none; align-items: center; gap: 8px; min-height: var(--tap); padding: 0 14px; border: 1px solid var(--ctl); border-radius: var(--r-small); color: var(--ink2); font: 500 14px/20px var(--font); cursor: pointer; }
+.agenda-toggle { position: relative; display: inline-flex; flex: none; align-items: center; gap: 8px; min-height: var(--tap); padding: 0 var(--space-4); border: 1px solid var(--ctl); border-radius: var(--r-small); color: var(--ink2); font: 500 14px/20px var(--font); cursor: pointer; }
 .agenda-toggle input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
 .agenda-toggle svg { width: 16px; height: 16px; visibility: hidden; }
 .agenda-toggle:hover { border-color: var(--ink); color: var(--ink); }
@@ -89,7 +91,7 @@
 
 .reminder-field { display: grid; gap: 8px; min-width: 0; }
 .reminder-field .form-error:empty { display: none; }
-.reminder-other summary { display: inline-flex; align-items: center; gap: 6px; min-height: var(--tap); color: var(--ink2); font: 500 14px/20px var(--font); cursor: pointer; list-style: none; }
+.reminder-other summary { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); color: var(--ink2); font: 500 14px/20px var(--font); cursor: pointer; list-style: none; }
 .reminder-other summary::-webkit-details-marker { display: none; }
 .reminder-other summary:hover { color: var(--ink); }
 .reminder-other summary svg { width: 16px; height: 16px; }
@@ -118,7 +120,7 @@
 /* A new link for a source. */
 .replace-dialog { width: min(520px, calc(100vw - 32px)); }
 .replace-dialog .form-field input { min-height: var(--tap); }
-.replace-confirm { display: flex; align-items: center; gap: 10px; min-height: var(--tap); font: 14px/20px var(--font); }
+.replace-confirm { display: flex; align-items: center; gap: var(--space-3); min-height: var(--tap); font: 14px/20px var(--font); }
 .replace-confirm[hidden], .replace-dialog .form-error:empty { display: none; }
 .replace-confirm input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; }
 .tag.is-planned { display: inline-flex; align-items: center; gap: 4px; }
@@ -128,7 +130,7 @@
 .pick-search { display: grid; gap: 4px; }
 .pick-search input { min-height: var(--tap); }
 .pick-list { max-height: 264px; overflow-y: auto; border: 1px solid var(--ink); background: var(--up); }
-.pick-list > div { display: flex; align-items: center; gap: 10px; min-height: var(--tap); padding: 8px 12px; border-inline-start: 3px solid transparent; font: 14px/20px var(--font); cursor: pointer; }
+.pick-list > div { display: flex; align-items: center; gap: var(--space-3); min-height: var(--tap); padding: 8px 12px; border-inline-start: 3px solid transparent; font: 14px/20px var(--font); cursor: pointer; }
 .pick-list > div > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pick-list svg { flex: none; width: 16px; height: 16px; }
 .pick-list small { color: var(--ink2); font-size: 13px; }

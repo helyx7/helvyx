@@ -35,6 +35,7 @@ jobs:
       - run: bash scripts/css.sh --check
       - run: node scripts/test-filters.mjs
       - run: node scripts/test-quick-add.mjs
+      - run: node scripts/test-spacing.mjs
       - run: bash scripts/test-verify-pr.sh
 
   # Informational until rustfmt/clippy are installed on the dev box too:
