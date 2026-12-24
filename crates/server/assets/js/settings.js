@@ -45,7 +45,7 @@
     const now = new Date();
     document.querySelectorAll("[data-engraving]").forEach((box) => {
       box.innerHTML = window.HelvyxEngrave ? window.HelvyxEngrave.engrave({
-        date: now, hour: now.getHours() + now.getMinutes() / 60, H: PHONE.matches ? (innerHeight <= 800 ? 127 : 170) : 270, sky: box.dataset.engraving || "sun",
+        date: now, hour: now.getHours() + now.getMinutes() / 60, H: PHONE.matches ? (innerHeight <= 800 ? 104 : 124) : 148, sky: box.dataset.engraving || "sun",
         mode: getComputedStyle(document.documentElement).getPropertyValue("--en").trim(),
       }) : "";
     });

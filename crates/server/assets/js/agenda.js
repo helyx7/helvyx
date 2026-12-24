@@ -183,22 +183,29 @@
   const OVERLAP_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 2h8v8H2zM6 6h8v8H6z"/></svg>';
   const conflictMark = () => `<span class="badge conflict-mark">${OVERLAP_ICON}<span class="min-w-0 overflow-hidden text-ellipsis">${t("Chevauchement")}</span></span>`;
 
+  function calendarLabel(event) {
+    if (event.source_name) return event.source_name;
+    if (event.source_id == null) return t("Manuels");
+    return calendarNames()[String(event.source_id)]?.name || "";
+  }
+
   function eventCard(event, linkedItems, day) {
     const linked = event.item_id && linkedItems.has(event.item_id);
     const undecided = state.pastEventIds.has(Number(event.id));
     const past = !undecided && new Date(occEnd(event) || (event.all_day ? addDays(new Date(occStart(event)), 1) : occStart(event))).getTime() < Date.now();
     const soft = past || event.hidden;
-    const about = [event.location, event.source_name || event.category].filter(Boolean).join(" · "); // a manual event says so in its origin
-    const flags = `${undecided ? `<span class="font-semibold text-rub">${t("À décider")}</span>` : ""}${originChip(event, "event")}${event.hidden ? `<span>${t("Masqué")}</span>` : ""}${linked ? `<span>${t("Tâche liée")}</span>` : ""}`;
-    return `<article data-pattern="${categoryPattern("meeting", event.category)}" class="event-card m-0 min-w-0 rounded-event p-0 ${soft ? "is-past tint-past" : "tint"}${event.conflict ? " is-conflict" : ""}" style="--hue:${eventHue(event)}" data-event-id="${Number(event.id)}">
-      <button class="event-card-main block min-h-11 w-full rounded-event border-0 bg-transparent px-2 pt-2 pb-1 text-start text-ink" type="button" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
-        <span class="event-card-time flex items-start gap-1.5 type-meta text-ink2 [&_svg]:mt-0.5 [&_svg]:size-3.5 [&_svg]:flex-none"><span class="dot mt-[5px]"></span><time datetime="${esc(occStart(event))}">${eventTime(event, day)}</time>${event.recurring ? `<span class="visually-hidden"> ${t("(répété)")}</span>${icons.sync}` : ""}${event.reminders?.length ? `<span class="visually-hidden"> ${t("(rappel)")}</span>${icons.bell}` : ""}</span>
-        ${event.conflict ? conflictMark() : ""}
+    const cal = calendarLabel(event);
+    const about = [event.location, event.category && event.category !== cal ? event.category : ""].filter(Boolean).join(" · ");
+    const flags = `${undecided ? `<span class="font-semibold text-rub">${t("À décider")}</span>` : ""}${event.source_id != null ? originChip(event, "event") : ""}${event.hidden ? `<span>${t("Masqué")}</span>` : ""}${linked ? `<span>${t("Tâche liée")}</span>` : ""}`;
+    return `<article data-pattern="${categoryPattern("meeting", event.category)}" class="event-card cal-rail m-0 min-w-0 rounded-event p-0 ${soft ? "is-past tint-past" : "tint"}${event.conflict ? " is-conflict" : ""}" style="--hue:${eventHue(event)}" data-event-id="${Number(event.id)}">
+      <button class="event-card-main block min-h-11 w-full rounded-event border-0 bg-transparent ps-3 pe-2 pt-2 pb-1 text-start text-ink" type="button" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
+        <span class="event-card-time flex flex-wrap items-center gap-x-2 gap-y-0.5 type-meta text-ink2 [&_svg]:size-3.5 [&_svg]:flex-none"><span class="dot"></span>${cal ? `<span class="min-w-0 font-medium text-ink wrap-anywhere">${esc(cal)}</span>` : ""}<time class="min-w-0 wrap-anywhere" datetime="${esc(occStart(event))}">${eventTime(event, day)}</time>${event.recurring ? `<span class="visually-hidden"> ${t("(répété)")}</span>${icons.sync}` : ""}${event.reminders?.length ? `<span class="visually-hidden"> ${t("(rappel)")}</span>${icons.bell}` : ""}</span>
+        ${event.conflict ? `<span class="mt-1 flex min-w-0 max-w-full">${conflictMark()}</span>` : ""}
         <span class="event-card-title block type-title leading-5 wrap-anywhere ${soft ? "text-ink2" : "font-semibold"}">${esc(event.title)}</span>
         ${about ? `<span class="event-card-meta block type-meta text-ink2 wrap-anywhere">${esc(about)}</span>` : ""}
         ${event.note ? `<span class="event-card-note block type-meta text-ink2 wrap-anywhere">${esc(event.note)}</span>` : ""}
       </button>
-      ${flags ? `<span class="event-card-flags flex flex-wrap items-center gap-x-2.5 px-2 pb-2 type-meta text-ink2">${flags}</span>` : ""}
+      ${flags ? `<span class="event-card-flags flex flex-wrap items-center gap-x-3 ps-3 pe-2 pb-2 type-meta text-ink2">${flags}</span>` : ""}
     </article>`;
   }
 
@@ -301,12 +308,12 @@
       const isToday = day.getTime() === today;
       const weekday = dateText(day, { weekday: "long" });
       if (mode === "list" && !dayEvents.length && !dayTasks.length && !isToday) return "";
-      const number = `<span class="agenda-day-num font-display text-[24px]/7 font-medium ${isToday ? "rounded-small bg-fill px-1.5 text-fill-ink" : ""}">${day.getDate()}</span>`;
+      const number = `<span class="agenda-day-num font-display text-[24px]/7 font-medium ${isToday ? "rounded-small bg-fill px-2 text-fill-ink" : ""}">${day.getDate()}</span>`;
       const name = `<span class="agenda-day-name type-meta text-ink2">${esc(mode === "week" ? weekday.slice(0, 3) : weekday)}${isToday ? "," : ""}</span>${isToday ? `<span class="type-meta text-ink2">${t("aujourd’hui")}</span>` : ""}`;
-      return `<section class="agenda-day grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-1.5 rounded-card p-2 ${mode === "week" ? "tablet:min-h-80" : ""} ${isToday ? "is-today bg-up" : "bg-card"}" id="agenda-day-${day.getDay() || 7}" aria-label="${esc(formatDay(day))}">
-        <h2 class="agenda-day-head m-0 flex min-w-0 flex-wrap items-baseline gap-x-1.5 px-0.5 pb-1">${number}${name}</h2>
+      return `<section class="agenda-day grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-2 rounded-card p-2 ${mode === "week" ? "tablet:min-h-80" : ""} ${isToday ? "is-today bg-up" : "bg-card"}" id="agenda-day-${day.getDay() || 7}" aria-label="${esc(formatDay(day))}">
+        <h2 class="agenda-day-head m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 px-0.5 pb-1">${number}${name}</h2>
         ${cards.join("")}
-        ${!dayEvents.length && !dayTasks.length ? `<p class="m-0 px-1 type-meta text-ink2">${t("Rien de prévu.")}</p>` : ""}
+        ${!dayEvents.length && !dayTasks.length ? `<p class="${mode === "week" && !isToday ? "visually-hidden" : "m-0 px-1 type-meta text-ink2"}">${t("Rien de prévu.")}</p>` : ""}
       </section>`;
     };
     const fmt = (date, options) => dateText(date, options);
@@ -323,7 +330,7 @@
     const chips = `<nav class="agenda-chips mb-3 grid grid-cols-[repeat(7,minmax(44px,1fr))] gap-1 overflow-x-auto tablet:hidden" aria-label="${t("Jours de la semaine")}">${days.map((day, index) => {
       const isToday = day.getTime() === today;
       const name = dateText(day, { weekday: "short" }).replace(".", "");
-      return `<button type="button" class="agenda-chip grid min-h-11 min-w-0 focus-visible:-outline-offset-3 justify-items-center gap-0.5 rounded-ctl border-0 bg-card px-0.5 py-1.5 text-ink2" aria-label="${esc(capitalize(name))} ${day.getDate()}" onclick="const day = document.getElementById('agenda-day-${day.getDay() || 7}'); day?.closest('details')?.setAttribute('open', ''); day?.scrollIntoView({ block: 'start', behavior: document.documentElement.classList.contains('reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })"><span class="type-meta">${esc(name)}</span><strong class="font-display text-[18px]/6 font-medium ${isToday ? "rounded-small bg-fill px-1.5 text-fill-ink" : "text-ink"}">${day.getDate()}</strong></button>`;
+      return `<button type="button" class="agenda-chip grid min-h-11 min-w-0 focus-visible:-outline-offset-3 justify-items-center gap-0.5 rounded-ctl border-0 bg-card px-0.5 py-2 text-ink2" aria-label="${esc(capitalize(name))} ${day.getDate()}" onclick="const day = document.getElementById('agenda-day-${day.getDay() || 7}'); day?.closest('details')?.setAttribute('open', ''); day?.scrollIntoView({ block: 'start', behavior: document.documentElement.classList.contains('reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })"><span class="type-meta">${esc(name)}</span><strong class="font-display text-[18px]/6 font-medium ${isToday ? "rounded-small bg-fill px-2 text-fill-ink" : "text-ink"}">${day.getDate()}</strong></button>`;
     }).join("")}</nav>`;
     const weekInRange = events.filter((event) => inWeek(occStart(event)));
     const allCalendarsHidden = hiddenCalendars().size > 0 && weekInRange.length > 0 && !visibleEvents(weekInRange).length && !weekTasks.length;

@@ -60,7 +60,7 @@ function engrave({ date, hour, mode = "white", season = seasonOf(date), W = 480,
   const g = [];
   for (let y = 4; y < hz; y += step) line((x) => [y, Math.min(1, skyL(x, y))]);
   g.push(flush());
-  if (night) g.push([...Array(16)].map((_, i) => [(i * 137) % W, 8 + ((i * 53) % (hz - 70))]).filter(([x, y]) => far(x, y) > R).map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.500" fill="var(--en-light)"/>`).join(""));
+  if (night) { const starBand = Math.max(12, Math.round(hz * 0.55)); g.push([...Array(16)].map((_, i) => [(i * 137) % W, 8 + ((i * 53) % starBand)]).filter(([x, y]) => far(x, y) > R).map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.500" fill="var(--en-light)"/>`).join("")); }
   if (sun || sky === "eclipse") {
     const ex = sky === "eclipse" ? { x: W / 2, y: hz * 0.46 } : s, r2 = sky === "eclipse" ? R + 16 : R;
     for (let y = -r2 + 2; y < r2; y += step) line((x) => { const u = x - W / 2, d = Math.hypot(u, y); return d < r2 && (sky !== "eclipse" || d > R) ? [y, sky === "eclipse" ? 4 * (1 - (d - R) / 22) : 3.7] : null; }, "r");

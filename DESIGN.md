@@ -4,7 +4,7 @@ description: Self-hosted personal hub drawn as a page of a printed almanac. Pape
 themes: [noir, blanc]
 colors:
   noir: { leaf: "#0e0c0c", raised: "#1c1919", ink: "#f4eeec", ink2: "#c2b8b5", ctl: "#968a87", rub: "#ff6f66", fill: "#c3162c", focus: "#ffb3ae", sun: "#e8323a" }
-  blanc: { leaf: "#ffffff", raised: "#f7f3f1", ink: "#171212", ink2: "#5d5250", ctl: "#80736f", rub: "#b90f26", fill: "#b90f26", focus: "#171212", sun: "#cf1730" }
+  blanc: { leaf: "#f5f2f0", raised: "#ffffff", ink: "#171212", ink2: "#5d5250", ctl: "#80736f", rub: "#b90f26", fill: "#b90f26", focus: "#171212", sun: "#cf1730" }
 typography: { display: Playfair, body: Libre Franklin }
 ---
 
@@ -42,8 +42,8 @@ Old saved values `dark` and `light` become Noir and Blanc. A theme changes varia
 
 | Variable | Use |
 |---|---|
-| `--leaf`, `--bg` | the sheet, the table around it |
-| `--raised` | sheets from the edge, menus, selects, soft blocks (pane, board card) |
+| `--leaf`, `--bg` | the sheet (`#0e0c0c` on Noir, warm `#f5f2f0` on Blanc), the table around it |
+| `--raised` | sheets from the edge, menus, selects, dialogs (`#1c1919` on Noir, `#ffffff` on Blanc) |
 | `--ink`, `--ink2` | text and main rules, secondary text |
 | `--line` | thin separators, decoration only |
 | `--ctl` | edges of controls, 3:1 or more |
@@ -51,7 +51,7 @@ Old saved values `dark` and `light` become Noir and Blanc. A theme changes varia
 | `--fill`, `--fill-ink`, `--fill-up` | main button and current-page rule, text on it, hover |
 | `--hover`, `--focus`, `--veil` | hover ground, focus ring, veil behind a dialog |
 | `--sun` | the sun and its reflection |
-| `--page`, `--card`, `--up` | Agenda: the page, a day, what is raised on it |
+| `--page`, `--card`, `--up` | page ground, soft cards (`--card` + `1px solid var(--line)` on panes, board cards, document heads, Today groups, Agenda days), and raised elements |
 | `--soft` | Agenda: line between two hours |
 | `--tint`, `--dot` | Agenda: strength of an event's tint, lightness of its dot |
 | `--r-card`, `--r-ctl`, `--r-event`, `--r-small` | soft corners: 16 a pane or a dialog, 12 a card or a menu, 10 an event, 8 a button or a field |
@@ -81,14 +81,14 @@ Both fonts are embedded in the binary, with their OFL texts. No request goes to 
 
 ## 4. Structure
 
-- Steps: 4, 8, 12, 16, 20, 24, 32, 40. Column padding `--col` is 28 on PC and 16 on phone.
+- Steps: `--space-1..8` (4, 8, 12, 16, 20, 24, 32, 40 px). Column padding `--col` is 28 on PC and 16 on phone. No new raw off-4 px spacing values; 1–2 px stays for hairlines and centering nudges only.
 - The page takes the whole width of the screen. Lines and the header touch both edges; text keeps a gutter of `--gutter` (16 to 48 px).
 
 | Square: the structure | Soft: a selection |
 |---|---|
-| the header lines, rules, the index line, rows, tables, charts, checkboxes, the side sheet | buttons and fields (8), choice strips, menus, board cards, messages (12), the pane beside a list, dialogs (16) |
+| the header lines, rules, the index line, rows, tables, charts, checkboxes, the side sheet | buttons and fields (8), choice strips, menus, board cards, messages (12), the pane beside a list, Today's rubric groups, dialogs (16) |
 
-A soft block never holds another one of the same kind, and a list is never cut into soft cards. There are no pills.
+A soft block never holds another one of the same kind. Today's top-level rubric groups are soft `--card` blocks with 1 px `--line` dividers between rows inside; list pages stay ruled beside one soft `.pane`. There are no pills.
 
 | Rule | Meaning |
 |---|---|
@@ -124,8 +124,8 @@ Nothing scrolls sideways from 320 to 3840 px, except the board, the filters and 
   Destructive (`.btn-danger`, red edge): only what cannot be undone. No screen restyles a button.
   Hover and choice change over `--t-touch`; reduced motion removes it.
 - **Badge** (`.badge`): a short fact in a small frame with rounded corners (8), words first.
-- **Overlap** (`.conflict-mark`): two timed events that share time get the badge « Chevauchement » and a red edge, in Jour,
-  Semaine and Liste. A low block of Jour keeps the sign and the edge; its label and tooltip say the word.
+- **Overlap** (`.conflict-mark`): two timed events that share time get the badge « Chevauchement » and a red outline (`.is-conflict`) without hiding the calendar's left colour rail, in Jour,
+  Semaine (wrapping below the time when narrow) and Liste. A short or narrow block of Jour keeps the sign and the outline; its label and tooltip say the word.
 - **Page titles** carry no explaining sentence. A subtitle is for a fact (the counts of the Boîte), else it is empty.
 - **Buttons** (`.btn`): outlined by default. `.btn-primary` is red: "Nouveau" in the header, the first decision of Aujourd'hui, and the main action of a dialog. Buttons in page titles are outlined. `.btn-quiet` is underlined text.
 - **Red mark**: late, passed, error. Always with words. Never for a category or for a number that is fine.
@@ -134,13 +134,13 @@ Nothing scrolls sideways from 320 to 3840 px, except the board, the filters and 
 - **Chips** (`.pick-chip`): one or several choices in the event and task panel and in Notifications. Chosen: inked, with a check when several.
 - **Search list** (`.pick-search`): a field and its results. Arrows move, Enter picks, Escape closes the list only.
 - **Text filters** (`.filter-tab`): underline on the current one, count beside it.
-- **Selected row**: hover ground and a 3 px ink bar on the left, in Tâches, Boîte and Notes. The row is square.
+- **Selected row**: hover ground and a 3 px ink bar on the left, in Tâches, Boîte and Notes. The row is square. (In the Agenda, a 3 px coloured left bar marks the calendar, not selection.)
 - **Pane** (`.pane`): the one soft block of a list page. It shows the chosen row and stays in view. It is not modal: a click on
   a title fills it, « Modifier… » opens the sheet. When its row leaves, it shows the next first row.
 - **Current settings section**: inverted ink on PC. Settings have no boxes and no icons.
 - **Priority**: the words Très importante, Importante and Basse, in the list and on the board.
-- **Agenda blocks**: a day is a card. An event has the soft tint and the round dot of its calendar (`tint`, `dot`, from `--hue`),
-  its hours, a bold title, its place. A past event has half the tint and softer ink, never transparency.
+- **Agenda blocks**: a day is a card. An event has the soft tint, 3 px left colour rail (`.cal-rail`), round dot (`.dot`), and calendar name in normal `--ink` (from `--hue`),
+  its hours, a bold title, and its place. In Jour, blocks under 74 px keep one title line (dot always; calendar name inline where width allows and always in `aria-label`/`title`), while blocks of 74 px or more wrap up to 2–3 lines. Empty days in Semaine stay quiet visually (screen-reader text kept) except today. A past event has half the tint and softer ink, never transparency.
   A task has a dashed outline, no fill, and a circle to tick (22 px, 44 px to touch). With an hour, it ends at that hour in Jour. Late is the red text **and** the words « à décider » (¶ in Mois, ! on the phone).
 - **Calendar colour**: one hue per calendar, manual events are one calendar. The filter is the legend. Automatic hues keep
   30 degrees apart while there is room; a chosen colour never moves. Text reaches 4.5:1 on every tint, a dot 3:1.
@@ -194,7 +194,7 @@ The mark is a slab H on an ink square, with a red sun on its bar. The app, `crat
 | Do | Do not |
 |---|---|
 | Keep red for a decision, an error or the main action | Decorate with red |
-| Separate with a rule or with space | Cut a list into cards, or round a rule, a row or a table |
+| Separate with a rule or with space | Cut a list's rows into individual cards, nest a soft block inside another, or round a rule, a row or a table |
 | Write the state in words, then mark it | Rely on colour alone |
 | Let a long title wrap, whole words | Cut it in a list or a sheet |
 | Keep touch targets at 44 x 44 or more, and respect safe areas | Shrink a target to fit a row |

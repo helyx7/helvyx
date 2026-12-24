@@ -10,6 +10,7 @@ cd "$T"; git init -q -b main
 mkdir -p scripts crates/server/assets crates/core/migrations crates/core/migrations-pg
 cp "$repo/scripts/verify-pr.sh" scripts/
 echo 'exit 0' > scripts/css.sh
+: > scripts/test-spacing.mjs
 echo 1.0.0.0 > VERSION
 printf '## [Non publié]\n\n## [1.0.0.0] - 2026-01-01\n' > CHANGELOG.md
 echo "const CACHE = 'shell-v1';" > crates/server/assets/sw.js
@@ -169,7 +170,7 @@ export HELVYX_PRIVATE_WORDS=/srv/comptefictif/mots
 change a.md x; expect "nom du compte dans un chemin" 0 'attention : pas de liste' comptefictif
 export HELVYX_PRIVATE_WORDS="$T/.git/words"; rm .git/bin/id
 : > .git/calls; flags=(--skip-cargo --with-browser); change a.md x; expect "--with-browser" 0 'ok    Chromium : phone'
-called "chaque partie de Chromium" '^node .*scripts/test-' 14
+called "chaque partie de Chromium" '^node .*scripts/test-' 18
 flags=(--skip-cargo --notes)
 for f in 'password: String,' 'let token = auth::new_token();' 'token=$(new_token)'; do change a.rs "$f"; expect "code ordinaire : $f" 0 'ok    aucune'; done
 change a.md x 'wip(db):'; expect "wip(db) seul" 1 'ne dit rien'

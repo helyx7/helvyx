@@ -271,9 +271,10 @@
   }
 
   function itemRow(item, compact = false) {
+    const title = item.kind === "document" ? docTitle(item.title) : item.title;
     return `<article class="item-row" role="button" tabindex="0" onclick="HelvyxUI.openItem(${Number(item.id)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();HelvyxUI.openItem(${Number(item.id)})}">
       <div class="item-copy">
-        <div class="item-title">${esc(item.title)}</div>
+        <div class="item-title"${title !== item.title ? ` title="${esc(item.title)}"` : ""}>${esc(title)}</div>
         ${compact ? "" : `<div class="item-summary">${esc(stripMarkdown((item.summary || item.body_md || "").slice(0, 1000)).slice(0, 170) || t("Aucun aperçu disponible."))}</div>`}
         <div class="item-meta">
           <span class="tag">${esc(item.category || t("À trier"))}</span>

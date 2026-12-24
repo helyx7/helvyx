@@ -5,7 +5,7 @@
 //
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-ux.mjs [screenshot-dir]
 //
-// Starts a throwaway server (temp data, free ports unless PORT / CDP_PORT are set; UX_ONLY=base|history|phone|theme|look|shell|sources|month|day|agenda-look|event-form|create-panel|actions;
+// Starts a throwaway server (temp data, free ports unless PORT / CDP_PORT are set; UX_ONLY=base|history|phone|theme|look|shell|sources|month|day|agenda-cards|agenda-look|event-form|create-panel|actions;
 // UX_WIDTHS=320,390 and, for look, UX_PAGES=today,login and UX_THEMES=noir (agenda-look takes the widths and themes too) run a part alone; HELVYX_BIN picks another binary) with sample data, drives Chromium over the
 // DevTools protocol (no npm package), writes one PNG per page and width plus results.json.
 // Needs `chromium` (or CHROMIUM=/path) and the test database container (its own database in it). Exit code 1 when a check fails.
@@ -154,7 +154,7 @@ const overflow = () => evaluate(`(() => {
     if (!r.width || !r.height || getComputedStyle(el).visibility === "hidden" || el.closest(".visually-hidden, .skip-link")) continue;
     if (r.right > w + 1 && !clipped(el)) offenders.push((el.id ? "#" + el.id : el.tagName.toLowerCase()) + (el.classList.length ? "." + [...el.classList].join(".") : "") + " right=" + Math.round(r.right));
   }
-  const dialogs = [...document.querySelectorAll("dialog[open]")].filter((d) => d.scrollWidth > d.clientWidth + 1 || d.getBoundingClientRect().right > w + 1).map((d) => "dialog." + d.className + " sw=" + d.scrollWidth + " cw=" + d.clientWidth);
+  const dialogs = [...document.querySelectorAll("dialog[open], dialog[open] :is(.dialog-panel, .dialog-body, .sheet-panel, .sheet-body, .task-form)")].filter((d) => d.scrollWidth > d.clientWidth + 1 || d.getBoundingClientRect().right > w + 1).map((d) => d.tagName.toLowerCase() + "." + d.className + " sw=" + d.scrollWidth + " cw=" + d.clientWidth);
   const scrollWidth = document.documentElement.scrollWidth;
   return { scrollWidth, width: w, ok: scrollWidth <= innerWidth && !offenders.length && !dialogs.length, offenders: offenders.slice(0, 6), dialogs };
 })()`);
@@ -294,7 +294,7 @@ try {
     }
     await evaluate(`localStorage.removeItem("helvyx-theme")`);
     await send("Emulation.setEmulatedMedia", { features: [] });
-    const expected = ["noir#0e0c0c", "blanc#ffffff", "blanc#ffffff", "noir#0e0c0c", "blanc#ffffff", "noir#0e0c0c", "noir#0e0c0c"];
+    const expected = ["noir#0e0c0c", "blanc#f5f2f0", "blanc#f5f2f0", "noir#0e0c0c", "blanc#f5f2f0", "noir#0e0c0c", "noir#0e0c0c"];
     record("theme", { ok: seen.join() === expected.join(), seen, expected });
   });
 
@@ -395,7 +395,10 @@ try {
           if (q.length > 1 && Math.abs(q[0].top - q.at(-1).top) > 8) out.push("word cut " + word[0]);
         }
       }
-      if (touch && el.matches("button, a[href], input:not([type=hidden]), select, textarea, summary, [role=option], [role=tab]") && !el.closest(".doc-rendered, .prose, p")) {
+      // Phone: whatever a finger can press, 44 px each way. Wider: the height of the one control system (DESIGN.md, section 5).
+      const pressed = touch ? "button, a[href], input:not([type=hidden]), select, textarea, summary, [role=option], [role=tab]"
+        : ".btn, .segmented :is(button, label), .pick-chip, .agenda-toggle, select, textarea, input:not([type=hidden], [type=checkbox], [type=radio])";
+      if (el.matches(pressed) && !el.closest(".doc-rendered, .prose, p")) {
         const own = (el.closest("label") || el).getBoundingClientRect(), after = getComputedStyle(el, "::after");
         const past = (side) => after.content !== "none" && after.position === "absolute" ? Math.max(0, -parseFloat(after[side]) || 0) : 0;
         const box = { width: own.width + past("left") + past("right"), height: own.height + past("top") + past("bottom") };
@@ -403,7 +406,7 @@ try {
         const row = el.matches(".task-title, .task-card-title") && el.closest("li, article, .task-row")?.getBoundingClientRect();
         // Seven day buttons cannot each be 44 px wide on the narrowest phones: 36 px is accepted there.
         const narrowest = el.matches(".month-day") && innerWidth < 360 ? 35.5 : 43.5;
-        if ((box.height < 43.5 || box.width < narrowest) && !(row && row.height >= 43.5)) out.push("target " + Math.round(box.width) + "x" + Math.round(box.height) + " " + name(el));
+        if ((box.height < 43.5 || touch && box.width < narrowest) && !(row && row.height >= 43.5)) out.push("target " + Math.round(box.width) + "x" + Math.round(box.height) + " " + name(el));
       }
     }
     return [...new Set(out)];
@@ -447,9 +450,18 @@ try {
       ["tasks-board", () => open("tasks", `HelvyxUI.setTaskMode("board")`)],
       ["calendar-list", () => open("calendar", `HelvyxUI.setAgendaMode("list")`)],
       ["more", () => open("today", `document.querySelector("[data-more]")?.click()`)],
+      ["item", () => open("today", "HelvyxUI.openItem(500)")],
+      ["origin", () => open("tasks", `document.querySelector('[data-origin="task:${MAIL_TASK}"]').click()`)],
+      ["inbox-plan", () => open("inbox", `document.querySelector("#inboxAll").click(); document.querySelector('[data-act="plan"]').click()`)],
+      ["inbox-sheet", () => open("inbox", `document.querySelector(".inbox-open").click()`)], // a dialog on the phone, the pane beside the list when wider
+      ["shutdown", () => open("today", "HelvyxUI.openShutdown()")],
+      ["shortcuts", () => open("today", `document.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))`)],
+      ["installer", () => open("settings", "HelvyxUI.openInstallerWizard()")],
+      ["confirm", () => open("settings", `HelvyxUI.showSettingsSection("sync"); setTimeout(() => HelvyxUI.removeSource(50), 300)`)],
       ["login", async () => { await go(`${BASE}/`); await evaluate(`fetch("/api/logout", { method: "POST" }).then(() => 0)`); await send("Page.navigate", { url: `${BASE}/` }); await until('document.querySelector("#loginForm")'); await sleep(500); }],
       ["setup", async () => { await send("Page.navigate", { url: `${await emptyServer()}/setup` }); await until('document.querySelector("#setup")'); await sleep(500); }],
     ];
+    const DIALOGS = ["task-editor", "composer", "event-editor", "palette", "search", "item", "origin", "inbox-plan", "inbox-sheet", "shutdown", "shortcuts", "installer", "confirm"];
     const wanted = picked("UX_PAGES", pages.map(([label]) => label));
     for (const width of picked("UX_WIDTHS", ["320", "390", "767", "768", "1199", "1200", "1440", "1799", "1800", "2560"]).map(Number)) {
       await step(`look-${width}`, async () => {
@@ -461,7 +473,9 @@ try {
           for (const [label, show] of pages.filter(([label]) => wanted.includes(label))) {
             await step(`look-${width}-${theme}-${label}`, async () => {
               await show();
-              const faults = [...await evaluate(`${LAYOUT}(${width <= 390})`), ...await evaluate(CONTRAST)];
+              // Without this, a dialog that no longer opens would pass: the page behind it is fine.
+              if (DIALOGS.includes(label) && !(label === "inbox-sheet" && width >= 768)) await until('document.querySelector("dialog[open]")');
+              const faults = [...await evaluate(`${LAYOUT}(${width < 768})`), ...await evaluate(CONTRAST)];
               const wide = await overflow();
               if (!wide.ok) faults.unshift(`overflow ${wide.scrollWidth} ${[...wide.offenders, ...wide.dialogs].join(", ")}`);
               found.push(...faults.map((fault) => `${label}: ${fault}`));
@@ -523,7 +537,7 @@ try {
       for (const id of ["general", "notifications", "sync", "agenda", "appearance", "account", "status", "about"]) {
         await evaluate(`HelvyxUI.showSettingsSection("${id}")`); await sleep(250);
         const wide = await overflow();
-        faults.push(...await evaluate(`${LAYOUT}(${width <= 390})`), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`]));
+        faults.push(...await evaluate(`${LAYOUT}(${width < 768})`), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`]));
         await shot(`pane-${lang}-${width}-${id}`);
       }
       await evaluate(`fetch("/api/logout", { method: "POST" }).then(() => 0)`); await send("Page.navigate", { url: `${BASE}/` }); await until('document.querySelector("#loginForm")'); await sleep(300);
@@ -734,7 +748,7 @@ try {
       INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Envoyer la facture', ${on(10, 16)}, 0, 'manual');`);
     const day = async (value) => { await evaluate(`localStorage.setItem("helvyx-agenda-mode", "day")`); await go(`${BASE}/?view=calendar`); await evaluate(`HelvyxUI.openAgendaDay("${value}")`); await until(`document.querySelector("[data-hours]")?.dataset.hours === "${value}"`); await sleep(300); };
     // Each block of the hour grid: title, hours from midnight as drawn, column / width in tenths.
-    const blocks = () => evaluate(`(() => { const grid = document.querySelector("[data-hours]"); const zero = Number(grid.dataset.from); const box = grid.querySelector("ul").getBoundingClientRect(); return [...grid.querySelectorAll(".day-event")].map((b) => { const r = b.parentElement.getBoundingClientRect(); const hour = (y) => Math.round(((y - box.top) / 56 + zero) * 100) / 100; return { title: b.querySelector(".truncate").textContent, from: hour(r.top), to: hour(r.bottom), left: Math.round(100 * (r.left - box.left) / box.width), width: Math.round(100 * r.width / box.width), text: b.innerText.replace(/\\s+/g, " ") }; }); })()`);
+    const blocks = () => evaluate(`(() => { const grid = document.querySelector("[data-hours]"); const zero = Number(grid.dataset.from); const box = grid.querySelector("ul").getBoundingClientRect(); return [...grid.querySelectorAll(".day-event")].map((b) => { const r = b.parentElement.getBoundingClientRect(); const hour = (y) => Math.round(((y - box.top) / 56 + zero) * 100) / 100; return { title: b.querySelector(".day-event-title").textContent, from: hour(r.top), to: hour(r.bottom), left: Math.round(100 * (r.left - box.left) / box.width), width: Math.round(100 * r.width / box.width), text: b.innerText.replace(/\\s+/g, " ") }; }); })()`);
     await desk(); await login();
     // Week and list, from Monday 9 September 2030. Sources 61, 67 and 62 have automatic colours that would meet; 63 is chosen, violet.
     const sept = (day, hour = 0) => `'${new Date(2030, 8, day, hour).toISOString()}'`;
@@ -760,7 +774,7 @@ try {
         await size(width, height(width)); await evaluate(`localStorage.setItem("helvyx-lang", "${lang}"); localStorage.setItem("helvyx-theme", "${theme}")`);
         for (const mode of ["day", "week", "list"]) {
           await show(mode);
-          const seen = await evaluate(`[...document.querySelectorAll("#pageView [data-event-id]")].map((e) => ({ title: (e.querySelector(".event-card-title, .truncate") || e).textContent.trim(), marked: e.classList.contains("is-conflict"), mark: Boolean(e.querySelector(".conflict-mark")?.getClientRects().length), says: (e.getAttribute("aria-label") || e.innerText).toLowerCase().includes("${word}".toLowerCase()) }))`);
+          const seen = await evaluate(`[...document.querySelectorAll("#pageView [data-event-id]")].map((e) => ({ title: (e.querySelector(".event-card-title, .day-event-title") || e).textContent.trim(), marked: e.classList.contains("is-conflict"), mark: Boolean(e.querySelector(".conflict-mark")?.getClientRects().length), says: (e.getAttribute("aria-label") || e.innerText).toLowerCase().includes("${word}".toLowerCase()) }))`);
           const expected = mode === "day" ? 2 : 4; // Jour holds Monday only
           if (seen.filter((e) => e.marked).length !== expected) faults.push(`${mode} ${at}: ${seen.filter((e) => e.marked).length} marked`);
           for (const e of seen) if (e.marked !== ["Examen de réseau", "Entretien de stage", "Appel", "Point rapide"].includes(e.title) || e.marked !== e.mark || e.marked !== e.says) faults.push(`${mode} ${at}: ${e.title} ${e.marked}/${e.mark}/${e.says}`);
@@ -839,7 +853,7 @@ try {
       const label = await evaluate(`document.querySelector('[data-day="2030-06-26"]').getAttribute("aria-label")`);
       record("agenda-month-events", { ok: JSON.stringify(seen) === JSON.stringify(expected) && label === "Mercredi 26 juin : 4 événements, 1 échéance", seen, expected, label });
     });
-    // An evening that ends after midnight is on both days, and the second says when it ends. Semaine says the same.
+    // An evening that ends after midnight is on both days, and the second says when it ends. Semaine says the same, after the calendar name.
     await step("agenda-month-after-midnight", async () => {
       await month("2030-06-21");
       const cell = await evaluate(`document.querySelector('[data-day="2030-06-21"]').closest("td").querySelector("li button")?.textContent.trim()`);
@@ -848,7 +862,7 @@ try {
       // Three days that end at midnight: the last one is Sunday, not Monday.
       await evaluate("HelvyxUI.shiftAgenda(-1)"); await sleep(900);
       const stage = await evaluate(`[...document.querySelectorAll(".agenda-week .event-card")].filter((card) => card.innerText.includes("Stage")).map((card) => card.querySelector(".event-card-time").textContent.trim()).join(" | ")`);
-      record("agenda-month-after-midnight", { stage, ok: stage === "09:00, jusqu’au dim. 16 juin minuit | Jusqu’au dim. 16 juin minuit | jusqu’à minuit" && cell === "jusqu’à 02:00" && week === "20 22:00–02:00 | 21 jusqu’à 02:00", cell, week });
+      record("agenda-month-after-midnight", { stage, ok: stage === "Manuels09:00, jusqu’au dim. 16 juin minuit | ManuelsJusqu’au dim. 16 juin minuit | Manuelsjusqu’à minuit" && cell === "jusqu’à 02:00" && week === "20 Manuels22:00–02:00 | 21 Manuelsjusqu’à 02:00", cell, week });
     });
     await step("agenda-month-more", async () => {
       await month("2030-06-10");
@@ -955,7 +969,7 @@ try {
       const july = (hour, minute) => `'${new Date(2030, 6, 20, hour, minute).toISOString()}'`;
       sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ${[...Array(41)].map((_, n) => `('w${n + 2}', 'Séance ${n + 1}', ${july(8 + Math.floor(n / 4), (n % 4) * 15)}, ${july(10 + Math.floor(n / 4), (n % 4) * 15)}, 0, 1)`).join()}`);
       await size(320, height(320)); await day("2030-07-20");
-      const dense = await evaluate(`(async () => { const list = document.querySelector("[data-hours] ul"), blocks = [...list.querySelectorAll(".day-event")]; const room = Math.min(...blocks.map((b) => b.querySelector(".truncate").getBoundingClientRect().width)); const last = blocks.reduce((a, b) => (a.getBoundingClientRect().right > b.getBoundingClientRect().right ? a : b)); last.scrollIntoView({ inline: "end", block: "center" }); const r = last.getBoundingClientRect(); const seen = { sideways: list.scrollHeight <= list.clientHeight, narrow: Math.min(...blocks.map((b) => b.getBoundingClientRect().width)), page: document.documentElement.scrollWidth }; const kept = list.scrollLeft; await HelvyxUI.refresh({ quiet: true }); await new Promise((done) => setTimeout(done, 300)); return { kept: kept > 0 && document.querySelector("[data-hours] ul").scrollLeft === kept, count: blocks.length, room, reached: r.right <= innerWidth && r.left >= 0, ...seen }; })()`);
+      const dense = await evaluate(`(async () => { const list = document.querySelector("[data-hours] ul"), blocks = [...list.querySelectorAll(".day-event")]; const room = Math.min(...blocks.map((b) => b.querySelector(".day-event-title").getBoundingClientRect().width)); const last = blocks.reduce((a, b) => (a.getBoundingClientRect().right > b.getBoundingClientRect().right ? a : b)); last.scrollIntoView({ inline: "end", block: "center" }); const r = last.getBoundingClientRect(); const seen = { sideways: list.scrollHeight <= list.clientHeight, narrow: Math.min(...blocks.map((b) => b.getBoundingClientRect().width)), page: document.documentElement.scrollWidth }; const kept = list.scrollLeft; await HelvyxUI.refresh({ quiet: true }); await new Promise((done) => setTimeout(done, 300)); return { kept: kept > 0 && document.querySelector("[data-hours] ul").scrollLeft === kept, count: blocks.length, room, reached: r.right <= innerWidth && r.left >= 0, ...seen }; })()`);
       // Tab from block to block: the focused one is whole, not cut at the side of the list.
       await evaluate(`(() => { const list = document.querySelector("[data-hours] ul"); list.scrollLeft = 0; list.querySelector(".day-event").focus(); })()`);
       const cut = [];
@@ -1043,7 +1057,7 @@ try {
         await month("2030-06-26");
         const wide = await overflow();
         const across = await evaluate(`document.querySelector(".agenda").getBoundingClientRect().width / innerWidth`);
-        const faults = [...await evaluate(`${LAYOUT}(${width <= 390})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`])];
+        const faults = [...await evaluate(`${LAYOUT}(${width < 768})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`])];
         if (width >= 1280 && across < 0.9) faults.push(`only ${Math.round(across * 100)} % of the width`);
         record(`agenda-month-${width}-${theme}`, { ok: !faults.length, faults });
         await shot(`agenda-month-${width}-${theme}`);
@@ -1055,7 +1069,7 @@ try {
           const wide = await overflow();
           const across = await evaluate(`document.querySelector(".agenda").getBoundingClientRect().width / innerWidth`);
           if (width >= 1280 && across < 0.9) faults.push(`only ${Math.round(across * 100)} % of the width`);
-          faults.push(...await evaluate(`${LAYOUT}(${width <= 390})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`]));
+          faults.push(...await evaluate(`${LAYOUT}(${width < 768})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`]));
           const card = await evaluate(`Math.max(...[...document.querySelectorAll(".agenda-day")].map((d) => d.getBoundingClientRect().width))`);
           if (mode === "list" && card > 800) faults.push(`a day ${Math.round(card)} px wide`);
           faults.push(...await evaluate(`[...document.querySelectorAll(".agenda-day *")].filter((e) => !e.closest(".visually-hidden") && e.getBoundingClientRect().right > e.closest(".agenda-day").getBoundingClientRect().right - 7).map((e) => "wider than its day by " + Math.round(e.getBoundingClientRect().right - e.closest(".agenda-day").getBoundingClientRect().right + 8) + " " + (e.getAttribute("class") || e.tagName).split(" ")[0])`));
@@ -1068,7 +1082,7 @@ try {
         for (const value of ["2030-07-10", "2030-07-11"]) {
           await day(value);
           const wide = await overflow();
-          faults.push(...await evaluate(`${LAYOUT}(${width <= 390})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`]));
+          faults.push(...await evaluate(`${LAYOUT}(${width < 768})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`]));
           if (value === "2030-07-10") await shot(`agenda-day-${width}-${theme}`);
         }
         await evaluate(`HelvyxUI.setAgendaMode("day")`); await evaluate("HelvyxUI.shiftAgenda(0)"); await sleep(500);
