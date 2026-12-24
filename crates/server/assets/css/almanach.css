@@ -473,7 +473,7 @@ dialog[open] { transform: none; }
   dialog[open], dialog[open]::backdrop { opacity: 0; }
   dialog[open] { transform: var(--from); }
 }
-.dialog-panel { width: min(680px, calc(100vw - 28px)); max-height: min(88dvh, 860px); overflow: auto; }
+.dialog-panel { width: min(680px, calc(100vw - 28px)); max-width: 100%; max-height: min(88dvh, 860px); overflow: auto; }
 .dialog-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); padding: var(--space-5) var(--space-6) var(--space-4); border-bottom: 1px solid var(--line); background: var(--dialog-bg); }
 .dialog-head h2 { margin: 0; font-size: var(--fs-xl); font-weight: 500; overflow-wrap: anywhere; }
 .dialog-head p { margin: 5px 0 0; color: var(--muted); font-size: var(--fs-sm); }
@@ -1709,7 +1709,7 @@ input[type="checkbox"]:not([role="switch"], .switch input) { appearance: none; f
 .note-list { grid-auto-rows: max-content; } /* else a list taller than the screen squeezes its rows to their min-height */
 .note-list .note-row { transition: background-color var(--t-touch) var(--e-in), box-shadow var(--t-in) var(--e-in); }
 .doc-sheet-tab { transition: background-color var(--t-touch), color var(--t-touch), scale var(--t-touch) var(--e-in); } .doc-sheet-tab:hover:not([aria-pressed="true"]) { background: var(--hover); } .doc-sheet-tab:active { scale: .97; }
-.notes-side .docs-sort select { min-height: 40px; }
+.notes-side .docs-sort select { min-height: 44px; }
 .knowledge-doc > .doc-viewer-body { overflow: visible; } /* wide tables and code scroll on their own; clipping here cuts focus rings */
 .knowledge-doc > .doc-viewer-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 20px 24px; border-radius: var(--r-card); background: var(--raised); }
 .doc-viewer-head h2 { margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
