@@ -100,3 +100,31 @@ pub async fn save_twice_during<T>(
     .await
     .expect("the job never waited for the user, or never ended")
 }
+
+/// Migration 0008 and the SQLite import replace the same bad values the same way, and keep the good ones.
+#[cfg(test)]
+pub async fn assert_0008_cleaned(pool: &PgPool) {
+    let tasks: Vec<(String, String, i64)> =
+        sqlx::query_as("SELECT status, origin, priority FROM tasks ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        tasks,
+        [
+            ("open".into(), "source".into(), 0),
+            ("done".into(), "manual".into(), 1)
+        ]
+    );
+    let sources: Vec<(Option<String>, String)> = sqlx::query_as(
+        "SELECT s.last_status, r.status FROM sources s
+         JOIN sync_runs r ON r.source_id = s.id ORDER BY s.id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        sources,
+        [(None, "error".into()), (Some("error".into()), "ok".into())]
+    );
+}

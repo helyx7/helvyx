@@ -25,7 +25,7 @@ pg_env_load "${HELVYX_SECRETS_DIR:-$(dirname "$CONF")/secrets}" || exit 1
 echo "==> pg_dump"
 # Written aside then renamed: a failed dump never looks like a backup.
 trap 'rm -f "$DEST/.helvyx.part"' EXIT
-pg_dump --format=custom --no-password > "$DEST/.helvyx.part"
+pg_dump --format=custom --compress=zstd --no-password > "$DEST/.helvyx.part"
 mv "$DEST/.helvyx.part" "$DEST/helvyx-$STAMP.dump"
 
 if [ -d "$DATA/blobs" ]; then

@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteRow};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Row, SqliteConnection};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 /// The only SQLite schema that can be read: the last one.
@@ -196,16 +196,30 @@ async fn copy_table(
         marks.join(", ")
     );
 
+    // Notifications in old SQLite had no FKs on task_id/event_id; load imported parents to null orphans.
+    let (task_ids, event_ids): (HashSet<i64>, HashSet<i64>) = if table == "notifications" {
+        let tasks: Vec<i64> = sqlx::query_scalar("SELECT id FROM tasks")
+            .fetch_all(&mut *pg)
+            .await?;
+        let events: Vec<i64> = sqlx::query_scalar("SELECT id FROM events")
+            .fetch_all(&mut *pg)
+            .await?;
+        (tasks.into_iter().collect(), events.into_iter().collect())
+    } else {
+        (HashSet::new(), HashSet::new())
+    };
+
     let mut sent = Vec::new();
     let mut rows = sqlx::query(&select).fetch(&mut *source);
     while let Some(row) = rows.try_next().await? {
         let place = || format!("{table}, ligne {}", sent.len() + 1);
-        let values = columns
+        let mut values = columns
             .iter()
             .enumerate()
             .map(|(i, c)| from_sqlite(&row, i, c))
             .collect::<Result<Vec<_>>>()
             .with_context(place)?;
+        normalize_legacy(table, &columns, &mut values, &task_ids, &event_ids);
         let mut query = sqlx::query(&insert);
         for value in &values {
             query = bind(query, value);
@@ -253,6 +267,69 @@ async fn copy_table(
         copied: stored.len(),
         identical: sent == stored,
     })
+}
+
+/// Align unconstrained SQLite rows with migration 0008 CHECK/FK rules before insert and digest.
+fn normalize_legacy(
+    table: &str,
+    columns: &[Column],
+    values: &mut [Value],
+    task_ids: &HashSet<i64>,
+    event_ids: &HashSet<i64>,
+) {
+    for (col, val) in columns.iter().zip(values.iter_mut()) {
+        match (table, col.name.as_str(), val) {
+            ("notifications", "task_id", Value::Int(id @ Some(_)))
+                if !task_ids.contains(&id.unwrap()) =>
+            {
+                *id = None;
+            }
+            ("notifications", "event_id", Value::Int(id @ Some(_)))
+                if !event_ids.contains(&id.unwrap()) =>
+            {
+                *id = None;
+            }
+            ("notifications", "priority", Value::Int(Some(p))) => *p = (*p).clamp(1, 5),
+            ("notifications", "status", Value::Text(Some(s)))
+                if !matches!(
+                    s.as_str(),
+                    "pending" | "sending" | "sent" | "skipped" | "failed"
+                ) =>
+            {
+                *s = "failed".into();
+            }
+            ("items", "status", Value::Text(Some(s)))
+                if !matches!(
+                    s.as_str(),
+                    "new" | "read" | "sorted" | "archived" | "trashed" | "purged"
+                ) =>
+            {
+                *s = "archived".into();
+            }
+            ("items" | "tasks", "priority", Value::Int(Some(p))) => *p = (*p).clamp(0, 3),
+            ("tasks", "status", Value::Text(Some(s)))
+                if !matches!(s.as_str(), "open" | "late" | "done" | "dismissed") =>
+            {
+                *s = "open".into();
+            }
+            ("tasks", "origin", Value::Text(Some(s)))
+                if !matches!(s.as_str(), "source" | "manual") =>
+            {
+                *s = "source".into();
+            }
+            ("sync_runs", "status", Value::Text(Some(s)))
+                if !matches!(s.as_str(), "running" | "ok" | "error") =>
+            {
+                *s = "error".into();
+            }
+            ("sources", "last_status", Value::Text(s))
+                if !matches!(s.as_deref(), None | Some("ok" | "error")) =>
+            {
+                *s = None;
+            }
+            _ => {}
+        }
+    }
 }
 
 fn digest(values: &[Value]) -> [u8; 32] {
@@ -459,6 +536,52 @@ mod tests {
         assert!(error.unwrap_err().to_string().contains("attendu 23"));
         assert!(crate::db::is_empty(&pool).await.unwrap());
         old.close().await.unwrap();
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[tokio::test]
+    async fn legacy_orphans_and_out_of_range_values_import_cleanly() {
+        let (file, mut old) = old_database("legacy-0008").await;
+        sqlx::raw_sql(
+            "INSERT INTO items (id, external_id, title, status, priority)
+                 VALUES (1, 'e1', 'Ancien', 'done', 9);
+             INSERT INTO tasks (id, title, status, origin, priority)
+                 VALUES (5, 'T', 'opne', 'import', -2), (6, 'U', 'done', 'manual', 1);
+             INSERT INTO sources (id, kind, name, config, last_status)
+                 VALUES (900, 'ics', 'Bad', '{}', 'failed'), (901, 'rss', 'Good', '{}', 'error');
+             INSERT INTO sync_runs (source_id, status) VALUES (900, 'success'), (901, 'ok');
+             INSERT INTO notifications (task_id, event_id, title, status, priority)
+                 VALUES (999, 888, 'Orphelin', 'bogus', 99), (5, NULL, 'Valide', 'sent', 3);",
+        )
+        .execute(&mut old)
+        .await
+        .unwrap();
+        old.close().await.unwrap();
+        let pool = sqlx::PgPool::connect(&crate::testdb::url().await)
+            .await
+            .unwrap();
+        let report = import(&file, &pool, "Europe/Zurich", true).await.unwrap();
+        assert!(report.iter().all(|t| t.identical));
+
+        let item: (String, i64) = sqlx::query_as("SELECT status, priority FROM items WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(item, ("archived".into(), 3));
+        crate::testdb::assert_0008_cleaned(&pool).await;
+        let notifs: Vec<(Option<i64>, Option<i64>, String, i64)> = sqlx::query_as(
+            "SELECT task_id, event_id, status, priority FROM notifications ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            notifs,
+            vec![
+                (None, None, "failed".into(), 5),
+                (Some(5), None, "sent".into(), 3),
+            ]
+        );
         let _ = std::fs::remove_file(&file);
     }
 }

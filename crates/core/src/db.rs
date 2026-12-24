@@ -433,4 +433,65 @@ mod tests {
             ["meeting", "overlap"]
         );
     }
+
+    /// 0008 on a database in use: cleans orphans and out-of-range values, then enforces CHECK/FKs.
+    #[tokio::test]
+    async fn checks_and_fks_migration_cleans_and_enforces() {
+        let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
+        for migration in MIGRATOR.iter().filter(|m| m.version < 8) {
+            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        }
+        sqlx::raw_sql(
+            "INSERT INTO items (id, external_id, title, status, priority)
+                 VALUES (1, 'e1', 'Old', 'done', 9);
+             INSERT INTO tasks (id, title, status, origin, priority)
+                 VALUES (10, 'T', 'opne', 'import', -1), (11, 'U', 'done', 'manual', 1);
+             INSERT INTO sources (id, kind, name, config, last_status)
+                 VALUES (900, 'ics', 'Bad', '{}', 'failed'), (901, 'rss', 'Good', '{}', 'error');
+             INSERT INTO sync_runs (source_id, status) VALUES (900, 'success'), (901, 'ok');
+             INSERT INTO events (id, uid, title, start_at)
+                 VALUES (20, 'u20', 'E', '2026-10-25T09:00Z');
+             INSERT INTO notifications (task_id, event_id, title, status, priority) VALUES
+                 (999, 888, 'Orphan', 'weird', 10),
+                 (10, 20, 'Linked', 'sent', 3);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let migration = MIGRATOR
+            .iter()
+            .find(|m| m.version == 8)
+            .expect("migration 0008");
+        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+
+        let item: (String, i64) = sqlx::query_as("SELECT status, priority FROM items WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(item, ("archived".into(), 3));
+        crate::testdb::assert_0008_cleaned(&pool).await;
+
+        // Deleting parent nulls notification FK without losing the sent log.
+        sqlx::query("DELETE FROM tasks WHERE id = 10")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM events WHERE id = 20")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let links: Vec<(Option<i64>, Option<i64>)> =
+            sqlx::query_as("SELECT task_id, event_id FROM notifications ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(links, vec![(None, None), (None, None)]);
+
+        // Invalid status is now refused by CHECK.
+        let err = sqlx::query("INSERT INTO tasks (title, status) VALUES ('x', 'opne')")
+            .execute(&pool)
+            .await
+            .unwrap_err();
+        assert!(err.as_database_error().unwrap().is_check_violation());
+    }
 }

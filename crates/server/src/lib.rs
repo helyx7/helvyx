@@ -1056,6 +1056,19 @@ async fn patch_item(
     Path(id): Path<i64>,
     Json(p): Json<ItemPatch>,
 ) -> Result<Json<Value>, AppError> {
+    if let Some(status) = p.status.as_deref()
+        && !matches!(
+            status,
+            "new" | "read" | "sorted" | "archived" | "trashed" | "purged"
+        )
+    {
+        return Err(AppError::bad("statut d'élément invalide"));
+    }
+    if let Some(priority) = p.priority
+        && !(0..=3).contains(&priority)
+    {
+        return Err(AppError::bad("priorité invalide (0 à 3)"));
+    }
     sqlx::query(
         "UPDATE items SET status = coalesce($1, status), priority = coalesce($2, priority),
          category = coalesce($3, category), updated_at = now()
