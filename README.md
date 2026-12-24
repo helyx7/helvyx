@@ -1,129 +1,136 @@
 <p align="center">
-  <img src="docs/brand/banner.svg" alt="Helvyx — Tes échéances, tes cours, tes notes" width="100%">
+  <img src="docs/brand/banner.svg" alt="Helvyx — Your deadlines, your classes, your notes" width="100%">
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="Licence AGPL-3.0-or-later" src="https://img.shields.io/badge/licence-AGPL--3.0--or--later-ff5268"></a>
-  <a href="https://github.com/helyx7/helvyx/releases/latest"><img alt="Dernière version" src="https://img.shields.io/github/v/release/helyx7/helvyx?label=version&color=ff5268"></a>
+  <a href="LICENSE"><img alt="License AGPL-3.0-or-later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-ff5268"></a>
+  <a href="https://github.com/helyx7/helvyx/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/helyx7/helvyx?label=version&color=ff5268"></a>
   <a href="https://github.com/helyx7/helvyx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/helyx7/helvyx/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
-**Helvyx** réunit tes échéances, tes cours et tes notes dans un seul tableau de bord,
-hébergé sur ton propre serveur.
+**Helvyx** brings your deadlines, classes, documents, and notes together into a single self-hosted dashboard.
 
-## Pourquoi Helvyx ?
+## What this is / TL;DR
 
-Les échéances d’un étudiant sont éparpillées : devoirs sur Moodle, événements dans Outlook,
-réunions dans Teams, le reste dans des notes. Helvyx récupère tout et l’affiche sur un seul écran,
-« Aujourd’hui ». Les rappels arrivent sur le téléphone, les notes sont reliées aux cours et aux documents. Les données restent sur ton serveur, sur ton réseau privé, et le code est publié sous licence AGPL : inspectable, modifiable, à faire tourner chez toi.
+- Self-hosted personal hub (single Rust binary + PostgreSQL, tested on 17 and 18 + PWA with no front-end build to run) with a French or English interface.
+- Pulls calendars, tasks, files, feeds, and issues from ICS, CalDAV, WebDAV, RSS, GitHub, GitLab, and local folders (e.g., Obsidian vaults). Sources are read, never written back to.
+- Keeps your notes linked to events and documents, with accent-insensitive search (note and task text, document names), overlap badges in Agenda, and phone reminders via ntfy.
+- Runs privately on your own server under AGPL-3.0-or-later — inspectable and customizable.
 
-<p align="center"><img src="docs/screenshots/today-desktop.png" alt="L’écran Aujourd’hui en thème Noir : tâches à décider, grande date avec une gravure de montagnes et de soleil, tâches à faire" width="100%"></p>
+## Why Helvyx?
 
-<table><tr><td width="40%"><img src="docs/screenshots/today-desktop-blanc.png" alt="Le même écran Aujourd’hui en thème Blanc" width="100%"></td>
-<td width="40%"><img src="docs/screenshots/agenda-desktop.png" alt="L’agenda de la semaine en thème Noir : un bloc par jour, une couleur et un point par agenda, les tâches sous les événements" width="100%"></td>
-<td width="20%"><img src="docs/screenshots/today-phone.png" alt="L’écran Aujourd’hui sur téléphone, avec la barre de menu en bas" width="100%"></td></tr></table>
+Student deadlines are scattered across portals, calendars, meeting apps, and notes. Helvyx pulls everything into one calm **Today** view. Reminders arrive on your phone, notes link directly to classes and documents, and every byte stays on your own server inside your private network.
 
-<p align="center"><img src="docs/screenshots/notes-desktop.png" alt="La page Notes en thème Noir : la liste des notes à gauche, le plan d’un exposé ouvert à droite" width="100%"></p>
+<p align="center"><img src="docs/screenshots/today-desktop.png" alt="Today view in Noir theme: overdue decisions, large date with engraved mountain-and-sun illustration, and today's tasks" width="100%"></p>
 
-## Fonctionnalités
+<table><tr><td width="40%"><img src="docs/screenshots/today-desktop-blanc.png" alt="The same Today view in Blanc theme" width="100%"></td>
+<td width="40%"><img src="docs/screenshots/agenda-desktop.png" alt="Weekly Agenda in Noir theme: a color and dot per calendar, an Overlap badge on two events at the same time, tasks below events" width="100%"></td>
+<td width="20%"><img src="docs/screenshots/today-phone.png" alt="Today view on mobile with bottom navigation bar" width="100%"></td></tr></table>
 
-**Organiser**
-- **Aujourd’hui** : ce qui est à décider, à terminer et l’agenda du jour ; « Clore la journée » reporte le reste à demain
-- **Tâches** : liste ou tableau, filtres, checklist, durée estimée, « Me rappeler » sans toucher à l’échéance, « Changer l’échéance », répétitions (chaque jour, chaque semaine, jours de semaine, le 1er du mois, toutes les N semaines)
-- **Saisie rapide** : une ligne en français, par exemple `Exposé demain 16h30 #cours !2` ou `Payer le loyer urgent`, avec aperçu avant d’enregistrer
-- **Agenda** : vues Jour, Semaine, Mois et Liste, une couleur par agenda ; événements importés (ICS, CalDAV) ou créés à la main, même après minuit, récurrence et rappel
+<p align="center"><img src="docs/screenshots/notes-desktop.png" alt="Notes & Docs in Noir theme: notes and documents with clean titles on the left, a Markdown document open on the right" width="100%"></p>
 
-**Lire et écrire**
-- **Documents** : consulter et annoter PDF, images, texte et fichiers Office dans le navigateur
-- **Notes** : Markdown, `[[liens]]` vers notes et documents, rétroliens, épingler, étiquettes
-- **Texte gardé** : ce que tu tapes dans une note reste sur l’appareil si la page ou le serveur s’arrête, puis part dès que possible ; si la note a été modifiée ailleurs, Helvyx le dit et te laisse choisir
-- **Boîte de réception** : trier ce que les sources ont importé — lire, créer une tâche, planifier, archiver
+## Features
 
-**Être prévenu**
-- **ntfy** : rappels sur le téléphone avec les boutons « Terminer », « +1 h » et « Demain 8h »
-- **Bureau** : notifications sur l’ordinateur
-- **Résumé et heures calmes** : un résumé quotidien de la journée, sans notification pendant les heures choisies
+**Organize**
+- **Today**: decisions waiting on you, today's tasks, multi-day and daily agenda, and **Close the day** to carry leftovers to tomorrow
+- **Tasks**: list or board view, live-counted filters, checklists, duration estimates, **Remind me** without changing the due date, **Reschedule**, and recurrences (daily, weekly, weekdays, 1st of month, every N weeks)
+- **Quick add**: one line of French text — e.g., `Exposé demain 16h30 #cours !2` or `Payer le loyer urgent` — with live preview before saving
+- **Agenda**: Day, Week, Month, and List views, per-calendar colors, imported (ICS, CalDAV) or manual events including multi-day spans, recurrences, reminders, and **Overlap** badges on timed events that share time
 
-**Partout**
-- **PWA et APK Android** : installable sur Chrome, Android, Safari et iOS avec vue hors ligne ; APK TWA signée, mêmes données que la PWA
-- **Widget pour PC** : les tâches et l’agenda du jour dans Noctalia (aperçu au survol, panneau au clic), Waybar ou SwiftBar (macOS), voir [docs/guides/WIDGET.md](docs/guides/WIDGET.md)
-- **Téléphone** : barre de menu en bas, menu « Plus », bouton de recherche dédié
-- **Palette `Ctrl K` et raccourcis** : chercher dans tâches, événements, notes et documents, ou créer une tâche ; `?` ouvre la liste, `g` puis une lettre change de page
+**Read and write**
+- **Notes & Docs**: unified workspace with clean human-readable document titles (raw filenames kept quietly underneath), raised reader header panels, type/size/date/folder metadata, and previews for PDF, images, CSV, spreadsheets (XLSX, XLS, ODS), Word (DOCX), text, and Markdown
+- **Notes**: Markdown, `[[wikilinks]]` to notes and documents (including frontmatter links), backlinks, pinning, tags, and local draft recovery with conflict resolution across devices
+- **Clean titles everywhere**: the `Ctrl K` palette and dialogs show the same readable document titles, with the file type beside them
+- **Full-text search**: PostgreSQL GIN indexes, accent-insensitive prefix matching and French stemming. Documents are searched by name, not by content. Notes, tasks, and documents can be ordered by relevance, title matches first (the Notes page keeps its usual order)
+- **Inbox**: triage imported items — read, turn into a task, schedule, or archive
 
-**Garder le contrôle**
-- **Sauvegardes et corbeille** : script local puis copie hors site chiffrée ; restaurer, supprimer définitivement, vidage automatique après un délai
-- **Mises à jour signées** : seul un tag signé à quatre chiffres est installé
-- **Statistiques** : tâches terminées, en retard, délai moyen, répartition par cours
-- **Jetons agents** : jeton en lecture seule pour un agent IA
+**Stay notified**
+- **ntfy**: phone push reminders with action buttons in French (**Terminer**, **+1 h**, **Demain 8h**)
+- **Desktop**: local desktop notifications
+- **Digest & quiet hours**: daily morning summary with silence during chosen hours
 
-## État
+**Everywhere**
+- **PWA & Android APK**: installable on Chrome, Android, Safari, and iOS with offline view; you can also build your own signed TWA APK ([ANDROID.md](docs/guides/ANDROID.md)), which shares the PWA's data
+- **Desktop widget**: today's tasks and agenda in Noctalia (hover preview + click panel), Waybar, or SwiftBar (macOS) — see [docs/guides/WIDGET.md](docs/guides/WIDGET.md)
+- **Mobile-first ergonomics**: bottom navigation bar, **More** menu, dedicated search button, and a unified 44 px control system across Noir, Blanc, and Automatic themes
+- **FR / EN interface**: switch language in Settings; units, labels, and dates follow. Server messages and quick add stay French
+- **`Ctrl K` palette & shortcuts**: search tasks, events, notes, and documents or create a task; `?` opens the shortcut sheet, `g` + letter jumps between pages
 
-**Fonctionne**
-- Cœur et sources : config, base de données, auth, ICS, CalDAV, WebDAV, RSS, dossiers locaux, synchro manuelle ou automatique ; agenda exporté en ICS
-- Serveur : login, tableau de bord, tâches, notes, documents, calendrier ; créer, filtrer, se rappeler, changer l’échéance, terminer, garder en retard
-- Notifications ntfy et bureau : boutons, résumé quotidien, heures calmes
-- Interface et Android : PWA responsive, thèmes Noir (défaut) et Blanc, ou Automatique selon l’appareil, vue hors ligne, APK TWA signé dès la v0.3.1.0
+**Stay in control**
+- **Backups & Trash**: local `pg_dump` backup script plus encrypted off-site copy; restore, permanent delete, and configurable auto-cleanup
+- **Self-maintaining database**: a sync of all sources deletes sync history older than 90 days (keeping the last success and last error of each source); event time spans are stored and indexed for Agenda queries
+- **Signed updates**: the server's automatic update installs only four-digit signed release tags (the desktop `update.sh` pulls and builds without a signature check)
+- **Statistics**: completed tasks, overdue counts, average delay, regularity heatmap, and breakdown by course
+- **Agent tokens**: read-only token for local AI assistants
 
-**Pas encore**
-- Microsoft Graph (Outlook, Teams, SharePoint) — le plan B ICS est déjà là
-- Lecture des mails (IMAP)
-- Export Obsidian
+## Status
+
+**Working**
+- **Core & sources**: config, PostgreSQL database (16 or later; 17 and 18 tested in CI) with relevance-ranked search, argon2 auth, ICS, CalDAV (with calendar discovery), WebDAV, RSS, GitHub and GitLab (assigned issues and pull/merge requests, read-only), and local folders; manual or scheduled sync; exported ICS calendar feed
+- **Server**: login, dashboard, tasks, notes, documents, calendar, stats, inbox, trash; create, filter, remind, reschedule, complete, keep overdue, flag overlapping events
+- **Notifications**: ntfy and desktop with action buttons, daily digest, quiet hours
+- **Interface & Android**: responsive PWA with unified 44 px control system, FR/EN UI, Noir (default) / Blanc / Automatic themes, clean document reader panels, Agenda overlap badges, offline screen, and a guide to build a signed TWA APK (since v0.3.1.0)
+
+**Not yet**
+- Microsoft Graph (Outlook, Teams, SharePoint) — ICS fallback is already supported
+- Direct mail reading (IMAP)
+- Obsidian write-back export
 
 ## Installation
 
 ```bash
-./scripts/install.sh          # poste de bureau : binaire + service utilisateur
-./scripts/install.sh system   # serveur (Proxmox LXC, Pi) : service système (sudo)
+./scripts/install.sh          # desktop: binary + user service
+./scripts/install.sh system   # server (Proxmox LXC, Pi): system service (sudo)
 ```
 
-La base PostgreSQL doit exister avant : voir « Base de données » dans [SERVER.md](docs/exploitation/SERVER.md). Le script compile en release, installe le binaire, crée la config, démarre le service et affiche l'état. Le même guide couvre l'installation sur un serveur. Avec Docker, la base est comprise : [DOCKER.md](docs/exploitation/DOCKER.md).
+PostgreSQL must exist beforehand: see **Base de données** in [SERVER.md](docs/exploitation/SERVER.md) (16 or later; CI tests 17 and 18). The script builds in release mode, installs the binary, creates the config, starts the service, and prints readiness status. With Docker, PostgreSQL is included: [DOCKER.md](docs/exploitation/DOCKER.md).
 
 ```bash
-./scripts/first-run.sh                # compte + première synchro + état
-./scripts/first-run.sh admin ~/vault  # idem, avec un dossier local (Obsidian)
-# ou, étape par étape :
-~/.local/bin/helvyx user add admin     # crée le compte (mot de passe ≥ 8 caractères)
-~/.local/bin/helvyx doctor             # ce qui marche, ce qui manque, quoi faire
-~/.local/bin/helvyx connect            # URL + sujet ntfy + QR code pour le téléphone
+./scripts/first-run.sh                # account + first sync + status
+./scripts/first-run.sh admin ~/vault  # same, with a local folder (Obsidian)
+# or step by step:
+~/.local/bin/helvyx user add admin     # create account (password ≥ 8 chars)
+~/.local/bin/helvyx doctor             # what works, what is missing, what to do
+~/.local/bin/helvyx connect            # URL + ntfy topic + QR code for your phone
 ```
 
-Mise à jour : `./scripts/update.sh`. Sauvegarde locale : `./scripts/backup.sh` (puis copie hors site).
+Update: `./scripts/update.sh`. Local backup: `./scripts/backup.sh` (followed by off-site copy).
 
 <details>
-<summary>npm (raccourcis locaux)</summary>
+<summary>npm (local shortcuts)</summary>
 
-Le backend reste Rust : npm ne sert que de lanceur pratique. Aucune dépendance n'est installée (`npm install` est inutile).
+The backend stays Rust: npm is only a convenient runner. No packages are installed (`npm install` is unnecessary).
 
 ```bash
-cp .env.example .env.local     # une fois
-npm run helvyx                  # dev  → http://helvyx.localhost:8790
-npm start                      # service installé → URL de config.toml (HTTPS)
-npm run open                   # ouvre l'URL dans le navigateur
-npm run doctor                 # état / ce qui manque
-npm run sync                   # synchro immédiate
-npm run connect                # téléphone : URL, ntfy, QR code
-npm run backup                 # snapshot base + blobs
-./scripts/install-alias.sh     # alias shell : helvyx-run (une fois)
+cp .env.example .env.local     # once
+npm run helvyx                  # dev → http://helvyx.localhost:8790
+npm start                      # installed service → URL from config.toml (HTTPS)
+npm run open                   # open the URL in your browser
+npm run doctor                 # status / what is missing
+npm run sync                   # sync immediately
+npm run connect                # phone: URL, ntfy, QR code
+npm run backup                 # snapshot database + blobs
+./scripts/install-alias.sh     # shell alias: helvyx-run (once)
 ```
 
-`helvyx-run` ouvre le serveur de développement, `helvyx` reste la CLI ; pour l'activer : `source ~/.zshrc`, puis `helvyx-run`. Si le port dev est déjà pris par Helvyx, l'alias ouvre l'instance existante.
+`helvyx-run` opens the dev server while `helvyx` remains the CLI; enable it with `source ~/.zshrc`, then `helvyx-run`. If the dev port is already bound by Helvyx, the alias opens the running instance.
 
-`helvyx.localhost` est un alias : les navigateurs (Chrome, Firefox) résolvent tout `*.localhost` vers `127.0.0.1`, sans toucher `/etc/hosts`. Le port vient de `config.toml` pour le service, de `.env.local` pour le mode dev.
+`helvyx.localhost` is an alias: browsers (Chrome, Firefox) resolve every `*.localhost` host to `127.0.0.1` without touching `/etc/hosts`. The port comes from `config.toml` for the service and `.env.local` for dev mode.
 
 </details>
 
 <details>
-<summary>Démarrage manuel (développement)</summary>
+<summary>Manual start (development)</summary>
 
 ```bash
 cargo build --release
-./target/release/helvyx user add admin        # mot de passe ≥ 8 caractères
+./target/release/helvyx user add admin        # password ≥ 8 chars
 ./target/release/helvyx source add-local "Notes" ~/Notes --category Personnel
 ./target/release/helvyx sync
 ./target/release/helvyx serve                 # http://127.0.0.1:8787
 ```
 
-Config : `~/.config/helvyx/config.toml` (créée au premier lancement, token calendrier généré automatiquement). Base : PostgreSQL 16 ou plus récent, à créer avant (étapes : [SERVER.md](docs/exploitation/SERVER.md), « Base de données ») ; son adresse est lue dans `HELVYX_DATABASE_URL`, sinon dans `~/.config/helvyx/secrets/database.env`. Fichiers : `~/.local/share/helvyx/` (`blobs/`). Variables utiles : `HELVYX_DATABASE_URL`, `HELVYX_CONFIG`, `HELVYX_DATA_DIR`, `HELVYX_BIND`, `HELVYX_PORT`, `HELVYX_BASE_URL`, `HELVYX_NTFY_URL`, `HELVYX_NTFY_TOPIC`, `HELVYX_SECURE_COOKIES=1`.
+Config: `~/.config/helvyx/config.toml` (created on first launch, calendar token generated automatically). Database: PostgreSQL 16 or later (17 and 18 tested in CI), created beforehand (steps: [SERVER.md](docs/exploitation/SERVER.md), **Base de données**); its URL is read from `HELVYX_DATABASE_URL`, or `~/.config/helvyx/secrets/database.env`. Files: `~/.local/share/helvyx/` (`blobs/`). Useful env vars: `HELVYX_DATABASE_URL`, `HELVYX_CONFIG`, `HELVYX_DATA_DIR`, `HELVYX_BIND`, `HELVYX_PORT`, `HELVYX_BASE_URL`, `HELVYX_NTFY_URL`, `HELVYX_NTFY_TOPIC`, `HELVYX_SECURE_COOKIES=1`.
 
 </details>
 
@@ -131,18 +138,18 @@ Config : `~/.config/helvyx/config.toml` (créée au premier lancement, token cal
 <summary>CLI</summary>
 
 ```bash
-helvyx doctor                 # checklist : prêt / à vérifier / manquant + actions
-helvyx doctor --json          # même rapport en JSON
-helvyx connect                # connexion téléphone : URL, ntfy, QR code
+helvyx doctor                 # checklist: ready / to check / missing + actions
+helvyx doctor --json          # same report as JSON
+helvyx connect                # phone setup: URL, ntfy, QR code
 helvyx user list
 helvyx source list
-helvyx source remove 2        # supprime la source et ses éléments importés
-helvyx source kinds          # types de sources supportés
+helvyx source remove 2        # removes the source and its imported items
+helvyx source kinds          # supported source kinds
 helvyx source add-ics "Moodle école" "https://…/calendar.ics" --category École
 helvyx sync [--source ID] [--quiet]
-helvyx notify test            # notification de test (ntfy + bureau)
-helvyx notify digest          # envoie le résumé du jour maintenant
-helvyx notify history         # 20 dernières notifications
+helvyx notify test            # test notification (ntfy + desktop)
+helvyx notify digest          # send today's digest now
+helvyx notify history         # last 20 notifications
 ```
 
 </details>
@@ -151,27 +158,28 @@ helvyx notify history         # 20 dernières notifications
 <summary>Tests</summary>
 
 ```bash
-cargo test --workspace            # code
-node scripts/test-quick-add.mjs   # saisie rapide, sans navigateur
-node scripts/test-ux.mjs          # pages dans Chromium, serveur jetable
+./scripts/test-db.sh start         # throwaway PostgreSQL (Docker), needed by cargo test
+cargo test --workspace            # Rust unit & integration tests (PG 17/18)
+node scripts/test-quick-add.mjs   # quick add, no browser
+cargo build -p helvyx-cli         # needed by test-ux.mjs, with Chromium installed
+node scripts/test-ux.mjs          # pages in Chromium, throwaway server
 ```
 
 </details>
 
 ## Documentation
 
-- `MAP.md` : carte courte du dépôt, commandes, déploiement en cours
-- `AGENTS.md` : façon de travailler, garde-fous, quel document lire (humains et agents IA)
-- `docs/GLOSSARY.md` : le sens exact des mots de Helvyx
-- `docs/comprendre/` et `docs/domain/` : architecture, flux de synchro, schéma, API, sécurité ; règles métier (tâches, événements, corbeille, synchro)
-- `docs/guides/` et `docs/exploitation/` : ajouter une source, connecter le téléphone, Outlook, DavMail, versions ; serveur, ntfy, accès distant, matériel, migration
-- `docs/decisions/` : journal des choix (ADR), études, suite du travail
-- `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md` : versions, contribuer, signaler une faille en privé
-- `deploy/` : unités systemd, Caddyfile, modèle WireGuard
+- `MAP.md`: short repository map, commands, and current layout
+- `AGENTS.md`: how to work in this repo, guardrails, and which doc to read first (humans and AI agents)
+- `docs/GLOSSARY.md`: exact meanings of Helvyx terms
+- `docs/comprendre/` & `docs/domain/`: architecture, sync flow, schema, API, security; domain rules (tasks, events, trash, sync)
+- `docs/guides/` & `docs/exploitation/`: adding a source, connecting a phone, Outlook, DavMail, widgets, releases; server, ntfy, remote access, hardware, migration
+- `docs/decisions/`: decision log (ADRs), research notes, and upcoming work
+- `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`: releases, contributing, private vulnerability reporting
+- `deploy/`: systemd units, Caddyfile, WireGuard template
 
-## Licence
+## License
 
-Code sous **GNU AGPL-3.0-or-later** (`LICENSE`) : si tu modifies Helvyx et le fais tourner
-pour d'autres, même seulement sur un serveur, tu dois publier tes changements.
-Le nom et le logo ne sont pas couverts par la licence : voir `TRADEMARKS.md`.
-Polices et méthode de design : voir [docs/CREDITS.md](docs/CREDITS.md).
+Code licensed under **GNU AGPL-3.0-or-later** (`LICENSE`): if you modify Helvyx and run it for others — even only on a server — you must publish your changes.
+The name and logo are not covered by the license: see `TRADEMARKS.md`.
+Fonts and design method: see [docs/CREDITS.md](docs/CREDITS.md).
