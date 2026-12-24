@@ -156,6 +156,15 @@ const HEALTH_GRACE_MINUTES: i64 = 60;
 /// And at most once per this many hours while it lasts.
 const HEALTH_REALERT_HOURS: i64 = 24;
 
+/// Rows a reminder insert added. None when its task, event or item was deleted for good since the pass
+/// read it: that one is skipped, the others still get theirs.
+fn unless_deleted(result: sqlx::Result<sqlx::postgres::PgQueryResult>) -> sqlx::Result<usize> {
+    match result {
+        Err(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => Ok(0),
+        result => Ok(result?.rows_affected() as usize),
+    }
+}
+
 /// Create upcoming reminders and one overdue push for open tasks.
 ///
 /// Idempotent: the due-date-specific dedupe key makes a second run a no-op,
@@ -222,8 +231,8 @@ pub async fn enqueue_due_reminders_at(
         .bind(task_link(base_url, task_id))
         .bind(format!("task:{task_id}:remind:{remind_at}"))
         .execute(pool)
-        .await?;
-        created += result.rows_affected() as usize;
+        .await;
+        created += unless_deleted(result)?;
         sqlx::query("UPDATE tasks SET remind_at = NULL WHERE id = $1 AND remind_at = $2")
             .bind(task_id)
             .bind(remind_at)
@@ -275,8 +284,8 @@ pub async fn enqueue_due_reminders_at(
             // day gets its own push when the new time passes.
             .bind(overdue_key(task_id, due_utc))
             .execute(pool)
-            .await?;
-            created += result.rows_affected() as usize;
+            .await;
+            created += unless_deleted(result)?;
             continue;
         }
 
@@ -309,8 +318,8 @@ pub async fn enqueue_due_reminders_at(
             .bind(format!("task:{task_id}:{}:soon{suffix}", due_utc.to_rfc3339()))
             .bind(due_utc)
             .execute(pool)
-            .await?;
-            created += result.rows_affected() as usize;
+            .await;
+            created += unless_deleted(result)?;
         }
 
         let days = (due_local.date_naive() - today).num_days();
@@ -334,8 +343,8 @@ pub async fn enqueue_due_reminders_at(
         .bind(&click)
         .bind(format!("task:{task_id}:{}:{days}", due_utc.date_naive()))
         .execute(pool)
-        .await?;
-        created += result.rows_affected() as usize;
+        .await;
+        created += unless_deleted(result)?;
     }
     Ok(created)
 }
@@ -378,8 +387,8 @@ pub async fn skip_new_task_reminders(
         .bind(kind)
         .bind(key)
         .execute(pool)
-        .await?;
-        created += result.rows_affected() as usize;
+        .await;
+        created += unless_deleted(result)?;
     }
     Ok(created)
 }
@@ -495,8 +504,8 @@ pub async fn skip_missed_all_day_reminder(
         start.to_rfc3339()
     ))
     .execute(pool)
-    .await?;
-    Ok(result.rows_affected() as usize)
+    .await;
+    Ok(unless_deleted(result)?)
 }
 
 /// Starts (UTC) of the occurrences of an all-day event or series that fall on
@@ -1250,8 +1259,8 @@ pub async fn enqueue_event_reminders_at(
             .bind(legacy_key)
             .bind(occ)
             .execute(pool)
-            .await?;
-            created += result.rows_affected() as usize;
+            .await;
+            created += unless_deleted(result)?;
         }
     }
     Ok(created)
@@ -1667,6 +1676,64 @@ mod tests {
         skip_new_task_reminders(pool, notifier, None, id, due, true, now)
             .await
             .unwrap()
+    }
+
+    /// Tasks and an event deleted for good while the pass runs: no error, and the others are still reminded of.
+    #[tokio::test]
+    async fn a_row_deleted_during_the_pass_does_not_stop_the_others() {
+        let (url, _seen) = fake_ntfy(vec![]);
+        let (pool, notifier) = setup(url).await;
+        let now = Utc::now();
+        let left = async || {
+            sqlx::query_scalar::<_, String>("SELECT title FROM notifications ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+        };
+
+        // Overdue, read in the order of their due dates: the deleted one comes first.
+        add_task(&pool, "Effacée", now - Duration::hours(3)).await;
+        add_task(&pool, "Gardée", now - Duration::hours(2)).await;
+        let created = helvyx_core::testdb::save_during(
+            &pool,
+            "DELETE FROM tasks WHERE title = 'Effacée'",
+            enqueue_due_reminders_at(&pool, &notifier, BASE, now),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (created, left().await),
+            (1, vec!["En retard : Gardée".into()])
+        );
+
+        // The same for « Me rappeler », then for events.
+        sqlx::raw_sql(
+            "DELETE FROM notifications; DELETE FROM tasks;
+             INSERT INTO tasks (title, remind_at) VALUES
+                 ('Effacée', now() - interval '2 minutes'), ('Gardée', now() - interval '1 minute');
+             INSERT INTO events (uid, title, start_at, manual) VALUES
+                 ('a', 'Effacé', now() + interval '5 minutes', 1), ('b', 'Gardé', now() + interval '6 minutes', 1);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let created = helvyx_core::testdb::save_during(
+            &pool,
+            "DELETE FROM tasks WHERE title = 'Effacée'",
+            enqueue_due_reminders_at(&pool, &notifier, BASE, Utc::now()),
+        )
+        .await
+        .unwrap();
+        assert_eq!((created, left().await), (1, vec!["Rappel : Gardée".into()]));
+        let created = helvyx_core::testdb::save_during(
+            &pool,
+            "DELETE FROM events WHERE title = 'Effacé'",
+            enqueue_event_reminders_at(&pool, &notifier, BASE, Utc::now()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(created, 1);
+        assert_eq!(left().await.len(), 2);
     }
 
     #[tokio::test]

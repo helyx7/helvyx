@@ -110,7 +110,7 @@ clean; local_backup || fail "local without davmail: should exit 0"
 ok "backup.sh: davmail and source passwords included when present, copies private"
 
 # 2c. The address is decoded into PG* variables; the password is never an argument.
-[ "$(cat "$t/pg_dump.log")" = 'hub|p@ss/w|db.example|5433|helvyx|require|--format=custom --no-password' ] \
+[ "$(cat "$t/pg_dump.log")" = 'hub|p@ss/w|db.example|5433|helvyx|require|--format=custom --compress=zstd --no-password' ] \
   || fail "local: wrong pg_dump call: $(cat "$t/pg_dump.log")"
 grep -q 'p@ss' "$t/out" && fail "local: password printed"
 clean; rm -rf "$t/data/backups"; touch "$t/dump-fails"

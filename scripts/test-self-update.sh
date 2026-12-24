@@ -11,10 +11,11 @@ printf '#!/bin/sh\necho "$*" >> "%s/argv"\n[ "$1" = -u ] && [ "$3" = -- ] || exi
 printf '#!/bin/sh\npwd > "$HOME/cwd"; mkdir -p "$CARGO_TARGET_DIR/release"\n[ -e "$HOME/evil" ] && { ln -sfn "$HOME/victim" "$CARGO_TARGET_DIR/release/helvyx"; exit 0; }\necho built > "$CARGO_TARGET_DIR/release/helvyx" && chmod +x "$CARGO_TARGET_DIR/release/helvyx"\n' > "$t/stub/cargo"
 printf '#!/bin/sh\n[ ! -e "%s/unhealthy" ]\n' "$t" > "$t/stub/curl"
 printf '#!/bin/sh\nexit 0\n' > "$t/stub/sleep"
-# The "database" is a file: pg_dump prints it, pg_restore passes it on, psql stores its last line.
+# The "database" is a file: pg_dump prints it, pg_restore passes it on, psql stores its last line
+# (a command given with -c, like the ANALYZE after a restore, changes nothing).
 printf '#!/bin/sh\ncat "%s/data/db"\n' "$t" > "$t/stub/pg_dump"
 printf '#!/bin/sh\ncat\n' > "$t/stub/pg_restore"
-printf '#!/bin/sh\ntail -n 1 > "%s/data/db"\n' "$t" > "$t/stub/psql"
+printf '#!/bin/sh\ncase " $* " in *" -c "*) exit 0 ;; esac\ntail -n 1 > "%s/data/db"\n' "$t" > "$t/stub/psql"
 mkdir -p "$t/secrets"; echo 'HELVYX_DATABASE_URL=postgres:///helvyx?host=/run/postgresql' > "$t/secrets/database.env"
 chmod +x "$t/stub/"*
 ssh-keygen -q -t ed25519 -N '' -C t -f "$t/key"

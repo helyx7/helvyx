@@ -462,3 +462,40 @@ async fn two_writes_at_once_give_one_winner() {
         (409, &json!("autre appareil"))
     );
 }
+
+#[tokio::test]
+async fn patch_item_rejects_invalid_status_and_priority() {
+    let temp = TestDir::new();
+    let (app, cookie, pool) = setup_with_pool(&temp).await;
+    sqlx::query("INSERT INTO items (id, external_id, title) VALUES (1, 'e1', 'Item')")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for bad in [
+        json!({"status": "done"}),
+        json!({"status": "bogus"}),
+        json!({"priority": -1}),
+        json!({"priority": 4}),
+    ] {
+        let res = send(
+            &app,
+            "PATCH",
+            "/api/items/1",
+            Some(&cookie),
+            Some(bad.clone()),
+        )
+        .await;
+        assert_eq!(res.status(), 400, "should reject {bad}");
+    }
+
+    let ok = send(
+        &app,
+        "PATCH",
+        "/api/items/1",
+        Some(&cookie),
+        Some(json!({"status": "read", "priority": 2})),
+    )
+    .await;
+    assert_eq!(ok.status(), 200);
+}

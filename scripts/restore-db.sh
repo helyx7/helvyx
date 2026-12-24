@@ -23,4 +23,8 @@ else
   pg_restore --no-owner --no-privileges --no-comments -f - < "$1" >> "$sql"
 fi
 psql -X -q --single-transaction -v ON_ERROR_STOP=1 < "$sql" >/dev/null
+# Only a superuser may analyze the system tables: without the SET, one warning for each.
+if ! psql -X -q -c 'SET client_min_messages = error;' -c 'ANALYZE;' >/dev/null; then
+  echo "attention : ANALYZE a échoué après la restauration" >&2
+fi
 echo "==> base restaurée"
