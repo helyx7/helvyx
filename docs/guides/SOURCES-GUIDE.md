@@ -100,8 +100,8 @@ Prends la méthode 🟢 quand elle existe.
 | `rss` | `url` | Flux RSS, Atom ou JSON Feed (200 entrées max, 4 MiB). |
 | `caldav` | `url`, `username`, `password` | Un calendrier CalDAV. L'adresse enregistrée est celle **du calendrier lui-même** (collection). Helvyx peut la trouver à partir de l'adresse du serveur (section 10). |
 | `webdav` | `url`, `username`, `password` | Les 40 premiers fichiers `.md`, `.txt`, `.pdf` d'un dossier, 4 MiB chacun. |
-| `github` | `password` (jeton) | Les tickets et pull requests GitHub qui te sont assignés (les 100 plus récents). |
-| `gitlab` | `url`, `password` (jeton) | Les tickets et merge requests GitLab qui te sont assignés (les 100 plus récents de chaque sorte). |
+| `github` | `password` (jeton) | Les tickets et pull requests GitHub qui te sont assignés. |
+| `gitlab` | `url`, `password` (jeton) | Les tickets et merge requests GitLab qui te sont assignés. |
 | `local` | `path` | Un dossier du serveur, situé sous `[sources] local_roots`. |
 
 Toutes les sources sont en **lecture seule**. Pour les adresses distantes :
@@ -463,6 +463,9 @@ Helvyx lit seulement ce qui t'est **assigné**, et n'écrit jamais rien.
   liste : Helvyx ne voit plus sa fermeture, et sa tâche reste ouverte jusqu'à ce
   que tu la termines.
 - Un ticket déjà fermé avant l'ajout de la source n'est pas importé.
+- Helvyx lit jusqu'à 1000 entrées ouvertes de chaque liste, et les 100 dernières
+  fermées, avec 30 Mo au plus par liste. Si une liste n'est pas lue jusqu'au bout,
+  la source le dit et garde ce qui est déjà lu.
 
 ### GitHub
 

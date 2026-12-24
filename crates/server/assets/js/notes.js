@@ -1,6 +1,6 @@
   // ---------- Notes: Markdown editor, preview, tags, pin, search (#26) ----------
   // The list is on the left; the open note on the right (phone: one or the other). Edits save by themselves.
-  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, drafts: new Map(), server: new Map(), saves: new Map(), clock: 0, listed: 0, base: null, retries: 0, tagError: "", tab: "preview", filter: "all", category: "", doc: null, docs: [], events: [] };
+  const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", searchSort: "", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, drafts: new Map(), server: new Map(), saves: new Map(), clock: 0, listed: 0, base: null, retries: 0, tagError: "", tab: "preview", filter: "all", category: "", doc: null, docs: [], docMatches: new Map(), events: [] };
 
   const noteTags = (note) => { try { return JSON.parse(note.tags || "[]"); } catch { return []; } };
 
@@ -388,11 +388,15 @@
     }
   }
 
+  // Every search starts with the best match ("rank"). A sort picked during a search ends with it; one picked without a search is for the list alone.
+  const notesSort = () => (notesUI.q.trim() ? notesUI.searchSort || "rank" : notesUI.sort);
+
   async function loadNotesList() {
     const params = new URLSearchParams();
     if (notesUI.q.trim()) params.set("q", notesUI.q.trim());
+    else notesUI.searchSort = "";
     if (notesUI.tag) params.set("tag", notesUI.tag);
-    params.set("sort", notesUI.sort);
+    if (notesSort() !== "rank") params.set("sort", notesSort()); // without a sort, the server ranks
     const asked = ++notesUI.clock;
     const data = await api(`/api/notes?${params}`);
     if (asked < notesUI.listed) return; // a list asked later is already here

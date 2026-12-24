@@ -115,6 +115,24 @@ pub struct ListQuery {
     category: Option<String>,
 }
 
+/// $1: text searched; $2, $3: tag; $4, $5: event; $6, $7: category.
+fn list_sql(searching: bool, order: &str) -> String {
+    // Without `$1 IS NULL OR …`, a search always uses its index, as in `list_items`.
+    let search = if searching {
+        "n.search @@ (SELECT search_query($1))"
+    } else {
+        "$1::text IS NULL"
+    };
+    format!(
+        "{NOTE_SELECT}
+         WHERE {search}
+           AND ($2 IS NULL OR $3 IN (SELECT json_list(n.tags)))
+           AND ($4 IS NULL OR n.event_id = $5)
+           AND ($6 IS NULL OR n.category = $7)
+         ORDER BY {order} LIMIT 500"
+    )
+}
+
 pub async fn list(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
@@ -126,7 +144,7 @@ pub async fn list(
     let ranked = text.is_some() && q.sort.is_none();
     let order = match sort {
         _ if ranked => {
-            "n.pinned DESC, ts_rank(n.search, (SELECT search_query($2))) DESC, n.updated_at DESC, n.id DESC"
+            "n.pinned DESC, ts_rank(n.search, (SELECT search_query($1))) DESC, n.updated_at DESC, n.id DESC"
         }
         // Titles are ordered in Rust below (accent-aware), not by the database's collation.
         "title" => "n.pinned DESC, n.id DESC",
@@ -139,24 +157,16 @@ pub async fn list(
         .as_deref()
         .map(str::trim)
         .filter(|c| !c.is_empty());
-    let mut notes: Vec<Note> = sqlx::query_as(&format!(
-        "{NOTE_SELECT}
-         WHERE ($1 IS NULL OR n.search @@ (SELECT search_query($2)))
-           AND ($3 IS NULL OR $4 IN (SELECT json_list(n.tags)))
-           AND ($5 IS NULL OR n.event_id = $6)
-           AND ($7 IS NULL OR n.category = $8)
-         ORDER BY {order} LIMIT 500"
-    ))
-    .bind(text)
-    .bind(text)
-    .bind(&tag)
-    .bind(&tag)
-    .bind(q.event_id)
-    .bind(q.event_id)
-    .bind(category)
-    .bind(category)
-    .fetch_all(&state.pool)
-    .await?;
+    let mut notes: Vec<Note> = sqlx::query_as(&list_sql(text.is_some(), order))
+        .bind(text)
+        .bind(&tag)
+        .bind(&tag)
+        .bind(q.event_id)
+        .bind(q.event_id)
+        .bind(category)
+        .bind(category)
+        .fetch_all(&state.pool)
+        .await?;
     if sort == "title" && !ranked {
         notes.sort_by_cached_key(|n| {
             (
@@ -521,4 +531,35 @@ pub async fn put_settings(
     .await
     .map_err(AppError::internal)?;
     Ok(Json(json!(s)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_search_uses_its_index_even_with_a_generic_plan() {
+        let pool = helvyx_core::testdb::pool().await;
+        // One connection: the setting and the prepared query belong to it.
+        let mut db = pool.acquire().await.unwrap();
+        sqlx::raw_sql(&format!(
+            "INSERT INTO notes (title, body_md) SELECT 'Note ' || i, repeat(md5(i::text) || ' ', 20) FROM generate_series(1, 2000) i;
+             ANALYZE notes;
+             SET plan_cache_mode = force_generic_plan;
+             PREPARE notes_list (text, text, text, bigint, bigint, text, text) AS {}",
+            list_sql(true, "n.id")
+        ))
+        .execute(&mut *db)
+        .await
+        .unwrap();
+        let plan: Vec<String> = sqlx::query_scalar(
+            "EXPLAIN EXECUTE notes_list ('reseau', NULL, NULL, NULL, NULL, NULL, NULL)",
+        )
+        .fetch_all(&mut *db)
+        .await
+        .unwrap();
+        let plan = plan.join("\n");
+        assert!(plan.contains("Bitmap Index Scan on notes_search"), "{plan}");
+        assert!(!plan.contains("Seq Scan on notes"), "{plan}");
+    }
 }

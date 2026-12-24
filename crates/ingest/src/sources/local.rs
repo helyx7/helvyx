@@ -55,7 +55,12 @@ impl SourceFetcher for LocalFolder {
         let mut keep = Vec::new();
         let mut complete = true;
         let now = Utc::now();
-        for entry in WalkDir::new(root).max_depth(6) {
+        // Hidden files and folders inside the source are not entered. The path to the source may be hidden.
+        let walk = WalkDir::new(root)
+            .max_depth(6)
+            .into_iter()
+            .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
+        for entry in walk {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(e) => {
@@ -68,12 +73,6 @@ impl SourceFetcher for LocalFolder {
                 continue;
             }
             let path = entry.path();
-            if path
-                .components()
-                .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
-            {
-                continue;
-            }
             let rel = path
                 .strip_prefix(root)
                 .unwrap_or(path)
@@ -139,6 +138,7 @@ impl SourceFetcher for LocalFolder {
             keep,
             unreadable: 0,
             skipped,
+            notice: None,
         })
     }
 }
@@ -220,5 +220,30 @@ mod tests {
             Some("Propriétés illisibles, ligne 2")
         );
         assert_eq!(doc("a.txt").raw, None);
+    }
+
+    #[tokio::test]
+    async fn a_hidden_path_to_the_source_is_read_and_hidden_entries_inside_are_not() {
+        let base = std::env::temp_dir().join(format!("helvyx-hidden-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join(".share/.notes");
+        std::fs::create_dir_all(root.join(".obsidian")).unwrap();
+        std::fs::write(root.join("hello.md"), "# Hello").unwrap();
+        std::fs::write(root.join(".secret.md"), "no").unwrap();
+        std::fs::write(root.join(".obsidian/plugin.md"), "no").unwrap();
+        let mut roots = vec![root.clone()];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&root, base.join("link")).unwrap();
+            roots.push(base.join("link"));
+        }
+        for root in roots {
+            let cfg = serde_json::json!({ "path": root }).to_string();
+            let source = LocalFolder::from_config(&cfg, chrono_tz::Europe::Zurich).unwrap();
+            let items = source.fetch().await.unwrap().items.unwrap();
+            let ids: Vec<_> = items.iter().map(|i| i.external_id.as_str()).collect();
+            assert_eq!(ids, ["hello.md"], "{}", root.display());
+        }
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

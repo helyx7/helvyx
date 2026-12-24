@@ -37,10 +37,13 @@ tâches terminées ou retirées.
 - Élément : pierre tombale `status = 'purged'`.
 
 La synchro n'écrit jamais `trashed_at`, `decided_at`, `archived` ni `purged` (champs locaux d'un
-événement : [events.md](events.md#manuel-ou-synchronisé)). Une exception : si l'utilisateur avait
-choisi une date d'échéance différente de celle de la source, que la source change ensuite sa propre
-date, et que les deux dates diffèrent, la synchro remet l'élément lié en `new` et efface son
-`decided_at`.
+événement : [events.md](events.md#manuel-ou-synchronisé)). Sur un élément de la Boîte de réception,
+elle écrit `decided_at` dans trois cas :
+
+- tu avais changé la date d'échéance, la source change la sienne, et les deux diffèrent : l'élément
+  revient en `new`, sans `decided_at` ;
+- la ligne d'une tâche active disparaît d'une note : l'élément revient en `new`, sans `decided_at` ;
+- un ticket GitHub ou GitLab sans date est fermé : l'élément, s'il est `new` ou `read`, est archivé.
 
 ## Délais
 

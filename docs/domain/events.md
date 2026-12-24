@@ -33,6 +33,13 @@ ou `BYMONTHDAY` doit l'avoir.
   d'UID `<UID>#<instant d'origine>` ; mettre la série à la corbeille, l'archiver ou la
   restaurer l'emporte aussi.
 
+## Chevauchement
+
+`GET /api/events` marque `conflict = true` deux événements avec une heure qui partagent du temps. L'autre
+événement compte aussi s'il est hors de la période demandée, jusqu'à 48 h avant ou après ; il n'est
+alors pas dans la réponse. Une journée entière, un événement masqué, archivé ou sans fin ne
+chevauche jamais, ni deux événements qui se touchent seulement.
+
 ## Rappels
 
 - `events.reminders` est une liste de minutes avant le début : `null` suit le réglage commun, `[]` veut
@@ -57,12 +64,15 @@ ou `BYMONTHDAY` doit l'avoir.
 
 ## Événement passé
 
-Il entre dans « À décider » s'il n'est ni répété, ni masqué, ni archivé, ni à la corbeille, sans
-décision ni tâche liée, et terminé depuis 14 jours au plus (`days` de `GET /api/events/past`, 60 au
-maximum). Filtre unique : `PAST_EVENT_FILTER` (`crates/core/src/trash.rs`).
-Choix possibles (`POST /api/events/{id}/decide`) : `task` crée une tâche manuelle liée, `archive`
-archive, `trash` met à la corbeille. Sans choix, il est archivé après `past_event_days`
-([trash.md](trash.md)).
+Il entre dans « À décider » s'il est terminé et n'est ni répété, ni masqué, ni archivé, ni à la
+corbeille, sans décision ni tâche liée. Choix possibles (`POST /api/events/{id}/decide`) : `task`
+crée une tâche manuelle liée, `archive` archive, `trash` met à la corbeille.
+
+Sans décision, il est archivé après `past_event_days` (2 jours par défaut, de 1 à 30, réglable dans
+Réglages ; voir [trash.md](trash.md#délais)). La page ne montre aussi que les 14 derniers jours
+(`days` de `GET /api/events/past`, 60 au maximum). La durée réelle dans « À décider » est la plus
+courte des deux : `past_event_days` ou 14 jours.
+Filtre unique : `PAST_EVENT_FILTER` (`crates/core/src/trash.rs`).
 
 ## Flux ICS exporté
 

@@ -60,9 +60,9 @@
         ${section("trashArchivedHeading", t("Événements archivés"), t("Passés et mis de côté. Ils ne sont plus dans l’agenda."), archived.length,
           archived.map(archivedRow).join(""),
           [t("Aucun événement archivé."), t("Un événement passé que tu archives reste ici.")], [t("Ouvrir l’agenda"), () => navigate("calendar")])}
-        ${section("trashDoneHeading", t("Terminées"), t("Tâches terminées il y a plus de 24 h."), done.length,
+        ${section("trashDoneHeading", t("Terminées"), t("Tâches terminées qui ne sont plus dans les listes."), done.length,
           done.map(doneRow).join(""),
-          [t("Aucune tâche terminée ici."), t("Une tâche terminée disparaît des listes après 24 h et reste visible ici.")], [t("Voir les tâches"), () => navigate("tasks")])}
+          [t("Aucune tâche terminée ici."), t("Une tâche terminée quitte les listes après le délai réglé, puis reste visible ici.")], [t("Voir les tâches"), () => navigate("tasks")])}
       </div>`;
     page.querySelectorAll("[data-trash-action]").forEach((button) => button.addEventListener("click", () => {
       const row = button.closest("[data-trash-id]");

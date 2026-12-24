@@ -299,7 +299,7 @@ pub async fn test_source(
     let latency_ms = started.elapsed().as_millis() as u64;
     Ok(match result {
         Ok(fetched) => {
-            let skipped = fetched.skipped_note();
+            let skipped = fetched.skipped_note().or(fetched.notice.clone());
             let items = fetched.items.unwrap_or_default();
             TestReport {
                 ok: true,

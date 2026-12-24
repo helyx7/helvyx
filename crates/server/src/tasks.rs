@@ -463,9 +463,10 @@ fn iso(raw: &str) -> Result<DateTime<Utc>, AppError> {
 }
 
 /// Letters and digits only: the search looks for words. With a sign, only for the text as written.
-fn only_words(text: &str) -> bool {
+/// An accent typed as its own character (`e` + U+0301) is no sign: PostgreSQL (`unaccent`) removes it.
+pub(crate) fn only_words(text: &str) -> bool {
     text.chars()
-        .all(|c| c.is_alphanumeric() || c.is_whitespace())
+        .all(|c| c.is_alphanumeric() || c.is_whitespace() || matches!(c, '\u{300}'..='\u{36f}'))
 }
 
 /// Rows with `text` as written anywhere in one of `columns`. Words alone also find the rows that have every

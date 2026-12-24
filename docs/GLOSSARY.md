@@ -42,7 +42,8 @@ est fixée par l'[ADR-016](decisions/DECISIONS.md#adr-016--échéance--la-source
 - **Définition** : une tâche créée dans Helvyx, et non par la synchro.
 - **Exemple** : une tâche saisie à la main, créée depuis la Boîte de réception, ou née d'une répétition.
 - **Ce que ce n'est pas** : une tâche de source que tu as modifiée. Celle-ci garde
-  `origin = 'source'` et passe à `managed_by_source = 0` : la synchro ne la met plus à jour.
+  `origin = 'source'` et passe à `managed_by_source = 0`. Ce que la synchro change encore :
+  [tasks.md](domain/tasks.md#tâche-qui-suit-sa-source).
 
 ### Événement
 

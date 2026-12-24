@@ -39,7 +39,7 @@ pub struct EventView {
     pub rrule_supported: bool,
     pub occurrence_start: String,
     pub occurrence_end: Option<String>,
-    /// Shares some time with another event of the same answer (`GET /api/events` only).
+    /// Shares some time with another event, listed in the answer or just outside its period (`GET /api/events` only).
     pub conflict: bool,
     /// The single reminder of before; `reminders` says what is used.
     pub reminder_minutes: Option<i64>,
@@ -281,17 +281,28 @@ pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at,
         (SELECT CASE WHEN s.color IN ('185','350','22','42','285','205','150') THEN CAST(s.color AS bigint) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
     FROM events";
 
-/// Marks the timed events that share some time. Whole days, instants and hidden events never do.
+/// How far outside the period an event is still compared: enough for a night, without loading a whole term.
+const CONFLICT_MARGIN: Duration = Duration::hours(48);
+
+/// Marks the timed events of `out` that share some time with each other or with one of `around`, the events near the
+/// period (some may be in `out` too). Whole days, instants, hidden and archived events never do.
 /// `out` is sorted by start; these texts are all UTC in one format, so they compare as dates.
-fn mark_conflicts(out: &mut [EventView]) {
+fn mark_conflicts(out: &mut [EventView], around: &[EventView]) {
     let end = |v: &EventView| {
         let end = v.occurrence_end.clone()?;
-        (!v.all_day && !v.hidden && end > v.occurrence_start).then_some(end)
+        (!v.all_day && !v.hidden && !v.archived && end > v.occurrence_start).then_some(end)
     };
     for i in 0..out.len() {
         let Some(until) = end(&out[i]) else {
             continue;
         };
+        if around.iter().any(|other| {
+            (other.id, &other.occurrence_start) != (out[i].id, &out[i].occurrence_start)
+                && other.occurrence_start < until
+                && end(other).is_some_and(|end| end > out[i].occurrence_start)
+        }) {
+            out[i].conflict = true;
+        }
         for j in i + 1..out.len() {
             if out[j].occurrence_start >= until {
                 break;
@@ -331,15 +342,20 @@ pub async fn list(
     if to - from > Duration::days(800) {
         return Err(AppError::bad("période trop longue (800 jours max)"));
     }
+    // The page gets only its period; the events just outside it are read to find the overlaps at both ends.
+    let (before, after) = (from - CONFLICT_MARGIN, to + CONFLICT_MARGIN);
     let rows: Vec<Event> = sqlx::query_as(&in_range_sql())
         .bind(q.include_hidden)
         .bind(q.include_hidden)
-        .bind(to)
-        .bind(from)
+        .bind(after)
+        .bind(before)
         .fetch_all(&state.pool)
         .await?;
     let mut out: Vec<EventView> = Vec::new();
+    let mut around: Vec<EventView> = Vec::new();
     for e in &rows {
+        around.extend(expand(e, tz, before, from, 500));
+        around.extend(expand(e, tz, to, after, 500));
         out.extend(expand(e, tz, from, to, 500));
         if out.len() >= 3000 {
             break;
@@ -351,7 +367,7 @@ pub async fn list(
             .then(a.id.cmp(&b.id))
     });
     out.truncate(3000);
-    mark_conflicts(&mut out);
+    mark_conflicts(&mut out, &around);
     enrich(&state, &mut out);
     with_origin(&state.pool, &mut out).await?;
     Ok(Json(out))
