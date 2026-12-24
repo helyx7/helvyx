@@ -335,7 +335,7 @@
   }
 
   // One ink bar per day: late (red), done (solid), planned (engraved). An empty day shows only the rule.
-  function dayBars(days, { names = true } = {}) {
+  function dayBars(days) {
     const today = isoDay(new Date());
     const rows = days.map((day) => {
       const done = Number(day.done) || 0;
@@ -344,10 +344,10 @@
     });
     const unit = 96 / Math.max(4, ...rows.map((row) => row.done + row.late + row.plan));
     const part = (name, count) => (count ? `<i class="${name}" style="height:${(count * unit).toFixed(1)}px"></i>` : "");
-    return `<div class="ink-days ${names ? "" : "is-many"}">${rows.map((row) => {
+    return `<div class="ink-days">${rows.map((row) => {
       const date = new Date(`${row.day}T12:00:00`);
       const text = t("{0} : {1}, {2}, {3} en retard", [capitalize(formatDay(date)), plural(row.done, "faite"), plural(row.plan, "prévue"), row.late]);
-      const name = names ? `${capitalize(dateText(date, { weekday: "short" }).replace(".", ""))} ` : "";
+      const name = `${capitalize(dateText(date, { weekday: "short" }).replace(".", ""))} `;
       return `<div class="ink-day ${row.day === today ? "is-today" : ""}" role="img" aria-label="${esc(text)}" title="${esc(text)}"><span class="ink-bar">${row.done ? `<b>${row.done}</b>` : ""}${part("late", row.late)}${part("plan", row.plan)}${part("done", row.done)}</span><span class="ink-name">${name}${date.getDate()}</span></div>`;
     }).join("")}</div>
     <p class="ink-key" aria-hidden="true"><span><i class="done"></i>${t("faites")}</span><span><i class="plan"></i>${t("prévues")}</span><span><i class="late"></i>${t("en retard")}</span></p>`;

@@ -7,7 +7,7 @@
     const data = await optionalApi("/api/trash");
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     if (!data) {
-      page.innerHTML = `${pageHeader(t("Corbeille"), t("Retrouve ce que tu as supprimé, archivé ou terminé."))}
+      page.innerHTML = `${pageHeader(t("Corbeille"), "")}
         <section class="panel"><div class="empty-state"><strong>${t("La corbeille n’est pas disponible.")}</strong><p>${t("Mets Helvyx à jour sur le serveur pour l’utiliser.")}</p></div></section>`;
       return;
     }
@@ -27,7 +27,7 @@
       </div>
       <div class="trash-actions">
         <button class="btn btn-small" type="button" data-trash-action="restore">${t("Restaurer")}</button>
-        <button class="btn btn-small btn-quiet source-remove" type="button" data-trash-action="purge">${t("Supprimer définitivement")}</button>
+        <button class="btn btn-small btn-danger" type="button" data-trash-action="purge">${t("Supprimer définitivement")}</button>
       </div>
     </article>`;
     const archivedRow = (event) => `<article class="trash-row" data-trash-kind="event" data-trash-id="${Number(event.id)}">
@@ -44,26 +44,21 @@
       </div>
       <div class="trash-actions"><button class="btn btn-small" type="button" data-trash-action="reopen">${t("Rouvrir")}</button></div>
     </article>`;
-    const section = (id, title, description, count, body, empty, action) => `<section class="panel" aria-labelledby="${id}">
-      <header class="panel-header"><div><h2 class="panel-title" id="${id}">${title}</h2><p class="panel-description">${description}</p></div><span class="panel-count">${count}</span></header>
-      ${count ? `<div class="list">${body}</div>` : emptyHtml(empty[0], empty[1], action[0], action[1])}
-    </section>`;
+    // Only what holds something is shown; when nothing does, one message says so.
+    const section = (id, title, items, row) => (items.length ? `<section class="panel" aria-labelledby="${id}">
+      <header class="panel-header"><h2 class="panel-title" id="${id}">${title}</h2><span class="panel-count">${items.length}</span></header>
+      <div class="list">${items.map(row).join("")}</div>
+    </section>` : "");
+    const sections = section("trashDeletedHeading", t("Supprimés"), deleted, trashRow)
+      + section("trashArchivedHeading", t("Événements archivés"), archived, archivedRow)
+      + section("trashDoneHeading", t("Terminées"), done, doneRow);
+    const facts = deleted.length ? t("{0} · effacement après {1}", [plural(deleted.length, "élément supprimé", "éléments supprimés"), plural(days, "jour")]) : "";
     const actions = deleted.length
-      ? `<button class="btn btn-quiet source-remove" type="button" data-trash-empty>${t("Vider la corbeille")}</button>`
+      ? `<button class="btn btn-danger" type="button" data-trash-empty>${t("Vider la corbeille")}</button>`
       : "";
-    page.innerHTML = `${pageHeader(t("Corbeille"), t("Retrouve ce que tu as supprimé, archivé ou terminé."), actions)}
-      <p class="trash-note">${t("Les éléments supprimés partent définitivement après {0} jours.", [days])}</p>
-      <div class="trash-sections">
-        ${section("trashDeletedHeading", t("Supprimés"), t("Restaure-les, ou supprime-les pour de bon."), deleted.length,
-          deleted.map(trashRow).join(""),
-          [t("Rien dans la corbeille."), t("Les tâches et événements que tu supprimes arrivent ici.")], [t("Voir les tâches"), () => navigate("tasks")])}
-        ${section("trashArchivedHeading", t("Événements archivés"), t("Passés et mis de côté. Ils ne sont plus dans l’agenda."), archived.length,
-          archived.map(archivedRow).join(""),
-          [t("Aucun événement archivé."), t("Un événement passé que tu archives reste ici.")], [t("Ouvrir l’agenda"), () => navigate("calendar")])}
-        ${section("trashDoneHeading", t("Terminées"), t("Tâches terminées qui ne sont plus dans les listes."), done.length,
-          done.map(doneRow).join(""),
-          [t("Aucune tâche terminée ici."), t("Une tâche terminée quitte les listes après le délai réglé, puis reste visible ici.")], [t("Voir les tâches"), () => navigate("tasks")])}
-      </div>`;
+    page.innerHTML = `${pageHeader(t("Corbeille"), facts, actions)}
+      ${sections ? `<div class="trash-sections">${sections}</div>`
+        : `<section class="panel">${emptyHtml(t("Rien dans la corbeille."), t("Ce que tu supprimes, archives ou termines arrive ici."), t("Voir les tâches"), () => navigate("tasks"), vignette("trash"))}</section>`}`;
     page.querySelectorAll("[data-trash-action]").forEach((button) => button.addEventListener("click", () => {
       const row = button.closest("[data-trash-id]");
       const kind = row.dataset.trashKind;

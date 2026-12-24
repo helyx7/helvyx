@@ -10,13 +10,13 @@
   }
 
   // bars: [{ label, title, value, current }]. Same ink bars as the seven days: the current one solid, the others
-  // engraved, no figure on an empty one. Returns "" when every value is zero.
-  function statBarChart(bars, { name, unit = "", digits = 0 }) {
+  // engraved, no figure on an empty one. Returns "" when every value is zero. `chart` is its data-chart name.
+  function statBarChart(bars, { chart, name, unit = "", digits = 0 }) {
     const max = Math.max(0, ...bars.map((bar) => Number(bar.value) || 0));
     if (max <= 0) return "";
     const shown = (bar) => `${statNumber(bar.value, digits)}${unit}`;
     const summary = bars.map((bar) => `${bar.title} ${shown(bar)}`).join(", ");
-    return `<div class="ink-days is-chart" role="img" aria-label="${esc(`${name} : ${summary}`)}">${bars.map((bar) => {
+    return `<div class="ink-days is-chart" data-chart="${chart}" role="img" aria-label="${esc(`${name} : ${summary}`)}">${bars.map((bar) => {
       const value = Number(bar.value) || 0;
       const ink = value ? `<b>${esc(shown(bar))}</b><i class="${bar.current ? "done" : "plan"}" style="height:${Math.max(2, (value / max) * 96).toFixed(1)}px"></i>` : "";
       return `<div class="ink-day ${bar.current ? "is-today" : ""}" title="${esc(`${bar.title} : ${shown(bar)}`)}"><span class="ink-bar">${ink}</span><span class="ink-name">${esc(bar.label)}</span></div>`;
@@ -29,9 +29,9 @@
     return `<svg class="meter" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="meter-track" x="0" y="0" width="100" height="8"/><rect class="meter-fill" x="0" y="0" width="${pct.toFixed(2)}" height="8"/></svg>`;
   }
 
-  function statPanel(title, description, body, count = "", countClass = "") {
+  function statPanel(title, body, count = "", countHint = "") {
     return `<section class="panel stats-panel">
-      <header class="panel-header"><div><h2 class="panel-title">${title}</h2><p class="panel-description">${description}</p></div>${count !== "" ? `<span class="panel-count ${countClass}">${esc(String(count))}</span>` : ""}</header>
+      <header class="panel-header"><div><h2 class="panel-title">${title}</h2></div>${count !== "" ? `<span class="panel-count">${esc(String(count))}${countHint ? `<span class="sr-only"> ${countHint}</span>` : ""}</span>` : ""}</header>
       ${body}
     </section>`;
   }
@@ -42,7 +42,7 @@
 
   function statDelay(days) {
     if (days === null || days === undefined) return "—";
-    if (Math.abs(days) < 0.05) return t("À l’heure");
+    if (Math.abs(days) < 0.05) return t("À temps");
     return `${days > 0 ? "+" : ""}${t("{0} j", [statNumber(days, 1)])}`;
   }
 
@@ -55,7 +55,7 @@
       value: week.count,
       current: index === weeks.length - 1,
     }));
-    const chart = statBarChart(bars, { name: t("Tâches terminées par semaine") });
+    const chart = statBarChart(bars, { chart: "tasks", name: t("Tâches terminées par semaine") });
     const delay = tasks.avg_done_delay_days;
     const delayText = tasks.done_delay_sample
       ? `${delay > 0.05 ? t("En moyenne, tu termines {0} j après l’échéance", [statNumber(delay, 1)]) : delay < -0.05 ? t("En moyenne, tu termines {0} j avant l’échéance", [statNumber(-delay, 1)]) : t("Tu termines tes tâches le jour de l’échéance")} ${t("(90 derniers jours, {0}).", [plural(tasks.done_delay_sample, "tâche")])}`
@@ -66,11 +66,11 @@
       : statEmpty(t("Pas encore de tâches classées."), t("Ajoute une catégorie à une tâche pour la voir ici."));
     return statPanel(
       t("Tâches"),
-      t("Terminées par semaine, sur 8 semaines."),
       `${chart || statEmpty(t("Aucune tâche terminée sur 8 semaines."), t("Les tâches que tu termines apparaissent ici, semaine par semaine."))}
        <p class="stats-note">${delayText}</p>
        ${categoryList}`,
       done,
+      t("8 dernières semaines"),
     );
   }
 
@@ -83,7 +83,7 @@
       title: t("Semaine du {0}", [statDay(week.week_start)]),
       value: week.hours,
       current: index === current,
-    })), { name: t("Heures planifiées par semaine"), unit: " h", digits: 1 });
+    })), { chart: "courses", name: t("Heures planifiées par semaine"), unit: " h", digits: 1 });
     const modules = courses.modules || [];
     const max = Math.max(0, ...modules.map((m) => Number(m.hours) || 0));
     const moduleList = modules.length
@@ -95,7 +95,6 @@
       : "";
     return statPanel(
       t("Temps planifié"),
-      t("Heures planifiées, 4 semaines avant et 4 semaines après."),
       `${chart || statEmpty(t("Aucune heure planifiée sur cette période."), t("Ajoute ou synchronise ton agenda pour voir la charge ici."))}
        ${moduleList}${unparsedNote}`,
       total ? `${statNumber(total, 1)} h` : "",
@@ -110,7 +109,7 @@
       title: statDay(day.day),
       value: day.count,
       current: index === days.length - 1,
-    })), { name: t("Éléments importés par jour") });
+    })), { chart: "imports", name: t("Éléments importés par jour") });
     const sources = imports.by_source || [];
     const sourceList = sources.length
       ? `<h3 class="stats-subtitle">${t("Par source")}</h3><ul class="stats-list">${sources.map((s) => `<li><span class="stats-name">${esc(s.source)}</span><span class="stats-figures">${statNumber(s.count)}</span></li>`).join("")}</ul>`
@@ -121,12 +120,10 @@
       : `<p class="stats-ok">${t("Aucune erreur de synchro sur 14 jours.")}</p>`;
     return statPanel(
       t("Imports"),
-      t("Éléments reçus par jour, sur 14 jours, et état des synchros."),
       `${chart || statEmpty(t("Aucun élément importé sur 14 jours."), t("Les nouveaux éléments de tes sources apparaissent ici après une synchro."))}
        ${sourceList}
        ${errorBlock}`,
       imported ? plural(imported, "élément") : "",
-      errors.length ? "is-danger" : "",
     );
   }
 
@@ -136,7 +133,7 @@
       [t("Notes"), library.notes, library.notes_added],
     ];
     const body = `<div class="stats-tiles">${tiles.map(([name, total, added]) => `<div class="stats-tile"><span class="stats-name">${esc(name)}</span><strong class="stat-value">${statNumber(total)}</strong><span class="stats-figures">${t("+{0} sur {1} jours", [statNumber(added), library.added_days])}</span></div>`).join("")}</div>`;
-    return statPanel(t("Bibliothèque"), t("Documents et notes, avec leur croissance récente."), body);
+    return statPanel(t("Bibliothèque"), body);
   }
 
   // The server names the group without a category in French.
@@ -148,50 +145,78 @@
     const stats = await api("/api/stats");
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     const totals = stats.tasks;
-    const doneTotal = (totals.done_per_week || []).reduce((sum, week) => sum + (Number(week.count) || 0), 0);
-    const strip = `<nav class="overview-strip stats-strip" aria-label="${t("Chiffres clés")}">
-        <div class="overview-cell"><span class="overview-label"><strong>${t("Terminées")}</strong><span>${t("8 dernières semaines")}</span></span><span class="overview-value">${statNumber(doneTotal)}</span></div>
-        <div class="overview-cell ${totals.overdue ? "is-danger" : ""}"><span class="overview-label"><strong>${t("En retard")}</strong><span>${t("Échéance dépassée")}</span></span><span class="overview-value">${statNumber(totals.overdue)}</span></div>
-        <div class="overview-cell"><span class="overview-label"><strong>${t("Ouvertes")}</strong><span>${t("À faire")}</span></span><span class="overview-value">${statNumber(totals.open)}</span></div>
-        <div class="overview-cell"><span class="overview-label"><strong>${t("Délai moyen")}</strong><span>${t("Par rapport à l’échéance")}</span></span><span class="overview-value">${esc(statDelay(totals.avg_done_delay_days))}</span></div>
-      </nav>`;
-    page.innerHTML = `${pageHeader(t("Statistiques"), t("Calculées toutes seules à partir de tes tâches, agendas, imports et documents. Rien à saisir."))}
-      ${statsKpis(stats)}
-      <div class="stats-grid stats-charts">
+    page.innerHTML = `${pageHeader(t("Statistiques"), "")}
+      ${statsBand(stats)}
+      <div class="stats-grid stats-page">
         ${dailyChartPanel(stats.days || [])}
         ${heatmapPanel(stats.heatmap || [])}
         ${categoryBarsPanel(totals.by_category || [])}
-      </div>
-      ${strip}
-      <div class="stats-grid">
-        ${statTasksPanel(t)}
+        ${statTasksPanel(totals)}
         ${statCoursesPanel(stats.courses)}
         ${statImportsPanel(stats.imports)}
         ${statLibraryPanel(stats.library)}
       </div>`;
   }
 
-  // Three figures: done in the window, on-time share, streak.
-  function statsKpis(stats) {
+  // The key figures, once: the last 14 days, then the tasks as they are now. Red only when something is overdue.
+  function statsBand(stats) {
     const w = stats.window || {};
+    const totals = stats.tasks;
     const pct = w.with_due ? Math.round((w.on_time / w.with_due) * 100) : null;
     const streak = stats.streak || {};
     const since = streak.since ? dateText(new Date(`${streak.since}T12:00:00`), { day: "numeric", month: "short" }) : null;
-    const kpi = (label, hint, value, unit) => `<div class="stat-kpi"><span class="overview-label"><strong>${label}</strong><span>${hint}</span></span><span class="stat-kpi-value">${value}${unit ? `<span class="stat-kpi-unit">${unit}</span>` : ""}</span></div>`;
-    return `<nav class="stats-kpis" aria-label="${t("Chiffres clés de la période")}">
-      ${kpi(t("Faites"), t("tâches sur {0} jours", [(stats.days || []).length || 14]), String(Number(w.done) || 0), "")}
-      ${kpi(t("À temps"), t("{0} sur {1} avant l’échéance", [Number(w.on_time) || 0, Number(w.with_due) || 0]), pct === null ? "—" : String(pct), pct === null ? "" : "%")}
-      ${kpi(t("Série"), streak.days ? t("depuis le {0}", [since]) : t("aucune série en cours"), String(Number(streak.days) || 0), plural(streak.days, "jour").replace(/^\d+ /, ""))}
-    </nav>`;
+    const cell = (label, hint, value, unit = "", cls = "") => `<div class="band-cell ${cls}"><strong>${label}</strong><span class="band-value">${esc(value)}${unit ? ` <small>${unit}</small>` : ""}</span><span class="band-hint">${hint}</span></div>`;
+    return `<section class="stats-band" aria-label="${t("Chiffres clés")}">
+      <div class="band-part" role="group" aria-label="${t("Chiffres clés de la période")}">
+        ${cell(t("Faites"), t("tâches sur {0} jours", [(stats.days || []).length || 14]), statNumber(w.done))}
+        ${cell(t("À temps"), t("{0} sur {1} avant l’échéance", [Number(w.on_time) || 0, Number(w.with_due) || 0]), pct === null ? "—" : String(pct), pct === null ? "" : "%")}
+        ${cell(t("Série"), streak.days ? t("depuis le {0}", [since]) : t("aucune série en cours"), statNumber(streak.days), plural(streak.days, "jour").replace(/^\d+ /, ""))}
+      </div>
+      <div class="band-part" role="group" aria-label="${t("Tâches")}">
+        ${cell(t("En retard"), t("Échéance dépassée"), statNumber(totals.overdue), "", totals.overdue ? "is-late" : "")}
+        ${cell(t("Ouvertes"), t("À faire"), statNumber(totals.open))}
+        ${cell(t("Délai moyen"), t("Par rapport à l’échéance"), statDelay(totals.avg_done_delay_days))}
+      </div>
+    </section>`;
   }
 
-  // 14 days as ink bars.
+  // The lead chart: 14 days on a counted axis. The totals under it say in words what the textures show.
   function dailyChartPanel(days) {
     if (!days.length) return "";
-    return `<section class="panel stats-panel" aria-labelledby="dailyHeading">
-      <header class="panel-header"><div><h2 class="panel-title" id="dailyHeading">${t("Tâches faites par jour")}</h2><p class="panel-description">${t("Le nombre au-dessus de chaque barre compte les tâches faites.")}</p></div></header>
-      ${dayBars(days, { names: false })}
+    const rows = days.map((day) => {
+      const done = Number(day.done) || 0;
+      const late = Number(day.late) || 0;
+      return { day: day.day, done, late, plan: Math.max((Number(day.planned) || 0) - done - late, 0) };
+    });
+    const sum = (part) => rows.reduce((total, row) => total + row[part], 0);
+    const parts = [["done", t("faites")], ["plan", t("prévues")], ["late", t("en retard")]].map(([part, label]) => [part, label, sum(part)]);
+    return `<section class="panel stats-panel stats-lead" aria-labelledby="dailyHeading">
+      <header class="panel-header"><h2 class="panel-title" id="dailyHeading">${t("Tâches faites par jour")}</h2></header>
+      ${parts.some(([, , total]) => total) ? `${leadChart(rows)}
+      <p class="ink-key">${parts.map(([part, label, total]) => `<span><i class="${part}" aria-hidden="true"></i>${label} <b>${statNumber(total)}</b></span>`).join("")}</p>` : leadEmpty()}
     </section>`;
+  }
+
+  function leadChart(rows) {
+    const today = isoDay(new Date());
+    const step = Math.ceil(Math.max(4, ...rows.map((row) => row.done + row.late + row.plan)) / 4);
+    const share = (count) => `${(count / (step * 4)) * 100}%`;
+    const part = (name, count) => (count ? `<i class="${name}" style="height:${share(count)}"></i>` : "");
+    return `<p class="sr-only">${t("Le nombre au-dessus de chaque barre compte les tâches faites.")}</p>
+      <div class="ink-days is-lead" data-chart="days" role="group" aria-labelledby="dailyHeading">
+        <div class="lead-axis" aria-hidden="true">${[0, 1, 2, 3, 4].map((n) => `<span style="bottom:${share(n * step)}">${n * step}</span>`).join("")}</div>
+        ${rows.map((row) => {
+          const date = new Date(`${row.day}T12:00:00`);
+          const text = esc(t("{0} : {1}, {2}, {3} en retard", [capitalize(formatDay(date)), plural(row.done, "faite"), plural(row.plan, "prévue"), row.late]));
+          return `<div class="ink-day ${row.day === today ? "is-today" : ""}" role="img" aria-label="${text}" title="${text}"><span class="ink-bar">${row.done ? `<b>${row.done}</b>` : ""}${part("late", row.late)}${part("plan", row.plan)}${part("done", row.done)}</span><span class="ink-name">${dateText(date, { weekday: "narrow" })}<br>${date.getDate()}</span></div>`;
+        }).join("")}
+      </div>`;
+  }
+
+  // The only picture of the page.
+  function leadEmpty() {
+    return `<div class="empty-state">${vignette("chart", {})}<strong>${t("Rien à afficher pour l’instant.")}</strong><p>${t("Calculées toutes seules à partir de tes tâches, agendas, imports et documents. Rien à saisir.")}</p>
+      <button class="btn empty-action" type="button" onclick="HelvyxUI.openTaskComposer()">${icons.add}<span>${t("Nouvelle tâche")}</span></button></div>`;
   }
 
   // 12 weeks, one square per day, Monday on top. Five levels from the busiest day; every square has a label.
@@ -211,12 +236,12 @@
       }),
     ].join("");
     return `<section class="panel stats-panel" aria-labelledby="heatmapHeading">
-      <header class="panel-header"><div><h2 class="panel-title" id="heatmapHeading">${t("Régularité · 12 semaines")}</h2><p class="panel-description">${t("Une case par jour, lundi en haut.")}</p></div></header>
+      <header class="panel-header"><div><h2 class="panel-title" id="heatmapHeading">${t("Régularité · 12 semaines")}</h2></div></header>
       <div class="hm-wrap">
         <div class="hm-days" aria-hidden="true">${[4, 5, 6, 7, 8, 9, 10].map((d) => `<span>${dateText(new Date(2027, 0, d), { weekday: "narrow" })}</span>`).join("")}</div>
-        <div class="hm-grid">${squares}</div>
+        <div class="hm-grid" data-chart="heatmap" role="group" aria-labelledby="heatmapHeading">${squares}</div>
       </div>
-      <p class="wg-legend hm-legend" aria-label="${t("Niveaux : nombre de tâches faites par jour")}">${["0", "1", "2", "3", t("4 et +")].map((label, i) => `<span class="hm-key"><i class="hm-cell hm-${i}"></i><span class="heatmap-legend-value">${label}</span></span>`).join("")}</p>
+      <p class="wg-legend hm-legend" role="group" aria-label="${t("Niveaux : nombre de tâches faites par jour")}">${["0", "1", "2", "3", t("4 et +")].map((label, i) => `<span class="hm-key"><i class="hm-cell hm-${i}" aria-hidden="true"></i><span class="heatmap-legend-value">${label}</span></span>`).join("")}</p>
     </section>`;
   }
 
@@ -233,7 +258,7 @@
     }).join("");
     return `<section class="panel stats-panel" aria-labelledby="catHeading">
       <header class="panel-header"><div><h2 class="panel-title" id="catHeading">${t("Charge par catégorie")}</h2></div><span class="panel-count">${plural(total, "tâche")}</span></header>
-      <div class="cat-list">${bars}</div>
+      <div class="cat-list" data-chart="categories" role="group" aria-labelledby="catHeading">${bars}</div>
     </section>`;
   }
 

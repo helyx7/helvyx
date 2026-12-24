@@ -1,5 +1,5 @@
 # MAP — Helvyx
-Updated: 2026-12-23 (v0.3.1.7: PC widget, PWA cache v29; v0.3.1.6: phone pass; v0.3.1.5: Almanach look with themes Noir and Blanc, new H mark; v0.3.1.4: signed updates, source passwords in files, CalDAV removals; v0.3.1.3: #81 source dates, first-run `/setup`, #94 responsive + phone Back + shared editor + origin chips, PWA cache v26, migrations up to 0023)
+Updated: 2026-12-24 (Wave 6 interface: `w6-*.css`, `motion.js`, PWA cache v37; v0.3.1.7: PC widget, PWA cache v29; v0.3.1.6: phone pass; v0.3.1.5: Almanach look with themes Noir and Blanc, new H mark; v0.3.1.4: signed updates, source passwords in files, CalDAV removals; v0.3.1.3: #81 source dates, first-run `/setup`, #94 responsive + phone Back + shared editor + origin chips, PWA cache v26, migrations up to 0023)
 
 ## What it is
 Self-hosted personal hub (Rust, axum, PostgreSQL). Pulls Outlook/Teams/SharePoint/Moodle/Obsidian/ICS/local folders into a web dashboard + installable PWA with calendar, documents, notes, tasks and ntfy notifications. UI text in French, English in Réglages (`i18n.js`). Full guide: `AGENTS.md`.
@@ -47,9 +47,9 @@ Self-hosted personal hub (Rust, axum, PostgreSQL). Pulls Outlook/Teams/SharePoin
 - Sync errors in plain French (#28) → `crates/core/src/syncerr.rs` (`explain(kind, raw) -> Friendly{code,message,action,detail}`), used by `core/src/mask.rs` (`mask_urls`, `url_hint`, re-exported by ingest/manage), `ingest/src/manage.rs` (SourceView.last_error_info), `core/src/health.rs` (problem detail + `technical`), `core/src/stats.rs` (errors[].friendly), `server` outcome_json (`error_info`); UI `friendlyError` in `assets/js/sources.js`
 - Syntax coloring (#25) → `crates/server/src/highlight.rs` (hand-written tokenizer, `span.tok-*`), used by `documents_view.rs` (text documents, Markdown fences; shared with the notes preview); colors = `.tok-*` in `assets/css/almanach.css`
 - API route → `crates/server/src/lib.rs` (trash: `crates/server/src/trash.rs` + `crates/core/src/trash.rs`)
-- UI look/behaviour → `crates/server/assets/css/` (`almanach.css`, `responsive.css` = square/soft shape & 4 screens, `events-tasks.css` = tasks in agenda & unified panel; then `bash scripts/css.sh`, never edit `dashboard.css`) / `crates/server/assets/js/` (one file per screen; a new file goes in `src/app_js.rs`, then `bash scripts/js.sh --check`) / `src/dashboard.html`
+- UI look/behaviour → `crates/server/assets/css/` (`almanach.css`, `responsive.css` = square/soft shape & 4 screens, `events-tasks.css` = tasks in agenda & unified panel, `w6-pages.css` = Tasks, Inbox, Notes & Docs, Settings, Trash and login, `w6-graphics.css` = Statistiques and vignettes, `w6-motion.css` = movement; then `bash scripts/css.sh`, never edit `dashboard.css`) / `crates/server/assets/js/` (one file per screen, `motion.js` = the classes that start a movement; a new file goes in `src/app_js.rs`, then `bash scripts/js.sh --check`) / `src/dashboard.html`
 - UI text → `t("texte français")` or `plural()`, with its English line in `EN` of `assets/js/i18n.js`; then `node scripts/test-i18n.mjs`
-- PWA cache name → `CACHE` in `assets/sw.js` + `PWA_CACHE_VERSION` in `assets/js/core.js` (same value, now `helvyx-shell-v36`, checked by a test)
+- PWA cache name → `CACHE` in `assets/sw.js` + `PWA_CACHE_VERSION` in `assets/js/core.js` (same value, now `helvyx-shell-v37`, checked by a test)
 - notifications → `crates/notify/src/lib.rs`, `crates/ingest/src/reminders.rs`
 - CLI command → `crates/cli/src/main.rs`
 - task statuses and allowed transitions → `crates/core/src/task.rs` (`transition`, snooze presets, `postponed_due`; pure); diagram in `docs/domain/tasks.md`

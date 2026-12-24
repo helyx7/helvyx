@@ -107,7 +107,7 @@
     ].join("");
     const recent = notices.slice(0, 3).map((notice) => noticeRow(notice)).join("") || noticesEmptyState();
     const older = notices.slice(3);
-    return `<p class="settings-intro">${t("Chaque réglage s’enregistre dès que tu le modifies. Rien n’est supprimé si un envoi échoue.")}</p>
+    return `<p class="settings-intro">${t("Chaque réglage s’enregistre dès que tu le modifies.")}</p>
       ${notifyStatusBlock(status)}
       ${settingsGroup(t("Envoi"), channels)}
       ${status?.editable ? notifyForm(status) : ""}

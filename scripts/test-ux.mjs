@@ -1016,7 +1016,7 @@ try {
       record("agenda-day-navigation", { ok: trail.slice(0, 3).join(" | ") === "Jeudi 1 août 2030 | Vendredi 2 août 2030 | Jeudi 1 août 2030" && focus === "Jour précédent" && !line && now?.late < 0.05 && now.seen, trail, focus, line, now });
     });
     // The same event sheet as elsewhere; Back closes it, and Jour is still the view after a reload.
-    // Today: beside the hours what is due and what comes next, above them on the phone. The present time covers no hour.
+    // Today: beside the hours what is due and what comes next. On the phone what is due is above them, the rest is in the grid. The present time covers no hour.
     await step("agenda-day-beside", async () => {
       const now = new Date(), later = new Date(Math.min(now.getTime() + 60000, new Date(now).setHours(23, 59, 0, 0)));
       sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('n1', 'Tout à l’heure', '${new Date(later.getTime() + 59000).toISOString()}', '${new Date(later.getTime() + 3600000).toISOString()}', 0, 1)`);
@@ -1028,7 +1028,7 @@ try {
         seen.push(await evaluate(`(() => { const side = document.querySelector(".day-whole"), grid = document.querySelector("[data-hours]"); const a = side.getBoundingClientRect(), b = grid.getBoundingClientRect(); const label = document.querySelector(".day-now .type-meta").getBoundingClientRect(); return { place: a.left >= b.right ? "beside" : a.bottom <= b.top ? "above" : "?", width: Math.round(a.width), parts: [...side.querySelectorAll("h3")].map((h) => h.textContent).join(), next: [...side.querySelectorAll("section")].at(-1).innerText.includes("Tout à l’heure"), covered: [...grid.querySelectorAll("[aria-hidden] span")].filter((h) => { const r = h.getBoundingClientRect(); return r.bottom - 1 > label.top && r.top + 5 < label.bottom; }).length }; })()`));
       }
       await desk(); sql("DELETE FROM events WHERE uid = 'n1'; DELETE FROM tasks WHERE title = 'Sans heure'");
-      record("agenda-day-beside", { ok: seen[0].place === "beside" && seen[0].width >= 300 && seen[0].width <= 360 && seen[1].place === "above" && seen.every((s) => s.parts === "À rendre ce jour,Ensuite" && s.next && !s.covered), seen });
+      record("agenda-day-beside", { ok: seen[0].place === "beside" && seen[0].width >= 300 && seen[0].width <= 360 && seen[1].place === "above" && seen[0].parts === "À rendre ce jour,Ensuite" && seen[0].next && seen[1].parts === "À rendre ce jour" && seen.every((s) => !s.covered), seen });
     });
     await step("agenda-day-sheet-and-view", async () => {
       await size(390, height(390));

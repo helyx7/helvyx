@@ -1,0 +1,40 @@
+/* Motion of the page (DESIGN.md, section 7). The classes come from js/motion.js, after a click of the user, never after a background refresh.
+   Only transform, opacity and clip-path move. The durations are the --t-* tokens of almanach.css: --dur-* and --ease-* are other names for them. */
+
+/* A finished task: the tick, the ink stroke, then the row leaves. Any other removal only leaves. "Annuler" plays it backwards. */
+#pageView .is-leaving[hidden] { display: grid !important; } #pageView .td .review-row.is-leaving[hidden] { display: block !important; }
+.task-group:has(> .task-row.is-leaving[hidden]):not(:has(> .task-row:not([hidden]))) { display: block; }
+.is-leaving, .is-leaving.is-completing { opacity: 1; animation: row-leave var(--t-out) var(--e-in) both; }
+.is-leaving.is-inked { animation-delay: var(--t-in); }
+.is-returning { animation: row-return var(--t-in) var(--e-in); }
+.is-leaving .task-mark { animation: ink-tick var(--t-touch) var(--e-in); }
+.is-leaving.is-inked button.task-mark { border-color: var(--ink); background: var(--ink); color: var(--leaf); }
+.agenda-tick.is-ticked > span { animation: ink-tick var(--t-touch) var(--e-in); }
+/* The stroke is the title written again without its letters: it wraps on the same lines. */
+.is-inked [data-ink] { position: relative; }
+.is-inked [data-ink]::before { content: attr(data-ink); position: absolute; inset: 0; padding: inherit; color: transparent; text-decoration: line-through 1.5px var(--ink); pointer-events: none; animation: ink-stroke var(--t-in) var(--e-in) both; }
+.is-returning.is-inked [data-ink]::before { animation-direction: reverse; }
+@keyframes ink-tick { from { transform: scale(.8); } }
+@keyframes ink-stroke { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes row-leave { to { opacity: 0; transform: translateX(12px); } }
+@keyframes row-return { from { opacity: 0; transform: translateX(12px); } }
+
+/* A window grows from the control that called it and goes back there. Sheets keep their edge. */
+dialog.is-called:not(.sheet, .more-options) { --from: translate(var(--call-x), var(--call-y)) scale(.96); }
+dialog[open], dialog[open]::backdrop { transition-duration: var(--t-sheet); transition-timing-function: var(--e-sheet); }
+
+/* The Agenda moves with time: later comes from the right, earlier from the left. */
+.agenda.is-forward { animation: uncover-right var(--t-in) var(--e-in); }
+.agenda.is-backward { animation: uncover-left var(--t-in) var(--e-in); }
+
+/* The charts are drawn once, when the user opens Statistiques. */
+.ink-days.is-drawing .ink-bar i { transform-origin: bottom; animation: draw-up var(--t-ink) var(--e-in); }
+.meter.is-drawing .meter-fill { animation: draw-along var(--t-ink) var(--e-in); }
+:is(.hm-grid, .cat-bar).is-drawing { animation: ink-stroke var(--t-ink) var(--e-in); }
+@keyframes draw-up { from { transform: scaleY(0); } }
+@keyframes draw-along { from { transform: scaleX(0); } }
+
+/* Reduced motion, asked by the device or in Réglages: almanach.css sets every --t-* token to 0 s, so a duration is always a token.
+   Only the countdown of a message follows its own delay (--toast-ms): without motion it is not drawn. */
+@media (prefers-reduced-motion: reduce) { .toast.has-action.is-counting::after { content: none; } }
+html.reduce-motion .toast.has-action.is-counting::after { content: none; }

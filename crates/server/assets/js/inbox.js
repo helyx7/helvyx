@@ -27,9 +27,9 @@
     try {
       await api("/api/inbox/action", { method: "POST", body: JSON.stringify({ ids, action, ...extra }) });
       // Keep the cursor where it was: the next item slides into place.
-      inbox.selected.clear();
+      ids.forEach((id) => inbox.selected.delete(id));
       inbox.active = inboxWide() ? next ?? null : null;
-      document.querySelector("dialog.inbox-sheet")?.remove();
+      document.querySelector("dialog.inbox-sheet")?.close();
       const undo = meta.undo ? { label: t("Annuler"), run: async () => {
         try { await api("/api/inbox/action", { method: "POST", body: JSON.stringify({ ids, action: "restore" }) }); await refresh(); } catch (failure) { toast(failure.message); }
       } } : null;
@@ -75,7 +75,7 @@
     input.focus();
   }
 
-  function inboxPreview(item, sheet = false) {
+  function inboxPreview(item) {
     const body = item.body_md || item.summary || t("Pas de contenu détaillé.");
     const unread = item.status === "new";
     return `<article class="inbox-preview" data-preview="${Number(item.id)}">
@@ -83,12 +83,12 @@
         <p class="inbox-preview-meta">${esc(item.source_name || t("Autres"))} · ${esc(kindLabel(item.kind))}${item.author ? ` · ${esc(item.author)}` : ""} · ${esc(formatDate(item.fetched_at))}${item.due_at ? ` ${t("· échéance {0}", [esc(formatDate(item.due_at))])}` : ""}</p></header>
       <div class="prose doc-rendered inbox-preview-body" data-md>${esc(body)}</div>
       ${item.url ? `<p>${sourceLink(item.url)}</p>` : ""}
-      ${sheet ? `<div class="inbox-actions is-sheet" data-id="${Number(item.id)}">
+      <div class="inbox-actions pane-actions">
         ${unread ? `<button class="btn" type="button" data-act="read">${t("Lu")}</button>` : ""}
         <button class="btn" type="button" data-act="task">${t("Créer une tâche")}</button>
         <button class="btn" type="button" data-act="plan">${t("Planifier")}</button>
         <button class="btn" type="button" data-act="archive">${t("Archiver")}</button>
-        <button class="btn btn-quiet" type="button" data-act="trash">${t("Corbeille")}</button></div>` : ""}
+        <button class="btn btn-quiet" type="button" data-act="trash">${t("Corbeille")}</button></div>
     </article>`;
   }
 
@@ -105,11 +105,11 @@
     inbox.selected = new Set([...inbox.selected].filter((id) => ids.has(id)));
     if (!ids.has(inbox.active)) inbox.active = inbox.items.length && inboxWide() ? inbox.items[Math.min(inbox.index, inbox.items.length - 1)].id : null;
     const sub = data.counts.total
-      ? t("{0} · {1} à trier. Les lus partent en archive après {2}.", [plural(data.counts.new, "nouveau", "nouveaux"), plural(data.counts.total, "élément"), plural(data.read_item_days, "jour")])
-      : t("Rien à trier.");
+      ? t("{0} · {1} à trier", [plural(data.counts.new, "nouveau", "nouveaux"), plural(data.counts.total, "élément")])
+      : "";
     if (!data.counts.total) {
       page.innerHTML = `${pageHeader(t("Boîte de réception"), sub)}
-        <section class="panel">${emptyHtml(t("Tout est trié"), t("Ce qui arrive de tes sources apparaîtra ici."), t("Voir les sources"), () => navigate("settings"), icons.check, "inbox-zero")}</section>`;
+        <section class="panel">${emptyHtml(t("Tout est trié"), t("Ce qui arrive de tes sources apparaîtra ici."), t("Voir les sources"), () => navigate("settings"), vignette("inbox"), "inbox-zero")}</section>`;
       return;
     }
     const groups = data.sources.map((src) => ({ src, rows: inbox.items.filter((i) => (i.source_id ?? null) === src.id) })).filter((g) => g.rows.length);
@@ -131,7 +131,7 @@
       </div>
       <div class="inbox-layout">
         <div class="inbox-list">${groups.map((g) => `<section class="inbox-group" aria-label="${esc(g.src.name)}">
-          <h3 class="inbox-group-title">${esc(g.src.name)} <span>${g.src.new ? `${plural(g.src.new, "nouveau", "nouveaux")} · ` : ""}${g.src.count}</span></h3>${g.rows.map(row).join("")}</section>`).join("")}</div>
+          <h3 class="inbox-group-title">${esc(g.src.name)} <span>${g.src.count}</span></h3>${g.rows.map(row).join("")}</section>`).join("")}</div>
         <aside class="inbox-side" aria-label="${t("Aperçu")}"><div class="pane" id="inboxSide" tabindex="0"></div></aside>
         ${dayPane(events)}
       </div>`;
@@ -150,22 +150,27 @@
       if (inboxWide()) { side.innerHTML = item ? inboxPreview(item) : `<p class="panel-description">${t("Choisis un élément pour le lire.")}</p>`; hydrateMarkdown(side); }
       inbox.index = Math.max(0, inbox.items.findIndex((i) => i.id === inbox.active));
     };
+    // The buttons under an item that is read act on this item, whatever is ticked in the list.
+    const previewAct = (event) => {
+      const button = event.target.closest("[data-act]");
+      if (!button) return;
+      const id = Number(button.closest("[data-preview]").dataset.preview);
+      button.closest("dialog")?.close();
+      if (button.dataset.act === "plan") inboxPlan([id]); else inboxAct(button.dataset.act, {}, [id]);
+    };
+    side.addEventListener("click", previewAct);
     const openSheet = (item) => {
       document.querySelector("dialog.inbox-sheet")?.remove();
       const dialog = document.createElement("dialog");
       dialog.className = "sheet inbox-sheet";
       dialog.setAttribute("aria-label", item.title);
-      dialog.innerHTML = `<div class="sheet-panel"><div class="sheet-body">${inboxPreview(item, true)}</div>
+      dialog.innerHTML = `<div class="sheet-panel"><div class="sheet-body">${inboxPreview(item)}</div>
         <div class="inbox-sheet-foot"><button class="btn btn-quiet" type="button" data-close>${t("Fermer")}</button></div></div>`;
       document.body.appendChild(dialog);
       setupSheetDrag(dialog);
       hydrateMarkdown(dialog);
       dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
-      dialog.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
-        const id = Number(b.closest("[data-id]").dataset.id);
-        dialog.close();
-        if (b.dataset.act === "plan") inboxPlan([id]); else inboxAct(b.dataset.act, {}, [id]);
-      }));
+      dialog.addEventListener("click", previewAct);
       removeDialogOnClose(dialog);
       dialog.showModal();
       if (item.status === "new") api("/api/inbox/action", { method: "POST", body: JSON.stringify({ ids: [item.id], action: "read" }) }).then(() => loadInboxCount()).catch(() => {});

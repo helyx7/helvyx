@@ -1,3 +1,9 @@
+  // Beside the forms without a session, on a wide screen: the day as on a page of the almanac.
+  function loginDate() {
+    const now = new Date();
+    return `<div class="login-date" aria-hidden="true"><span class="login-day">${now.getDate()}</span><span class="login-month">${capitalize(dateText(now, { weekday: "long" }))}<br>${dateText(now, { month: "long", year: "numeric" })}</span><div data-engraving="sun"></div></div>`;
+  }
+
   function showLogin(message = "") {
     if (state.timer) clearInterval(state.timer);
     if (state.offlineTimer) clearInterval(state.offlineTimer);
@@ -8,14 +14,13 @@
     wantedPage = null;
     root.innerHTML = `
       <main class="login-shell">
-        <div class="login-date" aria-hidden="true">${new Date().getDate()}</div>
+        ${loginDate()}
         <form class="login-panel" id="loginForm" aria-labelledby="loginTitle">
           <div class="brand">
             <span class="brand-mark">${icons.helvyx}</span>
             <span><span class="brand-name">Helvyx</span><span class="brand-caption">${t("Ton espace de travail personnel")}</span></span>
           </div>
-          <h1 id="loginTitle">${t("Heureux de te revoir.")}</h1>
-          <p>${t("Connecte-toi pour retrouver tes rendez-vous, tâches et documents.")}</p>
+          <h1 id="loginTitle">${t("Connexion")}</h1>
           <label class="login-field">${t("Nom d'utilisateur")}
             <input name="username" autocomplete="username" required autofocus>
           </label>
@@ -26,6 +31,7 @@
           <button class="btn btn-primary" type="submit">${t("Ouvrir Helvyx")}</button>
         </form>
       </main>`;
+    paintEngraving();
     const form = document.getElementById("loginForm");
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -77,18 +83,17 @@
     setServerOnline(false);
     root.innerHTML = `
       <main class="offline-shell">
-        <div class="login-date" aria-hidden="true">${new Date().getDate()}</div>
+        ${loginDate()}
         <section class="offline-panel" aria-labelledby="offlineTitle">
           <div class="offline-mark" aria-hidden="true">${icons.helvyx}</div>
-          <p class="offline-kicker">${t("Connexion à la maison")}</p>
           <h1 id="offlineTitle">${t("Helvyx est hors ligne")}</h1>
-          <p class="offline-lead">${t("Le serveur ne répond pas. Tes données restent sur le serveur à la maison; rien n’a été supprimé.")}</p>
+          <p class="offline-lead">${t("Le serveur ne répond pas. Tes données y restent : rien n’a été supprimé.")}</p>
           <div class="offline-reason" id="offlineReason">${esc(message || t("L’app ne peut pas joindre le serveur pour le moment."))}</div>
           <div class="offline-steps">
-            <strong>${t("À vérifier sur ton Android")}</strong>
+            <strong>${t("À vérifier")}</strong>
             <ol>
-              <li>${t("Ouvre")} <b>Tailscale</b> ${t("sur ton téléphone et vérifie « Connected ».")}</li>
-              <li>${t("Vérifie que l’ordinateur ou le Raspberry Pi qui héberge Helvyx est allumé.")}</li>
+              <li>${t("Si tu passes par Tailscale ou un VPN, vérifie qu’il est connecté sur cet appareil.")}</li>
+              <li>${t("Vérifie que l’ordinateur qui héberge Helvyx est allumé.")}</li>
               <li>${t("Réessaie. Ensuite, l’écran Helvyx reviendra.")}</li>
             </ol>
           </div>
@@ -96,6 +101,7 @@
           <p class="offline-note">${t("L’app garde son écran installable hors ligne, mais ne montre pas de données périmées.")}</p>
         </section>
       </main>`;
+    paintEngraving();
     if (state.offlineTimer) clearInterval(state.offlineTimer);
     state.offlineTimer = setInterval(() => retryConnection(), 60000);
   }
@@ -245,11 +251,11 @@
               ${navButton("settings", t("Réglages"), "settings")}
             </nav>
             <div class="offline-banner" id="offlineBanner" role="status" hidden>
-              <span><strong>${t("Serveur inaccessible.")}</strong> ${t("Vérifie Tailscale ou l’ordinateur qui héberge Helvyx.")}</span>
+              <span><strong>${t("Serveur inaccessible.")}</strong> ${t("Vérifie ta connexion ou l’ordinateur qui héberge Helvyx.")}</span>
               <button class="btn btn-small" type="button" onclick="HelvyxUI.retryConnection(this)">${t("Réessayer")}</button>
             </div>
             <main><div class="page-view" id="pageView" tabindex="-1"><div class="skeleton" role="status" aria-busy="true"><span class="visually-hidden">${t("Chargement de Helvyx…")}</span></div></div></main>
-            <footer class="foot">${versionPill()}<button type="button" data-open-installer onclick="HelvyxUI.openInstallerWizard()">${t("Assistant sources")}</button><span>${esc(state.user?.username || t("Compte Helvyx"))}</span><button type="button" onclick="HelvyxUI.logout()">${t("Se déconnecter")}</button></footer>
+            <footer class="foot">${versionPill()}<span>${esc(state.user?.username || t("Compte Helvyx"))}</span><button type="button" onclick="HelvyxUI.logout()">${t("Se déconnecter")}</button></footer>
           </div>
         </div>
         <nav class="mobile-nav" aria-label="${t("Navigation mobile")}">

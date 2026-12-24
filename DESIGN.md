@@ -86,7 +86,7 @@ Both fonts are embedded in the binary, with their OFL texts. No request goes to 
 
 | Square: the structure | Soft: a selection |
 |---|---|
-| the header lines, rules, the index line, rows, tables, charts, checkboxes, the side sheet | buttons and fields (8), choice strips, menus, board cards, messages (12), the pane beside a list, Today's rubric groups, dialogs (16) |
+| the header lines, rules, the index line, rows, tables, charts, checkboxes, the side sheet | buttons and fields (8), choice strips, menus, board cards, messages (12), the pane beside a list, Today's rubric groups, dialogs (16), the small squares of Régularité (4) |
 
 A soft block never holds another one of the same kind. Today's top-level rubric groups are soft `--card` blocks with 1 px `--line` dividers between rows inside; list pages stay ruled beside one soft `.pane`. There are no pills.
 
@@ -107,7 +107,7 @@ Four screens. A wider one shows more panes, never longer lines of text.
 | Tâches | list, a task opens as a sheet | list and inspector | same, inspector of 420 px | filters, list, then the inspector above the day; side by side from 2400 px |
 | Boîte | list, an item opens as a sheet | list and reader | same, wider reader | list, reader, the day |
 | Notes & Docs | list, then the item with a way back | list and item | list, item, its facts or contents | filters, list, item, its facts or contents |
-| Statistiques | one column | two | three charts, then two columns | three charts, then four columns |
+| Statistiques | one column | the lead chart, then two columns | three columns, the lead chart takes two | four columns, the lead chart takes two |
 | Sheet | from the bottom | from the right | same | same |
 
 - The facts of a task line up in columns by the width of its list (`@container tasks`), not of the screen.
@@ -125,7 +125,7 @@ Nothing scrolls sideways from 320 to 3840 px, except the board, the filters and 
   Hover and choice change over `--t-touch`; reduced motion removes it.
 - **Badge** (`.badge`): a short fact in a small frame with rounded corners (8), words first.
 - **Overlap** (`.conflict-mark`): two timed events that share time get the badge « Chevauchement » and a red outline (`.is-conflict`) without hiding the calendar's left colour rail, in Jour,
-  Semaine (wrapping below the time when narrow) and Liste. A short or narrow block of Jour keeps the sign and the outline; its label and tooltip say the word.
+  Semaine (wrapping below the time when narrow) and Liste. A block of Jour under 130 px (about 2 h 20) or in a narrow column keeps the sign and the outline; its label and tooltip say the word.
 - **Page titles** carry no explaining sentence. A subtitle is for a fact (the counts of the Boîte), else it is empty.
 - **Buttons** (`.btn`): outlined by default. `.btn-primary` is red: "Nouveau" in the header, the first decision of Aujourd'hui, and the main action of a dialog. Buttons in page titles are outlined. `.btn-quiet` is underlined text.
 - **Red mark**: late, passed, error. Always with words. Never for a category or for a number that is fine.
@@ -133,33 +133,42 @@ Nothing scrolls sideways from 320 to 3840 px, except the board, the filters and 
 - **Toggle** (`.agenda-toggle`): shows or hides a calendar. On: solid dot and a check. Off: hollow dot.
 - **Chips** (`.pick-chip`): one or several choices in the event and task panel and in Notifications. Chosen: inked, with a check when several.
 - **Search list** (`.pick-search`): a field and its results. Arrows move, Enter picks, Escape closes the list only.
+- **Title of a note**: no box. A line under it when it is being written, pointed at or focused. Its pin and « Supprimer » are beside Lire and Modifier.
 - **Text filters** (`.filter-tab`): underline on the current one, count beside it.
 - **Selected row**: hover ground and a 3 px ink bar on the left, in Tâches, Boîte and Notes. The row is square. (In the Agenda, a 3 px coloured left bar marks the calendar, not selection.)
 - **Pane** (`.pane`): the one soft block of a list page. It shows the chosen row and stays in view. It is not modal: a click on
   a title fills it, « Modifier… » opens the sheet. When its row leaves, it shows the next first row.
-- **Current settings section**: inverted ink on PC. Settings have no boxes and no icons.
+- **Current settings section**: hover ground and a 3 px ink bar, like the selected row. Settings have no icons, and no boxes but the hub state.
+- **Hub state** (`.health-state`, `.health-problem`): a soft card with a frame. Its edge is red for an error only, beside the words.
+- **Board card**: the title, then two lines: the date, then the priority and the labels. The origin is in the task itself. The circle of a done card is quiet.
 - **Priority**: the words Très importante, Importante and Basse, in the list and on the board.
 - **Agenda blocks**: a day is a card. An event has the soft tint, 3 px left colour rail (`.cal-rail`), round dot (`.dot`), and calendar name in normal `--ink` (from `--hue`),
-  its hours, a bold title, and its place. In Jour, blocks under 74 px keep one title line (dot always; calendar name inline where width allows and always in `aria-label`/`title`), while blocks of 74 px or more wrap up to 2–3 lines. Empty days in Semaine stay quiet visually (screen-reader text kept) except today. A past event has half the tint and softer ink, never transparency.
+  its hours, a bold title, and its place. In Jour, blocks under 74 px keep one title line (dot except in a narrow column, where the rail has the colour; calendar name inline where width allows and always in `aria-label`/`title`), while blocks of 74 px or more wrap up to 2–3 lines. A block with little room gives its start only, and ¶ for « à décider » in a narrow column. Empty days in Semaine stay quiet visually (screen-reader text kept) except today. A past event has half the tint and softer ink, never transparency.
   A task has a dashed outline, no fill, and a circle to tick (22 px, 44 px to touch). With an hour, it ends at that hour in Jour. Late is the red text **and** the words « à décider » (¶ in Mois, ! on the phone).
 - **Calendar colour**: one hue per calendar, manual events are one calendar. The filter is the legend. Automatic hues keep
   30 degrees apart while there is room; a chosen colour never moves. Text reaches 4.5:1 on every tint, a dot 3:1.
 - **Mois below 1200 px** shows no hour for tasks, as for events.
 - **Agenda widths**: Semaine is 7 cards in a row from 1200 px, 4 + 3 from 768 px, one per line below. Liste fills columns of 380 px
-  or more. Beside the hours of Jour, 300 to 360 px hold whole days, tasks due without an hour and what comes next; on the phone they are above.
+  or more. Beside the hours of Jour, 300 to 360 px hold whole days, tasks due without an hour and what comes next. On the phone whole days and due tasks are above, and what comes next is only in the hours.
 - **Dialogs and sheets**: native `<dialog>`. Focus stays in, Escape and the phone Back close it, focus goes back.
 - **Permanent removal** always asks first.
 - **Words**: "Reporter" moves the due date. "Me rappeler" moves only the reminder (see `docs/GLOSSARY.md`).
 
+**Icons** are one set, written with `icon()` in `core.js`: a 24 x 24 grid, one stroke of 1.75, round ends and joins, no fill.
+Only the brand mark and solid dots (`more`, the point of `alert`) differ. CSS sets the size, never the stroke.
+
 **Charts** use one ink, and the state is in the texture.
 
-- Seven days: upright bars on a rule. Solid is done, engraved hatching is planned, red is late.
+- Statistiques has one lead chart, the 14 days: two columns wide or more, a counted axis, the day under each bar, and the totals in words below.
+  The other charts are smaller, one column each. On a desktop, Imports takes two to close its row.
+- One band of key figures (`.stats-band`) sits above them: the last 14 days, then the tasks as they are now. A figure appears in it once.
+- Days: upright bars on a rule. Solid is done, engraved hatching is planned, slanted red hatching with an outline is late.
 - The number done is above the bar. Today has a thicker rule and a bold day name. An empty day is only the rule.
 - Other bar charts: the current period is solid, the others are engraved.
-- Regularity: one square per day, with denser hatching for more tasks.
-- Every chart has a text for screen readers.
+- Regularity: one square per day, with denser hatching for more tasks. Its small squares have corners of 4, the one soft part of a chart.
+- Every chart has a text for screen readers and a `data-chart` name, the hook for motion.
 
-**States**: an empty page says what will appear and offers one action. An error says what to do. The offline banner sits
+**States**: an empty page says what will appear and offers one action, under one engraved vignette (section 6). An error says what to do. The offline banner sits
 above the page, which stays readable. A state is always written in words, never shown by colour alone.
 
 ## 6. Engraving and brand
@@ -169,6 +178,15 @@ above the page, which stays readable. A state is always written in words, never 
 - `mode` is `white` on Noir (lines carry light) and `black` on Blanc (lines carry shade). Draw again after a theme change.
 - The season follows the month and the sun follows the hour. After sunset there are stars and the moon in its real phase, clear of the mountains.
 - It is decoration: `aria-hidden`, and it never carries information alone.
+
+The pages without a session show it on wide screens, under the day and the month, beside the form.
+
+`HelvyxEngrave.vignette({ kind, mode, W, H })` returns a small drawing for an empty page, 96 x 96 px by default and crisp from 64 to 120.
+
+- `kind` is `sun`, `book`, `inbox`, `check`, `calendar`, `chart` or `trash`. Another one returns an empty string.
+- Same light as the large engraving, with a contour. Lines stay 4 px apart, so give `W` and `H` in the pixels shown, do not scale it in CSS.
+- It takes the ink of the theme (`.engrave-vignette`), never red. One per screen, never beside the large engraving.
+- The empty lists of Tâches (`check`), Boîte (`inbox`), Notes & docs (`book`) and Corbeille (`trash`) show it at 96 x 64. The sides are cut at the contour, so the drawing starts in line with its text.
 
 The mark is a slab H on an ink square, with a red sun on its bar. The app, `crates/server/assets/icon*`, the favicons and
 `docs/brand/` show the same drawing. In the app the mark takes the colours of the theme; in files it is black on paper white.
@@ -187,7 +205,7 @@ The mark is a slab H on an ink square, with a red sun on its bar. The app, `crat
 - A button gives way under the finger (scale .97). A pane fills with a 6 px rise only when the user chose the row.
 - A page change is a fade with a 12 px slide. It follows the order of the index: to the right for a later page, to the left for an earlier one.
 - Animate only `transform`, `opacity` and `clip-path`. Nothing loops or bounces. Background refreshes never animate.
-- `prefers-reduced-motion` and the switch in Réglages remove the movement. Everything still works.
+- `prefers-reduced-motion` and the switch in Réglages set every `--t-*` token to 0 s, and everything still works. So a duration is always a token, never a number.
 
 ## 8. Do and do not
 

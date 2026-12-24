@@ -27,7 +27,7 @@
 <div class="login-panel">
   <div class="brand"><img src="/favicon.svg" alt="" width="32" height="32"><span class="brand-name">Helvyx</span></div>
   <h1>Créer un compte</h1>
-  <p>Premier lancement : choisissez l'identifiant et le mot de passe de votre installation.</p>
+  <p>Premier lancement : choisis l'identifiant et le mot de passe de ton installation.</p>
   <form id="setup" novalidate>
     <label class="login-field">Identifiant
       <input id="username" name="username" autocomplete="username" autocapitalize="none"
@@ -48,7 +48,7 @@
     <button class="btn btn-primary" type="submit">Créer un compte</button>
     <p class="login-error" id="error" role="alert" aria-live="assertive"></p>
   </form>
-  <p class="hint">Ce compte sert seulement à vous identifier sur votre propre installation. Aucune donnée ne quitte ce serveur.</p>
+  <p class="hint">Ce compte sert seulement à t'identifier sur ta propre installation. Aucune donnée ne quitte ce serveur.</p>
 </div>
 </main>
 <script>
@@ -60,7 +60,7 @@
     error.textContent = '';
     const username = form.username.value.trim();
     const password = form.password.value;
-    if (!username) { error.textContent = 'Indiquez un identifiant.'; form.username.focus(); return; }
+    if (!username) { error.textContent = 'Indique un identifiant.'; form.username.focus(); return; }
     if ([...password].length < 10) { error.textContent = 'Le mot de passe doit faire au moins 10 caractères.'; form.password.focus(); return; }
     if (password !== form.confirm.value) { error.textContent = 'Les deux mots de passe ne sont pas identiques.'; form.confirm.focus(); return; }
     button.disabled = true;
@@ -73,9 +73,9 @@
       });
       if (r.ok || r.status === 409) { location.replace('/'); return; }
       const body = await r.json().catch(() => ({}));
-      error.textContent = body.error || 'Création impossible. Réessayez.';
+      error.textContent = body.error || 'Création impossible. Réessaie.';
     } catch {
-      error.textContent = 'Serveur injoignable. Vérifiez la connexion et réessayez.';
+      error.textContent = 'Serveur injoignable. Vérifie la connexion et réessaie.';
     }
     button.disabled = false;
   });
