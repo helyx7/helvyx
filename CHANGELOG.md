@@ -3,6 +3,17 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.4.1.1] - 2026-12-24
+
+- **Database rules**: PostgreSQL refuses unknown states and priorities, and notifications point to real tasks and events. Old invalid values are corrected first. Migration 0008 (#135).
+- **API**: `PATCH /api/items/{id}` answers 400 for an unknown status or a priority outside 0 to 3.
+- **Reminders**: a task or event deleted for good during the reminder pass no longer stops the other reminders.
+- **Weekly restore check**: every Sunday at 02:00, the newest backup is loaded into a separate test database, compared with the live one, and the result is sent. The live database is only read. The timer turns itself on at the update of a system install (#147).
+- **Health**: `helvyx doctor` warns when the last restore check failed, is older than 8 days or never ran.
+- **Backups**: dumps are compressed with zstd, and older gzip dumps still load; `ANALYZE` runs after a restore.
+- **CLI**: `helvyx notify send --quiet`.
+- **Pull requests**: design rules, French tone, translations and private data are checked by the CI.
+
 ## [0.4.1.0] - 2026-12-24
 
 - **Spacing**: every screen sits on a 4 px scale, and a test keeps it that way (#148).
