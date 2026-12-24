@@ -49,7 +49,7 @@ Self-hosted personal hub (Rust, axum, PostgreSQL). Pulls Outlook/Teams/SharePoin
 - API route → `crates/server/src/lib.rs` (trash: `crates/server/src/trash.rs` + `crates/core/src/trash.rs`)
 - UI look/behaviour → `crates/server/assets/css/` (`almanach.css`, `responsive.css` = square/soft shape & 4 screens, `events-tasks.css` = tasks in agenda & unified panel; then `bash scripts/css.sh`, never edit `dashboard.css`) / `crates/server/assets/js/` (one file per screen; a new file goes in `src/app_js.rs`, then `bash scripts/js.sh --check`) / `src/dashboard.html`
 - UI text → `t("texte français")` or `plural()`, with its English line in `EN` of `assets/js/i18n.js`; then `node scripts/test-i18n.mjs`
-- PWA cache name → `CACHE` in `assets/sw.js` + `PWA_CACHE_VERSION` in `assets/js/core.js` (same value, now `helvyx-shell-v35`, checked by a test)
+- PWA cache name → `CACHE` in `assets/sw.js` + `PWA_CACHE_VERSION` in `assets/js/core.js` (same value, now `helvyx-shell-v36`, checked by a test)
 - notifications → `crates/notify/src/lib.rs`, `crates/ingest/src/reminders.rs`
 - CLI command → `crates/cli/src/main.rs`
 - task statuses and allowed transitions → `crates/core/src/task.rs` (`transition`, snooze presets, `postponed_due`; pure); diagram in `docs/domain/tasks.md`

@@ -3,6 +3,17 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.4.0.2] - 2026-12-24
+
+- **Search**: common words are found much faster (2.8 s to 17 ms on 2,000 test notes); tasks and documents match words in any order; `100%` and `doc-12` stay literal. Migration 0006.
+- **Sync history**: runs older than 90 days are deleted, except the last success and the last error of each source.
+- **Events**: the time span is stored and indexed. Migration 0007.
+- **Statistics**: three task queries instead of six.
+- **Install**: the last `doctor` step of a system install runs as `helvyx`, not `root`.
+- **Tests**: PostgreSQL 17 and 18 on every change.
+- **Phone**: the item window no longer scrolls sideways; the sort menu of Notes & Docs is 44 px high.
+- **README**: in English, with a short summary and new pictures.
+
 ## [0.4.0.1] - 2026-12-24
 
 - **Notes & Docs**: documents show a clean title instead of the raw file name, with type, size, date and folder on one line; search, the event and task panels and the item dialog do the same.
