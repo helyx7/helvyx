@@ -1,0 +1,11 @@
+[Unit]
+Description=Helvyx : essai de restauration chaque semaine
+
+[Timer]
+# Before the update of 04:00.
+OnCalendar=Sun 02:00
+Persistent=true
+Unit=helvyx-restore-check.service
+
+[Install]
+WantedBy=timers.target

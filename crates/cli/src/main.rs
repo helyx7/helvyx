@@ -86,7 +86,13 @@ enum NotifyCmd {
     /// Send today's digest now (preview; the morning one still goes out).
     Digest,
     /// Send a custom notification (used by systemd OnFailure alerts).
-    Send { title: String, body: String },
+    Send {
+        title: String,
+        body: String,
+        /// Low priority, no warning sign: for good news.
+        #[arg(long)]
+        quiet: bool,
+    },
     /// Show the most recent notifications.
     History {
         #[arg(long, default_value_t = 20)]
@@ -531,10 +537,15 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
                 );
             }
         }
-        NotifyCmd::Send { title, body } => {
+        NotifyCmd::Send { title, body, quiet } => {
+            let (priority, tag) = if quiet {
+                (2, "white_check_mark")
+            } else {
+                (4, "warning")
+            };
             let notice = helvyx_notify::Notice::new(title, body)
-                .priority(4)
-                .tag("warning");
+                .priority(priority)
+                .tag(tag);
             let (id, delivery) =
                 helvyx_ingest::send_now(&pool, &notifier, "alert", &notice).await?;
             if delivery.channels.is_empty() {

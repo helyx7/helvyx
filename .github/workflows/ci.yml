@@ -23,6 +23,7 @@ jobs:
       - run: bash scripts/test-self-update.sh
       - run: bash scripts/test-backup.sh
       - run: bash scripts/test-restore.sh
+      - run: bash scripts/test-restore-check.sh
       - run: bash scripts/test-install-key.sh
       - run: bash scripts/test-install-log.sh
 
@@ -33,10 +34,26 @@ jobs:
       - uses: actions/checkout@v4
       - run: bash scripts/js.sh --check
       - run: bash scripts/css.sh --check
+      - run: node scripts/test-i18n.mjs
+      - run: node scripts/test-pr-rules.mjs
       - run: node scripts/test-filters.mjs
       - run: node scripts/test-quick-add.mjs
       - run: node scripts/test-spacing.mjs
       - run: bash scripts/test-verify-pr.sh
+
+  # Private data in the commits of the pull request and in its files. Reads the branch itself, with its history,
+  # not the merge that GitHub makes. The list of private words stays on the author's machine: not searched here.
+  hygiene:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - run: bash scripts/verify-pr.sh --hygiene --base "origin/$BASE"
+        env:
+          BASE: ${{ github.base_ref || 'main' }}
 
   # Informational until rustfmt/clippy are installed on the dev box too:
   # this job reports style/clippy findings without blocking merges.
