@@ -3,6 +3,21 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.4.1.0] - 2026-12-24
+
+- **Spacing**: every screen sits on a 4 px scale, and a test keeps it that way (#148).
+- **Agenda**: each event shows the colour bar and the name of its calendar; an overlap no longer hides the bar. In Day, titles and hours stay whole in small blocks.
+- **Today**: warm Blanc background, soft rounded cards, a compact date and engraving, clean document titles.
+- **Pages**: Tasks, Inbox, Notes & Docs, Settings, Trash and the login page are simpler and use wide screens better (#148).
+- **Statistics**: one main chart and one band of figures; late tasks are readable without colour (#149).
+- **Icons and empty pages**: one set of icons with one stroke; a small engraved drawing on empty Tasks, Inbox, Notes, Trash and the main chart of Statistics (#149).
+- **Motion**: a finished task, windows, the Agenda and charts move with a purpose; nothing moves when reduced motion is on (#150).
+- **Controls**: fields are 44 px high on wide screens too.
+- **Search**: text files are found by their content (#128); a notes search starts with the best match (#132).
+- **GitHub and GitLab**: long lists are read page by page, up to ten pages per list (#130).
+- **Fixes**: the Tasks panel of Statistics was always empty; an overlap with an event just outside the period is marked, and short Agenda periods load faster (#131); a local folder under a hidden folder is read (#137).
+- **Tests**: a spacing check, eight more dialogs, and touch targets at every width.
+
 ## [0.4.0.2] - 2026-12-24
 
 - **Search**: common words are found much faster (2.8 s to 17 ms on 2,000 test notes); tasks and documents match words in any order; `100%` and `doc-12` stay literal. Migration 0006.
