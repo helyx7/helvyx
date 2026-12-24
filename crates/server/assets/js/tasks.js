@@ -421,7 +421,7 @@
       const [title, hint, label, action] = {
         today: [t("Rien d’autre prévu aujourd’hui."), t("Les tâches avec une échéance aujourd’hui apparaissent ici."), t("Voir toutes les tâches"), () => setTaskFilter("active")],
         review: [t("Aucune échéance à décider."), t("Si une date passe, Helvyx te demandera quoi faire à la prochaine ouverture."), t("Voir les tâches actives"), () => setTaskFilter("active")],
-        done: [t("Aucune tâche terminée pour l’instant."), t("Une tâche terminée reste ici 24 h, puis tu la retrouves dans la Corbeille."), t("Ouvrir la Corbeille"), () => navigate("trash")],
+        done: [t("Aucune tâche terminée pour l’instant."), t("Une tâche terminée reste ici un moment, puis tu la retrouves dans la Corbeille."), t("Ouvrir la Corbeille"), () => navigate("trash")],
         dismissed: [t("Aucune tâche retirée."), t("Retirer une tâche la masque seulement dans Helvyx ; la source reste intacte."), t("Ouvrir la Corbeille"), () => navigate("trash")],
       }[state.taskFilter] || [t("Ta liste est vide."), t("Ajoute une tâche, ou transforme un événement du calendrier en action concrète."), t("Créer une tâche"), () => openTaskComposer()];
       target.replaceChildren(emptyState(title, hint, label, action));

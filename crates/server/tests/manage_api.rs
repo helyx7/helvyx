@@ -2924,3 +2924,109 @@ async fn search_puts_the_best_match_first() {
         assert!(app.ok("GET", path, None).await[0].get("search").is_none());
     }
 }
+
+/// `é` is one character, or `e` and U+0301 (file names and text from macOS).
+#[tokio::test]
+async fn both_forms_of_an_accent_give_the_same_search() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    // Each kind of row in both forms. The usual order of tasks and documents is not the one of the ranks.
+    sqlx::raw_sql(
+        r"INSERT INTO tasks (title, description, due_at) VALUES
+              ('Rééchéancier', NULL, '2026-12-01T00:00Z'),
+              ('Dossier', E'avant l''e\u0301che\u0301ance', '2026-12-02T00:00Z'),
+              (E'E\u0301che\u0301ance du projet', NULL, '2026-12-03T00:00Z'),
+              ('Courses', 'pain', '2026-12-04T00:00Z');
+          INSERT INTO documents (title, path, sha256, created_at) VALUES
+              (E'E\u0301che\u0301ances.pdf', 'p', 'a', '2026-12-01T00:00Z'),
+              ('Échéances 2.pdf', 'p', 'b', '2026-12-02T00:00Z'),
+              ('Rééchéancier.pdf', 'p', 'c', '2026-12-03T00:00Z');
+          INSERT INTO notes (title, updated_at) VALUES
+              (E'E\u0301che\u0301ance', '2026-12-01T00:00Z'), ('Échéance 2', '2026-12-02T00:00Z'),
+              ('Courses', '2026-12-03T00:00Z');
+          INSERT INTO items (external_id, title, fetched_at) VALUES
+              ('a', E'E\u0301che\u0301ance', '2026-12-01T00:00Z'), ('b', 'Échéance 2', '2026-12-02T00:00Z'),
+              ('c', 'Courses', '2026-12-03T00:00Z');",
+    )
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    for (path, found) in [
+        (
+            "/api/tasks",
+            &[
+                "E\u{301}che\u{301}ance du projet",
+                "Dossier",
+                "Rééchéancier",
+            ][..],
+        ),
+        (
+            "/api/documents",
+            &[
+                "Échéances 2.pdf",
+                "E\u{301}che\u{301}ances.pdf",
+                "Rééchéancier.pdf",
+            ],
+        ),
+        ("/api/notes", &["Échéance 2", "E\u{301}che\u{301}ance"]),
+        ("/api/items", &["Échéance 2", "E\u{301}che\u{301}ance"]),
+    ] {
+        for typed in ["%C3%A9ch%C3%A9anc", "e%CC%81che%CC%81anc"] {
+            let body = app.ok("GET", &format!("{path}?q={typed}"), None).await;
+            let rows = body["notes"].as_array().or(body.as_array()).unwrap();
+            let titles: Vec<&str> = rows.iter().map(|r| r["title"].as_str().unwrap()).collect();
+            assert_eq!(titles, found, "{path} {typed}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn documents_are_found_by_their_text_after_the_titles() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    // The item has the text of its file. `week-3.md` changed once: two rows, the second is the file as it is now.
+    sqlx::raw_sql(
+        "INSERT INTO items (id, external_id, kind, title, body_md) VALUES
+             (1, 'week-3.md', 'document', 'week-3.md', 'La photosynthèse des plantes.'),
+             (2, 'photosynthese.md', 'document', 'photosynthese.md', 'La photosynthèse.');
+         INSERT INTO documents (id, item_id, title, path, sha256, created_at) VALUES
+             (1, 1, 'week-3.md', 'p', 'a', '2026-12-04T00:00Z'),
+             (2, 1, 'week-3.md', 'p', 'b', '2026-12-05T00:00Z'),
+             (3, 2, 'photosynthese.md', 'p', 'c', '2026-12-01T00:00Z'),
+             (4, NULL, 'Biophotosynthese.pdf', 'p', 'd', '2026-12-02T00:00Z'),
+             (5, NULL, 'Autre.pdf', 'p', 'e', '2026-12-03T00:00Z');",
+    )
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    for (query, found) in [
+        // The title, a part of the title, then the text, although it is the newest.
+        ("q=photosynthese", vec![(3, false), (4, false), (2, true)]),
+        (
+            "q=photosynthe%CC%80se",
+            vec![(3, false), (4, false), (2, true)],
+        ),
+        ("q=photosynthese&limit=1&offset=2", vec![(2, true)]),
+        ("q=plantes", vec![(2, true)]),
+        // A word of the title and a word of the text.
+        ("q=week%20plantes", vec![(2, true)]),
+        // With a sign, only the title is searched.
+        ("q=plantes.", vec![]),
+        ("q=week", vec![(2, false), (1, false)]),
+        (
+            "",
+            vec![(2, false), (1, false), (5, false), (4, false), (3, false)],
+        ),
+    ] {
+        let list = app
+            .ok("GET", &format!("/api/documents?{query}"), None)
+            .await;
+        let rows: Vec<(i64, bool)> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| (d["id"].as_i64().unwrap(), d["in_text"] == true))
+            .collect();
+        assert_eq!(rows, found, "{query}");
+    }
+}

@@ -5,22 +5,34 @@
   // shortcut: the documents list carries no links of its own on an older server; then only documents named by an event-linked note count.
   const docLinked = (doc) => Boolean(doc.event_ids?.length) || notesUI.notes.some((note) => note.event_id && note.document_id === doc.id);
 
+  // Documents the server finds for the search, by title or by text (value true: only by its text). When it cannot answer,
+  // the page still compares the titles itself.
+  async function loadDocMatches() {
+    const query = notesUI.q.trim();
+    const found = query ? await api(`/api/documents?q=${encodeURIComponent(query)}`).catch(() => []) : [];
+    if (query === notesUI.q.trim()) notesUI.docMatches = new Map(found.map((doc) => [doc.id, Boolean(doc.in_text)]));
+  }
+
   // What the list shows for the current tab, category, search and sort. Pinned notes stay first.
   function knowledgeEntries() {
-    const { filter, category, sort, tag } = notesUI;
+    const { filter, category, tag } = notesUI;
+    const sort = notesSort();
     const query = fold(notesUI.q.trim());
+    const words = query.split(/\s+/);
+    const inTitle = ({ title, item }) => { const text = fold(`${title} ${item.title}`); return words.every((word) => text.includes(word)); };
     const notes = filter === "documents" ? [] : notesUI.notes
       .filter((note) => filter !== "linked" || note.event_id)
       .map((note) => ({ type: "note", item: note, title: note.title, category: note.category || "", date: note.updated_at, pinned: Boolean(note.pinned) }));
     // Tags exist only on notes, so a tag filter hides documents. The server already searched the notes.
     const docs = filter === "notes" || tag ? [] : notesUI.docs
       .filter((doc) => filter !== "linked" || docLinked(doc))
-      .filter((doc) => !query || fold(`${doc.title} ${docTitle(doc.title)} ${doc.folder || ""} ${doc.description || ""} ${doc.module || ""} ${doc.module_label || ""}`).includes(query))
+      .filter((doc) => !query || notesUI.docMatches.has(doc.id) || fold(`${doc.title} ${docTitle(doc.title)} ${doc.folder || ""} ${doc.description || ""} ${doc.module || ""} ${doc.module_label || ""}`).includes(query))
       .map((doc) => ({ type: "doc", item: doc, title: docTitle(doc.title), category: docCategory(doc), date: doc.created_at, pinned: false }));
     return [...notes, ...docs]
       .filter((entry) => !category || entry.category === category)
       .sort((a, b) => Number(b.pinned) - Number(a.pinned)
-        || (sort === "title" ? a.title.localeCompare(b.title, "fr") : String(b.date).localeCompare(String(a.date))));
+        // Best match: the words in the title, then the rest. Within each, the server's order: notes by rank, then the newest documents.
+        || (sort === "rank" ? Number(inTitle(b)) - Number(inTitle(a)) : sort === "title" ? a.title.localeCompare(b.title, "fr") : String(b.date).localeCompare(String(a.date))));
   }
 
   function knowledgeRowHtml({ type, item, title, category, date, pinned }) {
@@ -31,7 +43,7 @@
     return `<button class="note-row" type="button" data-type="${type}" data-id="${Number(item.id)}" data-pattern="${categoryPattern(type, category)}" aria-current="${current}">
       <span class="note-row-title"${note ? "" : ` title="${esc(docPath(item))}"`}>${pinned ? `<span class="note-pin" role="img" aria-label="${t("Épinglée")}">${icons.pin}</span>` : ""}<span class="note-row-name">${esc(title)}</span></span>
       ${excerpt ? `<span class="note-row-excerpt">${esc(excerpt)}</span>` : ""}
-      <span class="note-row-meta"><span class="doc-kind">${note ? t("Note") : docKindLabel(item)}</span>${folder ? `<span class="note-row-folder">${esc(folder)}</span>` : ""}${category ? `<span class="tag">${esc(category)}</span>` : ""}${note ? noteTags(item).map((t) => `<span class="tag">${esc(t)}</span>`).join("") : ""}${note ? "" : `<span>${formatBytes(item.size)}</span>`}<span>${esc(formatDate(date, { dateOnly: true }))}</span></span>
+      <span class="note-row-meta"><span class="doc-kind">${note ? t("Note") : docKindLabel(item)}</span>${!note && notesUI.docMatches.get(item.id) ? `<span>${t("Trouvé dans le texte")}</span>` : ""}${folder ? `<span class="note-row-folder">${esc(folder)}</span>` : ""}${category ? `<span class="tag">${esc(category)}</span>` : ""}${note ? noteTags(item).map((t) => `<span class="tag">${esc(t)}</span>`).join("") : ""}${note ? "" : `<span>${formatBytes(item.size)}</span>`}<span>${esc(formatDate(date, { dateOnly: true }))}</span></span>
     </button>`;
   }
 
@@ -136,7 +148,7 @@
     await flushNoteSave();
     const settings = await optionalApi("/api/notes/settings");
     if (settings) { notesUI.settings = settings; if (!notesUI.sortTouched) notesUI.sort = settings.sort; }
-    const [docs, events] = await Promise.all([api("/api/documents"), api("/api/events").catch(() => []), loadNotesList(), loadCategories()]);
+    const [docs, events] = await Promise.all([api("/api/documents"), api("/api/events").catch(() => []), loadNotesList(), loadCategories(), loadDocMatches()]);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     state.documents = notesUI.docs = docs;
     notesUI.events = events;
@@ -150,7 +162,7 @@
           <div class="docs-filters knowledge-tabs" role="group" aria-label="${t("Type de contenu")}" id="knowledgeTabs"></div>
           <div class="notes-filters">
             <div class="docs-filters knowledge-categories" role="group" aria-label="${t("Filtrer par catégorie")}" id="knowledgeCategories"></div>
-            <label class="docs-sort"><span>${t("Trier")}</span><select id="noteSort"><option value="updated"${notesUI.sort === "updated" ? " selected" : ""}>${t("Récents")}</option><option value="title"${notesUI.sort === "title" ? " selected" : ""}>${t("Titre A–Z")}</option></select></label>
+            <label class="docs-sort"><span>${t("Trier")}</span><select id="noteSort"><option value="rank">${t("Pertinence")}</option><option value="updated">${t("Récents")}</option><option value="title">${t("Titre A–Z")}</option></select></label>
             <div class="docs-filters" role="group" aria-label="${t("Filtrer par étiquette")}" id="noteTagFilters"></div>
           </div>
           <div class="note-list" id="noteList"></div>
@@ -166,13 +178,16 @@
     const layout = document.getElementById("knowledgeView");
     const paintList = () => {
       list.innerHTML = knowledgeListHtml();
+      const sort = document.getElementById("noteSort");
+      sort.options[0].hidden = sort.options[0].disabled = !notesUI.q.trim(); // only a search has a best match
+      sort.value = notesSort();
       const tab = (attr, value, label, pressed, full = "") => `<button class="filter-tab" type="button"${full ? ` aria-label="${full}" title="${full}"` : ""} data-${attr}="${esc(value)}" aria-pressed="${pressed}">${label}</button>`;
       document.getElementById("knowledgeTabs").innerHTML = knowledgeTabs().map(([key, label, full]) => tab("kfilter", key, label, key === notesUI.filter, full)).join("");
       const categories = [...new Set([notesUI.category, ...(notesUI.filter === "documents" ? [] : notesUI.notes.map((note) => note.category)), ...(notesUI.filter === "notes" ? [] : notesUI.docs.map(docCategory))].filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
       document.getElementById("knowledgeCategories").innerHTML = categories.map((name) => tab("category", name, esc(name), name === notesUI.category)).join("");
       document.getElementById("noteTagFilters").innerHTML = (notesUI.filter === "documents" && !notesUI.tag ? [] : notesUI.tags).map(({ tag, count }) => tab("tag", tag, `${esc(tag)} <span>${count}</span>`, tag === notesUI.tag)).join("");
     };
-    const reload = async () => { await loadNotesList(); paintList(); };
+    const reload = async () => { await Promise.all([loadNotesList(), loadDocMatches()]); paintList(); };
     const markCurrent = () => list.querySelectorAll(".note-row").forEach((row) => row.setAttribute("aria-current", String(Number(row.dataset.id) === (row.dataset.type === "note" ? notesUI.active : notesUI.doc))));
     const close = () => {
       notesUI.active = null;
@@ -324,7 +339,11 @@
       clearTimeout(searchTimer);
       searchTimer = setTimeout(async () => { notesUI.q = event.target.value; await reload(); }, 220);
     });
-    document.getElementById("noteSort").addEventListener("change", async (event) => { notesUI.sort = event.target.value; notesUI.sortTouched = true; await reload(); });
+    document.getElementById("noteSort").addEventListener("change", async (event) => {
+      if (notesUI.q.trim()) notesUI.searchSort = event.target.value;
+      else { notesUI.sort = event.target.value; notesUI.sortTouched = true; }
+      await reload();
+    });
     document.getElementById("noteNew").addEventListener("click", async () => {
       try {
         await flushNoteSave();

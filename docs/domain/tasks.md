@@ -25,10 +25,10 @@ stateDiagram-v2
     [*] --> open : création
     open --> late : keep_overdue ou snooze, si l'échéance est passée
     late --> open : reschedule, « Reporter d'un jour » (ntfy), PATCH de l'échéance, date repoussée par la source
-    open --> done : complete, case cochée dans la source
-    late --> done : complete, case cochée dans la source
-    open --> dismissed : dismiss, suppression définitive (tâche de source)
-    late --> dismissed : dismiss, suppression définitive (tâche de source)
+    open --> done : complete, case cochée ou ticket fermé dans la source
+    late --> done : complete, case cochée ou ticket fermé dans la source
+    open --> dismissed : dismiss, ligne annulée dans la source, suppression définitive (tâche de source)
+    late --> dismissed : dismiss, ligne annulée dans la source, suppression définitive (tâche de source)
     done --> open : reopen
     dismissed --> open : reopen, restauration
 ```
@@ -58,7 +58,8 @@ La synchro, la restauration et la suppression définitive agissent aussi sur une
 3. Une tâche `done` ou `dismissed` ne redevient active que par `reopen` ou la restauration, et
    toujours en `open`, jamais en `late`.
 4. Une tâche `done`, `dismissed` ou à la corbeille n'envoie aucun rappel. `remind_at` est effacé, sauf
-   quand une case cochée dans la source termine la tâche : il reste alors en base, sans effet.
+   quand la source termine ou retire la tâche (case cochée, ticket fermé, ligne annulée) : il reste
+   alors en base, sans effet.
 5. Une pierre tombale (`purged = 1`) n'est jamais active.
 
 `dismissed_at` n'est pas un invariant : `reopen` ne l'efface pas, et les tâches retirées avant la
@@ -110,14 +111,16 @@ Chaque champ a son propriétaire ([ADR-016](../decisions/DECISIONS.md#adr-016--�
 | titre, priorité, catégorie ou étiquettes modifiés | appliquée | `source_date_change_applies_after_a_title_priority_category_or_labels_edit` |
 | `late` (« Garder en retard », ou rappel après l'échéance) | appliquée ; `open` si elle est dans le futur | `source_extension_takes_a_late_task_back_to_open` |
 
-- **Titre, catégorie, étiquettes** : la synchro les met à jour seulement si
-  `managed_by_source = 1` **et** `status = 'open'`.
+- **Titre, catégorie, étiquettes**, et pour une note la priorité et les jours prévu et de début :
+  la synchro les met à jour seulement si `managed_by_source = 1` **et** `status = 'open'`.
 - `reschedule`, ou une modification (`PATCH`) du titre, de l'échéance, de la catégorie, de
   la priorité ou des étiquettes, met `managed_by_source = 0`. Modifier la description, la
   liste de contrôle, la répétition, la durée estimée ou l'événement lié ne coupe pas le lien.
 - Une case cochée dans une note (`- [x]`) termine la tâche (`open` ou `late`) qui suit encore sa
   source. La rouvrir dans Helvyx n'est pas annulé à la synchro suivante, tant que l'élément ne
-  change pas dans la note.
+  change pas dans la note. Un ticket GitHub ou GitLab fermé ou fusionné fait de même.
+- Une ligne annulée (`- [-]`) retire la tâche (`open` ou `late`, hors corbeille) qui suit encore sa
+  source.
 
 ## Échéance
 
@@ -146,12 +149,13 @@ Règle JSON dans `tasks.recurrence` (`crates/core/src/recurrence.rs`) : `daily`,
 
 ## Notifications d'une tâche
 
-Seules les tâches `open` reçoivent les rappels automatiques (`lead_days`, jour même, 30 min avant une
-échéance avec heure, échéance dépassée depuis 7 jours au plus). Une tâche `late` ne reçoit que le
+Seules les tâches `open` reçoivent les rappels automatiques (`lead_days`, 7, 3 et 1 jours par défaut ; jour même,
+`task_lead_minutes` avant une échéance avec heure (30 min par défaut), échéance dépassée depuis
+7 jours au plus). Une tâche `late` ne reçoit que le
 rappel demandé. Une tâche importée avec une échéance déjà passée ne déclenche pas
 « En retard ». « Me rappeler » sur une tâche `open` ne suspend pas ces rappels automatiques.
 
 Clé de dédup du retard : `task:<id>:<AAAA-MM-JJTHH:MM:SS+00:00>:overdue` (`overdue_key()`,
-`crates/ingest/src/reminders.rs`). La migration 0011 construit la même chaîne en SQL : garder
-les deux identiques. L'envoi est décrit dans
+`crates/ingest/src/reminders.rs`). Ne pas changer ce format : les clés déjà en
+base empêchent un second envoi. L'envoi est décrit dans
 [ARCHITECTURE.md](../comprendre/ARCHITECTURE.md#notifications).

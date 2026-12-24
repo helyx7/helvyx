@@ -1135,7 +1135,9 @@ async fn events_that_share_time_are_marked() {
              ('5', 'instant', '2026-10-05T10:30Z', NULL, 0, NULL, 0),
              ('6', 'caché', '2026-10-05T10:15Z', '2026-10-05T10:45Z', 0, NULL, 1),
              ('7', 'série', '2026-09-22T12:00Z', '2026-09-22T13:00Z', 0, 'FREQ=WEEKLY', 0),
-             ('8', 'visite', '2026-10-06T12:59Z', '2026-10-06T15:00Z', 0, NULL, 0)",
+             ('8', 'visite', '2026-10-06T12:59Z', '2026-10-06T15:00Z', 0, NULL, 0),
+             ('9', 'archivé', '2026-10-13T12:30Z', '2026-10-13T13:30Z', 0, NULL, 0);
+         UPDATE events SET archived = 1 WHERE uid = '9'",
     )
     .execute(&app.state.pool)
     .await
@@ -1160,6 +1162,60 @@ async fn events_that_share_time_are_marked() {
             ("série", true),
             ("visite", true),
             ("série", false),
+            ("archivé", false),
         ]
     );
+}
+
+#[tokio::test]
+async fn an_overlap_outside_the_period_is_marked() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    // Zurich, UTC+2 until 25 October.
+    sqlx::raw_sql(
+        "INSERT INTO events (uid, title, start_at, end_at, all_day, rrule) VALUES
+             ('1', 'vendredi soir', '2026-10-09T20:00Z', '2026-10-10T00:00Z', 0, NULL),
+             ('2', 'samedi 1 h', '2026-10-09T23:00Z', '2026-10-10T01:00Z', 0, NULL),
+             ('3', 'dimanche soir', '2026-10-11T20:00Z', '2026-10-12T00:00Z', 0, NULL),
+             ('4', 'lundi 1 h', '2026-09-27T23:00Z', '2026-09-28T01:00Z', 0, 'FREQ=WEEKLY'),
+             ('5', 'mercredi soir', '2026-10-14T20:00Z', '2026-10-14T23:00Z', 0, NULL),
+             ('6', 'juste après', '2026-10-14T23:00Z', '2026-10-15T00:00Z', 0, NULL),
+             ('7', 'mardi soir', '2026-10-20T18:00Z', '2026-10-21T00:00Z', 0, NULL),
+             ('8', 'fini mardi', '2026-10-20T19:00Z', '2026-10-20T20:00Z', 0, NULL),
+             ('9', 'veillée', '2026-10-27T20:00Z', '2026-10-28T01:00Z', 0, 'FREQ=WEEKLY')",
+    )
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    for (from, to, expected) in [
+        // Friday alone: the event of Saturday is not in the answer.
+        ("2026-10-09", "2026-10-10", vec![("vendredi soir", true)]),
+        // The week until Sunday: the repeated event of the next Monday is not in the answer.
+        (
+            "2026-10-05",
+            "2026-10-12",
+            vec![
+                ("lundi 1 h", false),
+                ("vendredi soir", true),
+                ("samedi 1 h", true),
+                ("dimanche soir", true),
+            ],
+        ),
+        // One ends when the other starts.
+        ("2026-10-14", "2026-10-15", vec![("mercredi soir", false)]),
+        // The other event ended before the period.
+        ("2026-10-21", "2026-10-22", vec![("mardi soir", true)]),
+        // Alone, on both sides of midnight: it does not overlap itself.
+        ("2026-10-27", "2026-10-28", vec![("veillée", false)]),
+    ] {
+        let path = format!("/api/events?from={from}&to={to}");
+        let list = app.ok("GET", &path, None).await;
+        let marked: Vec<(&str, bool)> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (e["title"].as_str().unwrap(), e["conflict"] == true))
+            .collect();
+        assert_eq!(marked, expected, "{from}");
+    }
 }

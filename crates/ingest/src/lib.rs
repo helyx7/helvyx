@@ -269,7 +269,8 @@ impl Engine {
                     fetched.unreadable
                 )
             })
-            .or_else(|| fetched.skipped_note());
+            .or_else(|| fetched.skipped_note())
+            .or_else(|| fetched.notice.clone());
         let refreshed = fetched.items.is_some();
         if let Some(mut items) = fetched.items {
             if source.kind == "local" {

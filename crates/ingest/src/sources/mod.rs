@@ -115,6 +115,8 @@ pub struct Fetched {
     pub unreadable: usize,
     /// Files that were not imported, each with its reason in French.
     pub skipped: Vec<String>,
+    /// Why the reading stopped early, in one French sentence shown to the user.
+    pub notice: Option<String>,
 }
 
 impl Fetched {

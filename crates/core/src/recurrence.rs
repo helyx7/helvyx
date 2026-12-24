@@ -509,13 +509,25 @@ impl RRule {
             out.len() < max
         };
 
+        // Skip ahead cheaply for long-running daily/weekly series, by whole steps
+        // (only when COUNT does not need every instance counted).
+        let skip = |step: Duration| {
+            let lead = (from - duration - Duration::days(1))
+                .with_timezone(&tz)
+                .naive_local();
+            if self.count.is_some() || lead <= first {
+                return first;
+            }
+            first + step * ((lead - first).num_seconds() / step.num_seconds().max(1)) as i32
+        };
+
         match self.freq {
             Freq::Weekly if !self.byday.is_empty() => {
                 // The first instance is DTSTART itself, then every BYDAY day.
                 if !push(first, &mut out) {
                     return out;
                 }
-                let mut cursor = first;
+                let mut cursor = skip(Duration::weeks(self.interval as i64));
                 for _ in 0..20_000 {
                     cursor = next_weekly_byday(cursor, &self.byday, self.interval as i64);
                     if !push(cursor, &mut out) {
@@ -551,18 +563,7 @@ impl RRule {
                     Freq::Daily => Duration::days(self.interval as i64),
                     _ => Duration::weeks(self.interval as i64),
                 };
-                // Skip ahead cheaply for long-running daily/weekly series
-                // (only when COUNT does not need every instance counted).
-                let mut cursor = first;
-                if self.count.is_none() {
-                    let lead = (from - duration - Duration::days(1))
-                        .with_timezone(&tz)
-                        .naive_local();
-                    if lead > cursor {
-                        let steps = (lead - cursor).num_seconds() / step.num_seconds().max(1);
-                        cursor += step * steps as i32;
-                    }
-                }
+                let mut cursor = skip(step);
                 for _ in 0..20_000 {
                     if !push(cursor, &mut out) {
                         break;
@@ -851,6 +852,34 @@ mod tests {
             assert_eq!(days, expected, "{raw}");
             // The canonical text means the same rule.
             assert_eq!(RRule::parse(&r.to_rrule_string(), TZ).unwrap(), r, "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_late_period_of_a_long_weekly_series_equals_the_same_days_of_the_whole_series() {
+        let start = local("2016-01-06 09:00"); // a Wednesday, not always one of the days
+        let hour = Duration::hours(1);
+        for text in [
+            "FREQ=WEEKLY;BYDAY=MO,WE,FR",
+            "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU",
+            "FREQ=WEEKLY;INTERVAL=3;BYDAY=SU",
+            "FREQ=WEEKLY;BYDAY=MO,FR;UNTIL=20261028T090000Z",
+            "FREQ=WEEKLY;BYDAY=MO;COUNT=565",
+        ] {
+            let rule = RRule::parse(text, TZ).unwrap();
+            let read = |from, to| rule.occurrences(start, hour, TZ, from, to, usize::MAX);
+            let whole = read(start, local("2026-12-01 00:00"));
+            // 60 days around the change to winter time, one day at a time.
+            for day in 0..60 {
+                let from = local("2026-10-01 00:00") + Duration::days(day);
+                let to = from + Duration::days(1);
+                let expected: Vec<_> = whole
+                    .iter()
+                    .copied()
+                    .filter(|s| *s < to && *s + hour > from)
+                    .collect();
+                assert_eq!(read(from, to), expected, "{text}, {from}");
+            }
         }
     }
 

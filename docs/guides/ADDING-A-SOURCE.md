@@ -22,6 +22,7 @@ pub struct Fetched {
     pub keep: Vec<String>,     // entrées illisibles dont l'identifiant est connu
     pub unreadable: usize,
     pub skipped: Vec<String>,  // fichiers non importés, avec la raison
+    pub notice: Option<String>, // pourquoi la lecture s'est arrêtée avant la fin
 }
 ```
 

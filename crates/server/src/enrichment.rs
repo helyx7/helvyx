@@ -235,6 +235,11 @@ impl Enrichment {
     }
 }
 
+/// Hidden files and folders below the root are skipped. The path to the root may be hidden.
+fn visible(entry: &walkdir::DirEntry) -> bool {
+    entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
+}
+
 impl Library {
     fn load(vault: Option<&Path>, school: Option<&Path>) -> Self {
         let mut library = Self::default();
@@ -283,18 +288,13 @@ impl Library {
         for entry in WalkDir::new(root)
             .max_depth(8)
             .into_iter()
+            .filter_entry(visible)
             .filter_map(Result::ok)
         {
             if !entry.file_type().is_file() {
                 continue;
             }
             let path = entry.path();
-            if path
-                .components()
-                .any(|component| component.as_os_str().to_string_lossy().starts_with('.'))
-            {
-                continue;
-            }
             if !has_extension(path, "md") {
                 continue;
             }
@@ -371,18 +371,13 @@ impl Library {
         for entry in WalkDir::new(root)
             .max_depth(10)
             .into_iter()
+            .filter_entry(visible)
             .filter_map(Result::ok)
         {
             if !entry.file_type().is_file() {
                 continue;
             }
             let path = entry.path();
-            if path
-                .components()
-                .any(|component| component.as_os_str().to_string_lossy().starts_with('.'))
-            {
-                continue;
-            }
             let extension = path
                 .extension()
                 .and_then(|value| value.to_str())
@@ -876,6 +871,20 @@ mod tests {
             "not a real pdf",
         );
         tree
+    }
+
+    #[test]
+    fn a_hidden_path_to_the_root_is_read_and_hidden_entries_inside_are_not() {
+        let tree = TempTree::new();
+        tree.write(".share/.vault/note.md", "# Note");
+        tree.write(".share/.vault/.secret.md", "# Secret");
+        tree.write(".share/.vault/.obsidian/plugin.md", "# Plugin");
+        let root = tree.0.join(".share/.vault");
+        let library = Library::load(Some(&root), Some(&root));
+        let notes: Vec<_> = library.notes.iter().map(|n| n.file_key.clone()).collect();
+        let files: Vec<_> = library.files.iter().map(|f| f.name.clone()).collect();
+        assert_eq!(notes, [normalize_key("note.md")]);
+        assert_eq!(files, ["note.md"]);
     }
 
     #[test]

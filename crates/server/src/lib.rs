@@ -961,6 +961,10 @@ struct ItemQuery {
     offset: Option<i64>,
 }
 
+/// Title, summary and text of an item `i`, written as in the index `items_search`.
+const ITEM_SEARCH: &str =
+    "search_vector(i.title || ' ' || coalesce(i.summary, '') || ' ' || coalesce(i.body_md, ''))";
+
 async fn list_items(
     State(state): State<AppState>,
     Query(q): Query<ItemQuery>,
@@ -970,10 +974,9 @@ async fn list_items(
     // Without `$7 IS NULL OR …`, and with search_query in a subquery (it runs once), a search always uses its
     // index. Otherwise PostgreSQL reads every text again: 10 s for a common word in 10 000 items.
     let search = if q.q.is_some() {
-        "search_vector(i.title || ' ' || coalesce(i.summary, '') || ' ' || coalesce(i.body_md, ''))
-                @@ (SELECT search_query($7))"
+        format!("{ITEM_SEARCH} @@ (SELECT search_query($7))")
     } else {
-        "$7::text IS NULL"
+        "$7::text IS NULL".into()
     };
     let rows: Vec<Item> = sqlx::query_as(&format!(
         "SELECT * FROM items i
@@ -1007,11 +1010,12 @@ async fn get_item(
         .fetch_optional(&state.pool)
         .await?
         .ok_or_else(AppError::not_found)?;
-    let documents: Vec<Document> =
-        sqlx::query_as("SELECT * FROM documents WHERE item_id = $1 ORDER BY id")
-            .bind(id)
-            .fetch_all(&state.pool)
-            .await?;
+    let documents: Vec<Document> = sqlx::query_as(&format!(
+        "SELECT {DOCUMENT_COLUMNS} FROM documents WHERE item_id = $1 ORDER BY id"
+    ))
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
     // Not `*`: the search vector is as long as the note.
     let notes: Vec<Note> = sqlx::query_as(
         "SELECT id, item_id, document_id, title, body_md, tags, pinned, created_at, updated_at, event_id, category
@@ -1232,6 +1236,9 @@ pub(crate) async fn cancel_pending_task_reminders(
     Ok(())
 }
 
+/// The columns of [`Document`]. Not `*`: `search` is for the database only.
+const DOCUMENT_COLUMNS: &str = "id, item_id, title, path, mime, sha256, size, pages, created_at";
+
 #[derive(Deserialize)]
 struct DocumentQuery {
     limit: Option<i64>,
@@ -1241,15 +1248,40 @@ struct DocumentQuery {
     source: Option<i64>,
 }
 
+#[derive(sqlx::FromRow)]
+struct DocumentRow {
+    #[sqlx(flatten)]
+    document: Document,
+    /// Found by the text of the file, not by its title.
+    in_text: bool,
+}
+
 async fn list_documents(
     State(state): State<AppState>,
     Query(q): Query<DocumentQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let mut qb: sqlx::QueryBuilder<sqlx::Postgres> =
-        sqlx::QueryBuilder::new("SELECT d.* FROM documents d WHERE 1 = 1");
+        sqlx::QueryBuilder::new(format!("SELECT {DOCUMENT_COLUMNS}, "));
     let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
     if let Some(text) = text {
+        qb.push("(true");
         tasks::push_search(&mut qb, text, &["title"]);
+        qb.push(") IS NOT TRUE AS in_text FROM documents d WHERE (true");
+        tasks::push_search(&mut qb, text, &["title"]);
+        if tasks::only_words(text) {
+            // The item holds the text of a text file as it is now; a changed file has one more row here, so only the last
+            // one counts. An array, not `IN`: PostgreSQL can still use the indexes on both sides of the OR.
+            // shortcut: a file put back to an earlier content gets no new row, its label is then on the row in between.
+            qb.push(format!(
+                " OR d.id = ANY(ARRAY(SELECT max(own.id) FROM items i JOIN documents own ON own.item_id = i.id
+                   WHERE {ITEM_SEARCH} @@ (SELECT search_query("
+            ))
+            .push_bind(text)
+            .push(")) GROUP BY i.id))");
+        }
+        qb.push(")");
+    } else {
+        qb.push("false AS in_text FROM documents d WHERE true");
     }
     if let Some(source) = q.source {
         qb.push(" AND d.item_id IN (SELECT id FROM items WHERE source_id = ")
@@ -1258,12 +1290,13 @@ async fn list_documents(
     }
     qb.push(" ORDER BY ");
     if let Some(text) = text {
+        qb.push("in_text, ");
         tasks::push_rank(&mut qb, text);
     }
     qb.push("d.created_at DESC, d.id DESC LIMIT ")
         .push_bind(q.limit.unwrap_or(1000).clamp(1, 5000));
     qb.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
-    let rows: Vec<Document> = qb.build_query_as().fetch_all(&state.pool).await?;
+    let rows: Vec<DocumentRow> = qb.build_query_as().fetch_all(&state.pool).await?;
     let links: Vec<(i64, i64)> = sqlx::query_as(
         "SELECT l.document_id, l.event_id FROM event_documents l
          JOIN events e ON e.id = l.event_id WHERE e.purged = 0 ORDER BY l.event_id",
@@ -1279,19 +1312,26 @@ async fn list_documents(
         "SELECT i.id, i.external_id FROM items i JOIN sources s ON s.id = i.source_id
          WHERE s.kind IN ('local', 'webdav') AND i.id = ANY($1)",
     )
-    .bind(rows.iter().filter_map(|d| d.item_id).collect::<Vec<_>>())
+    .bind(
+        rows.iter()
+            .filter_map(|r| r.document.item_id)
+            .collect::<Vec<_>>(),
+    )
     .fetch_all(&state.pool)
     .await?;
     let paths: HashMap<i64, String> = paths.into_iter().collect();
     let library = state.enrichment.library();
     let documents = rows
         .into_iter()
-        .map(|document| {
+        .map(|DocumentRow { document, in_text }| {
             let extra = library.document(&document.title, document.mime.as_deref());
             let path = document.item_id.and_then(|id| paths.get(&id));
             let folder = path.and_then(|p| p.rsplit_once('/')).map(|(dir, _)| dir);
             let mut value = serde_json::to_value(&document).unwrap_or_else(|_| json!({}));
             if let Value::Object(map) = &mut value {
+                if in_text {
+                    map.insert("in_text".into(), json!(true));
+                }
                 map.insert("folder".into(), json!(folder));
                 map.insert("description".into(), json!(extra.description));
                 map.insert("module".into(), json!(extra.module));

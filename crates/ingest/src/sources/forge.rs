@@ -17,23 +17,56 @@ use super::{Fetched, IncomingItem, SourceFetcher};
 pub(crate) const GITHUB_URL: &str = "https://api.github.com/";
 pub(crate) const GITLAB_URL: &str = "https://gitlab.com/";
 
-const MAX_BYTES: usize = 10_000_000;
+/// For all the pages of one list: a thousand GitHub entries take about 14 MB.
+const MAX_BYTES: usize = 30_000_000;
+const PER_PAGE: usize = 100;
+const MAX_PAGES: usize = 10;
 const MAX_BODY_CHARS: usize = 20_000;
 
-// shortcut: the 100 most recent of each list, follow the `Link` header if someone has more.
-const GITHUB: &[(&str, &str)] = &[(
-    "github:",
-    "issues?filter=assigned&state=all&sort=updated&direction=desc&per_page=100",
-)];
+/// Prefix of the ids, address, pages read at most.
+type List = (&'static str, &'static str, usize);
+
+// Open entries first, all of them: an old one must not hide behind the closed ones. Then the last closed ones,
+// to finish their tasks.
+// shortcut: 100 closed entries of each list, read more pages if someone closes more between two syncs.
+const GITHUB: &[List] = &[
+    (
+        "github:",
+        "issues?filter=assigned&state=open&sort=updated&direction=desc&per_page=100",
+        MAX_PAGES,
+    ),
+    (
+        "github:",
+        "issues?filter=assigned&state=closed&sort=updated&direction=desc&per_page=100",
+        1,
+    ),
+];
 // Issues and merge requests have their own numbering: the same id can exist in both.
-const GITLAB: &[(&str, &str)] = &[
+const GITLAB: &[List] = &[
     (
         "gitlab:issue:",
-        "api/v4/issues?scope=assigned_to_me&state=all&order_by=updated_at&sort=desc&per_page=100",
+        "api/v4/issues?scope=assigned_to_me&state=opened&order_by=updated_at&sort=desc&per_page=100",
+        MAX_PAGES,
     ),
     (
         "gitlab:mr:",
-        "api/v4/merge_requests?scope=assigned_to_me&state=all&order_by=updated_at&sort=desc&per_page=100",
+        "api/v4/merge_requests?scope=assigned_to_me&state=opened&order_by=updated_at&sort=desc&per_page=100",
+        MAX_PAGES,
+    ),
+    (
+        "gitlab:issue:",
+        "api/v4/issues?scope=assigned_to_me&state=closed&order_by=updated_at&sort=desc&per_page=100",
+        1,
+    ),
+    (
+        "gitlab:mr:",
+        "api/v4/merge_requests?scope=assigned_to_me&state=merged&order_by=updated_at&sort=desc&per_page=100",
+        1,
+    ),
+    (
+        "gitlab:mr:",
+        "api/v4/merge_requests?scope=assigned_to_me&state=closed&order_by=updated_at&sort=desc&per_page=100",
+        1,
     ),
 ];
 
@@ -49,7 +82,7 @@ struct ForgeCfg {
 pub struct Forge {
     kind: &'static str,
     label: &'static str,
-    lists: &'static [(&'static str, &'static str)],
+    lists: &'static [List],
     base: Url,
     headers: HeaderMap,
     category: Option<String>,
@@ -96,10 +129,24 @@ impl Forge {
         })
     }
 
-    async fn list(&self, http: &reqwest::Client, path: &str) -> Result<Vec<Entry>> {
+    /// One page, and the address of the next one as the server gives it. `size`: bytes read so far in this list.
+    async fn page(
+        &self,
+        http: &reqwest::Client,
+        address: &str,
+        size: &mut usize,
+    ) -> Result<(Vec<Entry>, Option<String>)> {
         let label = self.label;
+        let url = self
+            .base
+            .join(address)
+            .map_err(|_| anyhow::anyhow!("réponse du serveur {label} illisible"))?;
+        // The token goes with each request: a next page elsewhere is never asked for.
+        if url.origin() != self.base.origin() {
+            bail!("{label} : adresse vers un autre site refusée");
+        }
         let resp = http
-            .get(self.base.join(path)?)
+            .get(url)
             .headers(self.headers.clone())
             .send()
             .await
@@ -119,9 +166,80 @@ impl Forge {
         if status != StatusCode::OK {
             bail!("{label} a répondu {status}");
         }
+        let next = next_page(resp.headers());
         let bytes = read_bounded(resp, MAX_BYTES, label).await?;
-        serde_json::from_slice(&bytes)
-            .map_err(|_| anyhow::anyhow!("réponse du serveur {label} illisible"))
+        *size += bytes.len();
+        if *size > MAX_BYTES {
+            bail!("{label} trop volumineux (max {} Mo)", MAX_BYTES / 1_000_000);
+        }
+        let entries = serde_json::from_slice(&bytes)
+            .map_err(|_| anyhow::anyhow!("réponse du serveur {label} illisible"))?;
+        Ok((entries, next))
+    }
+
+    /// Every list, page after page. The first request decides if the source works; a later one that fails
+    /// ends its list only, or tasks of closed entries would stay open. `probe`: the first page of the open
+    /// entries only.
+    async fn read(&self, probe: bool) -> Result<Fetched> {
+        let http = client(
+            &self.base,
+            self.allow_private,
+            Duration::from_secs(30),
+            reqwest::redirect::Policy::none(),
+        )?;
+        let mut items: Vec<IncomingItem> = Vec::new();
+        let mut first = true;
+        let (mut failure, mut cut) = (None, false);
+        'lists: for &(prefix, path, pages) in self.lists {
+            let open = pages > 1;
+            if probe && !open {
+                continue;
+            }
+            let (mut address, mut size) = (path.to_string(), 0);
+            for page in 1..=pages {
+                let (entries, next) = match self.page(&http, &address, &mut size).await {
+                    Ok(read) => read,
+                    Err(e) if first => return Err(e),
+                    Err(e) => {
+                        tracing::warn!("{} : lecture incomplète : {e}", self.label);
+                        let why = helvyx_core::syncerr::explain(self.kind, &e.to_string());
+                        let busy = why.code == "http_busy";
+                        failure.get_or_insert(why);
+                        if busy {
+                            break 'lists;
+                        }
+                        break;
+                    }
+                };
+                first = false;
+                items.extend(entries.into_iter().map(|entry| self.item(prefix, entry)));
+                let Some(next) = next else { break };
+                if probe {
+                    break;
+                }
+                cut |= open && page == pages;
+                address = next;
+            }
+        }
+        let notice = match failure {
+            Some(why) => Some(format!(
+                "Lecture incomplète. {} {}",
+                why.message, why.action
+            )),
+            None => cut.then(|| {
+                format!(
+                    "Lecture incomplète : Helvyx lit au plus {} entrées ouvertes de chaque liste {}.",
+                    MAX_PAGES * PER_PAGE,
+                    self.label
+                )
+            }),
+        };
+        Ok(Fetched {
+            items: Some(items),
+            complete: notice.is_none(),
+            notice,
+            ..Default::default()
+        })
     }
 
     fn item(&self, prefix: &str, entry: Entry) -> IncomingItem {
@@ -177,6 +295,22 @@ impl Forge {
         item.raw = Some(serde_json::json!({ "done": item.done }).to_string());
         item
     }
+}
+
+/// The `rel="next"` address of the `Link` header: `<https://…?page=2>; rel="next", <…>; rel="last"`.
+fn next_page(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(reqwest::header::LINK)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split('<').skip(1))
+        .filter_map(|link| link.split_once('>'))
+        .find(|(_, params)| {
+            params
+                .split([';', ','])
+                .any(|p| p.trim().replace('"', "").eq_ignore_ascii_case("rel=next"))
+        })
+        .map(|(address, _)| address.to_string())
 }
 
 /// An issue or a request, as GitHub or GitLab writes it.
@@ -238,22 +372,11 @@ impl SourceFetcher for Forge {
     }
 
     async fn fetch(&self) -> Result<Fetched> {
-        let http = client(
-            &self.base,
-            self.allow_private,
-            Duration::from_secs(30),
-            reqwest::redirect::Policy::none(),
-        )?;
-        let mut items = Vec::new();
-        for (prefix, path) in self.lists {
-            let entries = self.list(&http, path).await?;
-            items.extend(entries.into_iter().map(|entry| self.item(prefix, entry)));
-        }
-        Ok(Fetched {
-            items: Some(items),
-            complete: true,
-            ..Default::default()
-        })
+        self.read(false).await
+    }
+
+    async fn probe(&self) -> Result<Fetched> {
+        self.read(true).await
     }
 }
 
@@ -281,7 +404,10 @@ mod tests {
 
     #[tokio::test]
     async fn github_issues_and_pull_requests_become_tasks() {
-        let (base, seen) = fake::server(vec![fake::http("200 OK", GITHUB_LIST)]);
+        let (base, seen) = fake::server(vec![
+            fake::http("200 OK", GITHUB_LIST),
+            fake::http("200 OK", "[]"),
+        ]);
         let items = forge("github", &base).fetch().await.unwrap().items.unwrap();
         let (issue, request) = (&items[0], &items[1]);
         assert_eq!(
@@ -310,8 +436,9 @@ mod tests {
         assert!(request.done && request.due_at.is_none() && request.url.is_none());
 
         let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 1);
-        assert!(seen[0].starts_with("GET /issues?filter=assigned&state=all"));
+        assert_eq!(seen.len(), 2);
+        assert!(seen[0].starts_with("GET /issues?filter=assigned&state=open"));
+        assert!(seen[1].starts_with("GET /issues?filter=assigned&state=closed"));
         assert!(seen[0].contains("authorization: Bearer test-jeton")); // verify-pr: ignore
         assert!(!format!("{items:?}").contains("test-jeton"));
     }
@@ -327,6 +454,7 @@ mod tests {
         let (base, seen) = fake::server(vec![
             fake::http("200 OK", issues),
             fake::http("200 OK", requests),
+            fake::http("200 OK", "[]"),
         ]);
         let items = forge("gitlab", &format!("{base}/sub"))
             .fetch()
@@ -360,7 +488,158 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert!(seen[0].starts_with("GET /sub/api/v4/issues?scope=assigned_to_me&"));
         assert!(seen[1].starts_with("GET /sub/api/v4/merge_requests?scope=assigned_to_me&"));
+        for (request, list) in seen[2..].iter().zip([
+            "issues?scope=assigned_to_me&state=closed",
+            "merge_requests?scope=assigned_to_me&state=merged",
+            "merge_requests?scope=assigned_to_me&state=closed",
+        ]) {
+            assert!(request.starts_with(&format!("GET /sub/api/v4/{list}&")));
+        }
+        assert_eq!(seen.len(), 5);
         assert!(seen.iter().all(|r| r.contains("private-token: test-jeton")));
+    }
+
+    /// A page of `count` entries whose ids start at `from`, and its next page.
+    fn page(from: usize, count: usize, state: &str, next: Option<&str>) -> String {
+        let entries: Vec<_> = (from..from + count)
+            .map(|id| serde_json::json!({"id": id, "title": "t", "state": state}))
+            .collect();
+        let link = next.map_or(String::new(), |next| {
+            format!(
+                "\r\nLink: </first>; rel=\"prev\", <{next}>; rel=\"next\", </last>; rel=\"last\""
+            )
+        });
+        fake::http(
+            &format!("200 OK{link}"),
+            &serde_json::to_string(&entries).unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn every_page_of_the_open_entries_is_read() {
+        let (base, seen) = fake::server(vec![
+            page(1, 100, "open", Some("/issues?page=2")),
+            page(101, 100, "open", Some("/issues?page=3")),
+            page(201, 50, "open", None),
+            // More closed entries than one page: the others are old, nothing is missing.
+            page(1001, 100, "closed", Some("/issues?page=2")),
+        ]);
+        let fetched = forge("github", &base).fetch().await.unwrap();
+        assert!(fetched.complete && fetched.notice.is_none());
+        let items = fetched.items.unwrap();
+        let open: std::collections::HashSet<_> = items
+            .iter()
+            .filter(|item| !item.done)
+            .map(|item| &item.external_id)
+            .collect();
+        assert_eq!((open.len(), items.len()), (250, 350));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 4);
+        assert!(seen[2].starts_with("GET /issues?page=3 "));
+        assert!(seen.iter().all(|r| r.contains("Bearer test-jeton"))); // verify-pr: ignore
+    }
+
+    #[tokio::test]
+    async fn a_reading_that_stops_early_keeps_its_entries_and_says_so() {
+        let (other, other_seen) = fake::server(vec![page(900, 1, "open", None)]);
+        let elsewhere = format!("{other}/issues?page=2");
+        let full = format!("[{}]", " ".repeat(16_000_000));
+        for (replies, words, count, requests) in [
+            (
+                vec![
+                    page(1, 100, "open", Some("/issues?page=2")),
+                    fake::http("502 Bad Gateway", ""),
+                    page(201, 1, "closed", None),
+                ],
+                "HTTP 502",
+                101,
+                3,
+            ),
+            // Asked to wait: no other request.
+            (
+                vec![
+                    page(1, 100, "open", Some("/issues?page=2")),
+                    fake::http("429 Too Many Requests", ""),
+                ],
+                "attendre",
+                100,
+                2,
+            ),
+            (
+                vec![
+                    page(1, 100, "open", Some(&elsewhere)),
+                    page(201, 1, "closed", None),
+                ],
+                "autre site",
+                101,
+                2,
+            ),
+            // The size limit is for all the pages of a list. The closed entries are still read.
+            (
+                vec![
+                    fake::http("200 OK\r\nLink: </issues?page=2>; rel=next", &full),
+                    fake::http("200 OK", &full),
+                    page(201, 1, "closed", None),
+                ],
+                "30 Mo",
+                1,
+                3,
+            ),
+            // A server that always gives a next page: ten of them, then the closed entries.
+            (
+                vec![page(1, 1, "open", Some("/issues?page=2"))],
+                "1000 entrées",
+                11,
+                11,
+            ),
+        ] {
+            let (base, seen) = fake::server(replies);
+            let fetched = forge("github", &base).fetch().await.unwrap();
+            let notice = fetched.notice.unwrap();
+            assert!(
+                notice.starts_with("Lecture incomplète") && notice.contains(words),
+                "{notice}"
+            );
+            assert!(!fetched.complete && !notice.contains("test-jeton"));
+            assert_eq!(fetched.items.unwrap().len(), count, "{words}");
+            assert_eq!(seen.lock().unwrap().len(), requests, "{words}");
+        }
+        assert!(other_seen.lock().unwrap().is_empty());
+
+        // The test of a source asks for one page of the open entries.
+        let (base, seen) = fake::server(vec![page(1, 100, "open", Some("/issues?page=2"))]);
+        let probe = forge("github", &base).probe().await.unwrap();
+        assert_eq!(probe.items.unwrap().len(), 100);
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_next_page_stays_on_the_server_of_the_source() {
+        let forge = forge("gitlab", "https://git.example.ch/gitlab");
+        // Refused before any request.
+        for address in [
+            "https://evil.example.ch/gitlab/api/v4/issues?page=2",
+            "http://git.example.ch/gitlab/api/v4/issues?page=2",
+            "https://git.example.ch:8443/gitlab/api/v4/issues?page=2",
+            "//evil.example.ch/api/v4/issues?page=2",
+        ] {
+            let error = forge
+                .page(&reqwest::Client::new(), address, &mut 0)
+                .await
+                .err()
+                .unwrap();
+            assert!(error.to_string().contains("autre site"), "{address}");
+        }
+        let mut headers = HeaderMap::new();
+        assert_eq!(next_page(&headers), None);
+        let link = r#"<https://git.example.ch/gitlab/api/v4/issues?labels=a,b&page=1>; rel="first", <https://git.example.ch/gitlab/api/v4/issues?labels=a,b&page=3>; rel="next""#;
+        headers.insert("link", HeaderValue::from_static(link));
+        assert_eq!(
+            next_page(&headers).as_deref(),
+            Some("https://git.example.ch/gitlab/api/v4/issues?labels=a,b&page=3")
+        );
+        headers.insert("link", HeaderValue::from_static(r#"</a>; rel="last""#));
+        assert_eq!(next_page(&headers), None);
     }
 
     #[tokio::test]

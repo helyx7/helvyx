@@ -4,8 +4,8 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-notes.mjs
 //
 // Throwaway server and browser profile, notes created through the API. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks
-// another binary. UX_ONLY=draft|same-id|names|conflict|list|abandoned|create runs one part alone.
-// All but "draft", "same-id" and "names" need a server that gives each note a "version"; on an older one they are reported as skipped.
+// another binary. UX_ONLY=draft|same-id|names|rank|text|conflict|list|abandoned|create runs one part alone.
+// All but "draft", "same-id", "names", "rank" and "text" need a server that gives each note a "version"; on an older one they are reported as skipped.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -235,6 +235,87 @@ try {
     // 700 ms after the first row and 350 ms after the second, the motion of the second is not over.
     const moving = await page.js(`(async () => { const wait = (ms) => new Promise((done) => setTimeout(done, ms)); const row = (id) => document.querySelector('.note-row[data-type="doc"][data-id="' + id + '"]').click(); const main = document.getElementById("noteMain"); await wait(700); row(901); await wait(350); row(903); await wait(350); const during = main.classList.contains("is-new"); await wait(500); return [during, main.classList.contains("is-new")]; })()`);
     check("two rows in a row: the motion of the second ends on its own time", moving[0] === true && moving[1] === false, moving);
+  }
+
+  // Every search starts with the best match, whatever the sort of the list; a sort picked during the search wins until the search is cleared.
+  if (!only || only === "rank") {
+    const pinned = await add("Rank pinned", "une fois zebrure", { pinned: true });
+    await elsewhere(pinned.id, { pinned: true });
+    await add("Zébrures", "x");
+    await sleep(20); // "Divers" is the newest
+    await add("Divers", "une fois zébrure");
+    psql(`\\c ${DB}
+      INSERT INTO documents (title, path, mime, sha256, size) VALUES ('zebrure_plan.pdf', 'blobs/none', 'application/pdf', 'rank', 12);`);
+    const speak = async (lang) => {
+      await page.js(`window.before = true; localStorage.setItem("helvyx-lang", "${lang}")`);
+      await page.send("Page.reload");
+      await until(() => page.js(`!window.before && !!window.HelvyxUI && !!document.querySelector("[data-view]")`));
+    };
+    for (const lang of ["fr", "en"]) {
+      await speak(lang);
+      const names = () => page.js(`[...document.querySelectorAll("#noteList .note-row-name")].map((name) => name.textContent).join()`);
+      const sorted = () => page.js(`(() => { const sort = document.getElementById("noteSort"); return [sort.value, sort.selectedOptions[0].textContent, sort.options[0].hidden].join(); })()`);
+      const search = (value) => page.js(`(() => { const field = document.getElementById("noteSearch"); field.value = "${value}"; field.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      const pick = (value) => page.js(`(() => { const sort = document.getElementById("noteSort"); sort.value = "${value}"; sort.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+      const lists = (name, order) => until(async () => await names() === order, 4000).then(async (ok) => check(`${lang}: ${name}`, ok, await names()));
+      await page.js(`HelvyxUI.navigate("notes")`);
+      await until(() => page.js(`!!document.querySelector("#noteList .note-row")`));
+      await page.js(`document.querySelector('[data-kfilter="all"]').click()`);
+      const recent = await names();
+      await pick("title");
+      await until(async () => await names() !== recent, 4000);
+      const before = await names();
+      check(`${lang}: without a search, the picked sort orders the list`, before !== recent && (await sorted()).startsWith("title,"), before);
+      const label = lang === "fr" ? "Pertinence" : "Relevance";
+      await search("zebrure");
+      await lists("search: pinned, then the words in the title, then the rest", "Rank pinned,Zébrures,Zebrure plan,Divers");
+      check(`${lang}: the menu says ${label}`, await sorted() === `rank,${label},false`, await sorted());
+      await pick("updated");
+      await lists("another sort picked during the search wins", "Rank pinned,Zebrure plan,Divers,Zébrures");
+      await pick("rank");
+      await lists("back to the best match", "Rank pinned,Zébrures,Zebrure plan,Divers");
+      await pick("updated");
+      await search("");
+      await lists("search cleared: the order from before", before);
+      check(`${lang}: no best match without a search`, (await sorted()).startsWith("title,") && (await sorted()).endsWith(",true"), await sorted());
+      await search("zebrure");
+      await lists("the next search starts with the best match again", "Rank pinned,Zébrures,Zebrure plan,Divers");
+      await search("");
+      await lists("cleared again", before);
+    }
+    await speak("fr");
+  }
+
+  // A document is also found by its text, after the titles and with a label. When the server cannot search, the titles still work.
+  if (!only || only === "text") {
+    psql(`\\c ${DB}
+      INSERT INTO items (id, external_id, kind, title, body_md) VALUES (9001, 'week-3.md', 'document', 'week-3.md', 'Le quokka mange.');
+      INSERT INTO documents (item_id, title, path, mime, sha256, size, created_at) VALUES
+        (9001, 'week-3.md', 'blobs/none', 'text/markdown', 'text-1', 12, now()),
+        (NULL, 'quokka.pdf', 'blobs/none', 'application/pdf', 'text-2', 12, now() - interval '1 day');`);
+    for (const [lang, label, width] of [["fr", "Trouvé dans le texte", 320], ["en", "Found in the text", 390]]) {
+      await page.js(`window.before = true; localStorage.setItem("helvyx-lang", "${lang}")`);
+      await page.send("Page.reload");
+      await until(() => page.js(`!window.before && !!window.HelvyxUI && !!document.querySelector("[data-view]")`));
+      await page.js(`HelvyxUI.navigate("notes")`);
+      await until(() => page.js(`!!document.querySelector("#noteList .note-row")`));
+      await page.js(`document.querySelector('[data-kfilter="all"]').click()`);
+      const rows = () => page.js(`[...document.querySelectorAll("#noteList .note-row")].map((row) => row.querySelector(".note-row-name").textContent + (row.textContent.includes("${label}") ? "*" : "")).join()`);
+      const search = (value) => page.js(`(() => { const field = document.getElementById("noteSearch"); field.value = "${value}"; field.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      await search("quokka");
+      check(`${lang}: the title first, then the text with its label`, await until(async () => await rows() === "Quokka,Week-3*", 4000), await rows());
+      await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: true });
+      const place = await page.js(`(() => { const span = [...document.querySelectorAll("#noteList .note-row-meta span")].find((entry) => entry.textContent === "${label}"), at = span.getBoundingClientRect(), row = span.closest(".note-row").getBoundingClientRect(); return [at.width > 0 && at.left >= row.left && at.right <= row.right + 1, document.documentElement.scrollWidth <= innerWidth]; })()`);
+      check(`${lang}: the label is whole at ${width} px`, place?.every(Boolean), place);
+      await page.send("Emulation.clearDeviceMetricsOverride");
+      await page.js(`(() => { const real = window.fetch; window.fetch = (url, ...rest) => String(url?.url || url).includes("/api/documents?q=") ? Promise.resolve(new Response("{}", { status: 500 })) : real(url, ...rest); })()`);
+      await search("quokk");
+      check(`${lang}: no answer from the document search, the titles still work`, await until(async () => await rows() === "Quokka", 4000), await rows());
+      await search("");
+    }
+    await page.js(`localStorage.setItem("helvyx-lang", "fr")`);
+    await page.send("Page.reload");
+    await until(() => page.js(`!!window.HelvyxUI && !!document.querySelector("[data-view]")`));
   }
 
   if (!only || only === "conflict") {

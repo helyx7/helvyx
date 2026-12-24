@@ -84,7 +84,7 @@ Propriétés importantes :
 | `events` | titre, horaires, lieu, catégorie et `description` ICS conservée |
 | `notifications` | file d'envoi (canal, priorité, planification, `dedupe_key`, essais, erreur) |
 | `notification_actions` | jetons des boutons ntfy (SHA-256 seulement, usage unique) |
-| `sync_runs` | historique de synchro par source, 90 jours |
+| `sync_runs` | historique de synchro par source ([durée](../domain/sync.md#planification)) |
 | `categories` | nom, couleur, règles (liste de mots-clés) |
 | `settings` | préférences clé/valeur JSON |
 | `secrets` | tokens (Microsoft, Moodle) — prévu, pas encore utilisé |
@@ -131,7 +131,7 @@ Authentifiées (cookie) :
 | `GET /api/items?q=&category=&kind=&status=` | recherche plein texte + filtres |
 | `GET|PATCH /api/items/{id}` | détail, statut/priorité/catégorie |
 | `GET /api/events?from=&to=` | calendrier (hors corbeille et archivés) |
-| `GET /api/events/past?days=` | À décider : événements passés (14 j par défaut, 60 max) sans décision ni tâche liée |
+| `GET /api/events/past?days=` | À décider : [événements passés](../domain/events.md#événement-passé) sans décision ni tâche liée |
 | `POST /api/events/{id}/decide` | `{action: task\|archive\|trash, due_at?, title?}` ; `task` renvoie `{ok, task}` |
 | `POST /api/events/past/decide-all` | `{action: "archive"}` → `{count}` |
 | `DELETE /api/tasks/{id}`, `DELETE /api/events/{id}` | mettent à la corbeille (`{ok, trashed}`) |
@@ -142,7 +142,7 @@ Authentifiées (cookie) :
 | `POST /api/tasks` | créer une tâche manuelle ou liée à un élément (`description` acceptée) |
 | `PATCH /api/tasks/{id}` | modifier une tâche active (`description` : `null` efface, 4000 caractères max) |
 | `POST /api/tasks/{id}/action` | `complete`, `reopen`, `keep_overdue`, `reschedule`, `snooze`, `cancel_reminder`, `dismiss` ([effets](../domain/tasks.md#actions-post-apitasksidaction)) |
-| `GET /api/documents?limit=&offset=&q=&source=` | liste des documents (1000 par défaut) ; `q` : mots ou partie du titre, sans tenir compte des accents ni de la casse, meilleur résultat d'abord |
+| `GET /api/documents?limit=&offset=&q=&source=` | liste des documents (1000 par défaut) ; `q` : mots ou partie du titre, sans tenir compte des accents ni de la casse, meilleur résultat d'abord ; des mots trouvent aussi le contenu d'un fichier texte importé, après les titres, avec `in_text: true` |
 | `GET /api/documents/{id}/file` | téléchargement/affichage du blob |
 | `GET|POST /api/notes`, `PATCH|DELETE /api/notes/{id}` | notes (`GET` : `q`, `tag`, `sort`=updated\|title ; titres triés sans accents). Chaque note porte `version` (texte opaque, change avec le contenu) ; `PATCH` avec `base_version` périmée : 409, rien n’est écrit, `{error, note}` donne la note actuelle ; sans `base_version`, écrit toujours |
 | `POST /api/notes/render` | aperçu Markdown d’un brouillon (même rendu que la liste de documents) |
@@ -172,7 +172,7 @@ Toutes les réponses d'erreur sont `{ "error": "message en français" }`.
 Le worker (`helvyx_ingest::reminders::run_cycle`) tourne chaque minute dans
 `helvyx serve` :
 
-1. rappels des [tâches](../domain/tasks.md#notifications-dune-tâche) (`lead_days` : 7/3/1 par défaut)
+1. rappels des [tâches](../domain/tasks.md#notifications-dune-tâche)
    et des [événements](../domain/events.md#rappels) ; échéance dépassée : priorité 5 ;
 2. résumé quotidien groupé (`digest_time`, 07:30 par défaut) : échéances du
    jour, retards, agenda. Généré au plus 4 h après l'heure prévue ;
