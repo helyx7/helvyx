@@ -10,7 +10,7 @@ Self-hosted personal hub (Rust, axum, PostgreSQL). Pulls Outlook/Teams/SharePoin
 - run (dev): `cargo run -p helvyx-cli -- serve` (http://127.0.0.1:8787) or `npm run helvyx` (http://helvyx.localhost:8790)
 - build: `npm run build` = `cargo build --release -p helvyx-cli`
 - install as service: `./scripts/install.sh` (user service) or `./scripts/install.sh system` (system service, used on the server)
-- other scripts: `scripts/update.sh`, `scripts/backup.sh` (local, `pg_dump`), `scripts/restore-db.sh` (dump back into the database), `scripts/pg-env.sh` (database address to PG* variables), `scripts/offsite.sh` (restic, root unit `helvyx-offsite`), `scripts/first-run.sh`
+- other scripts: `scripts/update.sh`, `scripts/backup.sh` (local, `pg_dump`), `scripts/restore-db.sh` (dump back into the database), `scripts/restore-check.sh` (weekly test restore into `helvyx_restore_test`), `scripts/pg-env.sh` (database address to PG* variables), `scripts/offsite.sh` (restic, root unit `helvyx-offsite`), `scripts/first-run.sh`
 - readiness: `helvyx doctor`; CI: `.github/workflows/ci.yml`
 
 ## Layout
@@ -24,6 +24,7 @@ Self-hosted personal hub (Rust, axum, PostgreSQL). Pulls Outlook/Teams/SharePoin
 - `crates/cli/src/main.rs` — `helvyx` binary (serve, user, source, sync, doctor, notify, connect), agent (lecture seule, #6)
 - `scripts/` — install/update/backup/first-run, `npm/` wrappers, `tailscale-account.sh`, `davmail-check.sh` (test DavMail IMAP/CalDAV), `css.sh` (compiles the styles), `js.sh` (prints the joined page script, `--check` validates it), `verify-pr.sh` (checks a branch before a PR; `--notes` drafts it; test: `test-verify-pr.sh`), `test-ux.mjs` (headless Chromium UI check across 7 widths, #94), `test-leave.mjs` / `test-notes.mjs` (nothing typed or ticked is lost), `test-tabs.mjs` (ten tabs over HTTP, #113), `test-filters.mjs`, `test-quick-add.mjs`, `test-spacing.mjs` (margins and gaps on the 4 px scale), `test-i18n.mjs` (every text has its English line)
 - `scripts/widget/helvyx_widget.py` — tâches et agenda du jour dans Waybar ou SwiftBar (#93), lecture seule ; `--self-check` ; guide `docs/guides/WIDGET.md`
+- `scripts/test-pr-rules.mjs` — rules of every PR: icons, motion, « tu », cache name, private addresses; `--root` for another checkout; run by `verify-pr.sh` and the CI
 - `scripts/widget/noctalia/` — plugin Noctalia (barre, aperçu au survol, panneau au clic) sur `helvyx-widget --panel` ; adresse des liens = réglage `url` du plugin ; test sans Noctalia : `lua scripts/widget/test_noctalia.lua`
 - `.greptile/config.json` — revue automatique Greptile : ignore `target/`, `web/node_modules/`, `data/` ; règles = garde-fous de `AGENTS.md` (#31)
 - `deploy/` — `helvyx.service` (system), `helvyx-user.service`, `compose.yaml` + `.env.docker.example` (Docker + PostgreSQL 17, root `Dockerfile`), `Caddyfile`, `wg0.conf.example`, `davmail.service` + `davmail.properties.example` (DavMail)

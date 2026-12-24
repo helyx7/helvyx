@@ -140,6 +140,7 @@ if [ "$MODE" = "system" ]; then
   sudo install -Dm755 scripts/self-update.sh /usr/local/lib/helvyx/self-update.sh
   sudo install -Dm755 scripts/backup-status.sh /usr/local/lib/helvyx/backup-status.sh
   sudo install -Dm755 scripts/offsite.sh /usr/local/lib/helvyx/offsite.sh
+  sudo install -Dm755 scripts/restore-check.sh /usr/local/lib/helvyx/restore-check.sh
   sudo install -Dm644 scripts/restic-env.sh /usr/local/lib/helvyx/restic-env.sh
   sudo install -d -o root -g root -m 755 /etc/helvyx
   sudo install -d -o root -g root -m 711 /var/lib/helvyx-backup
@@ -147,6 +148,7 @@ if [ "$MODE" = "system" ]; then
   sudo install -d -o root -g root -m 711 /var/lib/helvyx-update
   sudo install -m644 deploy/helvyx-backup.service deploy/helvyx-offsite.service deploy/helvyx-backup.timer \
     deploy/helvyx-update.service deploy/helvyx-update.timer deploy/helvyx-alert@.service \
+    deploy/helvyx-restore-check.service deploy/helvyx-restore-check.timer \
     /etc/systemd/system/
   # Drop-in for the off-site unit: ProtectSystem=strict makes the USB key
   # (mp0 bind) read-only in the unit namespace; restic needs to write there.
@@ -155,7 +157,7 @@ if [ "$MODE" = "system" ]; then
     sudo install -m644 deploy/helvyx-offsite.service.d/*.conf /etc/systemd/system/helvyx-offsite.service.d/
   fi
   sudo systemctl daemon-reload
-  sudo systemctl enable --now helvyx-backup.timer helvyx-update.timer
+  sudo systemctl enable --now helvyx-backup.timer helvyx-update.timer helvyx-restore-check.timer
   # enable --now does not restart a running service: after an update the old
   # binary would keep running. restart starts it, or replaces the old process.
   sudo systemctl enable helvyx

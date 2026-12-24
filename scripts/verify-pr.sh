@@ -139,7 +139,7 @@ private_data() { # $1 = commits (ce que la branche ajoute) ou tree (tous les fic
     while (m{(?<![\w.-])ntfy\.sh/([\w-]+)}gi) { $hit{"sujet ntfy"} = 1 unless $1 =~ /^(docs|account|app|v1)$/ }
     $hit{$_} = 1 for personal($_);
     while (m{/(?:home|Users)/([a-z0-9_][\w.-]*)}gi) { $hit{"dossier personnel"} = 1 unless $1 =~ /^(user|toi|you|me|helvyx|runner)$/i }
-    $hit{"nom Tailscale"} = 1 if /\btail[0-9a-f]{4,}\.ts\.net/i;
+    $hit{"nom Tailscale"} = 1 if /\b(?!ton-tailnet\b)(?:tail[0-9a-f]{4,}|[a-z]+-[a-z]+)\.ts\.net/i;
     $hit{"mot privé"} = 1 if private($_);
     $hit{"numéro de conteneur ou de machine"} = 1 if /\b(?:CT|LXC|VM|VMID)[ _#-]?\d{3,}\b/ || /\b(?:pct|qm) [a-z]+ \d{3,}\b/;
     $hit{"port ouvert au réseau"} = 1 if $file =~ /\.ya?ml$/ && /^\s*-\s*["\x27]?(?:0\.0\.0\.0:)?\d+:\d+["\x27]?\s*(?:#.*)?$/;
@@ -225,6 +225,12 @@ before=$fails; fails=0
 hygiene_checks
 private=$fails; [ "$before" = 0 ] || fails=1
 check "versions et cache de la page" versions
+# Une base plus ancienne n'a pas ces scripts. Une branche qui les retire échoue.
+rules() { # $1 = nom, $2 = script
+  if [ -f "$2" ] || git cat-file -e "$base:$2" 2>/dev/null; then check "$1" node "$2"; else echo "passé $1 ($2 absent)" >&2; fi
+}
+rules "règles i18n FR/EN" scripts/test-i18n.mjs
+rules "règles PR et design" scripts/test-pr-rules.mjs
 check "migrations existantes inchangées" migrations
 check "messages de commit" commits
 # PostgreSQL jetable : arrêté à la fin, sauf s'il tournait déjà ou si HELVYX_TEST_DATABASE_SERVER en choisit un autre.

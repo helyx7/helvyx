@@ -301,9 +301,11 @@ ok "units: local unit runs as helvyx, starts offsite on success; credentials rea
 if command -v systemd-analyze >/dev/null 2>&1; then
   ud="$t/units"; mkdir "$ud"
   cp "$d"/helvyx-backup.service "$d"/helvyx-backup.timer "$d"/helvyx-offsite.service \
-    "$d"/helvyx-update.service "$d"/helvyx-update.timer "$d/helvyx-alert@.service" "$ud/"
+    "$d"/helvyx-update.service "$d"/helvyx-update.timer "$d"/helvyx-restore-check.service \
+    "$d"/helvyx-restore-check.timer "$d/helvyx-alert@.service" "$ud/"
   out=$(cd "$ud" && systemd-analyze verify helvyx-backup.service helvyx-backup.timer helvyx-offsite.service \
-    helvyx-update.service helvyx-update.timer 'helvyx-alert@.service' 2>&1 || true)
+    helvyx-update.service helvyx-update.timer helvyx-restore-check.service helvyx-restore-check.timer \
+    'helvyx-alert@.service' 2>&1 || true)
   bad=$(printf '%s\n' "$out" | grep -v '^$' | grep -vE '^(/usr)?/lib/systemd/' | grep -v '/usr/local/bin/helvyx is not executable: No such file or directory' || true)
   [ -z "$bad" ] || fail "systemd-analyze verify: $bad"
   ok "systemd-analyze verify: units parse (helvyx binary not in sandbox)"

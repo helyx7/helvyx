@@ -1,0 +1,28 @@
+[Unit]
+Description=Helvyx : essai de restauration de la dernière sauvegarde
+Documentation=https://github.com/helyx7/helvyx
+OnFailure=helvyx-alert@%N.service
+# Not during the backup or the update.
+After=postgresql.service helvyx-backup.service helvyx-update.service
+
+[Service]
+Type=oneshot
+User=helvyx
+Group=helvyx
+Environment=HELVYX_CONFIG=/srv/helvyx/config.toml
+Environment=HELVYX_DATA_DIR=/srv/helvyx/data
+EnvironmentFile=-/srv/helvyx/secrets/ntfy.env
+# « + » : root, only to create and drop the test database.
+ExecStartPre=+/bin/bash /usr/local/lib/helvyx/restore-check.sh prepare
+ExecStart=/bin/bash /usr/local/lib/helvyx/restore-check.sh run
+ExecStopPost=+/bin/bash /usr/local/lib/helvyx/restore-check.sh clean
+# 3 : the dump loads but needs a look; the message is already sent.
+SuccessExitStatus=3
+TimeoutStartSec=30min
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/helvyx/data
+ReadWritePaths=-/var/lib/helvyx-backup
+PrivateTmp=true

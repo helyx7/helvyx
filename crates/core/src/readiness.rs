@@ -467,6 +467,11 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
         &restic_env_path(),
     ));
 
+    checks.extend(restore_check(
+        &backup_state_dir(),
+        Path::new("/etc/systemd/system/helvyx-restore-check.timer"),
+    ));
+
     let service = cmd_ok("systemctl", &["--user", "is-active", "--quiet", "helvyx"])
         || cmd_ok("systemctl", &["is-active", "--quiet", "helvyx"]);
     checks.push(Check::new(
@@ -969,6 +974,74 @@ fn offsite_check_from(status: Option<&serde_json::Value>, env_file_present: bool
     }
 }
 
+/// Weekly restore test, from `restore.json` (scripts/restore-check.sh). `None` where its timer is
+/// not installed (desktop, Docker) and it never ran.
+fn restore_check(state_dir: &Path, timer: &Path) -> Option<Check> {
+    let status = std::fs::read_to_string(state_dir.join("restore.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    let installed_days = timer
+        .metadata()
+        .and_then(|m| m.modified())
+        .ok()
+        .map(|at| at.elapsed().map_or(0.0, |e| e.as_secs_f64() / 86400.0));
+    restore_check_from(status.as_ref(), installed_days)
+}
+
+/// The timer is weekly.
+const RESTORE_MAX_AGE_DAYS: f64 = 8.0;
+
+fn restore_check_from(
+    status: Option<&serde_json::Value>,
+    installed_days: Option<f64>,
+) -> Option<Check> {
+    const LOGS: &str = "journalctl -u helvyx-restore-check -n 40 --no-pager";
+    let check = |state: Status, detail: String| {
+        let action = (state != Status::Ok).then_some(LOGS);
+        Some(Check::new(
+            "restore",
+            "Essai de restauration",
+            state,
+            detail,
+            action,
+        ))
+    };
+    let Some(status) = status else {
+        // The first run is the Sunday after the installation.
+        return if installed_days? > RESTORE_MAX_AGE_DAYS {
+            check(Status::Warn, "essai jamais lancé".into())
+        } else {
+            check(Status::Ok, "premier essai dimanche".into())
+        };
+    };
+    if status["covered"].as_bool() == Some(false) {
+        return check(
+            Status::Ok,
+            "base sur une autre machine : non vérifiée".into(),
+        );
+    }
+    let age = status["at"].as_str().and_then(age_days);
+    let result = status["result"].as_str().unwrap_or("inconnu");
+    match age {
+        _ if result != "success" => {
+            check(Status::Warn, format!("dernier essai en échec ({result})"))
+        }
+        _ if status["exit_status"].as_str() == Some("3") => check(
+            Status::Warn,
+            "la dernière copie se charge, mais son contenu ou sa date est à vérifier".into(),
+        ),
+        Some(d) if d <= RESTORE_MAX_AGE_DAYS => check(
+            Status::Ok,
+            format!("dernière copie vérifiée il y a {}", human_age(d)),
+        ),
+        Some(d) => check(
+            Status::Warn,
+            format!("dernier essai il y a {}", human_age(d)),
+        ),
+        None => check(Status::Warn, "date du dernier essai illisible".into()),
+    }
+}
+
 /// Age of the newest database dump (`helvyx-<date>.dump`, scripts/backup.sh). The other files of the
 /// folder do not count: blobs without the database are not a backup.
 pub(crate) fn newest_backup_age_days(dir: &Path) -> Option<f64> {
@@ -1116,6 +1189,22 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         // Directory with no file at all: not configured.
         assert_eq!(offsite_backup_check(&dir, &env).status, Status::Warn);
+    }
+
+    #[test]
+    fn restore_check_states() {
+        let at = |days: i64| (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339();
+        let run = |days, result: &str, exit: &str, covered| serde_json::json!({"at": at(days), "result": result, "exit_status": exit, "covered": covered});
+        let status = |v: serde_json::Value| restore_check_from(Some(&v), None).unwrap().status;
+        assert_eq!(status(run(1, "success", "0", true)), Status::Ok);
+        assert_eq!(status(run(9, "success", "0", true)), Status::Warn);
+        assert_eq!(status(run(1, "success", "3", true)), Status::Warn);
+        assert_eq!(status(run(1, "exit-code", "1", true)), Status::Warn);
+        assert_eq!(status(run(30, "success", "0", false)), Status::Ok);
+        // Never ran: nothing without the timer, a warning once a Sunday has passed.
+        assert!(restore_check_from(None, None).is_none());
+        let waiting = |days| restore_check_from(None, Some(days)).unwrap().status;
+        assert_eq!((waiting(1.0), waiting(9.0)), (Status::Ok, Status::Warn));
     }
 
     #[test]

@@ -41,6 +41,8 @@ change a.md "réseau $ip.0.0/16"; expect "réseau entier" 0 'ok    aucune'
 change a.md "serveur $ip.1.20 # verify-pr: ignore"; expect "ligne ignorée" 0 'ok    aucune'
 change a.md "/home/""prenom/x"; expect "dossier personnel" 1 'dossier personnel' prenom
 change a.md "machine.tail""12ab34.ts.net"; expect "nom Tailscale" 1 'nom Tailscale' 12ab34
+change a.md "machine.chat""-lune.ts.net"; expect "nom Tailscale en mots" 1 'nom Tailscale' lune
+change a.md 'https://helvyx.ton-tailnet.ts.net'; expect "nom Tailscale d'un guide" 0 'ok    aucune'
 change a.md "gh""p_$(printf 'a%.0s' {1..36})"; expect "jeton" 1 'a.md:1 : jeton' aaaa
 change a.md "-----BEGIN RSA PRIVATE"" KEY-----"; expect "clé privée" 1 'clé privée'
 change a.rs 'let password'' = "hunter2hunter2";'; expect "mot de passe" 1 'mot de passe' hunter2
@@ -191,4 +193,60 @@ git add -A; git commit -qm 'refactor: page en morceaux'
 change a.md x; expect "js.sh : page en morceaux" 0 'ok    versions'
 change page.js 'const PWA_CACHE_VERSION = "shell-v2";'; expect "js.sh : cache" 1 'cache : sw.js'
 git checkout -qb t; echo 1 > js-code; git commit -qam 'fix: x'; expect "js.sh : JavaScript refusé" 1 'ÉCHEC syntaxe'
+
+# The rule scripts: run when present, passed over on an older base, missed when the branch removes them.
+change a.md x; expect "règles absentes d'une ancienne base" 0 'passé règles PR et design'
+echo 'process.exit(0)' > scripts/test-pr-rules.mjs; git add -A; git commit -qm 'test: règles'
+rm .git/bin/node
+change a.md x; expect "règles PR et design" 0 'ok    règles PR et design'
+change scripts/test-pr-rules.mjs 'x'; echo 'process.exit(1)' > scripts/test-pr-rules.mjs; git commit -qam 'fix: x'
+expect "règle non suivie" 1 'ÉCHEC règles PR et design'
+git checkout -qb t; git rm -q scripts/test-pr-rules.mjs; git commit -qm 'fix: x'; expect "règles retirées par la branche" 1 'ÉCHEC règles PR et design'
+
+# test-pr-rules.mjs on a small page that follows every rule, then with one fault at a time.
+A=$T/.git/page/crates/server/assets
+page() {
+  rm -rf "$T/.git/page"; mkdir -p "$A/js" "$A/css" "$T/.git/page/docs"
+  cat > "$A/js/core.js" <<'JS'
+  const PWA_CACHE_VERSION = "shell-v1"; // vous
+  const icon = (body) => `<svg viewBox="0 0 24 24" stroke-width="1.75">${body}</svg>`;
+  const icons = {
+    helvyx: '<svg viewBox="0 0 40 40"><path d="M0 0h40"/></svg>',
+    more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2" fill="currentColor"/></svg>',
+    add: icon('<path d="M12 5v14"/>'),
+  };
+  const vos = value.replace(/["'`]/g, ""), text = `${vos ? `Tes rendez-vous` : ""}`;
+JS
+  echo "const CACHE = 'shell-v1';" > "$A/sw.js"
+  echo '"Tes tâches": "Your tasks, vous",' > "$A/js/i18n.js"
+  echo '<!-- vous --><p>Choisis ton mot de passe.</p><script>// vous</script>' > "$A/setup.html"
+  echo ':root { --t-in: 240ms; --t-ink: 520ms; --t-sun: 1100ms; --slow: var(--t-sun); }' > "$A/css/almanach.css"
+  cat > "$A/css/w6-motion.css" <<'CSS'
+/* infinite */
+.a { animation: leave var(--t-ink) var(--e-in) 2s both, leave .2s cubic-bezier(.2, 0, 0, 1); }
+@keyframes leave { from { opacity: 0; } to { transform: none; clip-path: inset(0); } }
+CSS
+  echo 'Réseau 10.0.0.0/8, https://helvyx.ton-tailnet.ts.net' > "$T/.git/page/docs/a.md"
+}
+rule() { # $1 = nom, $2 = code attendu, $3 = texte attendu, $4 = texte interdit
+  local code=0 out; out=$(node "$repo/scripts/test-pr-rules.mjs" --root "$T/.git/page" 2>&1) || code=$?
+  if [ "$code" = "$2" ] && grep -qF -- "$3" <<< "$out" && { [ -z "${4:-}" ] || ! grep -qF -- "$4" <<< "$out"; }; then echo "ok   $1"
+  else echo "FAIL $1 (code $code)"; echo "$out"; fails=1; fi
+}
+broken() { page; echo "$3" >> "$A/$2"; rule "$1" 1 "$4" "${5:-}"; } # $2 = fichier, $3 = ligne ajoutée, $4 = attendu, $5 = interdit
+page; rule "page dans les règles" 0 'ok    icons: 24 grid, 1.75 stroke' FAIL
+page; sed -i 's/ add: icon(.*/ add: '"'<svg viewBox=\"0 0 24 24\" stroke-width=\"1.7\"><path\/><\/svg>'"',/' "$A/js/core.js"; rule "icône au trait différent" 1 'icons.add: stroke-width is 1.7'
+page; sed -i "s/ add: icon(.*/ add: '<svg viewBox=\"0 0 20 20\" stroke-width=\"1.75\"><path\/><\/svg>',/" "$A/js/core.js"; rule "icône sur une autre grille" 1 'icons.add: viewBox'
+page; sed -i '/const icon = /d; s/icon(\(.*\)),/\1,/' "$A/js/core.js"; rule "page d'avant icon()" 0 'not checked: no icon()'
+page; rm "$A/css/w6-motion.css"; rule "page sans w6-motion.css" 0 'not checked: no w6-motion.css'
+broken "animation sans fin" css/w6-motion.css '.b { animation: leave 200ms infinite; }' 'w6-motion.css:4: an animation never ends'
+broken "animation trop longue" css/w6-motion.css '.b { animation: leave var(--slow); }' 'lasts 1100 ms'
+broken "durée inconnue" css/w6-motion.css '.b { animation: leave var(--t-none); }' 'no duration can be read'
+broken "animation d'une largeur" css/w6-motion.css '@keyframes grow { from { opacity: 0; width: 0; } }' '@keyframes grow animates width'
+broken "« vous » dans un script" js/today.js 't("Ouvrez votre agenda");' 'js/today.js:1: « votre »'
+broken "« vous » dans un modèle imbriqué" js/today.js '`${a ? `${{ b: 1 }.b} pour vous` : ""}`;' 'js/today.js:1: « vous »'
+broken "« vous » dans setup.html" setup.html '<p>Avez-vous un compte ?</p>' 'setup.html:2: « vous »'
+page; echo "const CACHE = 'shell-v2';" > "$A/sw.js"; rule "cache différent" 1 'sw.js has shell-v2, core.js has shell-v1'
+broken "adresse IP dans la page" js/today.js "// $ip.1.20" 'today.js:1: private IP' "$ip.1.20"
+broken "nom Tailscale dans un guide" ../../../docs/a.md "https://hub.tail""12ab34.ts.net" 'docs/a.md:2: name of a real tailnet' 12ab34
 exit $fails
