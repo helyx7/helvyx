@@ -41,9 +41,9 @@
     const folder = note ? "" : String(item.folder || "").split("/").pop();
     const current = note ? item.id === notesUI.active : item.id === notesUI.doc;
     return `<button class="note-row" type="button" data-type="${type}" data-id="${Number(item.id)}" data-pattern="${categoryPattern(type, category)}" aria-current="${current}">
-      <span class="note-row-title"${note ? "" : ` title="${esc(docPath(item))}"`}>${pinned ? `<span class="note-pin" role="img" aria-label="${t("Épinglée")}">${icons.pin}</span>` : ""}<span class="note-row-name">${esc(title)}</span></span>
+      <span class="note-row-title"${note ? "" : ` title="${esc(docPath(item))}"`}>${pinned ? `<span class="note-pin" role="img" aria-label="${t("Épinglée")}">${icons.pushpin}</span>` : ""}<span class="note-row-name">${esc(title)}</span></span>
       ${excerpt ? `<span class="note-row-excerpt">${esc(excerpt)}</span>` : ""}
-      <span class="note-row-meta"><span class="doc-kind">${note ? t("Note") : docKindLabel(item)}</span>${!note && notesUI.docMatches.get(item.id) ? `<span>${t("Trouvé dans le texte")}</span>` : ""}${folder ? `<span class="note-row-folder">${esc(folder)}</span>` : ""}${category ? `<span class="tag">${esc(category)}</span>` : ""}${note ? noteTags(item).map((t) => `<span class="tag">${esc(t)}</span>`).join("") : ""}${note ? "" : `<span>${formatBytes(item.size)}</span>`}<span>${esc(formatDate(date, { dateOnly: true }))}</span></span>
+      <span class="note-row-meta">${notesUI.filter === "notes" ? "" : `<span class="doc-kind">${note ? t("Note") : docKindLabel(item)}</span>`}${!note && notesUI.docMatches.get(item.id) ? `<span>${t("Trouvé dans le texte")}</span>` : ""}${folder ? `<span class="note-row-folder">${esc(folder)}</span>` : ""}${category ? `<span class="tag">${esc(category)}</span>` : ""}${note ? noteTags(item).map((t) => `<span class="tag">${esc(t)}</span>`).join("") : ""}${note ? "" : `<span>${formatBytes(item.size)}</span>`}<span>${esc(formatDate(date, { dateOnly: true }))}</span></span>
     </button>`;
   }
 
@@ -52,7 +52,7 @@
     if (entries.length) return entries.map(knowledgeRowHtml).join("");
     return notesUI.q || notesUI.tag || notesUI.category || notesUI.filter === "linked"
       ? emptyHtml(t("Rien ne correspond."), t("Essaie un autre mot ou retire un filtre."))
-      : emptyHtml(t("Rien ici pour l’instant."), t("Crée une note, ou ajoute un dossier de documents."), t("Ajouter une source"), () => openInstallerWizard("fichiers"));
+      : emptyHtml(t("Rien ici pour l’instant."), t("Crée une note, ou ajoute un dossier de documents."), t("Ajouter une source"), () => openInstallerWizard("fichiers"), vignette("book"));
   }
 
   function eventOptions(note) {
@@ -75,23 +75,24 @@
       <div class="note-editor-bar">
         <button class="btn btn-quiet note-back" type="button" id="noteBack">${t("← Liste")}</button>
         <span class="note-status" id="noteStatus" role="status" aria-live="polite">${t("Enregistré")}</span>
-        <button class="btn btn-small btn-quiet note-pin-toggle" type="button" id="notePin" aria-pressed="${note.pinned ? "true" : "false"}">${icons.pin}<span>${note.pinned ? t("Épinglée") : t("Épingler")}</span></button>
-        <button class="btn btn-small btn-quiet source-remove" type="button" id="noteDelete">${t("Supprimer")}</button>
       </div>
       <div id="noteConflict"></div>
       <div id="noteWaiting"></div>
       <label class="visually-hidden" for="noteTitle">${t("Titre")}</label>
       <input id="noteTitle" class="note-title-input" maxlength="160" value="${note.title === "Sans titre" ? "" : esc(note.title)}" placeholder="${t("Sans titre")}">
-      <label class="visually-hidden" for="noteTags">${t("Étiquettes")}</label>
-      <input id="noteTags" class="note-tags-input" maxlength="840" value="${esc(noteTags(note).join(", "))}" placeholder="${t("Étiquettes, séparées par des virgules")}">
       <div class="form-grid note-meta-fields">
+        <label class="form-field note-tags-field">${t("Étiquettes")}<input id="noteTags" class="note-tags-input" maxlength="840" value="${esc(noteTags(note).join(", "))}" placeholder="${t("Étiquettes, séparées par des virgules")}"></label>
         <label class="form-field">${t("Catégorie")}<select id="noteCategory"><option value="">${t("Aucune")}</option>${allCategories(note.category).map((name) => `<option value="${esc(name)}" ${name === note.category ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
         <label class="form-field">${t("Événement lié")}<select id="noteEvent">${eventOptions(note)}</select></label>
       </div>
       <div class="link-chips" id="noteChips">${noteChipsHtml(note)}</div>
-      <div class="note-tabs" role="tablist" aria-label="${t("Lire ou modifier")}">
-        <button type="button" role="tab" id="noteTabPreview" aria-selected="${notesUI.tab === "preview"}">${t("Lire")}</button>
-        <button type="button" role="tab" id="noteTabWrite" aria-selected="${notesUI.tab === "write"}">${t("Modifier")}</button>
+      <div class="note-tools">
+        <div class="note-tabs" role="tablist" aria-label="${t("Lire ou modifier")}">
+          <button type="button" role="tab" id="noteTabPreview" aria-selected="${notesUI.tab === "preview"}">${t("Lire")}</button>
+          <button type="button" role="tab" id="noteTabWrite" aria-selected="${notesUI.tab === "write"}">${t("Modifier")}</button>
+        </div>
+        <button class="btn btn-small btn-quiet note-pin-toggle" type="button" id="notePin" aria-pressed="${note.pinned ? "true" : "false"}">${icons.pushpin}<span>${note.pinned ? t("Épinglée") : t("Épingler")}</span></button>
+        <button class="btn btn-small btn-quiet source-remove" type="button" id="noteDelete">${t("Supprimer")}</button>
       </div>
       <div class="note-panes" data-tab="${notesUI.tab}">
         <textarea id="noteBody" class="note-body-input" spellcheck="true" aria-label="${t("Contenu en Markdown")}" placeholder="${t("Écris en Markdown. [[Titre]] relie une autre note.")}">${esc(note.body_md)}</textarea>
@@ -124,7 +125,7 @@
           <button class="btn btn-small btn-quiet" type="button" data-doc-task>${t("Créer une tâche")}</button>
         </div>
       </header>
-      ${chips ? `<div class="link-chips">${chips}</div>` : ""}
+      ${chips ? docFold(t("Liens"), `<div class="link-chips">${chips}</div>`) : ""}
       <div class="doc-viewer-body"><p class="doc-preview-loading">${t("Chargement de l’aperçu…")}</p></div>
       ${related ? `<footer class="doc-viewer-foot"><h3 class="panel-title">${t("Références")}</h3><ul class="doc-related">${related}</ul></footer>` : ""}
     </article>`;
@@ -155,7 +156,7 @@
     if (!notesUI.notes.some((n) => n.id === notesUI.active)) notesUI.active = null;
     if (!docs.some((doc) => doc.id === notesUI.doc)) notesUI.doc = null;
     const hasActive = () => notesUI.active != null || notesUI.doc != null;
-    page.innerHTML = `${pageHeader(t("Notes &amp; Docs"), `${plural(notesUI.notes.length, "note")} · ${plural(docs.length, "document")}`, `<button class="btn btn-small" type="button" id="noteNew">${icons.add}<span>${t("Nouvelle note")}</span></button>`)}
+    page.innerHTML = `${pageHeader(t("Notes &amp; Docs"), `${plural(notesUI.notes.length, "note")} · ${plural(docs.length, "document")}`)}
       <div class="knowledge-shell notes-layout${hasActive() ? " has-active" : ""}" id="knowledgeView">
         <section class="notes-side" aria-label="${t("Liste des notes et documents")}">
           <div class="search-bar">${icons.search}<label class="visually-hidden" for="noteSearch">${t("Rechercher")}</label><input id="noteSearch" type="search" value="${esc(notesUI.q)}" placeholder="${t("Rechercher…")}"></div>
@@ -165,6 +166,7 @@
             <label class="docs-sort"><span>${t("Trier")}</span><select id="noteSort"><option value="rank">${t("Pertinence")}</option><option value="updated">${t("Récents")}</option><option value="title">${t("Titre A–Z")}</option></select></label>
             <div class="docs-filters" role="group" aria-label="${t("Filtrer par étiquette")}" id="noteTagFilters"></div>
           </div>
+          <button type="button" id="noteNew" hidden></button><!-- pressed by « Nouveau » in the header (primaryAction) -->
           <div class="note-list" id="noteList"></div>
           ${rollmenu("note-settings", t("Réglages des notes"), `
             <label class="form-field">${t("Tri par défaut")}<select id="noteDefaultSort"><option value="updated"${notesUI.settings.sort === "updated" ? " selected" : ""}>${t("Récentes")}</option><option value="title"${notesUI.settings.sort === "title" ? " selected" : ""}>${t("Titre A–Z")}</option></select></label>
@@ -290,9 +292,9 @@
         const { notes: found } = await api(`/api/notes/${id}/backlinks`);
         const panel = document.getElementById("noteBacklinks");
         if (!panel || notesUI.active !== id) return;
-        panel.innerHTML = `<h3 class="panel-title">${t("Mentionné dans")}</h3>${found.length
-          ? `<ul class="note-backlink-list">${found.map((n) => `<li><button class="note-backlink" type="button" data-id="${Number(n.id)}">${esc(n.title)}</button></li>`).join("")}</ul>`
-          : `<p class="panel-description">${t("Aucune autre note ne renvoie ici.")}</p>`}`;
+        if (!found.length) return; // an empty panel is not shown
+        panel.innerHTML = `<h3 class="panel-title">${t("Mentionné dans")}</h3>
+          <ul class="note-backlink-list">${found.map((n) => `<li><button class="note-backlink" type="button" data-id="${Number(n.id)}">${esc(n.title)}</button></li>`).join("")}</ul>`;
         panel.addEventListener("click", (event) => {
           const button = event.target.closest("[data-id]");
           if (button) open(Number(button.dataset.id));

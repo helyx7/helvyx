@@ -1,0 +1,64 @@
+/* Statistiques (one band of figures, one lead chart, smaller ones around it) and the engraved vignettes. Tokens: almanach.css. */
+
+/* ---------- Engraved vignettes: HelvyxEngrave.vignette(), one per empty page, never beside the large engraving ---------- */
+.engrave-vignette { display: block; flex: none; max-width: 100%; color: var(--ink); shape-rendering: auto; }
+@media (forced-colors: active) { .engrave-vignette { color: CanvasText; } }
+
+/* ---------- The band of key figures ---------- */
+.stats-band { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: var(--space-7); border-bottom: 1px solid var(--ink); }
+.band-part { display: contents; }
+.band-cell { display: grid; align-content: start; min-width: 0; padding: var(--space-3) var(--space-3) var(--space-3) 0; border-top: 1px solid var(--line); }
+.band-part:first-child > .band-cell:nth-child(-n + 2) { border-top: 0; }
+.band-cell > strong { color: var(--ink); font: 500 16px/24px var(--font); }
+.band-value { color: var(--ink); font: 500 36px/44px var(--font-display); font-variant-numeric: lining-nums; white-space: nowrap; }
+.band-value > small { font: var(--h3); }
+.band-hint { color: var(--ink2); font: 13px/18px var(--font); }
+.band-cell.is-late > :is(strong, .band-value) { color: var(--rub); }
+/* Phone: lower, so that the days under the lead chart are on the first screen. */
+@media (max-width: 767px) {
+  .stats-band { margin-bottom: var(--space-5); }
+  .band-cell { padding-block: var(--space-2); }
+  .band-value { font-size: 28px; line-height: 32px; }
+}
+
+/* ---------- One lead chart, the others around it ---------- */
+.ink-days.is-lead { --lead: 220px; position: relative; padding-inline-start: 28px; }
+.is-lead .ink-day { grid-template-rows: var(--lead) auto; }
+.is-lead .ink-bar { position: relative; height: var(--lead); padding-top: 24px; border-bottom: 0; } /* 24px: the figure above a full bar */
+.is-lead .ink-bar i { width: min(28px, 64%); }
+.is-lead .ink-bar i + i { margin-top: 0; border-top: 2px solid var(--leaf); }
+.is-lead .ink-day.is-today .ink-bar { box-shadow: 0 4px 0 var(--ink); }
+.is-lead .ink-name { text-align: center; }
+.lead-axis { position: absolute; inset: 24px 0 auto; height: calc(var(--lead) - 24px); }
+.lead-axis > span { position: absolute; inset-inline: 0; height: 0; border-top: 1px solid var(--line); color: var(--ink2); font: 13px/18px var(--font); font-variant-numeric: lining-nums tabular-nums; }
+.lead-axis > span:first-child { border-color: var(--ink); }
+.stats-lead .ink-key b { color: var(--ink); font-weight: 600; font-variant-numeric: lining-nums tabular-nums; }
+/* Late: red, slanted and outlined, so it differs from done and planned without its colour. */
+:is(.ink-bar, .ink-key) .late { border: 1px solid var(--rub); background: repeating-linear-gradient(135deg, var(--rub) 0 2px, transparent 2px 5px); }
+
+/* ---------- Regularity and categories: calmer ---------- */
+.hm-cell { border-radius: calc(var(--r-small) / 2); }
+.hm-cell.hm-1 { background: repeating-linear-gradient(0deg, var(--ink2) 0 1px, transparent 1px 7px); }
+.hm-cell.hm-2 { background: repeating-linear-gradient(0deg, var(--ink2) 0 1px, transparent 1px 4px); }
+.hm-cell.hm-3 { background: repeating-linear-gradient(0deg, var(--ink2) 0 2px, transparent 2px 4px); }
+.cat-row { min-height: 44px; }
+
+@media (min-width: 768px) {
+  .stats-band { grid-template-columns: minmax(0, 1fr); }
+  .band-part { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .band-part + .band-part { border-top: 1px solid var(--line); }
+  .band-cell { padding: var(--space-3) var(--space-4); border-top: 0; }
+  .band-cell:first-child { padding-inline-start: 0; }
+  .band-cell + .band-cell { border-inline-start: 1px solid var(--line); }
+  .stats-lead { grid-column: 1 / -1; }
+  .ink-days.is-lead { --lead: 280px; }
+}
+@media (min-width: 1200px) {
+  .stats-band { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .band-part + .band-part { border-top: 0; border-inline-start: 1px solid var(--line); }
+  .band-part + .band-part > .band-cell:first-child { padding-inline-start: var(--space-4); }
+  .band-value { font-size: 40px; line-height: 48px; }
+  .stats-page { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stats-page > :is(.stats-lead, :nth-last-child(2)) { grid-column: span 2; } /* Imports closes the last row of three */
+}
+@media (min-width: 1800px) { .stats-page > :nth-last-child(2) { grid-column: auto; } }

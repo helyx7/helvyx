@@ -4,6 +4,9 @@
 @import "./almanach.css" layer(almanach);
 @import "./responsive.css" layer(almanach);
 @import "./events-tasks.css" layer(almanach);
+@import "./w6-pages.css" layer(almanach);
+@import "./w6-graphics.css" layer(almanach);
+@import "./w6-motion.css" layer(almanach);
 @import "tailwindcss/utilities" layer(utilities) source(none);
 @source "../js/*.js";
 @source "../../src/dashboard.html";

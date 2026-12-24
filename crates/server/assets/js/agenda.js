@@ -104,7 +104,7 @@
   function calendarFilterBar(calendars) {
     const hidden = hiddenCalendars();
     return `<fieldset class="calendar-filters m-0 min-w-0 border-0 p-0"><legend class="visually-hidden">${t("Agendas affichés, avec leur couleur")}</legend>
-      <div class="flex flex-wrap gap-2 max-tablet:flex-nowrap max-tablet:overflow-x-auto max-tablet:p-0.5">${calendars.map((calendar) => `<label class="calendar-filter agenda-toggle" style="--hue:${calendar.hue}"><input type="checkbox" value="${esc(calendar.key)}" ${hidden.has(calendar.key) ? "" : "checked"} onchange="HelvyxUI.toggleCalendar(this)"><span class="dot"></span><span>${esc(calendar.name)}</span>${icons.check}</label>`).join("")}<label class="agenda-toggle"><input type="checkbox" data-agenda-tasks ${agendaShowsTasks() ? "checked" : ""}><span class="ring-dot"></span><span>${t("Tâches")}</span>${icons.check}</label></div>
+      <div class="flex flex-wrap gap-2 max-tablet:flex-nowrap max-tablet:overflow-x-auto max-tablet:p-0.5 max-tablet:pe-6 max-tablet:[mask-image:linear-gradient(to_left,transparent,#000_24px)]">${calendars.map((calendar) => `<label class="calendar-filter agenda-toggle" style="--hue:${calendar.hue}"><input type="checkbox" value="${esc(calendar.key)}" ${hidden.has(calendar.key) ? "" : "checked"} onchange="HelvyxUI.toggleCalendar(this)"><span class="dot"></span><span>${esc(calendar.name)}</span>${icons.check}</label>`).join("")}<label class="agenda-toggle"><input type="checkbox" data-agenda-tasks ${agendaShowsTasks() ? "checked" : ""}><span class="ring-dot"></span><span>${t("Tâches")}</span>${icons.check}</label></div>
     </fieldset>`;
   }
 
@@ -180,7 +180,7 @@
   }
 
   // Two timed events that share some time (`conflict`, from the server): words and a red edge, never the colour alone.
-  const OVERLAP_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 2h8v8H2zM6 6h8v8H6z"/></svg>';
+  const OVERLAP_ICON = icon('<path d="M3 3h12v12H3zM9 9h12v12H9z"/>');
   const conflictMark = () => `<span class="badge conflict-mark">${OVERLAP_ICON}<span class="min-w-0 overflow-hidden text-ellipsis">${t("Chevauchement")}</span></span>`;
 
   function calendarLabel(event) {
@@ -200,7 +200,7 @@
     return `<article data-pattern="${categoryPattern("meeting", event.category)}" class="event-card cal-rail m-0 min-w-0 rounded-event p-0 ${soft ? "is-past tint-past" : "tint"}${event.conflict ? " is-conflict" : ""}" style="--hue:${eventHue(event)}" data-event-id="${Number(event.id)}">
       <button class="event-card-main block min-h-11 w-full rounded-event border-0 bg-transparent ps-3 pe-2 pt-2 pb-1 text-start text-ink" type="button" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
         <span class="event-card-time flex flex-wrap items-center gap-x-2 gap-y-0.5 type-meta text-ink2 [&_svg]:size-3.5 [&_svg]:flex-none"><span class="dot"></span>${cal ? `<span class="min-w-0 font-medium text-ink wrap-anywhere">${esc(cal)}</span>` : ""}<time class="min-w-0 wrap-anywhere" datetime="${esc(occStart(event))}">${eventTime(event, day)}</time>${event.recurring ? `<span class="visually-hidden"> ${t("(répété)")}</span>${icons.sync}` : ""}${event.reminders?.length ? `<span class="visually-hidden"> ${t("(rappel)")}</span>${icons.bell}` : ""}</span>
-        ${event.conflict ? `<span class="mt-1 flex min-w-0 max-w-full">${conflictMark()}</span>` : ""}
+        ${event.conflict ? `<span class="my-1 flex min-w-0 max-w-full">${conflictMark()}</span>` : ""}
         <span class="event-card-title block type-title leading-5 wrap-anywhere ${soft ? "text-ink2" : "font-semibold"}">${esc(event.title)}</span>
         ${about ? `<span class="event-card-meta block type-meta text-ink2 wrap-anywhere">${esc(about)}</span>` : ""}
         ${event.note ? `<span class="event-card-note block type-meta text-ink2 wrap-anywhere">${esc(event.note)}</span>` : ""}

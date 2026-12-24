@@ -261,7 +261,7 @@
     try {
       await (loaders[state.view] || viewToday)(seq);
       if (seq !== state.refreshSeq) return;
-      if (!quiet && state.view !== "today" && state.view !== "trash") loadTrashCount();
+      if (!quiet && state.view !== "today") loadTrashCount();
       hidePendingRows();
       if (openDescriptions?.size) {
         root.querySelectorAll("details.desc[data-desc-key]").forEach((el) => { el.open = openDescriptions.has(el.dataset.descKey); });

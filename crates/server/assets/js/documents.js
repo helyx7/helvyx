@@ -82,8 +82,13 @@
       body.innerHTML = `<iframe class="doc-frame" src="${fileUrl}#view=FitH" title="${t("Aperçu de {0}", [esc(docTitle(doc.title))])}"></iframe><p class="panel-description">${t("Le PDF ne s’affiche pas ?")} <a href="${fileUrl}" target="_blank" rel="noopener noreferrer">${t("Ouvrir le fichier")}</a></p>`;
     } else if (kind === "image") {
       // The button is not the area that scrolls: a scrolling button traps the keyboard in Firefox.
-      body.innerHTML = `<button class="btn btn-small" type="button">${t("Agrandir l’image")}</button><div class="doc-zoom"><img class="doc-image" src="${fileUrl}" alt="${t("Aperçu de {0}", [esc(docTitle(doc.title))])}"></div>`;
-      const [button, zoom] = body.children;
+      body.innerHTML = `<div class="doc-zoom"><img class="doc-image" src="${fileUrl}" alt="${t("Aperçu de {0}", [esc(docTitle(doc.title))])}"></div>`;
+      const zoom = body.firstElementChild;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-small doc-zoom-toggle";
+      button.textContent = t("Agrandir l’image");
+      body.closest(".knowledge-doc").querySelector(".doc-viewer-actions > .btn-quiet").before(button);
       const toggle = () => { button.textContent = zoom.classList.toggle("is-zoomed") ? t("Réduire l’image") : t("Agrandir l’image"); };
       button.addEventListener("click", toggle);
       zoom.addEventListener("click", toggle);
@@ -153,21 +158,30 @@
   }
   const openDocument = (id) => openKnowledge("doc", Number(id));
 
+  // What stands before the text of a document. On the phone it is one line that opens on tap, so that the text comes first;
+  // from the tablet up it is always open and its line is not shown.
+  const docFold = (label, html) => `<details class="fold doc-fold" ${PHONE.matches ? "" : "open"}><summary>${label}</summary>${html}</details>`;
+  PHONE.addEventListener("change", () => { if (!PHONE.matches) document.querySelectorAll(".doc-fold").forEach((fold) => { fold.open = true; }); });
+
   // Table of contents from h1–h3; [[wikilinks]] open the note or document they name.
   function wireDocMarkdown(body) {
     const rendered = body.querySelector(".doc-rendered");
     const headings = [...rendered.querySelectorAll("h1, h2, h3")];
+    const properties = rendered.querySelector(":scope > .properties");
+    if (properties) properties.outerHTML = docFold(t("Propriétés"), properties.outerHTML);
     if (headings.length > 1) {
       const nav = document.createElement("nav");
       nav.className = "doc-toc";
       nav.setAttribute("aria-label", t("Sommaire du document"));
+      nav.innerHTML = docFold(t("Sommaire"), '<div class="doc-toc-links"></div>');
+      const links = nav.querySelector(".doc-toc-links");
       headings.forEach((heading, index) => {
         heading.id = `doc-h-${index}`;
         const link = document.createElement("a");
         link.href = `#doc-h-${index}`;
         link.className = `doc-toc-${heading.tagName.toLowerCase()}`;
         link.textContent = heading.textContent;
-        nav.appendChild(link);
+        links.appendChild(link);
       });
       rendered.before(nav);
     }

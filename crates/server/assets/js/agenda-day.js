@@ -1,5 +1,5 @@
   // ---------- Agenda: Jour ----------
-  // What has hours goes in the grid, cut at midnight. Beside it, above it on the phone: whole days, due tasks and, today, what comes next.
+  // What has hours goes in the grid, cut at midnight. Beside it, above it on the phone: whole days and due tasks. Beside it, today, also what comes next.
   function dayGrid(day, events, tasks, linkedItems) {
     const HOUR = 56; // px
     const LOW = PHONE.matches ? 46 : 26; // px, the lowest block: with its gap, a touch target of 44 on the phone
@@ -67,19 +67,25 @@
       const low = height < 46;
       const roomy = height >= 74;
       const tight = PHONE.matches && block.columns > 1; // half a phone: the word does not fit, the sign stays
+      // The word needs about 2 h 20 of height, else it cuts the title: under that, the sign and the red edge.
+      const word = event.conflict && !tight && height >= 130;
+      // Little room and the whole event on this day: its start only. The height, the label and the tooltip give the end.
+      const compact = low || tight || crowded;
+      const startOnly = compact && new Date(occStart(event)).getTime() >= from && (!occEnd(event) || new Date(occEnd(event)).getTime() <= to);
       const past = !undecided && new Date(occEnd(event) || occStart(event)).getTime() < now.getTime();
-      // Calendar name shrinks with ellipsis so hours stay whole (dot always, full name always in label).
+      // Calendar name shrinks with ellipsis so hours stay whole (full name always in label).
       const showCal = cal && !low && !tight && !crowded && (roomy || block.columns === 1);
-      const calHtml = showCal ? `<span class="min-w-0 truncate font-medium text-ink">${esc(cal)}</span>` : "";
-      const time = `<span class="${low || tight || crowded ? `min-w-0 ${low ? "shrink-[99] " : ""}overflow-hidden text-ellipsis` : "flex-none"} whitespace-nowrap type-meta text-ink2">${event.conflict && (!roomy || tight) ? `<span class="conflict-mark is-icon">${OVERLAP_ICON}</span> ` : ""}${undecided ? `<span class="font-semibold text-rub">${t("À décider")} · </span>` : ""}${esc(eventTime(event, day))}</span>`;
+      const calHtml = showCal ? `<span class="min-w-0 truncate type-meta font-medium text-ink">${esc(cal)}</span>` : "";
+      const time = `<span class="${compact && !(low && startOnly && !crowded) ? `min-w-0 ${low ? "shrink-[99] " : ""}overflow-hidden text-ellipsis` : "flex-none"} whitespace-nowrap type-meta text-ink2">${event.conflict && !word ? `<span class="conflict-mark is-icon">${OVERLAP_ICON}</span> ` : ""}${undecided ? `<span class="font-semibold text-rub">${tight || crowded ? "¶" : `${t("À décider")} ·`} </span>` : ""}${esc(startOnly ? timeLabel(occStart(event)) : eventTime(event, day))}</span>`;
+      const dot = tight || crowded ? "" : '<span class="dot"></span>'; // the edge already has the colour
       const clamp = roomy ? (height >= 110 ? "line-clamp-3 wrap-anywhere" : "line-clamp-2 wrap-anywhere") : "truncate";
       const title = `<span class="day-event-title min-w-0 ${clamp} ${low ? "type-small" : "type-title leading-5"} group-hover:underline ${past || event.hidden ? "text-ink2" : "font-semibold"}">${esc(event.title)}</span>`;
       return `<li class="absolute px-0.5 py-px" style="${place(block)}"><button type="button" class="day-event cal-rail group flex size-full min-w-0 overflow-hidden rounded-event ps-3 pe-2 text-start text-ink ${past || event.hidden ? "tint-past" : "tint"} ${height < 56 ? "py-0.5" : "py-1"} ${low ? "items-center gap-2" : "flex-col items-stretch gap-0"} ${event.hidden ? "border border-dashed border-ink2" : "border-0"} ${event.conflict ? "is-conflict" : ""} ${crowded ? "focus-visible:-outline-offset-3" : ""}" style="--hue:${eventHue(event)}" title="${esc(label)}" aria-label="${esc(label)}" data-event-id="${Number(event.id)}" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
-        ${low ? `<span class="dot"></span>${title}${time}` : `<span class="flex min-w-0 items-center gap-2"><span class="dot"></span>${calHtml}${time}</span>${title}${event.conflict && roomy && !tight ? `<span class="min-w-0 overflow-hidden">${conflictMark()}</span>` : ""}${event.location && height >= 104 ? `<span class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap type-meta text-ink2">${esc(event.location)}</span>` : ""}`}
+        ${low ? `${dot}${title}${time}` : `<span class="flex min-w-0 items-center gap-2">${dot}${calHtml}${time}</span>${title}${word ? `<span class="min-w-0 overflow-hidden">${conflictMark()}</span>` : ""}${event.location && height >= 104 ? `<span class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap type-meta text-ink2">${esc(event.location)}</span>` : ""}`}
       </button></li>`;
     }).join("");
     const dues = tasks.filter((task) => task.due_all_day && sameDay(task.due_at, day));
-    const next = isToday ? timed.flatMap(({ event }) => event || []).filter((event) => new Date(occStart(event)) > now) : [];
+    const next = isToday && !PHONE.matches ? timed.flatMap(({ event }) => event || []).filter((event) => new Date(occStart(event)) > now) : [];
     const part = (title, list) => (list.length ? `<section class="grid grid-cols-[minmax(0,1fr)] gap-2"><h3 class="m-0 mb-0.5 type-h3">${title}</h3>${list.join("")}</section>` : "");
     const card = (event) => eventCard(event, linkedItems, day);
     const side = part(t("Toute la journée"), whole.map(card)) + part(t("À rendre ce jour"), dues.map((task) => agendaTask(task))) + part(t("Ensuite"), next.map(card));

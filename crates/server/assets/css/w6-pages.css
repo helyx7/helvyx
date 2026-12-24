@@ -1,0 +1,120 @@
+/* Tâches, Boîte, Notes & Docs, Réglages, Corbeille and the pages without a session. Loaded last in the layer: it corrects
+   almanach.css and responsive.css. Checkboxes stay square, also inside a pane (DESIGN.md, section 4). */
+
+/* ---------- Tâches ---------- */
+.row-more > summary, .checklist-tools .btn.btn-icon { min-height: var(--tap); }
+.checklist-tools .btn.btn-icon { width: var(--tap); min-width: var(--tap); }
+/* « Plus » answers like « Reporter » beside it. */
+.task-group .row-more > summary { padding-inline: 8px; border-radius: var(--r-small); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.task-group .row-more > summary:is(:hover, :focus-visible), .task-group .row-more[open] > summary { background: none; text-decoration-thickness: 2px; }
+.task-group .row-more > summary svg { display: none; }
+.pane .reschedule-form { margin-top: 12px; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.board-column-cards { padding-top: 8px; }
+/* A card has two lines under its title: when, then the priority and the labels. A done card is quiet. */
+.task-card-labels { flex-wrap: nowrap; } .task-card-labels > .prio-mark { flex: none; }
+.task-card.is-done .task-mark.is-checked { border-color: var(--ctl); background: none; color: var(--ink2); }
+/* One line for a row: the title, its facts and its actions share the middle of the 40 px title. */
+@container tasks (min-width: 560px) { .task-group .task-copy > .task-actions { margin-top: -2px; } }
+@container tasks (min-width: 1000px) { .task-group .task-copy > .task-meta { padding-top: calc(var(--space-2) + 2px); } }
+/* Cockpit: the search of the board does not stretch over the page. */
+@media (min-width: 1800px) { .task-toolbar { grid-template-columns: minmax(0, 480px) auto; justify-content: start; } }
+
+/* ---------- Boîte ---------- */
+kbd { border-radius: calc(var(--r-small) / 2); }
+.inbox-bar .btn { padding-inline: 12px; }
+.inbox-bar kbd { margin: 0; border-color: var(--line); color: var(--ink2); }
+/* The sheet of a message has no head: « Retour » stands alone above it, and closes it. */
+@media (max-width: 767px) {
+  .inbox-sheet .sheet-panel { grid-template-rows: auto minmax(0, 1fr) auto; }
+  .inbox-sheet .phone-back { margin-inline-start: 4px; }
+  .inbox-sheet-foot { display: none; }
+}
+
+/* ---------- Notes & Docs ---------- */
+.doc-kind, .link-chip, .link-chip > button, .doc-rendered .tag { border-radius: var(--r-small); }
+.doc-rendered .properties { border-radius: var(--r-ctl); }
+.doc-wikilink.is-image::before { border-radius: 2px; }
+.note-backlinks:empty { display: none; }
+/* The title reads as a title: no box, a line when it is written. */
+.note-editor .note-title-input { padding-inline: 0; border-color: transparent; border-radius: 0; }
+.note-editor:has(> .note-panes[data-tab="write"]) .note-title-input, .note-editor .note-title-input:is(:hover, :focus) { border-bottom-color: var(--ctl); }
+.note-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.note-tags-field { grid-column: 1 / -1; }
+.docs-filters .filter-tab { justify-content: center; }
+.notes-side .knowledge-tabs .filter-tab { min-width: var(--tap); }
+/* The line of a fold is for the phone only: above, its contents are always open (docFold in js/documents.js). */
+.doc-toc, .doc-viewer-body > .doc-toc { display: block; }
+.doc-toc-links { display: flex; flex-wrap: wrap; gap: var(--space-2) 12px; }
+@media (max-width: 767px) {
+  .doc-fold, .doc-toc { border-bottom: 1px solid var(--line); } .doc-toc > .doc-fold { border: 0; }
+  .doc-fold > summary { min-height: var(--tap); font: 500 16px/24px var(--font); }
+  .doc-fold > :not(summary) { margin-bottom: 12px; }
+  .doc-toc-links { display: grid; gap: 0; }
+  .doc-rendered > .doc-fold { margin-bottom: 12px; }
+  .doc-zoom-toggle { grid-column: 1 / -1; }
+  .note-meta-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 768px) {
+  .doc-fold > summary { display: none; }
+  .note-tabs button { min-height: var(--tap); }
+}
+@media (min-width: 1200px) { .doc-toc-links { display: grid; gap: 0; } }
+/* Cockpit: a narrower list, and facts that do not stretch over the empty half of the page. */
+@media (min-width: 1800px) {
+  .knowledge-shell.notes-layout { grid-template-columns: 540px minmax(0, 1fr); }
+  .knowledge-shell > .notes-side { grid-template-columns: 180px minmax(0, 1fr); column-gap: 24px; }
+  .note-editor[data-id], .doc-viewer-body:has(> .doc-toc) { grid-template-columns: minmax(0, 65ch) minmax(300px, 420px); column-gap: 40px; }
+}
+
+/* ---------- Réglages ---------- */
+/* Two narrow columns: a value never squeezes its name, and a wide control goes under it. */
+@container (min-width: 780px) and (max-width: 1099px) {
+  .settings-row { grid-template-columns: minmax(0, 1fr) fit-content(50%); }
+  .settings-row:has(> .settings-control > :is(.btn, .segmented)) { grid-template-columns: minmax(0, 1fr); }
+  .settings-row:has(> .settings-control > :is(.btn, .segmented)) > .settings-control { justify-content: flex-start; }
+}
+/* The open section is marked like a chosen row in Tâches, Boîte and Notes. */
+@media (min-width: 768px) {
+  .settings-nav-item[aria-current="true"] { background: var(--hover); color: var(--ink); font-weight: 600; box-shadow: inset 3px 0 0 var(--ink); }
+  .settings-nav-item[aria-current="true"] .settings-nav-summary { color: var(--ink2); }
+  .settings-nav-item.is-alert[aria-current="true"] .settings-nav-summary { color: var(--rub); }
+}
+#syncSchedule .pick-chip { padding-inline: 12px; } /* the seven delays on one line from 1280 px */
+.calendar-swatch:is([aria-pressed="true"], .is-auto[aria-pressed="true"]) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+/* Phone: the three themes side by side. */
+@media (max-width: 767px) {
+  .theme-choice { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .theme-sample { padding: 8px; font-size: 32px; line-height: 32px; } .theme-sample i { width: 16px; height: 16px; }
+  .theme-name { padding: 8px; font: 14px/20px var(--font); }
+}
+.calendar-swatch { border-radius: var(--r-small); } .calendar-swatch::before { border-radius: 50%; }
+.switch input { border-radius: var(--r-small); } .switch input::after { border-radius: 5px; } /* the corner of the track, less its 3 px inset */
+/* The state of the hub: a frame each. Red edge and red words for an error only. */
+.health-state, .health-state.is-warning, .health-state.is-error, .health-problem, .health-problem.is-error, .health-problem.is-warning { padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--card); }
+.health-state.is-warning, .health-problem.is-warning { border-color: var(--ctl); }
+.health-state.is-error, .health-problem.is-error { border-color: var(--rub); }
+.health-state.is-error .health-state-title { color: var(--rub); }
+
+/* ---------- Corbeille ---------- */
+.trash-sections { grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); }
+.trash-sections > .panel { container: trash / inline-size; }
+/* Two buttons beside a title leave it no room in a narrow column. */
+@container trash (max-width: 640px) {
+  .trash-row:has([data-trash-action="purge"]) { grid-template-columns: minmax(0, 1fr); }
+  .trash-row:has([data-trash-action="purge"]) .trash-actions { justify-content: flex-start; }
+}
+
+/* ---------- Without a session: login, first account, offline ---------- */
+.login-panel, .offline-panel { background: var(--card); }
+.offline-steps { padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); background: none; }
+@media (min-width: 768px) {
+  .login-panel, .offline-panel { align-self: center; margin: var(--gutter); padding: 32px 28px; border: 1px solid var(--line); border-radius: var(--r-card); }
+}
+/* On the phone the version and « Se déconnecter » are in « Plus », the account in Réglages. */
+@media (max-width: 767px) { .foot { display: none; } }
+
+/* ---------- 44 px: fields and links that were lower ---------- */
+input, select, .task-toolbar .compact-field select, .task-toolbar .search-bar input, .sheet-title { min-height: var(--tap); }
+:is(.origin-fact dd, .dialog-body > p, .inbox-preview > p) > a { display: inline-flex; align-items: center; min-height: var(--tap); }
+/* The name goes above its value, so that a long address keeps the whole line before it has to break. */
+@media (max-width: 767px) { .origin-fact { grid-template-columns: minmax(0, 1fr); gap: 0; } .origin-dialog :is(h2, dd, .origin-kicker, .origin-preview) { overflow-wrap: anywhere; } }

@@ -86,5 +86,77 @@ function engrave({ date, hour, mode = "white", season = seasonOf(date), W = 480,
   if (sky === "rain") g.push(`<path stroke="var(--ink)" stroke-width="1.200" fill="none" d="${[...Array(46)].map((_, i) => { const x = (i * 71) % W, y = (i * 43) % (hz - 20); return `M${x + 12} ${y}l-9 24`; }).join("")}"/>`);
   return `<svg class="en ${cls}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">${g.join("")}</svg>`;
 }
-global.HelvyxEngrave = { engrave };
+// Small drawings for empty pages, on a 96 by 96 grid. `half` is half the width of the drawing, `line` is the contour, `tone` the light L inside it, null outside.
+const ball = (x, y, r) => Math.max(0, Math.min(1, 0.95 - Math.hypot(x + r * 0.4, y + r * 0.4) / (1.7 * r))); // lit from the top left
+const within = (v, a, b) => v >= a && v <= b;
+const pageTop = (x) => 31 - 7 * Math.sin((Math.PI * Math.min(1, Math.abs(x - 48) / 36)) ** 0.8 * 0.9);
+const pageEdge = (dy) => [...Array(19)].map((_, i) => `${12 + i * 4} ${(pageTop(12 + i * 4) + dy).toFixed(1)}`).join("L");
+const BARS = [[14, 52], [34, 38], [54, 46], [74, 22]];
+const VIGNETTES = {
+  sun: {
+    half: 41,
+    line: "M8 64H88M26 64A22 22 0 0 1 70 64M48 34V22M27 43L18 34M69 43L78 34M18 56L7 52M78 56L89 52",
+    tone: (x, y) => (y < 63 ? (Math.hypot(x - 48, y - 64) < 21 ? ball(x - 48, y - 58, 24) : null) : y > 66 && Math.abs(x - 48) < 38 - (y - 66) * 1.1 ? 0.45 + 0.25 * Math.sin(x / 5 + y) : null),
+  },
+  book: {
+    half: 36,
+    line: `M${pageEdge(0)}M${pageEdge(46)}M12 ${pageTop(12).toFixed(1)}v46M84 ${pageTop(84).toFixed(1)}v46M48 31v46`,
+    tone: (x, y) => { const d = Math.abs(x - 48); return within(x, 14, 82) && d > 1.5 && within(y, pageTop(x) + 2, pageTop(x) + 44) ? (x < 48 ? 0.3 : 0.1) + 0.6 * Math.min(1, d / 28) : null; },
+  },
+  inbox: {
+    half: 34,
+    line: "M14 52L28 26H68L82 52V78H14zM14 52H34C35 60 40 63 48 63S61 60 62 52H82",
+    tone: (x, y) => {
+      if (y < 50) return Math.abs(x - 48) < 20 + ((y - 26) * 14) / 26 - 2 && y > 28 ? 0.9 - (y - 26) / 60 : null;
+      if (!within(x, 16, 80) || y > 76) return null;
+      return Math.abs(x - 48) < 15 && y < 63 - ((x - 48) / 6) ** 2 ? null : 0.62 - (x - 16) / 130;
+    },
+  },
+  check: {
+    half: 32,
+    line: "M48 16A32 32 0 1 1 48 80A32 32 0 1 1 48 16M33 49L44 60L64 37",
+    tone: (x, y) => {
+      const near = (ax, ay, bx, by) => { const k = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2))); return Math.hypot(x - ax - k * (bx - ax), y - ay - k * (by - ay)); };
+      return Math.hypot(x - 48, y - 48) < 30 && Math.min(near(33, 49, 44, 60), near(44, 60, 64, 37)) > 5 ? ball(x - 48, y - 48, 32) : null;
+    },
+  },
+  calendar: {
+    half: 32,
+    line: "M16 22H80V80H16zM16 38H80M32 15V28M64 15V28M56 56H70V70H56z",
+    tone: (x, y) => {
+      if (!within(x, 18, 78) || !within(y, 24, 78)) return null;
+      if (y < 37) return Math.min(Math.abs(x - 32), Math.abs(x - 64)) < 4 && y < 31 ? null : 0.3;
+      return y < 40 || (within(x, 53, 73) && within(y, 53, 73)) ? null : 0.92 - (x + y) / 400;
+    },
+  },
+  chart: {
+    half: 40,
+    line: `M8 78H88${BARS.map(([x, y]) => `M${x} 78V${y}h12V78`).join("")}`,
+    tone: (x, y) => { const bar = BARS.find(([at]) => within(x, at + 1, at + 11)); return bar && within(y, bar[1] + 2, 76) ? 0.9 - (x - bar[0]) / 16 : null; },
+  },
+  trash: {
+    half: 30,
+    line: "M18 32H78M38 32V23H58V32M25 32L30 80H66L71 32",
+    tone: (x, y) => (within(y, 35, 78) && Math.abs(x - 48) < 21.5 - (y - 32) / 9.6 ? 0.95 - Math.abs(x - 40) / 32 : null),
+  },
+};
+// The lines stay 4 px apart at any size, so give W and H in the pixels shown. An unknown kind draws nothing.
+function vignette({ kind, mode = "white", W = 96, H = W }) {
+  const shape = VIGNETTES[kind];
+  if (!shape) return "";
+  const k = Math.min(W, H) / 96, left = (W - 96 * k) / 2, top = (H - 96 * k) / 2, ink = [];
+  for (let y = 2; y < H; y += 4) {
+    let run = [];
+    const end = () => { if (run.length > 1) ink.push("M" + run.map(([x, t]) => `${x} ${(y - t / 2).toFixed(2)}`).join("L") + "L" + run.reverse().map(([x, t]) => `${x} ${(y + t / 2).toFixed(2)}`).join("L") + "z"); run = []; };
+    for (let x = 0; x <= W; x += 2) {
+      const L = shape.tone((x - left) / k, (y - top) / k);
+      if (L === null) end(); else run.push([x, mode === "white" ? 0.5 + 2 * L * L : 0.5 + 2 * (1 - L) ** 1.35]);
+    }
+    end();
+  }
+  // Cut at the sides of the drawing, so that it starts where the text under it starts.
+  const w = Math.min(W, Math.ceil(2 * shape.half * k + 2));
+  return `<svg class="engrave-vignette" viewBox="${(W - w) / 2} 0 ${w} ${H}" width="${w}" height="${H}" aria-hidden="true" focusable="false"><path fill="currentColor" d="${ink.join("")}"/><path fill="none" stroke="currentColor" stroke-width="${(1.5 / k).toFixed(2)}" stroke-linecap="round" stroke-linejoin="round" transform="translate(${left} ${top}) scale(${k.toFixed(4)})" d="${shape.line}"/></svg>`;
+}
+global.HelvyxEngrave = { engrave, vignette };
 })(typeof window !== "undefined" ? window : globalThis);

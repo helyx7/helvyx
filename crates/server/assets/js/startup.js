@@ -51,7 +51,7 @@
         <div class="offline-mark" aria-hidden="true">${icons.helvyx}</div>
         <h1>${t("Connexion interrompue")}</h1>
         <p>${t("Le serveur Helvyx n’est plus joignable. Tes données restent sur l’hôte et ne sont pas remplacées par des copies périmées.")}</p>
-        <p class="offline-note">${t("Vérifie Tailscale sur ton téléphone et que le serveur est allumé.")}</p>
+        <p class="offline-note">${t("Si tu passes par Tailscale ou un VPN, vérifie qu’il est connecté sur cet appareil.")} ${t("Vérifie que l’ordinateur qui héberge Helvyx est allumé.")}</p>
         <button class="btn btn-primary" type="button" onclick="HelvyxUI.retryConnection(this)">${t("Réessayer")}</button>
       </section>`;
       return;

@@ -105,12 +105,12 @@
 
 .settings-row[hidden] { display: none; }
 /* A wide settings page: two columns of settings, never one stretched line. */
-@container (min-width: 1100px) {
+@container (min-width: 780px) {
   .settings-pane:not([hidden]),
   .settings-pane > .settings-group:only-of-type,
   #cleanupBlock,
-  .settings-pane > .settings-group:has(> .settings-group) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 0 48px; }
-  .settings-pane > :is(.settings-back, .settings-title, .settings-intro, .health-state, .health-problems, #sourcesPanel, #cleanupBlock, .settings-group:only-of-type, .settings-group:has(> .settings-group)),
+  .settings-pane > .settings-group:has(> .settings-group) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 0 var(--space-8); }
+  .settings-pane > :is(.settings-back, .settings-title, .settings-intro, .notify-status, .health-state, .health-problems, #sourcesPanel, #cleanupBlock, .settings-group:only-of-type, .settings-group:has(> .settings-group)),
   .settings-group > :is(.settings-group-title, .settings-intro, .theme-choice, .save-status, .activity-list, .settings-actions, .rollmenu) { grid-column: 1 / -1; }
 }
 .settings-control:has([data-days]) { gap: 12px; }
@@ -141,7 +141,7 @@
 /* Scrolling: a thin bar, and nothing behind moves at the end of a list. */
 .sheet-body, .pick-list, .settings-content .activity-list, .provider-grid, .dialog-body { overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ctl) transparent; }
 .sheet-body { scroll-padding-block: 16px; }
-@media (prefers-reduced-motion: no-preference) { .sheet-body { scroll-behavior: smooth; } }
+@media (prefers-reduced-motion: no-preference) { html:not(.reduce-motion), html:not(.reduce-motion) .sheet-body { scroll-behavior: smooth; } }
 @media (max-width: 767px) {
   .pick-chips.is-row { flex-wrap: nowrap; margin-inline: calc(-1 * var(--space-4)); padding: 2px var(--space-4); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; }
   .pick-chips.is-row .pick-chip { flex: none; scroll-snap-align: center; }

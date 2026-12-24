@@ -387,7 +387,7 @@
     return `${syncSchedule(sync)}
     <div class="settings-block settings-group" id="sourcesPanel">
       <h3 class="settings-block-title settings-group-title">${t("Sources de données")}</h3>
-      <p class="settings-intro">${t("Agendas, flux, dossiers et serveurs de fichiers. Les liens et mots de passe ne sont jamais réaffichés.")}</p>
+      <p class="settings-intro">${t("Les liens et mots de passe ne sont jamais réaffichés.")}</p>
       <div class="activity-list">${sources.map(sourceRow).join("") || sourcesEmptyState()}</div>
       <div class="settings-actions">
         <button class="btn" type="button" onclick="HelvyxUI.openInstallerWizard()">${icons.add}<span>${t("Ajouter une source")}</span></button>

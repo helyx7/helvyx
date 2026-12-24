@@ -13,11 +13,11 @@
 
   const PRIORITY_LABEL = { 3: t("Très importante"), 2: t("Importante"), 1: t("Basse"), 0: t("Normale") };
   const BOARD_COLUMNS = [
-    ["overdue", t("À décider"), t("Date passée : termine, reporte ou garde en retard.")],
-    ["today", t("Aujourd’hui"), t("À terminer aujourd’hui.")],
-    ["week", t("Cette semaine"), t("Les 7 prochains jours.")],
-    ["later", t("Plus tard"), t("Plus loin, ou sans date.")],
-    ["done", t("Fait"), t("Terminées récemment.")],
+    ["overdue", t("À décider")],
+    ["today", t("Aujourd’hui")],
+    ["week", t("Cette semaine")],
+    ["later", t("Plus tard")],
+    ["done", t("Fait")],
   ];
 
   function readPref(key, fallback) {
@@ -131,14 +131,14 @@
     return true;
   }
 
-  // One line of labels on a board card: the first two, then "+N" (its tooltip lists them all).
+  // The second line of a board card: the priority, then the first two labels and "+N" (its tooltip lists them all).
   function cardLabels(task) {
     const labels = [...(task.category ? [task.category] : []), ...taskTags(task).map((tag) => `#${tag}`)];
-    if (!labels.length) return "";
+    if (!labels.length && !priorityMark(task)) return "";
     const rest = labels.length - 2;
     const chips = labels.slice(0, 2).map((label) => `<span class="tag" title="${esc(label)}">${esc(label)}</span>`).join("");
     const more = rest > 0 ? `<span class="tag is-more" title="${esc(labels.join(", "))}">+${rest}<span class="visually-hidden"> : ${esc(labels.slice(2).join(", "))}</span></span>` : "";
-    return `<div class="task-card-labels">${chips}${more}</div>`;
+    return `<div class="task-card-labels">${priorityMark(task)}${chips}${more}</div>`;
   }
 
   function taskCard(task) {
@@ -156,7 +156,7 @@
           : `<button class="task-mark" type="button" aria-label="${t("Marquer « {0} » comme terminée", [esc(task.title)])}" onclick="HelvyxUI.taskAction(${id},'complete',this,'list')">${icons.check}</button>`}
         <button class="task-card-title" type="button" onclick="HelvyxUI.openTaskDetail(${id})">${esc(task.title)}</button>
       </div>
-      <div class="task-card-meta">${originChip(task, "task")}${priorityMark(task)}${due}${plannedTag(task)}${isOverdue(task) ? `<span class="tag is-overdue">${t("À décider")}</span>` : ""}${task.status === "late" ? `<span class="tag is-late">${t("Gardée en retard")}</span>` : ""}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="${t("Tâche récurrente")}">${icons.sync}<span class="visually-hidden">${t("Récurrente")}</span></span>` : ""}</div>
+      <div class="task-card-meta">${due}${isOverdue(task) ? `<span class="visually-hidden">${t("À décider")}</span>` : ""}${plannedTag(task)}${task.status === "late" ? `<span class="tag is-late">${t("Gardée en retard")}</span>` : ""}${checklistBadge(task)}${task.recurrence ? `<span class="tag is-quiet" title="${t("Tâche récurrente")}">${icons.sync}<span class="visually-hidden">${t("Récurrente")}</span></span>` : ""}</div>
       ${cardLabels(task)}
       ${done ? "" : `<details class="move-menu">
         <summary title="${t("Déplacer")}">${icons.more}<span class="visually-hidden">${t("Déplacer « {0} »", [esc(task.title)])}</span></summary>
@@ -210,8 +210,7 @@
     const actions = `<div class="segmented" role="group" aria-label="${t("Affichage")}">
         <button type="button" aria-pressed="${mode === "list"}" onclick="HelvyxUI.setTaskMode('list')">${icons.tasks}<span>${t("Liste")}</span></button>
         <button type="button" aria-pressed="${mode === "board"}" onclick="HelvyxUI.setTaskMode('board')">${icons.today}<span>${t("Tableau")}</span></button>
-      </div>
-      <button class="btn new-task-action" type="button" onclick="HelvyxUI.openTaskComposer()">${icons.add}<span>${t("Nouvelle tâche")}</span></button>`;
+      </div>`;
     setTaskBadge(tasks);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     page.innerHTML = `${pageHeader(t("Tâches"), "", actions)}
@@ -280,13 +279,12 @@
     const board = document.getElementById("taskBoard");
     if (!board) return;
     const tasks = (state.allTasks || []).filter(taskPassesFilters);
-    const columns = BOARD_COLUMNS.map(([key, label, hint]) => {
+    const columns = BOARD_COLUMNS.map(([key, label]) => {
       let items = tasks.filter((task) => taskBucket(task) === key);
       if (key === "done") items = items.sort((a, b) => String(b.done_at || "").localeCompare(String(a.done_at || ""))).slice(0, 12);
       else items = items.sort((a, b) => (Number(b.priority) || 0) - (Number(a.priority) || 0) || String(a.due_at || "9999").localeCompare(String(b.due_at || "9999")));
       return `<section class="board-column" data-column="${key}" aria-labelledby="col-${key}">
         <header class="board-column-head"><h2 id="col-${key}">${label}</h2><span class="panel-count ${key === "overdue" && items.length ? "is-danger" : ""}">${items.length}</span></header>
-        <p class="board-column-hint">${hint}</p>
         <div class="board-column-cards">${items.map(taskCard).join("") || `<p class="board-empty">${t("Aucune tâche.")}</p>`}</div>
       </section>`;
     }).join("");
@@ -425,6 +423,7 @@
         dismissed: [t("Aucune tâche retirée."), t("Retirer une tâche la masque seulement dans Helvyx ; la source reste intacte."), t("Ouvrir la Corbeille"), () => navigate("trash")],
       }[state.taskFilter] || [t("Ta liste est vide."), t("Ajoute une tâche, ou transforme un événement du calendrier en action concrète."), t("Créer une tâche"), () => openTaskComposer()];
       target.replaceChildren(emptyState(title, hint, label, action));
+      target.firstElementChild.insertAdjacentHTML("afterbegin", vignette("check"));
       paintInspector();
       return;
     }
@@ -471,9 +470,17 @@
       ${task.description ? `<div class="doc-rendered" data-md>${esc(task.description)}</div>` : ""}
       ${checks.length ? `<ul class="pane-checks" aria-label="${t("Liste de contrôle")}">${checks.map((check) => `<li class="${check.done ? "is-done" : ""}"><span>${esc(check.title ?? check.text ?? "")}${check.done ? `<span class="visually-hidden"> ${t("(fait)")}</span>` : ""}</span></li>`).join("")}</ul>` : ""}
       <div class="pane-actions">${active
-        ? `<button class="btn btn-primary" type="button" onclick="HelvyxUI.taskAction(${id},'complete',this,'list')">${t("Terminée")}</button>`
+        ? `<button class="btn btn-primary" type="button" onclick="HelvyxUI.taskAction(${id},'complete',this,'list')">${t("Terminée")}</button>
+          <button class="btn" type="button" onclick="HelvyxUI.toggleReschedule(${id},'pane')">${t("Reporter")}</button>`
         : `<button class="btn" type="button" onclick="HelvyxUI.taskAction(${id},'reopen',this,'list')">${t("Rouvrir")}</button>`}
-        <button class="btn" type="button" onclick="HelvyxUI.openTaskDetail(${id})">${active ? t("Modifier…") : t("Ouvrir la fiche")}</button></div>`;
+        <button class="btn" type="button" onclick="HelvyxUI.openTaskDetail(${id})">${active ? t("Modifier…") : t("Ouvrir la fiche")}</button></div>
+      ${active ? `<div class="reschedule-form" id="reschedule-pane-${id}" hidden>
+        <div class="snooze-row"><span class="agenda-tasks-label">${t("Me rappeler")}</span>${[["1h", t("Dans 1 h")], ["evening", t("Ce soir")], ["tomorrow", t("Demain 8 h")], ["monday", t("Lundi 8 h")]].map(([preset, label]) => `<button type="button" onclick="HelvyxUI.snoozeTask(${id},'${preset}',this,'pane')">${label}</button>`).join("")}</div>
+        <label>${t("Ou une nouvelle échéance")}
+        <input id="reschedule-date-pane-${id}" type="datetime-local" value="${rescheduleDateValue(task.due_at)}">
+        </label>
+        <button class="btn btn-primary btn-small" type="button" onclick="HelvyxUI.saveReschedule(${id},'pane',this)">${t("Enregistrer")}</button>
+      </div>` : ""}`;
     hydrateMarkdown(pane);
   }
 
@@ -610,6 +617,8 @@
 
   // Today and Tâches: hide the row, wait UNDO_DELAY, then send. "Annuler" in the toast cancels.
   function deferTaskAction(id, action) {
+    // The row stays in view for a moment: a double click must not send the action at once and lose « Annuler ».
+    if (state.pendingAction?.id === id && state.pendingAction.action === action) return;
     commitPendingAction();
     const task = state.taskIndex.get(id);
     const entry = { id, action, until: Date.now() + UNDO_DELAY, before: task ? taskStamp(task) : null };

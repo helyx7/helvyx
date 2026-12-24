@@ -228,8 +228,8 @@ try {
     const pin = await page.js(`(() => { const row = document.querySelector('.note-row[data-type="note"][data-id="${pinned.id}"]'); const [mark, name] = [".note-pin", ".note-row-name"].map((part) => row.querySelector(part).getBoundingClientRect()); return { wraps: name.height > 30, beside: name.left >= mark.right, first: mark.top >= name.top && mark.bottom <= name.top + 25 }; })()`);
     check("a pinned title wraps beside its pin, not under it", pin.wraps && pin.beside && pin.first, pin);
     await page.js(`document.querySelector('.note-row[data-type="doc"][data-id="903"]').click()`);
-    await until(() => page.js(`!!document.querySelector(".doc-viewer-body > .btn")`));
-    const cut = await page.js(`(() => { const button = document.querySelector(".doc-viewer-body > .btn"); const ring = button.getBoundingClientRect(); const cut = []; for (let box = button.parentElement; box && box !== document.body; box = box.parentElement) { const edge = box.getBoundingClientRect(); if (getComputedStyle(box).overflow !== "visible" && (ring.left - 5 < edge.left || ring.top - 5 < edge.top)) cut.push(box.className); } return cut; })()`);
+    await until(() => page.js(`!!document.querySelector(".doc-zoom-toggle")`));
+    const cut = await page.js(`(() => { const button = document.querySelector(".doc-zoom-toggle"); const ring = button.getBoundingClientRect(); const cut = []; for (let box = button.parentElement; box && box !== document.body; box = box.parentElement) { const edge = box.getBoundingClientRect(); if (getComputedStyle(box).overflow !== "visible" && (ring.left - 5 < edge.left || ring.top - 5 < edge.top)) cut.push(box.className); } return cut; })()`);
     check("image: the focus ring of the zoom button is not cut", cut.length === 0, cut);
 
     // 700 ms after the first row and 350 ms after the second, the motion of the second is not over.
