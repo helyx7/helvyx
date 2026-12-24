@@ -482,3 +482,20 @@ PostgreSQL recalculait le vecteur de chaque texte au lieu d'utiliser l'index.
 
 **Conséquence** : la migration réécrit trois tables (5 à 8 s pour 2 000 notes, 6 000 tâches et 5 000 documents). Si les règles de
 `unaccent` ou la configuration de recherche changent, les vecteurs stockés doivent être recalculés.
+
+## ADR-022 — Stored event span
+
+**Date:** 2026-12-23. **Status:** accepted.
+
+**Context**: the agenda looked for the events of a period with `event_span(start_at, end_at)`, computed by an expression index
+and again for each row checked.
+
+**Decision** (migration 0007): `events.span` is a `tstzrange` that PostgreSQL computes and stores, with a GiST index. Range
+queries write `span && tstzrange(…)`. Rust reads events by column name, never with `*`, so `span` stays in the database.
+
+**Rejected**:
+
+- An `EXCLUDE` constraint: overlapping events are valid, the agenda only marks them.
+- Marking overlaps in SQL: the occurrences of a series are not rows. `mark_conflicts` stays in Rust.
+
+**Consequence**: the migration rewrites `events` once.

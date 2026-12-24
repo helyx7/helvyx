@@ -84,7 +84,7 @@ Propriétés importantes :
 | `events` | titre, horaires, lieu, catégorie et `description` ICS conservée |
 | `notifications` | file d'envoi (canal, priorité, planification, `dedupe_key`, essais, erreur) |
 | `notification_actions` | jetons des boutons ntfy (SHA-256 seulement, usage unique) |
-| `sync_runs` | historique de synchro par source |
+| `sync_runs` | historique de synchro par source, 90 jours |
 | `categories` | nom, couleur, règles (liste de mots-clés) |
 | `settings` | préférences clé/valeur JSON |
 | `secrets` | tokens (Microsoft, Moodle) — prévu, pas encore utilisé |
@@ -93,7 +93,8 @@ Propriétés importantes :
 Instants en `timestamptz` (UTC) ; une journée entière a aussi sa date civile (`tasks.due_date`,
 `events.start_date`, `events.end_date`), remplie par un déclencheur. Recherche : sans
 accents, début de mot ou racine française ; colonne `search` calculée par PostgreSQL pour `notes`, `tasks` et `documents`,
-index GIN sur `search_vector(…)` pour `items` (ADR-021).
+index GIN sur `search_vector(…)` pour `items` (ADR-021). Durée d'un événement : colonne `events.span` calculée par
+PostgreSQL, index GiST (ADR-022).
 
 Migrations : `crates/core/migrations-pg/*.sql`, appliquées par sqlx au démarrage. Ne jamais modifier une
 migration déjà livrée. `crates/core/migrations/` est l'ancien schéma SQLite : il ne change plus et sert à

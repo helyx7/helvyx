@@ -205,8 +205,25 @@ impl Engine {
             let outcome = self.sync_source_locked(&guard, &source).await;
             out.push((source.name.clone(), outcome));
         }
+        match self.prune_sync_runs().await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("{n} ancienne(s) synchro(s) retirée(s) de l'historique"),
+            Err(e) => tracing::warn!("sync history purge failed: {e}"),
+        }
         let _ = self.tx.send("refresh".into());
         out
+    }
+
+    /// Delete the runs older than 90 days, except the last one of each source and status: the health
+    /// report reads the last success, and the last error explains a source that stopped working.
+    async fn prune_sync_runs(&self) -> Result<u64, sqlx::Error> {
+        let r = sqlx::query(
+            "DELETE FROM sync_runs WHERE started_at < now() - interval '90 days'
+             AND id NOT IN (SELECT max(id) FROM sync_runs GROUP BY source_id, status)",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(r.rows_affected())
     }
 
     /// Sync one source while already holding the lock (see [`Engine::try_lock_sync`]).
@@ -1188,6 +1205,48 @@ mod trash_sync_tests {
         item.event_uid = Some(uid.into());
         item.start_at = Some(Utc::now() + chrono::Duration::days(days));
         item
+    }
+
+    #[tokio::test]
+    async fn a_sync_deletes_old_runs_but_the_last_of_each_result() {
+        let (engine, _) = engine().await;
+        // Disabled sources: the sync adds no run of its own.
+        sqlx::raw_sql(
+            "UPDATE sources SET enabled = 0;
+             INSERT INTO sources (id, kind, name, config, enabled) VALUES
+                 (2, 'ics', 'En panne', '[2]', 0), (3, 'ics', 'Arrêtée', '[3]', 0);
+             INSERT INTO sync_runs (source_id, started_at, finished_at, status, error)
+             SELECT source, now() - days * interval '1 day', now() - days * interval '1 day', status, name
+             FROM (VALUES
+                 (1, 300, 'error', 'old error'), (1, 200, 'error', 'last error'),
+                 (1, 150, 'ok', 'old ok'), (1, 91, 'ok', 'old ok'), (1, 89, 'ok', 'recent'), (1, 1, 'ok', 'recent'),
+                 (2, 400, 'ok', 'old ok'), (2, 300, 'ok', 'last success'),
+                 (2, 120, 'error', 'old error'), (2, 2, 'error', 'recent'), (2, 1, 'error', 'recent'),
+                 (3, 500, 'ok', 'old ok'), (3, 400, 'ok', 'last run')
+             ) AS run (source, days, status, name);",
+        )
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+        assert!(engine.sync_all().await.is_empty());
+        let left: Vec<(i64, String)> =
+            sqlx::query_as("SELECT source_id, error FROM sync_runs ORDER BY id")
+                .fetch_all(&engine.pool)
+                .await
+                .unwrap();
+        let left: Vec<(i64, &str)> = left.iter().map(|(id, name)| (*id, &**name)).collect();
+        assert_eq!(
+            left,
+            [
+                (1, "last error"),
+                (1, "recent"),
+                (1, "recent"),
+                (2, "last success"),
+                (2, "recent"),
+                (2, "recent"),
+                (3, "last run"),
+            ]
+        );
     }
 
     #[tokio::test]
