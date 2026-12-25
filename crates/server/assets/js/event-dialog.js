@@ -182,9 +182,9 @@
         </section>
         <section class="sheet-section event-note-field" ${only("event")}>
           <div class="sheet-md-head"><h3>${t("Note personnelle")}</h3>
-            <div class="note-tabs" role="tablist" aria-label="${t("Lire ou modifier la note")}"><button type="button" role="tab" data-note-tab="preview">${t("Lire")}</button><button type="button" role="tab" data-note-tab="write">${t("Modifier")}</button></div></div>
-          <textarea name="note" rows="3" maxlength="5000" aria-label="${t("Note personnelle")}" placeholder="${t("Matériel, à préparer… (Markdown)")}">${esc(event?.note || "")}</textarea>
-          <div class="obsidian-doc doc-rendered sheet-md-preview" data-note-preview></div>
+            <div class="note-tabs" role="tablist" aria-label="${t("Lire ou modifier la note")}"><button type="button" role="tab" id="eventNoteTabPreview" aria-controls="eventNotePreview" data-note-tab="preview">${t("Lire")}</button><button type="button" role="tab" id="eventNoteTabWrite" aria-controls="eventNoteWrite" data-note-tab="write">${t("Modifier")}</button></div></div>
+          <div id="eventNoteWrite" class="note-write" role="tabpanel" aria-labelledby="eventNoteTabWrite"><textarea name="note" rows="3" maxlength="5000" aria-label="${t("Note personnelle")}" placeholder="${t("Matériel, à préparer… (Markdown)")}">${esc(event?.note || "")}</textarea></div>
+          <div class="obsidian-doc doc-rendered sheet-md-preview" id="eventNotePreview" role="tabpanel" aria-labelledby="eventNoteTabPreview" data-note-preview></div>
         </section>
         ${seed.decide_event ? "" : `<section class="sheet-section event-links" data-links aria-label="${t("Documents et notes liés")}"></section>`}
         <p class="form-error" role="alert" id="editorError"></p>`,
@@ -538,9 +538,8 @@
   function bindEventNote(form) {
     const area = form.elements.note;
     const preview = form.querySelector("[data-note-preview]");
-    const show = async (tab) => {
-      form.querySelectorAll("[data-note-tab]").forEach((button) => button.setAttribute("aria-selected", String(button.dataset.noteTab === tab)));
-      area.hidden = tab !== "write";
+    return bindNoteTabs(form, async (tab) => {
+      area.parentElement.hidden = tab !== "write";
       preview.hidden = tab !== "preview";
       if (tab !== "preview") return;
       const source = area.value;
@@ -550,9 +549,7 @@
         const { html } = await api("/api/notes/render", { method: "POST", body: JSON.stringify({ body_md: source }) });
         if (area.value === source) preview.innerHTML = html;
       } catch { /* the plain text stays */ }
-    };
-    form.querySelectorAll("[data-note-tab]").forEach((button) => button.addEventListener("click", () => show(button.dataset.noteTab)));
-    return show;
+    });
   }
 
   // Linked notes and documents of one event, with attach, detach and "new linked note".

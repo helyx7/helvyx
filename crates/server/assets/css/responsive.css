@@ -48,7 +48,7 @@ dialog:not(.sheet), .palette-panel, .pane { border-radius: var(--r-card); }
   .tasks-side > .pane { position: static; max-height: none; overflow: visible; }
   .task-toolbar { grid-template-columns: minmax(0, 1fr) auto; } .task-toolbar-filters { flex-wrap: nowrap; }
   .task-group .task-row { padding-inline: var(--space-3); }
-  .task-group .task-row[aria-current="true"] { background: var(--hover); box-shadow: inset 3px 0 0 var(--ink); } /* as in Boîte and Notes */
+  .task-group .task-row:has([aria-current="true"]) { background: var(--hover); box-shadow: inset 3px 0 0 var(--ink); } /* as in Boîte and Notes */
   .task-group .task-row > .task-mark { margin-top: var(--space-2); }
 
   .inbox-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }

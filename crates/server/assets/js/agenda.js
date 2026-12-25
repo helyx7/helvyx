@@ -350,7 +350,7 @@
       </div>
       ${calendarFilterBar(calendars)}</div>
       ${inMonth || inDay ? "" : chips}
-      <div class="agenda agenda-${mode} ${mode === "week" ? "grid gap-2 tablet:grid-cols-[repeat(4,minmax(0,1fr))] wide:grid-cols-[repeat(7,minmax(0,1fr))]" : mode === "list" ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,380px),1fr))] items-start gap-4" : ""}">${allCalendarsHidden ? `<section class="panel">${emptyHtml(t("Tous les agendas sont masqués."), t("Affiche un agenda depuis le filtre ci-dessus pour voir ses événements."), t("Tout afficher"), () => showAllCalendars())}</section>` : shown || `<section class="panel">${emptyHtml(t("Rien de prévu cette semaine."), t("Les calendriers Moodle et Outlook apparaissent après leur synchronisation."), t("Ajouter une tâche"), () => openTaskComposer())}</section>`}</div>`;
+      <div class="agenda agenda-${mode} ${mode === "week" ? "grid gap-2 tablet:grid-cols-[repeat(4,minmax(0,1fr))] wide:grid-cols-[repeat(7,minmax(0,1fr))]" : mode === "list" ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,380px),1fr))] items-start gap-4" : ""}">${allCalendarsHidden ? `<section class="panel">${emptyHtml(t("Tous les agendas sont masqués"), t("Affiche un agenda depuis le filtre ci-dessus pour voir ses événements."), t("Tout afficher"), () => showAllCalendars())}</section>` : shown || `<section class="panel">${emptyHtml(t("Rien de prévu cette semaine"), t("Les calendriers Moodle et Outlook apparaissent après leur synchronisation."), t("Ajouter une tâche"), () => openTaskComposer())}</section>`}</div>`;
     hydrateMarkdown(page);
     rememberOpen(page, ".past-days", "pastDaysOpen");
     if (state.focusEvent) {

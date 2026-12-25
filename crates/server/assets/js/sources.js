@@ -140,7 +140,7 @@
   }
 
   function sourcesEmptyState() {
-    return `<div class="empty-state sources-empty"><strong>${t("Aucune source connectée.")}</strong>
+    return `<div class="empty-state sources-empty"><strong>${t("Aucune source connectée")}</strong>
       <p>${t("Ajoute un agenda, un dossier ou un flux : Helvyx lira tes dates et tes fichiers.")}</p>
       <button class="btn btn-small empty-action" type="button" onclick="HelvyxUI.openInstallerWizard()">${icons.add}<span>${t("Ajouter une source")}</span></button></div>`;
   }

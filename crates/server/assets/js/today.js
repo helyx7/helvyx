@@ -144,7 +144,7 @@
         ${stats?.days?.length ? `<section class="panel max-tablet:order-8" data-fold="week" aria-labelledby="weekGraphHeading">${rubric("weekGraphHeading", t("Sept derniers jours"))}${dayBars(stats.days.slice(-7))}</section>` : ""}
         <section class="panel max-tablet:order-9" data-fold="recent" aria-labelledby="recentHeading">
           ${rubric("recentHeading", t("Récemment reçu"), plural(dashboard.totals.items, "élément"))}
-          <div class="activity-list">${recent.map((item) => itemRow(item, true)).join("") || emptyHtml(t("Rien de reçu pour l’instant."), t("Les éléments de tes sources arrivent ici après une synchro."), t("Voir les sources"), () => navigate("settings"))}</div>
+          <div class="activity-list">${recent.map((item) => itemRow(item, true)).join("") || emptyHtml(t("Rien de reçu pour l’instant"), t("Les éléments de tes sources arrivent ici après une synchro."), t("Voir les sources"), () => navigate("settings"))}</div>
           <div class="${foot}"><button class="btn btn-quiet -ms-[calc(var(--space-2)+1px)]" type="button" onclick="HelvyxUI.navigate('inbox')">${t("Tout voir")}</button><span class="panel-count">${plural(Number(dashboard.totals.unread) || 0, "non lu", "non lus")}</span></div>
         </section>
       </div>

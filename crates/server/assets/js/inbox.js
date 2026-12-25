@@ -113,9 +113,9 @@
       return;
     }
     const groups = data.sources.map((src) => ({ src, rows: inbox.items.filter((i) => (i.source_id ?? null) === src.id) })).filter((g) => g.rows.length);
-    const row = (item) => `<div class="inbox-row${item.status === "new" ? " is-new" : ""}" data-id="${Number(item.id)}" aria-current="${item.id === inbox.active}">
+    const row = (item) => `<div class="inbox-row${item.status === "new" ? " is-new" : ""}" data-id="${Number(item.id)}">
         <label class="inbox-check"><input type="checkbox" ${inbox.selected.has(item.id) ? "checked" : ""} aria-label="${t("Choisir « {0} »", [esc(item.title)])}"></label>
-        <button class="inbox-open" type="button"><span class="inbox-title">${esc(item.title)}</span>
+        <button class="inbox-open" type="button" aria-current="${item.id === inbox.active}"><span class="inbox-title">${esc(item.title)}</span>
           <span class="inbox-meta">${item.status === "new" ? `<span class="tag is-new">${t("Nouveau")}</span>` : ""}<span class="tag">${esc(kindLabel(item.kind))}</span>${item.due_at ? `<span class="tag">${esc(formatDate(item.due_at, { dateOnly: true }))}</span>` : ""}<span>${esc(formatDate(item.fetched_at, { dateOnly: true }))}</span></span></button>
       </div>`;
     page.innerHTML = `${pageHeader(t("Boîte de réception"), sub)}
@@ -140,7 +140,7 @@
     const sync = () => {
       page.querySelectorAll(".inbox-row").forEach((r) => {
         const id = Number(r.dataset.id);
-        r.setAttribute("aria-current", String(id === inbox.active));
+        r.querySelector(".inbox-open").setAttribute("aria-current", String(id === inbox.active));
         r.querySelector("input").checked = inbox.selected.has(id);
       });
       const n = inbox.selected.size;
@@ -212,7 +212,7 @@
       const at = inbox.items.findIndex((i) => i.id === inbox.active);
       const next = Math.min(inbox.items.length - 1, Math.max(0, at + (event.key === "j" ? 1 : -1)));
       inbox.active = inbox.items[next].id;
-      document.querySelectorAll(".inbox-row").forEach((r) => r.setAttribute("aria-current", String(Number(r.dataset.id) === inbox.active)));
+      document.querySelectorAll(".inbox-row").forEach((r) => r.querySelector(".inbox-open").setAttribute("aria-current", String(Number(r.dataset.id) === inbox.active)));
       document.querySelector(`.inbox-row[data-id="${inbox.active}"]`)?.scrollIntoView({ block: "nearest" });
       const side = document.getElementById("inboxSide");
       if (side && inboxWide()) { side.innerHTML = inboxPreview(inbox.items[next]); hydrateMarkdown(side); }

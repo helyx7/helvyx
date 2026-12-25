@@ -91,7 +91,7 @@
   }
 
   function noticesEmptyState() {
-    return `<div class="empty-state"><strong>${t("Aucun rappel pour l’instant.")}</strong><p>${t("Helvyx t’avertit 7, 3 et 1 jour avant une échéance, hors heures calmes.")}</p></div>`;
+    return `<div class="empty-state"><strong>${t("Aucun rappel pour l’instant")}</strong><p>${t("Helvyx t’avertit 7, 3 et 1 jour avant une échéance, hors heures calmes.")}</p></div>`;
   }
 
   function notifySwitch(key, label, help, checked) {
