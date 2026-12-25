@@ -1858,7 +1858,7 @@ async fn sync_source(
 
 async fn sync_all_sources(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let sources: Vec<Source> =
-        sqlx::query_as("SELECT * FROM sources WHERE enabled = 1 ORDER BY id")
+        sqlx::query_as("SELECT * FROM sources WHERE enabled = true ORDER BY id")
             .fetch_all(&state.pool)
             .await?;
     let count = sources.len();

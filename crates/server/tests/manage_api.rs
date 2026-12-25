@@ -863,7 +863,7 @@ async fn sync_schedule_settings_and_status() {
     assert_eq!(dash["sync"]["mode"], "daily");
     assert!(dash["sync"]["next_sync_at"].is_string());
 
-    sqlx::query("INSERT INTO sources (kind, name, config, enabled) VALUES ('ics','A','{\"url\":\"https://a.example/x\"}',1), ('ics','B','{\"url\":\"https://b.example/x\"}',0)")
+    sqlx::query("INSERT INTO sources (kind, name, config, enabled) VALUES ('ics','A','{\"url\":\"https://a.example/x\"}',true), ('ics','B','{\"url\":\"https://b.example/x\"}',false)")
         .execute(&app.state.pool)
         .await
         .unwrap();
