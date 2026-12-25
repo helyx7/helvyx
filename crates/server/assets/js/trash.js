@@ -8,7 +8,7 @@
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     if (!data) {
       page.innerHTML = `${pageHeader(t("Corbeille"), "")}
-        <section class="panel"><div class="empty-state"><strong>${t("La corbeille n’est pas disponible.")}</strong><p>${t("Mets Helvyx à jour sur le serveur pour l’utiliser.")}</p></div></section>`;
+        <section class="panel"><div class="empty-state"><strong>${t("La corbeille n’est pas disponible")}</strong><p>${t("Mets Helvyx à jour sur le serveur pour l’utiliser.")}</p></div></section>`;
       return;
     }
     const deleted = [
@@ -58,7 +58,7 @@
       : "";
     page.innerHTML = `${pageHeader(t("Corbeille"), facts, actions)}
       ${sections ? `<div class="trash-sections">${sections}</div>`
-        : `<section class="panel">${emptyHtml(t("Rien dans la corbeille."), t("Ce que tu supprimes, archives ou termines arrive ici."), t("Voir les tâches"), () => navigate("tasks"), vignette("trash"))}</section>`}`;
+        : `<section class="panel">${emptyHtml(t("Rien dans la corbeille"), t("Ce que tu supprimes, archives ou termines arrive ici."), t("Voir les tâches"), () => navigate("tasks"), vignette("trash"))}</section>`}`;
     page.querySelectorAll("[data-trash-action]").forEach((button) => button.addEventListener("click", () => {
       const row = button.closest("[data-trash-id]");
       const kind = row.dataset.trashKind;

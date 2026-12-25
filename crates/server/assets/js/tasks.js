@@ -417,11 +417,11 @@
     const tasks = (state.allTasks || []).filter((task) => taskMatchesFilter(task, state.taskFilter) && taskPassesFilters(task));
     if (!tasks.length) {
       const [title, hint, label, action] = {
-        today: [t("Rien d’autre prévu aujourd’hui."), t("Les tâches avec une échéance aujourd’hui apparaissent ici."), t("Voir toutes les tâches"), () => setTaskFilter("active")],
-        review: [t("Aucune échéance à décider."), t("Si une date passe, Helvyx te demandera quoi faire à la prochaine ouverture."), t("Voir les tâches actives"), () => setTaskFilter("active")],
-        done: [t("Aucune tâche terminée pour l’instant."), t("Une tâche terminée reste ici un moment, puis tu la retrouves dans la Corbeille."), t("Ouvrir la Corbeille"), () => navigate("trash")],
-        dismissed: [t("Aucune tâche retirée."), t("Retirer une tâche la masque seulement dans Helvyx ; la source reste intacte."), t("Ouvrir la Corbeille"), () => navigate("trash")],
-      }[state.taskFilter] || [t("Ta liste est vide."), t("Ajoute une tâche, ou transforme un événement du calendrier en action concrète."), t("Créer une tâche"), () => openTaskComposer()];
+        today: [t("Rien d’autre prévu aujourd’hui"), t("Les tâches avec une échéance aujourd’hui apparaissent ici."), t("Voir toutes les tâches"), () => setTaskFilter("active")],
+        review: [t("Aucune échéance à décider"), t("Si une date passe, Helvyx te demandera quoi faire à la prochaine ouverture."), t("Voir les tâches actives"), () => setTaskFilter("active")],
+        done: [t("Aucune tâche terminée pour l’instant"), t("Une tâche terminée reste ici un moment, puis tu la retrouves dans la Corbeille."), t("Ouvrir la Corbeille"), () => navigate("trash")],
+        dismissed: [t("Aucune tâche retirée"), t("Retirer une tâche la masque seulement dans Helvyx ; la source reste intacte."), t("Ouvrir la Corbeille"), () => navigate("trash")],
+      }[state.taskFilter] || [t("Ta liste est vide"), t("Ajoute une tâche, ou transforme un événement du calendrier en action concrète."), t("Créer une tâche"), () => openTaskComposer()];
       target.replaceChildren(emptyState(title, hint, label, action));
       target.firstElementChild.insertAdjacentHTML("afterbegin", vignette("check"));
       paintInspector();
@@ -447,7 +447,7 @@
     if (!pane) return;
     const rows = [...document.querySelectorAll("#taskList .task-row:not([hidden])")];
     const row = rows.find((entry) => Number(entry.dataset.taskId) === state.taskPick) || rows[0];
-    rows.forEach((entry) => entry.setAttribute("aria-current", String(entry === row)));
+    rows.forEach((entry) => entry.querySelector(".task-title").setAttribute("aria-current", String(entry === row)));
     const task = row && state.taskIndex.get(Number(row.dataset.taskId));
     state.taskPick = task ? Number(task.id) : null;
     pane.classList.toggle("is-new", chosen);

@@ -965,7 +965,7 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: var(-
 .inbox-group-title { display: flex; justify-content: space-between; gap: var(--space-3); margin: 0 0 var(--space-2); color: var(--text-soft); font-size: var(--fs-sm); font-weight: 500; }
 .inbox-group-title span { color: var(--faint); font-weight: 500; font-size: var(--fs-2xs); }
 .inbox-row { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 0; background: var(--surface); margin-bottom: 8px; }
-.inbox-row[aria-current="true"] { border-color: var(--accent); background: var(--surface-soft); }
+.inbox-row:has([aria-current="true"]) { border-color: var(--accent); background: var(--surface-soft); }
 .inbox-row.is-new .inbox-title { font-weight: 500; color: var(--text); }
 .inbox-check { display: grid; place-items: center; min-width: 44px; min-height: 44px; cursor: pointer; }
 .inbox-open { flex: 1; min-width: 0; display: grid; gap: 4px; padding: var(--space-2) var(--space-3) var(--space-2) 0; border: 0; background: none; color: inherit; text-align: start; cursor: pointer; font: inherit; }
@@ -1019,7 +1019,8 @@ button.task-mark.is-checked:hover { border-color: var(--good); background: var(-
 .note-tabs button:hover { color: var(--text); }
 .note-tabs button[aria-selected="true"] { background: var(--hover); color: var(--accent-text-strong); }
 .note-panes { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
-.note-panes[data-tab="write"] .note-preview, .note-panes[data-tab="preview"] .note-body-input { display: none; }
+.note-panes[data-tab="write"] .note-preview, .note-panes[data-tab="preview"] .note-write { display: none; }
+.note-write { display: grid; }
 .note-body-input { width: 100%; min-height: 50dvh; padding: var(--space-3) var(--space-4); border: 1px solid var(--field-line); border-radius: 0; background: var(--surface-sunken); color: var(--text); font: var(--fs-sm)/1.6 var(--font-code); resize: vertical; }
 .note-preview { min-height: 50dvh; padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: 0; background: var(--surface); overflow-wrap: anywhere; }
 .note-empty { padding: var(--space-8) var(--space-4); }
@@ -1667,7 +1668,7 @@ dialog.sheet { border-inline-start: 1px solid var(--ink); outline: 3px solid var
 .category-dot, .calendar-dot, .category-dot.is-meeting { flex: none; width: 10px; height: 10px; border: 1.5px solid var(--ink); border-radius: 0; background: hsl(var(--hue, 0) 60% 55%); }
 
 /* ---------- Boîte ---------- */
-.inbox-bar { top: calc(var(--stick) - 1px); padding: 8px 0; border-bottom: 1px solid var(--ink); } .inbox-row { margin: 0; border: 0; border-bottom: 1px solid var(--line); background: none; } .inbox-row[aria-current="true"] { border-color: var(--line); background: var(--hover); box-shadow: inset 3px 0 0 var(--ink); }
+.inbox-bar { top: calc(var(--stick) - 1px); padding: 8px 0; border-bottom: 1px solid var(--ink); } .inbox-row { margin: 0; border: 0; border-bottom: 1px solid var(--line); background: none; } .inbox-row:has([aria-current="true"]) { border-color: var(--line); background: var(--hover); box-shadow: inset 3px 0 0 var(--ink); }
 .inbox-group { margin: 0 0 24px; } .inbox-group-title { margin: 0; padding: 12px 0 var(--space-2); border-bottom: 1px solid var(--ink); color: var(--ink); font: var(--h3); } .inbox-group-title span { color: var(--ink2); font: 14px/20px var(--font); }
 .inbox-title { font: 400 16px/24px var(--font); white-space: normal; } .inbox-row.is-new .inbox-title { font-weight: 600; } .inbox-meta { gap: 0 var(--space-2); font: 13px/18px var(--font); } .inbox-meta .tag { font: inherit; } .inbox-meta .tag.is-new { color: var(--ink); }
 .inbox-side > * { position: sticky; top: calc(var(--stick) + 84px); } .inbox-side { position: static; align-self: stretch; padding: 16px 0 0 28px; border: 0; border-inline-start: 1px solid var(--line); background: none; } .inbox-preview-title { font: 500 26px/32px var(--font-display); } .inbox-preview-meta { font: 13px/18px var(--font); } .inbox-preview-body { max-width: 65ch; }

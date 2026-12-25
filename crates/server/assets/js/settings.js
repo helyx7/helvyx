@@ -147,7 +147,7 @@
   function aboutPane(config) {
     const update = config.update;
     const docs = [[t("Installer et mettre à jour le serveur"), "docs/exploitation/SERVER.md"], [t("Notifications ntfy"), "docs/exploitation/NTFY.md"], [t("Utiliser Helvyx sur Android"), "docs/guides/ANDROID.md"], [t("Accès à distance"), "docs/exploitation/REMOTE-ACCESS.md"]];
-    return `${settingsGroup("Version", [
+    return `${settingsGroup(t("Version"), [
       settingsRow("Helvyx", t("La version de ce serveur."), config.version ? versionPill() : `<span class="settings-value">${t("inconnue")}</span>`),
       settingsRow(t("Dernière vérification de mise à jour"), update ? esc(update.message || "") : t("Le serveur n’a pas encore vérifié les mises à jour."),
         update ? `<span class="settings-value">${esc(UPDATE_RESULTS[update.result] || update.result)} · ${esc(formatDate(update.at, { weekday: "short" }))}${update.version ? ` · ${esc(update.version)}` : ""}</span>` : `<span class="settings-value">${t("Jamais")}</span>`),
@@ -220,10 +220,10 @@
         <div><strong class="health-state-title">${esc(health.summary)}</strong>
         <p class="health-state-copy">${ok ? t("Sources, notifications, serveur et base sont en ordre.") : t("Chaque point ci-dessous dit quoi faire.")}</p></div>
       </div>
-      <div class="health-problems" id="healthProblems">${problems.map(problemRow).join("") || `<div class="empty-state"><strong>${t("Rien à régler.")}</strong><p>${t("Aucun problème détecté sur le hub.")}</p></div>`}</div>
+      <div class="health-problems" id="healthProblems">${problems.map(problemRow).join("") || `<div class="empty-state"><strong>${t("Rien à régler")}</strong><p>${t("Aucun problème détecté sur le hub.")}</p></div>`}</div>
       <div class="settings-group">
       ${health.passing?.length ? rollmenu("health-passing", t("Configuration : {0}{1}", [plural(health.passing.filter((c) => !c.unset).length, "vérification réussie", "vérifications réussies"), health.passing.some((c) => c.unset) ? ` · ${plural(health.passing.filter((c) => c.unset).length, "non configurée", "non configurées")}` : ""]), `<div class="settings-block">${health.passing.map((c) => settingsRow(esc(c.label), esc(c.detail), "")).join("")}</div>`) : ""}
-      ${settingsGroup("Sources", sourceRows)}
+      ${settingsGroup(t("Sources"), sourceRows)}
       ${settingsGroup(t("Notifications"), [
         settingsRow(t("Échecs sur 24 h"), t("Envois ntfy échoués."), `<span class="settings-value">${f.failed_sends}</span>`),
         settingsRow(t("En attente"), t("Notifications pas encore envoyées."), `<span class="settings-value">${f.pending}</span>`),
@@ -237,7 +237,7 @@
         settingsRow(t("Version déployée"), t("Dernière version installée par la mise à jour automatique."), `<span class="settings-value">${esc(f.update?.version || t("inconnue"))}</span>`),
       ].join(""))}
       ${settingsGroup(t("Base"), [
-        settingsRow("Migrations", t("Schéma appliqué sur la base."), `<span class="settings-value">${t("{0} sur {1}{2}", [f.migrations_applied, f.migrations_expected, f.migrations_latest ? ` ${t("· dernière {0}", [String(f.migrations_latest).padStart(4, "0")])}` : ""])}</span>`),
+        settingsRow(t("Migrations"), t("Schéma appliqué sur la base."), `<span class="settings-value">${t("{0} sur {1}{2}", [f.migrations_applied, f.migrations_expected, f.migrations_latest ? ` ${t("· dernière {0}", [String(f.migrations_latest).padStart(4, "0")])}` : ""])}</span>`),
         settingsRow(t("Taille"), t("Place prise par la base PostgreSQL."), `<span class="settings-value">${esc(dbSize)}</span>`),
         settingsRow(t("Intégrité"), t("Vérification de la base."), `<span class="settings-value">${f.integrity_ok ? "OK" : t("Échec")}</span>`),
       ].join(""))}
@@ -269,7 +269,7 @@
       sync: sourceErrors ? [plural(sourceErrors, "source en erreur", "sources en erreur"), true] : [plural(sources.length, "source")],
       agenda: [t("Flux ICS, rangement")],
       appearance: [t("Cet appareil")],
-      about: [config.version ? `Version ${config.version}` : "Version"],
+      about: [config.version ? `${t("Version")} ${config.version}` : t("Version")],
       account: [state.user?.username || ""],
       status: health.problems.length ? [t("{0} à régler", [plural(health.problems.length, "problème")]), true] : [t("Tout va bien")],
     };
@@ -289,7 +289,7 @@
       about: aboutPane(config),
       account: settingsGroup("", [
         settingsRow(t("Utilisateur"), t("Le compte connecté sur cet appareil."), `<span class="settings-value">${esc(state.user?.username || t("Compte Helvyx"))}</span>`),
-        settingsRow("Session", t("Ferme la session sur cet appareil."), `<button class="btn" type="button" onclick="HelvyxUI.logout()">${t("Se déconnecter")}</button>`),
+        settingsRow(t("Session"), t("Ferme la session sur cet appareil."), `<button class="btn" type="button" onclick="HelvyxUI.logout()">${t("Se déconnecter")}</button>`),
       ].join("")),
       status: healthPane(health, settings),
     };
