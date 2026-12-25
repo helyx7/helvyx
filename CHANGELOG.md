@@ -3,6 +3,15 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.4.1.2] - 2026-12-25
+
+- **Live refresh (`LISTEN`/`NOTIFY`)**: CLI commands (`sync`, `source add-local`, `source add-ics`, `source remove`) emit `NOTIFY helvyx_refresh` with an empty payload, and `serve` forwards updates to open SSE streams using a dedicated 1-connection listener pool (#133).
+- **Office document search**: Local folder ingest extracts bounded plain text from `.docx`, `.xlsx`, `.ods`, and `.csv` documents and excludes binary Office MIME types from raw UTF-8 reading. Legacy `.xls` is safely skipped with a warning and PDF remains title-only (#128).
+- **Reminders**: Date-only tasks no longer show `23:59` in any of the four reminder texts (#144); ongoing multi-day and overnight events appear in the daily digest (#145); task descriptions strip Markdown safely after checking secret markers (#155).
+- **Accessibility & copy**: Note tabs in Notes & Docs and the event dialog use `aria-controls`, a wrapped `role="tabpanel"` around `<textarea>`, roving `tabindex`, and `ArrowLeft`/`ArrowRight`/`Home`/`End` navigation; `aria-current="true"` moved to focusable buttons in Inbox and Tasks; empty-state titles drop trailing periods, apostrophes are deduplicated, Settings labels use `t()`, and Statistics empty text is updated (#157).
+- **PWA cache**: Bumped shell cache from `helvyx-shell-v37` to `helvyx-shell-v38`.
+- **Docs & config**: PostgreSQL 17 to 18 upgrade guides in `SERVER.md` and `DOCKER.md` (#134), updated `README.md` search line and `CONTRIBUTING.md` private-words guide (#158), updated `.greptile/config.json` (#31), `MAP.md`, and domain docs.
+
 ## [0.4.1.1] - 2026-12-24
 
 - **Database rules**: PostgreSQL refuses unknown states and priorities, and notifications point to real tasks and events. Old invalid values are corrected first. Migration 0008 (#135).
