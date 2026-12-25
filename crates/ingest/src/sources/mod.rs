@@ -18,6 +18,7 @@ pub mod forge;
 pub mod ics;
 pub mod local;
 pub mod obsidian_parse;
+pub mod office_text;
 pub mod rss;
 pub mod vault_tasks;
 pub mod webdav;

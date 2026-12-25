@@ -998,6 +998,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "async-trait",
+ "calamine",
  "chrono",
  "chrono-tz",
  "helvyx-core",
@@ -1016,6 +1017,7 @@ dependencies = [
  "tracing",
  "url",
  "walkdir",
+ "zip",
 ]
 
 [[package]]

@@ -10,7 +10,7 @@
     },
     {
       "id": "migrations-append-only",
-      "rule": "Ne jamais modifier une migration déjà appliquée (crates/core/migrations) : ajouter un nouveau fichier 000N_*.sql.",
+      "rule": "Ne jamais modifier une migration déjà appliquée (crates/core/migrations-pg) : ajouter un nouveau fichier 000N_*.sql.",
       "severity": "high"
     },
     {
@@ -25,7 +25,7 @@
     },
     {
       "id": "french-ui",
-      "rule": "Textes d'interface et messages d'erreur utilisateur en français ; code et identifiants en anglais.",
+      "rule": "Textes d'interface bilingues FR/EN via i18n.js (clé française, traduction anglaise dans EN) ; erreurs utilisateur en français ; code et identifiants en anglais.",
       "severity": "medium"
     }
   ]

@@ -14,7 +14,7 @@
 
 - Self-hosted personal hub (single Rust binary + PostgreSQL, tested on 17 and 18 + PWA with no front-end build to run) with a French or English interface.
 - Pulls calendars, tasks, files, feeds, and issues from ICS, CalDAV, WebDAV, RSS, GitHub, GitLab, and local folders (e.g., Obsidian vaults). Sources are read, never written back to.
-- Keeps your notes linked to events and documents, with accent-insensitive search (note and task text, document names), overlap badges in Agenda, and phone reminders via ntfy.
+- Keeps your notes linked to events and documents, with accent-insensitive search (notes, tasks, Markdown/plain text files, Word (.docx), and spreadsheets (.xlsx, .ods), labelled "Found in the text"; PDF and legacy .xls by title only, #128), overlap badges in Agenda, and phone reminders via ntfy.
 - Runs privately on your own server under AGPL-3.0-or-later — inspectable and customizable.
 
 ## Why Helvyx?
@@ -41,7 +41,7 @@ Student deadlines are scattered across portals, calendars, meeting apps, and not
 - **Notes & Docs**: unified workspace with clean human-readable document titles (raw filenames kept quietly underneath), raised reader header panels, type/size/date/folder metadata, and previews for PDF, images, CSV, spreadsheets (XLSX, XLS, ODS), Word (DOCX), text, and Markdown
 - **Notes**: Markdown, `[[wikilinks]]` to notes and documents (including frontmatter links), backlinks, pinning, tags, and local draft recovery with conflict resolution across devices
 - **Clean titles everywhere**: the `Ctrl K` palette and dialogs show the same readable document titles, with the file type beside them
-- **Full-text search**: PostgreSQL GIN indexes, accent-insensitive prefix matching and French stemming. Documents are searched by name, not by content. Notes, tasks, and documents can be ordered by relevance, title matches first (the Notes page keeps its usual order)
+- **Full-text search**: PostgreSQL GIN indexes, accent-insensitive prefix matching and French stemming. Documents are found by title first, then by the text of text files (Markdown, plain text, CSV), Word (.docx), and spreadsheets (.xlsx, .ods) (labelled "Found in the text"). PDF and legacy .xls files are still found by title only (#128). Notes, tasks, and documents can be ordered by relevance, title matches first (the Notes page keeps its usual order)
 - **Inbox**: triage imported items — read, turn into a task, schedule, or archive
 
 **Stay notified**

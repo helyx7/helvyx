@@ -60,7 +60,7 @@ arrière.
      tâches à échéance.
 5. Le run est clôturé (`ok` ou `error`), `sources.last_*` est mis à jour.
 6. Un cycle de rappels tourne aussitôt ([Notifications](#notifications)).
-7. `broadcast` envoie `refresh` aux onglets ouverts via SSE.
+7. `broadcast` envoie `refresh` aux onglets ouverts via SSE. Depuis la CLI (`helvyx sync`, `helvyx source add-*/remove`), un `NOTIFY helvyx_refresh` PostgreSQL (charge utile vide) prévient le serveur, qui relaie `refresh` via `PgListener`.
 
 Propriétés importantes :
 

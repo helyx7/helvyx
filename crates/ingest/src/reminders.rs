@@ -9,6 +9,7 @@ use anyhow::Result;
 use chrono::{DateTime, Datelike, Duration, NaiveTime, Timelike, Utc};
 use chrono_tz::Tz;
 use helvyx_core::config::{KindSettings, parse_hhmm};
+use helvyx_core::ics::{all_day_end, whole_days_end};
 use helvyx_core::notifications::{
     self as store, ACTION_COMPLETE, ACTION_IGNORE, ACTION_REMIND_AGAIN, ACTION_SNOOZE_HOUR,
     ACTION_SNOOZE_TOMORROW, ActionTarget,
@@ -35,8 +36,10 @@ const REMIND_AGAIN_GRACE_MINUTES: i64 = 60;
 const VERY_IMPORTANT: i64 = 3;
 /// Longest description carried in a push body (public topic: keep it short).
 const DESCRIPTION_MAX: usize = 500;
+/// Only this much of a description is read for its Markdown: a huge imported body stays cheap.
+const MARKDOWN_MAX: usize = 20_000;
 
-/// A snoozed task: id, item id, title, due, remind at, description.
+/// A snoozed task: id, item id, title, due, remind at, description, all-day flag.
 type SnoozedRow = (
     i64,
     Option<i64>,
@@ -44,13 +47,15 @@ type SnoozedRow = (
     Option<DateTime<Utc>>,
     Stamp,
     Option<String>,
+    i64,
 );
 /// A task due soon: id, item id, title, due, description, all-day flag.
 type DueRow = (i64, Option<i64>, String, DateTime<Utc>, Option<String>, i64);
-/// An event for the digest: title, start, all-day flag, place, rule, deleted occurrences.
+/// An event for the digest: title, start, end, all-day flag, place, rule, deleted occurrences.
 type DigestEventRow = (
     String,
     DateTime<Utc>,
+    Option<DateTime<Utc>>,
     i64,
     Option<String>,
     Option<String>,
@@ -62,10 +67,223 @@ const TASK_DESCRIPTION_SQL: &str = "CASE WHEN tasks.description IS NULL
     THEN (SELECT body_md FROM items WHERE items.id = tasks.item_id)
     ELSE NULLIF(tasks.description, '') END";
 
-/// Appends the sanitized description to a push body, if there is one.
+/// Position of the first `close` that has no `open` before it in `chars`.
+fn unmatched(chars: impl Iterator<Item = (usize, char)>, open: char, close: char) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in chars {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            if depth == 0 {
+                return Some(i);
+            }
+            depth -= 1;
+        }
+    }
+    None
+}
+
+/// Length of a link address, its `)` included, in the text after `](`. Without a `)`, the address stops at
+/// the first space: it never takes the text or the link that follows.
+fn address_len(rest: &str) -> usize {
+    let rest = rest.lines().next().unwrap_or("");
+    // `<an address with spaces>`
+    let start = match rest.starts_with('<') {
+        true => rest.find('>').map_or(0, |i| i + 1),
+        false => 0,
+    };
+    let end = rest[start..]
+        .find(char::is_whitespace)
+        .map_or(rest.len(), |i| start + i);
+    let word = &rest[start..end];
+    if let Some(close) = unmatched(word.char_indices(), '(', ')') {
+        return start + close + 1;
+    }
+    // A title, or spaces in the address: the `)` comes later, before any other bracket.
+    match rest[end..].find(['(', '[', ')']).map(|i| end + i) {
+        Some(close) if !word.contains(')') && rest[close..].starts_with(')') => close + 1,
+        _ => end,
+    }
+}
+
+/// `[label](url)` and `![label](url)` give `label`; `[[target|alias]]` gives `alias`, `[[target]]` `target`.
+/// Inline code keeps its text (`tab[i](x)`).
+fn strip_links(text: &str) -> String {
+    let in_code = |s: &str, i: usize| code_spans(s).iter().any(|span| span.contains(&i));
+    let mut s = text.to_string();
+    let mut from = 0;
+    while let Some(mid) = s[from..].find("](").map(|i| from + i) {
+        let end = mid + 2 + address_len(&s[mid + 2..]);
+        // `public_text` finds `https://` glued to a label, but not `www.`: that address goes, even in code.
+        if in_code(&s, mid) && !s[mid..end].to_lowercase().contains("www.") {
+            from = mid + 2;
+            continue;
+        }
+        let Some(open) = unmatched(s[..mid].char_indices().rev(), ']', '[') else {
+            // Not a link, but still an address.
+            s.replace_range(mid..end, "");
+            from = mid;
+            continue;
+        };
+        let label = s[open + 1..mid].to_string();
+        from = open - usize::from(s[..open].ends_with('!'));
+        s.replace_range(from..end, &label);
+    }
+    let mut from = 0;
+    while let Some(start) = s[from..].find("[[").map(|i| from + i) {
+        if in_code(&s, start) {
+            from = start + 2;
+            continue;
+        }
+        // On one line only: `names_a_secret` reads the target line by line.
+        let line = s[start..].lines().next().unwrap_or("");
+        let Some(len) = line.find("]]") else {
+            from = start + line.len();
+            continue;
+        };
+        let inner = &s[start + 2..start + len];
+        let label = inner.rsplit('|').next().unwrap_or(inner).to_string();
+        let first = start - usize::from(s[..start].ends_with('!'));
+        s.replace_range(first..start + len + 2, &label);
+    }
+    s
+}
+
+/// Inline code: from a run of backticks to the next run of the same length.
+fn code_spans(s: &str) -> Vec<std::ops::Range<usize>> {
+    let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+    for (i, _) in s.match_indices('`') {
+        match runs.last_mut() {
+            Some(run) if run.end == i => run.end += 1,
+            _ => runs.push(i..i + 1),
+        }
+    }
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < runs.len() {
+        let close = (i + 1..runs.len()).find(|j| runs[*j].len() == runs[i].len());
+        if let Some(j) = close {
+            spans.push(runs[i].start..runs[j].end);
+            i = j;
+        }
+        i += 1;
+    }
+    spans
+}
+
+/// Removes the pairs of `mark` that frame a text, except in inline code. As in Markdown, a mark next to a
+/// space frames nothing (`2 * 3`), nor does an underscore inside a word (`file_name_v2`).
+fn strip_emphasis(s: &str, mark: &str) -> String {
+    let gap = |c: Option<char>| c.is_none_or(char::is_whitespace);
+    let in_word = |c: Option<char>| mark.starts_with('_') && c.is_some_and(char::is_alphanumeric);
+    let code = code_spans(s);
+    let mut cuts = Vec::new();
+    let mut open: Option<usize> = None;
+    for (i, _) in s.match_indices(mark) {
+        if code.iter().any(|span| span.contains(&i)) {
+            continue;
+        }
+        let before = s[..i].chars().next_back();
+        let after = s[i + mark.len()..].chars().next();
+        let framed = open.filter(|o| {
+            let inside = &s[o + mark.len()..i];
+            !gap(before) && !in_word(after) && inside.chars().any(|c| !mark.contains(c))
+        });
+        if let Some(start) = framed {
+            cuts.extend([start, i]);
+            open = None;
+        } else if !gap(after) && !in_word(before) {
+            open = Some(i);
+        }
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut from = 0;
+    for cut in cuts {
+        out.push_str(&s[from..cut]);
+        from = cut + mark.len();
+    }
+    out + &s[from..]
+}
+
+/// True when `public_text` drops this line for a password or a meeting code. The address of a link counts
+/// (`[[Mot de passe wifi|Wifi]] : 1234`), also written with `%20`. So does a word cut by marks, in inline
+/// code too (`pass**word**`), but `_` inside a word stays: `cmd_path` does not name `mdp`.
+fn names_a_secret(line: &str) -> bool {
+    let line = percent_encoding::percent_decode_str(line)
+        .decode_utf8_lossy()
+        .replace(['\n', '\r'], " ");
+    // The leading word survives unless the whole line is dropped.
+    let dropped = |line: &str| public_text(&format!("x {line}"), 1).is_empty();
+    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let unmarked: String = line
+        .char_indices()
+        .filter(|(i, c)| match c {
+            '*' | '`' => false,
+            '_' => word(line[..*i].chars().next_back()) && word(line[i + 1..].chars().next()),
+            _ => true,
+        })
+        .map(|(_, c)| c)
+        .collect();
+    dropped(&line) || dropped(&unmarked)
+}
+
+/// Markdown of a task description to plain text. Not `obsidian_parse::plain`: that one makes the keys of
+/// imported tasks, and drops every `*`.
+fn plain_description(raw: &str) -> String {
+    let raw: String = raw.chars().take(MARKDOWN_MAX).collect();
+    // Links and emphasis may run over the lines of one paragraph, not further.
+    let mut paragraphs: Vec<String> = Vec::new();
+    let mut open = false;
+    // Before the links go: their address may be what names the secret.
+    for line in raw.lines().filter(|l| !names_a_secret(l)) {
+        let mut text = line.trim();
+        while let Some(quoted) = text.strip_prefix('>') {
+            text = quoted.trim_start();
+        }
+        let after_marks = text.trim_start_matches('#');
+        let heading = (1..=6).contains(&(text.len() - after_marks.len()))
+            && (after_marks.is_empty() || after_marks.starts_with(char::is_whitespace));
+        if heading {
+            text = after_marks.trim_start();
+        }
+        let item = text
+            .strip_prefix(['-', '*', '+'])
+            .filter(|rest| rest.starts_with(char::is_whitespace));
+        if let Some(task) = item.and_then(|rest| {
+            ["[ ]", "[x]", "[X]"]
+                .iter()
+                .find_map(|mark| rest.trim_start().strip_prefix(mark))
+                .filter(|task| task.is_empty() || task.starts_with(char::is_whitespace))
+        }) {
+            text = task.trim_start();
+        }
+        let blank = text.is_empty();
+        match paragraphs.last_mut() {
+            Some(last) if open && !heading && item.is_none() && !blank => {
+                last.push('\n');
+                last.push_str(text);
+            }
+            _ => paragraphs.push(text.to_string()),
+        }
+        open = !heading && !blank;
+    }
+    paragraphs
+        .into_iter()
+        .map(|text| {
+            ["**", "__", "*", "_"]
+                .iter()
+                .fold(strip_links(&text), |text, mark| strip_emphasis(&text, mark))
+                .replace('`', "")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Appends the description of a task to a push body, if there is one. `public_text` comes last: it must
+/// see `password`, not `pass**word**`.
 fn with_description(body: String, description: Option<&str>) -> String {
     match description
-        .map(|d| public_text(d, DESCRIPTION_MAX))
+        .map(|d| public_text(&plain_description(d), DESCRIPTION_MAX))
         .filter(|d| !d.is_empty())
     {
         Some(d) => format!("{body}\n{d}"),
@@ -101,26 +319,32 @@ fn reminder_text(
     title: &str,
     days: i64,
     due_local: DateTime<Tz>,
+    all_day: bool,
 ) -> (String, String, i64, &'static str) {
-    let hour = due_local.format("%H:%M");
+    // A task with a date only is stored at 23:59: nobody chose that hour.
+    let hour = if all_day {
+        String::new()
+    } else {
+        due_local.format(" à %H:%M").to_string()
+    };
     let date = due_local.format("%d.%m");
     match days {
         0 => (
             format!("Aujourd'hui : {title}"),
-            format!("Échéance aujourd'hui à {hour}."),
+            format!("Échéance aujourd'hui{hour}."),
             4,
             "alarm_clock",
         ),
         1 => (
             format!("Demain : {title}"),
-            format!("Échéance demain ({date}) à {hour}."),
+            format!("Échéance demain ({date}){hour}."),
             4,
             "hourglass_flowing_sand",
         ),
         n => (
             format!("Dans {n} jours : {title}"),
             format!(
-                "Échéance le {} {date} à {hour}.",
+                "Échéance le {} {date}{hour}.",
                 weekday_fr(due_local.weekday())
             ),
             3,
@@ -201,7 +425,7 @@ pub async fn enqueue_due_reminders_at(
     let mut created = 0usize;
     let snoozed: Vec<SnoozedRow> = sqlx::query_as(
         &format!(
-            "SELECT id, item_id, title, due_at, remind_at, {TASK_DESCRIPTION_SQL} FROM tasks
+            "SELECT id, item_id, title, due_at, remind_at, {TASK_DESCRIPTION_SQL}, due_all_day FROM tasks
              WHERE status IN ('open', 'late') AND remind_at IS NOT NULL AND trashed_at IS NULL AND purged = 0
                AND remind_at <= $1
              ORDER BY remind_at LIMIT 100"
@@ -211,9 +435,14 @@ pub async fn enqueue_due_reminders_at(
     .fetch_all(pool)
     .await?;
 
-    for (task_id, item_id, title, due_at, remind_at, description) in snoozed {
+    for (task_id, item_id, title, due_at, remind_at, description, due_all_day) in snoozed {
+        let format = if due_all_day != 0 {
+            "%d.%m"
+        } else {
+            "%d.%m %H:%M"
+        };
         let due_text = due_at
-            .map(|due| due.with_timezone(&tz).format("%d.%m %H:%M").to_string())
+            .map(|due| due.with_timezone(&tz).format(format).to_string())
             .unwrap_or_else(|| "sans échéance".into());
         let result = sqlx::query(
             "INSERT INTO notifications
@@ -275,7 +504,11 @@ pub async fn enqueue_due_reminders_at(
             .bind(with_description(
                 format!(
                     "Échéance dépassée depuis le {}.\nTermine, garde en retard ou reporte cette tâche.",
-                    due_local.format("%d.%m à %H:%M")
+                    due_local.format(if due_all_day != 0 {
+                        "%d.%m"
+                    } else {
+                        "%d.%m à %H:%M"
+                    })
                 ),
                 description.as_deref(),
             ))
@@ -326,7 +559,7 @@ pub async fn enqueue_due_reminders_at(
         if !reminder_due(days, &leads) {
             continue;
         }
-        let (title, body, priority, tag) = reminder_text(&title, days, due_local);
+        let (title, body, priority, tag) = reminder_text(&title, days, due_local, due_all_day != 0);
         let body = with_description(body, description.as_deref());
         let result = sqlx::query(
             "INSERT INTO notifications
@@ -562,6 +795,33 @@ fn occurrences_today(
         .collect()
 }
 
+/// End of the occurrence of an event `start..end` that starts at `at`, in local time so that a clock change
+/// does not move it. Whole days end at the midnight after the last one.
+fn occurrence_end(
+    tz: Tz,
+    start: DateTime<Utc>,
+    end: Option<DateTime<Utc>>,
+    all_day: bool,
+    at: DateTime<Utc>,
+) -> DateTime<Utc> {
+    let local = |t: DateTime<Utc>| t.with_timezone(&tz).naive_local();
+    let Some(end) = end.filter(|e| *e > start) else {
+        return match all_day {
+            true => all_day_end(at, 1, tz).unwrap_or(at),
+            false => at,
+        };
+    };
+    if all_day {
+        let last = local(whole_days_end(start, end, tz)).date();
+        let days = (last - local(start).date()).num_days().max(1);
+        return all_day_end(at, days, tz).unwrap_or(at + (end - start));
+    }
+    let days = local(end).date() - local(start).date();
+    local_to_utc(tz, (local(at).date() + days).and_time(local(end).time()))
+        .filter(|e| *e > at)
+        .unwrap_or(at + (end - start))
+}
+
 /// A rendered daily digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Digest {
@@ -588,8 +848,8 @@ pub async fn build_digest(
     let end = local_to_utc(tz, (today + Duration::days(1)).and_time(NaiveTime::MIN))
         .unwrap_or(now + Duration::days(1));
 
-    let due_today: Vec<(String, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT title, due_at FROM tasks
+    let due_today: Vec<(String, DateTime<Utc>, i64)> = sqlx::query_as(
+        "SELECT title, due_at, due_all_day FROM tasks
          WHERE status IN ('open', 'late') AND due_at IS NOT NULL AND trashed_at IS NULL
            AND due_at >= $1 AND due_at < $2 AND $3
          ORDER BY due_at",
@@ -611,27 +871,60 @@ pub async fn build_digest(
     .fetch_all(pool)
     .await?;
 
+    let from = local_to_utc(tz, today.and_time(NaiveTime::MIN)).unwrap_or(now);
     let rows: Vec<DigestEventRow> = sqlx::query_as(
-        "SELECT title, start_at, all_day, location, rrule, exdates FROM events
+        "SELECT title, start_at, end_at, all_day, location, rrule, exdates FROM events
          WHERE hidden = 0 AND trashed_at IS NULL AND archived = 0 AND $3
-           AND start_at < $2 AND (rrule IS NOT NULL OR start_at >= $1)
+           AND start_at < $2 AND (rrule IS NOT NULL OR span && tstzrange($1, $2, '[)'))
          ORDER BY start_at, id",
     )
-    .bind(local_to_utc(tz, today.and_time(NaiveTime::MIN)).unwrap_or(now))
+    .bind(from)
     .bind(end)
     .bind(kinds.digest_events)
     .fetch_all(pool)
     .await?;
     let mut events = Vec::new();
-    for (title, start_at, all_day, location, rrule, exdates) in rows {
+    for (title, start_at, end_at, all_day, location, rrule, exdates) in rows {
+        let all_day = all_day != 0;
+        let end_of = |at| occurrence_end(tz, start_at, end_at, all_day, at);
         // As in the Agenda: a rule Helvyx cannot read shows its first date only.
-        let rule = rrule.filter(|r| helvyx_core::recurrence::RRule::parse(r, tz).is_ok());
-        let on = all_day != 0;
-        for at in occurrences_today(tz, start_at, rule.as_deref(), exdates.as_deref(), on, now) {
-            events.push((title.clone(), at, all_day, location.clone()));
+        let starts = match rrule.map(|r| helvyx_core::recurrence::RRule::parse(&r, tz)) {
+            // Two hours further back: a clock change can make an occurrence longer than the first.
+            Some(Ok(rule)) => rule.occurrences(
+                start_at,
+                end_of(start_at) - start_at,
+                tz,
+                from - Duration::hours(2),
+                end,
+                usize::MAX,
+            ),
+            _ => vec![start_at],
+        };
+        let excluded = helvyx_core::recurrence::parse_exdates(exdates.as_deref());
+        for at in starts {
+            let until = end_of(at);
+            if at >= end
+                || (at < from && until <= from)
+                || helvyx_core::recurrence::is_excluded(at, all_day, &excluded, tz)
+            {
+                continue;
+            }
+            let until = until.with_timezone(&tz);
+            let when = match (at < from, all_day) {
+                (false, true) => "journée".to_string(),
+                (false, false) => at.with_timezone(&tz).format("%H:%M").to_string(),
+                // The end of whole days is exclusive: the last day is the one before.
+                (true, true) => {
+                    let last = until.date_naive() - Duration::days(1);
+                    format!("jusqu'à {}", weekday_fr(last.weekday()))
+                }
+                (true, false) => format!("jusqu'à {}", until.format("%H:%M")),
+            };
+            events.push((title.clone(), at, when, location.clone()));
         }
     }
-    events.sort_by_key(|(_, at, _, _)| *at);
+    // What starts today comes first: long events must not push it behind « et N autre(s) ».
+    events.sort_by_key(|(_, at, _, _)| (*at < from, *at));
 
     if due_today.is_empty() && overdue.is_empty() && events.is_empty() {
         return Ok(None);
@@ -640,9 +933,13 @@ pub async fn build_digest(
     let mut lines = Vec::new();
     if !due_today.is_empty() {
         lines.push("À rendre aujourd'hui :".to_string());
-        for (title, due) in due_today.iter().take(6) {
-            let hour = due.with_timezone(&tz).format("%H:%M");
-            lines.push(format!("• {hour} {title}"));
+        for (title, due, all_day) in due_today.iter().take(6) {
+            if *all_day != 0 {
+                lines.push(format!("• {title}"));
+            } else {
+                let hour = due.with_timezone(&tz).format("%H:%M");
+                lines.push(format!("• {hour} {title}"));
+            }
         }
         if due_today.len() > 6 {
             lines.push(format!("… et {} autre(s)", due_today.len() - 6));
@@ -659,12 +956,7 @@ pub async fn build_digest(
     }
     if !events.is_empty() {
         lines.push("Agenda :".to_string());
-        for (title, start_at, all_day, location) in events.iter().take(6) {
-            let when = if *all_day != 0 {
-                "journée".to_string()
-            } else {
-                start_at.with_timezone(&tz).format("%H:%M").to_string()
-            };
+        for (title, _, when, location) in events.iter().take(6) {
             match location.as_deref().filter(|l| !l.trim().is_empty()) {
                 Some(l) => lines.push(format!("• {when} {title} ({l})")),
                 None => lines.push(format!("• {when} {title}")),
@@ -2935,5 +3227,311 @@ mod tests {
             .find(|(t, _)| t.contains("Note effacée"))
             .unwrap();
         assert!(!no_note.1.contains('\n'), "{}", no_note.1);
+    }
+
+    /// #144: a task with a date only is stored at 23:59, an hour nobody chose. A real 23:59 is shown.
+    #[tokio::test]
+    async fn only_a_chosen_hour_is_written_in_the_four_texts() {
+        let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
+        let tz = notifier.timezone();
+        // Thursday 10 December 2026, 08:00 in Zurich.
+        let at = |d, h, m| {
+            tz.with_ymd_and_hms(2026, 12, d, h, m, 0)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        let now = at(10, 8, 0);
+        for (all_day, name) in [(1i64, "date"), (0, "heure")] {
+            for (day, remind) in [
+                (9, None),
+                (10, None),
+                (11, None),
+                (13, None),
+                (20, Some(now)),
+            ] {
+                sqlx::query(
+                    "INSERT INTO tasks (title, due_at, due_all_day, remind_at, status)
+                     VALUES ($1, $2, $3, $4, 'open')",
+                )
+                .bind(format!("{name} {day}"))
+                .bind(at(day, 23, 59))
+                .bind(all_day)
+                .bind(remind)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        }
+        enqueue_due_reminders_at(&pool, &notifier, BASE, now)
+            .await
+            .unwrap();
+        let rows: Vec<(String, String, String)> =
+            sqlx::query_as("SELECT title, body, dedupe_key FROM notifications ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let body = |title: &str| {
+            let row = rows.iter().find(|(t, _, _)| t == title);
+            row.unwrap_or_else(|| panic!("{title}: {rows:?}")).1.clone()
+        };
+        let late = "\nTermine, garde en retard ou reporte cette tâche.";
+        for (title, text, hour) in [
+            ("Aujourd'hui : # 10", "Échéance aujourd'hui", " à 23:59"),
+            ("Demain : # 11", "Échéance demain (11.12)", " à 23:59"),
+            (
+                "Dans 3 jours : # 13",
+                "Échéance le dimanche 13.12",
+                " à 23:59",
+            ),
+            (
+                "Rappel : # 20",
+                "Tu as demandé ce rappel. Échéance : 20.12",
+                " 23:59",
+            ),
+            (
+                "En retard : # 9",
+                "Échéance dépassée depuis le 09.12",
+                " à 23:59",
+            ),
+        ] {
+            let end = if title.starts_with("En retard") {
+                late
+            } else {
+                ""
+            };
+            assert_eq!(body(&title.replace('#', "date")), format!("{text}.{end}"));
+            assert_eq!(
+                body(&title.replace('#', "heure")),
+                format!("{text}{hour}.{end}")
+            );
+        }
+        // The keys keep the stored hour: they are what stops a second push.
+        for key in [
+            "task:1:2026-12-09T22:59:00+00:00:overdue",
+            "task:2:2026-12-10:0",
+            "task:3:2026-12-11:1",
+        ] {
+            assert!(rows.iter().any(|(_, _, k)| k == key), "{key}: {rows:?}");
+        }
+
+        let digest = build_digest(&pool, tz, &KindSettings::default(), now)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(digest.body.contains("• date 10\n"), "{}", digest.body);
+        assert!(
+            digest.body.contains("• 23:59 heure 10\n"),
+            "{}",
+            digest.body
+        );
+    }
+
+    /// #145: an event is in the digest of each day it touches.
+    #[tokio::test]
+    async fn digest_lists_an_event_on_each_of_its_days() {
+        let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
+        let tz = notifier.timezone();
+        // March 2026: the 16th is a Monday, clocks change on the 29th.
+        let at = |d, h| {
+            tz.with_ymd_and_hms(2026, 3, d, h, 0, 0)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        for (title, start, end, all_day, rrule, exdates) in [
+            ("Voyage", at(16, 0), at(19, 0), 1i64, None, None),
+            ("Nuit", at(20, 22), at(21, 9), 0, None, None),
+            ("Soirée", at(22, 20), at(23, 0), 0, None, None),
+            (
+                "Stage",
+                at(3, 0),
+                at(5, 0),
+                1,
+                Some("FREQ=WEEKLY;UNTIL=20260331T000000Z"),
+                Some(r#"["2026-03-10","2026-03-17"]"#),
+            ),
+            (
+                "Garde",
+                at(7, 22),
+                at(8, 9),
+                0,
+                Some("FREQ=WEEKLY;INTERVAL=3"),
+                None,
+            ),
+        ] {
+            sqlx::query(
+                "INSERT INTO events (uid, title, start_at, end_at, all_day, rrule, exdates)
+                 VALUES ($1, $1, $2, $3, $4, $5, $6)",
+            )
+            .bind(title)
+            .bind(start)
+            .bind(end)
+            .bind(all_day)
+            .bind(rrule)
+            .bind(exdates)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for (day, lines) in [
+            (15, None),
+            (16, Some("• journée Voyage")),
+            (17, Some("• jusqu'à mercredi Voyage")),
+            (18, Some("• jusqu'à mercredi Voyage")),
+            (19, None),
+            (20, Some("• 22:00 Nuit")),
+            (21, Some("• jusqu'à 09:00 Nuit")),
+            (22, Some("• 20:00 Soirée")),
+            (23, None),
+            (24, Some("• journée Stage")),
+            (25, Some("• jusqu'à mercredi Stage")),
+            (26, None),
+            (28, Some("• 22:00 Garde")),
+            (29, Some("• jusqu'à 09:00 Garde")),
+            (30, None),
+        ] {
+            let digest = build_digest(&pool, tz, &KindSettings::default(), at(day, 7))
+                .await
+                .unwrap();
+            assert_eq!(
+                digest.map(|d| d.body),
+                lines.map(|l| format!("Agenda :\n{l}")),
+                "{day} March"
+            );
+        }
+    }
+
+    /// Six long events do not hide what starts today.
+    #[tokio::test]
+    async fn digest_puts_what_starts_today_before_running_events() {
+        let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
+        let now = Utc.with_ymd_and_hms(2026, 3, 17, 6, 0, 0).unwrap();
+        for i in 0..6 {
+            sqlx::query(
+                "INSERT INTO events (uid, title, start_at, end_at) VALUES ($1, $1, $2, $3)",
+            )
+            .bind(format!("Long {i}"))
+            .bind(now - Duration::days(2))
+            .bind(now + Duration::hours(2))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        insert_event(&pool, "Examen", now + Duration::hours(3), 0).await;
+        let digest = build_digest(&pool, notifier.timezone(), &KindSettings::default(), now)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            digest
+                .body
+                .starts_with("Agenda :\n• 10:00 Examen\n• jusqu'à 09:00 Long 0\n"),
+            "{}",
+            digest.body
+        );
+        assert!(digest.body.ends_with("… et 1 autre(s)"), "{}", digest.body);
+    }
+
+    /// #155: the phone gets the text of the description, not its Markdown.
+    #[test]
+    fn task_description_is_sent_without_its_markdown() {
+        for (raw, sent) in [
+            ("**Apporter** le __classeur__", "Apporter le classeur"),
+            (
+                "*vite* et _bien_, ***très*** bien",
+                "vite et bien, très bien",
+            ),
+            ("lancer `cargo test`", "lancer cargo test"),
+            (
+                "le [formulaire](https://x.test/a_(b)?c=1) signé",
+                "le formulaire signé",
+            ),
+            (
+                "[**plan**](www.x.test/a), ![photo](img/a.png)",
+                "plan, photo",
+            ),
+            (
+                "[![logo](https://x.test/i)](https://x.test/b) ici",
+                "logo ici",
+            ),
+            ("[écrire](mailto:prof@ecole.test)", "écrire"),
+            ("[ouvert](https://x.test/a", "ouvert"),
+            (
+                "[ouvert](www.x.test/a puis la suite",
+                "ouvert puis la suite",
+            ),
+            (
+                "[Voir le\nformulaire](www.x.test/a) signé",
+                "Voir le\nformulaire signé",
+            ),
+            ("[un](www.x.test/(a) et [deux](www.x.test/b)", "un et deux"),
+            ("perdu](www.x.test/a) ici", "perdu ici"),
+            (
+                "[a](www.x.test/a \"Un titre\"), [b](<www.x.test/b c>), [c](mon plan.md)",
+                "a, b, c",
+            ),
+            ("`__init__` et `2*3*4`, **`a_b`**", "__init__ et 2*3*4, a_b"),
+            ("``x`*y*`` et *`z`* `seul *ici*", "x*y* et z seul ici"),
+            ("`pass**word**` : 1234\nSalle 4", "Salle 4"),
+            (
+                "pass**word** : 1234\npass__word__ : 1234\nSalle 4",
+                "Salle 4",
+            ),
+            ("_pass_*word* : 1234\nSalle 4", "Salle 4"),
+            (
+                "Corriger cmd_path avant lundi\nmy_md_page et `md_parser`",
+                "Corriger cmd_path avant lundi\nmy_md_page et md_parser",
+            ),
+            (
+                "`tab[i](x)` puis `[[ -f x ]]` et [[Cours|le cours]]",
+                "tab[i](x) puis [[ -f x ]] et le cours",
+            ),
+            (
+                "`[a](www.x.test/a)` et `[b](https://x.test/b)` fin",
+                "a et fin",
+            ),
+            (
+                "voir [[Cours/Maths|les maths]] et [[Accueil]]",
+                "voir les maths et Accueil",
+            ),
+            ("## Titre\n> cité\n> > # deux", "Titre\ncité\ndeux"),
+            ("- [ ] un\n- [x] deux\n  * [ ] trois", "un\ndeux\ntrois"),
+            ("un\n- [x]", "un"),
+            ("-[ ] collé\n- [x]y", "-[ ] collé\n- [x]y"),
+            (
+                "**Apporter le\nclasseur** et\n> _le\n> livre_",
+                "Apporter le\nclasseur et\nle\nlivre",
+            ),
+            ("*un\n\ndeux*\n- *a\n- b*", "*un\n\ndeux*\n- *a\n- b*"),
+            ("Salle 4\n[Accès salle](mdp.md) : 4321", "Salle 4"),
+            ("[Accès](Mot%20de%20passe.md) : 4321\nSalle 4", "Salle 4"),
+            ("[[Mot de passe wifi|Wifi]] : 1234\nSalle 4", "Salle 4"),
+            (
+                "[Cours 1234](https://x.test/j?passcode=99)\nSalle 4",
+                "Salle 4",
+            ),
+            ("- puce\n* puce\n#tag", "- puce\n* puce\n#tag"),
+            ("2 * 3 * 4 et file_name_v2", "2 * 3 * 4 et file_name_v2"),
+            ("5*3, __debut et a ** b", "5*3, __debut et a ** b"),
+            (
+                "Salle 4\npass**word** : 1234\nmot de `passe` : x",
+                "Salle 4",
+            ),
+        ] {
+            let body = if sent.is_empty() {
+                "Corps.".to_string()
+            } else {
+                format!("Corps.\n{sent}")
+            };
+            assert_eq!(with_description("Corps.".into(), Some(raw)), body, "{raw}");
+        }
+        // Cut after the cleaning: the marks and the address do not count.
+        let long = format!(
+            "[a](https://x.test/{}) {}",
+            "u".repeat(600),
+            "**é** ".repeat(600)
+        );
+        let sent = with_description(String::new(), Some(&long));
+        assert_eq!(sent.chars().count(), 1 + DESCRIPTION_MAX);
+        assert!(sent.starts_with("\na é é"), "{sent}");
     }
 }

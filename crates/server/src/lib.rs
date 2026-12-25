@@ -42,6 +42,7 @@ use helvyx_notify::Notifier;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use sqlx::postgres::{PgListener, PgPoolOptions};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -2297,6 +2298,44 @@ pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
         shutdown: Arc::new(shutdown),
         enrichment,
     })
+}
+
+/// Refresh the open pages when another process (the CLI) changes the data. Ends on shutdown.
+pub async fn listen_for_refresh(state: AppState) {
+    // A connection of its own: a listener keeps it for good, and `state.pool` is for requests.
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(10))
+        .connect_lazy_with((*state.pool.connect_options()).clone());
+    let forward = async {
+        loop {
+            let Err(e) = forward_refreshes(&pool, &state.tx).await;
+            tracing::warn!("listening for refreshes failed, trying again: {e}");
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+    };
+    let mut stop = state.shutdown.subscribe();
+    tokio::select! {
+        _ = stop.wait_for(|down| *down) => {}
+        () = forward => {}
+    }
+}
+
+async fn forward_refreshes(
+    pool: &PgPool,
+    tx: &broadcast::Sender<String>,
+) -> Result<Infallible, sqlx::Error> {
+    let mut listener = PgListener::connect_with(pool).await?;
+    listener.listen(db::REFRESH_CHANNEL).await?;
+    loop {
+        // Also right after LISTEN, and on `None` (connection lost, then made again):
+        // a notification sent while nobody listened is gone.
+        let _ = tx.send("refresh".into());
+        if listener.try_recv().await?.is_none() {
+            // A connection that keeps dropping must not flood the pages.
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+    }
 }
 
 #[allow(dead_code)]

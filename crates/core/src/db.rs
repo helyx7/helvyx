@@ -9,6 +9,9 @@ use std::time::Duration;
 
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations-pg");
 
+/// PostgreSQL channel that tells a running hub that another process changed the data.
+pub const REFRESH_CHANNEL: &str = "helvyx_refresh";
+
 /// Open the hub's database, bring its schema up to date and fill in the defaults.
 pub async fn connect(cfg: &Config) -> Result<PgPool> {
     cfg.ensure_dirs()?;
@@ -46,6 +49,18 @@ pub async fn open(cfg: &Config) -> Result<PgPool> {
         .connect_with(opts)
         .await
         .with_context(|| format!("connexion à PostgreSQL ({place})"))
+}
+
+/// Ask the running hub, if any, to refresh its open pages. The payload stays empty: every role
+/// of the database can listen. A failure is only logged, the change itself is already saved.
+pub async fn notify_refresh(pool: &PgPool) {
+    if let Err(e) = sqlx::query("SELECT pg_notify($1, '')")
+        .bind(REFRESH_CHANNEL)
+        .execute(pool)
+        .await
+    {
+        tracing::warn!("asking the hub to refresh failed: {e}");
+    }
 }
 
 /// `17.2`; `None` when the server does not answer.

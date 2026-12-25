@@ -198,6 +198,9 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
         cfg.sync.run_on_start,
     ));
 
+    // Changes made by other processes (`helvyx sync`, `helvyx source …`) reach the open pages.
+    tokio::spawn(helvyx_server::listen_for_refresh(state.clone()));
+
     // Notification worker: reminders 7/3/1, overdue push, daily digest,
     // then send what is due. Every minute so the digest is on time; each
     // tick is a few indexed queries.
@@ -369,7 +372,10 @@ async fn source(cmd: SourceCmd) -> Result<()> {
             )
             .await
             {
-                Ok(_) => println!("source locale ajoutée : {name}"),
+                Ok(_) => {
+                    db::notify_refresh(&pool).await;
+                    println!("source locale ajoutée : {name}")
+                }
                 Err(SourceError::Duplicate(id)) => {
                     println!("source locale déjà présente (#{id}) : {name}")
                 }
@@ -391,7 +397,10 @@ async fn source(cmd: SourceCmd) -> Result<()> {
             )
             .await
             {
-                Ok(_) => println!("source ICS ajoutée : {name} ({})", manage::url_hint(&url)),
+                Ok(_) => {
+                    db::notify_refresh(&pool).await;
+                    println!("source ICS ajoutée : {name} ({})", manage::url_hint(&url))
+                }
                 Err(SourceError::Duplicate(id)) => {
                     println!("source ICS déjà présente (#{id}) : {name}")
                 }
@@ -419,6 +428,7 @@ async fn source(cmd: SourceCmd) -> Result<()> {
         }
         SourceCmd::Remove { id } => match manage::remove(&pool, &cfg.paths.data_dir, id).await {
             Ok((name, items)) => {
+                db::notify_refresh(&pool).await;
                 println!("source supprimée : {name} (#{id}) et ses {items} élément(s) importé(s)")
             }
             Err(SourceError::NotFound) => bail!("source {id} introuvable (helvyx source list)"),
@@ -446,12 +456,20 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
             .fetch_optional(&pool)
             .await?
             .with_context(|| format!("source {id} introuvable"))?;
-        vec![(s.name.clone(), engine.sync_source(&s).await)]
+        let guard = engine
+            .lock_sync()
+            .await
+            .context("verrou de synchronisation indisponible")?;
+        vec![(s.name.clone(), engine.sync_source_locked(&guard, &s).await)]
     } else {
         // A manual full sync counts for the schedule like an automatic one.
         let _ = helvyx_core::schedule::mark_full_sync(&pool, chrono::Utc::now()).await;
         engine.sync_all().await
     };
+    // Empty: no source, or the sync could not start. A failed source counts, its status changed.
+    if !outcomes.is_empty() {
+        db::notify_refresh(&pool).await;
+    }
 
     for (name, o) in outcomes {
         if quiet {
