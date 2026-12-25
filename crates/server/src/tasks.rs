@@ -4,6 +4,7 @@ use crate::{AppError, AppState, cancel_pending_task_reminders};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use helvyx_core::models::Task;
@@ -504,14 +505,30 @@ pub(crate) fn push_rank<'a>(qb: &mut QueryBuilder<'a, Postgres>, text: &'a str) 
     }
 }
 
-pub async fn list(
-    State(state): State<AppState>,
-    Query(q): Query<TaskQuery>,
-) -> Result<Json<Vec<TaskView>>, AppError> {
-    let windows = recent_windows(&state).await?;
-    let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(format!("{TASK_SELECT} WHERE "));
-    qb.push("trashed_at IS NULL AND purged = 0 AND ((")
-        .push(status_filter(&q, windows)?)
+/// Rows a list returns at most, whatever `limit` says.
+const MAX_LIMIT: i64 = 5000;
+
+/// `limit` and `offset` of a list, inside their bounds.
+pub(crate) fn page(limit: Option<i64>, offset: Option<i64>, default: i64) -> (i64, i64) {
+    (
+        limit.unwrap_or(default).clamp(1, MAX_LIMIT),
+        offset.unwrap_or(0).max(0),
+    )
+}
+
+/// Header with the number of rows that match the filters, on every page.
+pub(crate) fn total_count(total: i64) -> [(&'static str, String); 1] {
+    [("x-total-count", total.to_string())]
+}
+
+/// The `WHERE` of the list: the same for the count and for the page.
+fn push_filters<'a>(
+    qb: &mut QueryBuilder<'a, Postgres>,
+    q: &'a TaskQuery,
+    windows: RecentWindows,
+) -> Result<(), AppError> {
+    qb.push(" WHERE trashed_at IS NULL AND purged = 0 AND ((")
+        .push(status_filter(q, windows)?)
         .push(")");
     if q.recent_done {
         qb.push(format!(
@@ -556,10 +573,25 @@ pub async fn list(
     if let Some(e) = q.event_id {
         qb.push(" AND event_id = ").push_bind(e);
     }
-    let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
-    if let Some(text) = text {
-        push_search(&mut qb, text, &["title", "description"]);
+    if let Some(text) = search_text(q) {
+        push_search(qb, text, &["title", "description"]);
     }
+    Ok(())
+}
+
+fn search_text(q: &TaskQuery) -> Option<&str> {
+    q.q.as_deref().map(str::trim).filter(|t| !t.is_empty())
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    Query(q): Query<TaskQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let windows = recent_windows(&state).await?;
+    let mut count: QueryBuilder<Postgres> = QueryBuilder::new("SELECT count(*) FROM tasks");
+    push_filters(&mut count, &q, windows)?;
+    let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(TASK_SELECT);
+    push_filters(&mut qb, &q, windows)?;
     let desc = match q.order.as_deref() {
         None => None,
         Some("asc") => Some(false),
@@ -574,7 +606,7 @@ pub async fn list(
         }
     };
     qb.push(" ORDER BY ");
-    if let (Some(text), None) = (text, &q.sort) {
+    if let (Some(text), None) = (search_text(&q), &q.sort) {
         push_rank(&mut qb, text);
     }
     let order = match q.sort.as_deref().unwrap_or("due") {
@@ -596,13 +628,13 @@ pub async fn list(
         }
     };
     qb.push(order);
-    qb.push(" LIMIT ")
-        .push_bind(q.limit.unwrap_or(300).clamp(1, 500));
-    qb.push(" OFFSET ").push_bind(q.offset.unwrap_or(0).max(0));
+    let (limit, offset) = page(q.limit, q.offset, 300);
+    qb.push(" LIMIT ").push_bind(limit);
+    qb.push(" OFFSET ").push_bind(offset);
+    let total: i64 = count.build_query_scalar().fetch_one(&state.pool).await?;
     let rows: Vec<Task> = qb.build_query_as().fetch_all(&state.pool).await?;
-    Ok(Json(
-        views(&state.pool, state.notifier.timezone(), rows).await?,
-    ))
+    let tasks = views(&state.pool, state.notifier.timezone(), rows).await?;
+    Ok((total_count(total), Json(tasks)))
 }
 
 pub async fn tags(State(state): State<AppState>) -> Result<Json<Vec<Value>>, AppError> {
