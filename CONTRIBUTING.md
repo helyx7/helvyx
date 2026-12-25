@@ -9,6 +9,14 @@ requests sont les bienvenues, même petites.
 - Pour une faille de sécurité, **n'ouvre pas d'issue** : voir [SECURITY.md](SECURITY.md).
 - Lis `AGENTS.md` (façon de travailler, garde-fous) et `docs/comprendre/ARCHITECTURE.md` (crates, flux, API).
 
+## Mots privés
+
+1. Crée `~/.config/helvyx/private-words`, un nom par ligne (les lignes `#` sont ignorées). Exemple inventé : `EcoleExemple`, `ServeurTest`.
+2. Garde ce fichier sur ton ordinateur : ne l'ajoute jamais au dépôt et ne le colle jamais dans une issue.
+3. `HELVYX_PRIVATE_WORDS` permet de choisir un autre fichier.
+4. `bash scripts/verify-pr.sh --hygiene` lance uniquement ce contrôle ; il affiche le fichier et la ligne, jamais le mot.
+5. Pour un faux positif, termine la ligne par `verify-pr: ignore`.
+
 ## Construire et tester
 
 ```bash

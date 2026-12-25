@@ -71,3 +71,5 @@ Corriger la date, la priorité ou le titre d'une ligne met à jour la même tâc
 différentes sont deux tâches. Une ligne disparue ne supprime rien : la tâche reste, marquée « absente de la note », et la
 marque part si la ligne revient. Un dossier vide ou lu à moitié ne marque rien. Helvyx n'écrit jamais dans le coffre.
 Format exact : `crates/ingest/src/sources/obsidian_parse.rs` (lecture) et `vault_tasks.rs` (suivi des lignes).
+
+Pour la recherche plein texte (#128), Helvyx extrait aussi le texte des fichiers Word (`.docx`) et des tableurs (`.xlsx`, `.ods`) jusqu'à 200 000 caractères (les anciens `.xls` et les PDF restent cherchés par titre seulement) (50 Mio décompressés et 5 000 entrées ZIP au plus ; 15 Mio en entrée, 8 feuilles et 50 000 cellules pour les tableurs). Un fichier corrompu, chiffré ou trop lourd est importé sans texte et n'arrête jamais la synchro.

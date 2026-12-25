@@ -124,7 +124,8 @@ Chaque champ a son propriétaire ([ADR-016](../decisions/DECISIONS.md#adr-016--�
 
 ## Échéance
 
-`due_date` (date seule) est stockée à 23:59, heure locale, avec `due_all_day = 1` ;
+`due_date` (date seule) est stockée à 23:59, heure locale, avec `due_all_day = 1`
+(jamais affichée comme « 23:59 » dans les rappels ni le résumé du matin, #144 ; le Markdown de la description est retiré avant l'envoi, #155) ;
 `due_at` porte une heure. L'API refuse les deux ensemble. Heure locale =
 `calendar.timezone`. Modifier l'échéance par `PATCH` remet la tâche à `open`, accepte une date
 passée ou vide, et efface `remind_at`. `reschedule` prend une heure précise : `due_all_day` repasse à 0.

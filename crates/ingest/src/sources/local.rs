@@ -9,10 +9,11 @@ use chrono::Utc;
 use chrono_tz::Tz;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use walkdir::WalkDir;
 
 use super::obsidian_parse::Note;
-use super::{Fetched, IncomingDoc, IncomingItem, SourceFetcher};
+use super::{Fetched, IncomingDoc, IncomingItem, SourceFetcher, office_text};
 
 /// A file is read whole into memory.
 const MAX_FILE_MB: u64 = 50;
@@ -93,7 +94,7 @@ impl SourceFetcher for LocalFolder {
                 .first_or_octet_stream()
                 .to_string();
             let bytes = match tokio::fs::read(path).await {
-                Ok(b) => b,
+                Ok(b) => Arc::new(b),
                 Err(e) => {
                     tracing::warn!("skip {}: {e}", path.display());
                     skipped.push(format!("{rel} (illisible)"));
@@ -116,7 +117,20 @@ impl SourceFetcher for LocalFolder {
                 item.summary = (!note.warnings.is_empty()).then(|| note.warnings.join(". "));
                 item.raw = note_raw(&note);
             }
-            item.body_md = whole.map(|t| t.chars().take(200_000).collect());
+            item.body_md = match whole {
+                Some(t) => Some(t.chars().filter(|c| *c != '\0').take(200_000).collect()),
+                None if office_text::handles(path, &mime) => {
+                    let (path, mime, bytes) = (path.to_owned(), mime.clone(), bytes.clone());
+                    // Parsing a large file takes a while: not on the thread that serves the pages.
+                    tokio::task::spawn_blocking(move || office_text::extract(&path, &mime, &bytes))
+                        .await
+                        .unwrap_or_else(|e| {
+                            tracing::warn!("no text read from {}: {e}", item.external_id);
+                            None
+                        })
+                }
+                None => None,
+            };
             item.category = self.cfg.category.clone();
             item.url = Some(format!("file://{}", path.display()));
             item.docs.push(IncomingDoc {
@@ -126,7 +140,7 @@ impl SourceFetcher for LocalFolder {
                     .to_string_lossy()
                     .to_string(),
                 mime: Some(mime),
-                bytes,
+                bytes: Arc::unwrap_or_clone(bytes),
             });
             out.push(item);
         }
@@ -166,11 +180,21 @@ fn note_raw(note: &Note) -> Option<String> {
 }
 
 fn is_text(mime: &str) -> bool {
+    // Zips, even with an "+xml" suffix.
+    if mime.starts_with("application/vnd.openxmlformats-")
+        || mime.starts_with("application/vnd.oasis.opendocument.")
+    {
+        return false;
+    }
+    // "vnd.sun.xml.…" is a zip too: a vendor type is text by its suffix only.
+    let vendor = mime.starts_with("application/vnd.");
     mime.starts_with("text/")
-        || mime.contains("json")
-        || mime.contains("xml")
-        || mime.contains("csv")
-        || mime.contains("markdown")
+        || mime.ends_with("+json")
+        || mime.ends_with("+xml")
+        || !vendor
+            && ["json", "xml", "csv", "markdown"]
+                .iter()
+                .any(|name| mime.contains(name))
 }
 
 #[cfg(test)]
@@ -220,6 +244,64 @@ mod tests {
             Some("Propriétés illisibles, ligne 2")
         );
         assert_eq!(doc("a.txt").raw, None);
+    }
+
+    #[test]
+    fn office_files_are_not_text() {
+        for mime in [
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "application/vnd.oasis.opendocument.text",
+            "application/vnd.oasis.opendocument.spreadsheet",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+            "application/vnd.oasis.opendocument.text+xml",
+            "application/vnd.sun.xml.writer",
+            "application/vnd.ms-excel",
+            "application/msword",
+            "application/zip",
+        ] {
+            assert!(!is_text(mime), "{mime}");
+        }
+        for mime in [
+            "text/plain",
+            "text/csv",
+            "text/markdown",
+            "text/xml",
+            "application/xml",
+            "application/json",
+            "application/atom+xml",
+            "application/vnd.google-earth.kml+xml",
+        ] {
+            assert!(is_text(mime), "{mime}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_word_file_gives_its_text_and_a_broken_one_does_not_stop_the_sync() {
+        let root = std::env::temp_dir().join(format!("helvyx-office-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let docx = office_text::tests::zip_of(&[(
+            "word/document.xml",
+            "<w:p><w:r><w:t>Photosynthèse</w:t></w:r></w:p>",
+        )]);
+        std::fs::write(root.join("cours.docx"), &docx).unwrap();
+        std::fs::write(root.join("broken.xlsx"), b"PK\x03\x04\0").unwrap();
+        std::fs::write(root.join("notes.csv"), b"nom;note\0\nAda;6").unwrap();
+        let cfg = serde_json::json!({ "path": root }).to_string();
+        let source = LocalFolder::from_config(&cfg, chrono_tz::Europe::Zurich).unwrap();
+        let fetched = source.fetch().await.unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert!(fetched.complete && fetched.skipped.is_empty());
+        let items = fetched.items.unwrap();
+        let doc = |id: &str| items.iter().find(|i| i.external_id == id).unwrap();
+        assert_eq!(doc("cours.docx").body_md.as_deref(), Some("Photosynthèse"));
+        assert_eq!(doc("cours.docx").docs[0].bytes, docx);
+        assert_eq!(doc("broken.xlsx").body_md, None);
+        assert_eq!(doc("broken.xlsx").docs.len(), 1);
+        assert_eq!(doc("notes.csv").body_md.as_deref(), Some("nom;note\nAda;6"));
     }
 
     #[tokio::test]

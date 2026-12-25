@@ -26,6 +26,8 @@ sha2.workspace = true
 hex.workspace = true
 url.workspace = true
 quick-xml.workspace = true
+calamine.workspace = true
+zip.workspace = true
 percent-encoding = "2"
 
 [dev-dependencies]
