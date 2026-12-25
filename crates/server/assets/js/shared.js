@@ -5,6 +5,33 @@
     </header>`;
   }
 
+  // « Lire / Modifier » tabs of a note: click, arrows, Home and End. Only the chosen tab is in the Tab order.
+  // Returns the function that picks a tab by its data-note-tab; show(name) paints the panels.
+  function bindNoteTabs(root, show) {
+    const tabs = [...root.querySelectorAll("[data-note-tab]")];
+    const pick = (name) => {
+      tabs.forEach((tab) => {
+        const chosen = tab.dataset.noteTab === name;
+        tab.setAttribute("aria-selected", String(chosen));
+        tab.tabIndex = chosen ? 0 : -1;
+      });
+      show(name);
+    };
+    tabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => pick(tab.dataset.noteTab));
+      tab.addEventListener("keydown", (event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return; // Alt+Left is « Retour »
+        const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: -1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        const target = tabs.at(next % tabs.length);
+        target.focus();
+        pick(target.dataset.noteTab);
+      });
+    });
+    return pick;
+  }
+
   function isOverdue(task) {
     return task.status === "open" && task.due_at && new Date(task.due_at).getTime() < Date.now();
   }

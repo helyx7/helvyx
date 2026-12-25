@@ -63,10 +63,10 @@
     const categories = tasks.by_category || [];
     const categoryList = categories.length
       ? `<h3 class="stats-subtitle">${t("Par catégorie")}</h3><ul class="stats-list">${categories.map((c) => `<li><span class="stats-name">${esc(categoryName(c.category))}</span><span class="stats-figures">${t("{0} ouverte{1} · {2} terminée{3}", [statNumber(c.open), c.open > 1 ? "s" : "", statNumber(c.done), c.done > 1 ? "s" : ""])}</span></li>`).join("")}</ul>`
-      : statEmpty(t("Pas encore de tâches classées."), t("Ajoute une catégorie à une tâche pour la voir ici."));
+      : statEmpty(t("Pas encore de tâches classées"), t("Ajoute une catégorie à une tâche pour la voir ici."));
     return statPanel(
       t("Tâches"),
-      `${chart || statEmpty(t("Aucune tâche terminée sur 8 semaines."), t("Les tâches que tu termines apparaissent ici, semaine par semaine."))}
+      `${chart || statEmpty(t("Aucune tâche terminée sur 8 semaines"), t("Les tâches que tu termines apparaissent ici, semaine par semaine."))}
        <p class="stats-note">${delayText}</p>
        ${categoryList}`,
       done,
@@ -88,14 +88,14 @@
     const max = Math.max(0, ...modules.map((m) => Number(m.hours) || 0));
     const moduleList = modules.length
       ? `<h3 class="stats-subtitle">${t("Par module")}</h3><ul class="stats-list">${modules.map((m) => `<li class="stats-meter"><div class="stats-meter-head"><span class="stats-name">${esc(m.module)}</span><span class="stats-figures">${statNumber(m.hours, 1)} h</span></div>${statMeter(max ? m.hours / max : 0)}</li>`).join("")}</ul>`
-      : statEmpty(t("Rien de planifié sur ces 9 semaines."), t("Les événements avec une heure de début et de fin sont comptés. Les journées entières ne le sont pas."));
+      : statEmpty(t("Rien de planifié sur ces 9 semaines"), t("Les événements avec une heure de début et de fin sont comptés. Les journées entières ne le sont pas."));
     const unparsed = Number(courses.unparsed_series) || 0;
     const unparsedNote = unparsed > 0
       ? `<p class="stats-note">${t("{0} série{1} d’événements n’a pas pu être lue (règle de répétition inconnue) : {2} une seule fois.", [unparsed, unparsed > 1 ? "s" : "", unparsed > 1 ? t("elles comptent") : t("elle compte")])}</p>`
       : "";
     return statPanel(
       t("Temps planifié"),
-      `${chart || statEmpty(t("Aucune heure planifiée sur cette période."), t("Ajoute ou synchronise ton agenda pour voir la charge ici."))}
+      `${chart || statEmpty(t("Aucune heure planifiée sur cette période"), t("Ajoute ou synchronise ton agenda pour voir la charge ici."))}
        ${moduleList}${unparsedNote}`,
       total ? `${statNumber(total, 1)} h` : "",
     );
@@ -120,7 +120,7 @@
       : `<p class="stats-ok">${t("Aucune erreur de synchro sur 14 jours.")}</p>`;
     return statPanel(
       t("Imports"),
-      `${chart || statEmpty(t("Aucun élément importé sur 14 jours."), t("Les nouveaux éléments de tes sources apparaissent ici après une synchro."))}
+      `${chart || statEmpty(t("Aucun élément importé sur 14 jours"), t("Les nouveaux éléments de tes sources apparaissent ici après une synchro."))}
        ${sourceList}
        ${errorBlock}`,
       imported ? plural(imported, "élément") : "",
@@ -215,7 +215,7 @@
 
   // The only picture of the page.
   function leadEmpty() {
-    return `<div class="empty-state">${vignette("chart", {})}<strong>${t("Rien à afficher pour l’instant.")}</strong><p>${t("Calculées toutes seules à partir de tes tâches, agendas, imports et documents. Rien à saisir.")}</p>
+    return `<div class="empty-state">${vignette("chart", {})}<strong>${t("Rien à afficher pour l’instant")}</strong><p>${t("Elles se calculent d’après tes tâches, agendas, imports et documents.")}</p>
       <button class="btn empty-action" type="button" onclick="HelvyxUI.openTaskComposer()">${icons.add}<span>${t("Nouvelle tâche")}</span></button></div>`;
   }
 

@@ -21,7 +21,7 @@
             <span><span class="brand-name">Helvyx</span><span class="brand-caption">${t("Ton espace de travail personnel")}</span></span>
           </div>
           <h1 id="loginTitle">${t("Connexion")}</h1>
-          <label class="login-field">${t("Nom d'utilisateur")}
+          <label class="login-field">${t("Nom d’utilisateur")}
             <input name="username" autocomplete="username" required autofocus>
           </label>
           <label class="login-field">${t("Mot de passe")}
@@ -57,7 +57,7 @@
           return;
         }
         error.textContent = failure.message.includes("identifiants")
-          ? t("Nom d'utilisateur ou mot de passe incorrect.")
+          ? t("Nom d’utilisateur ou mot de passe incorrect.")
           : failure.message;
         button.disabled = false;
         button.textContent = t("Ouvrir Helvyx");
@@ -259,7 +259,7 @@
           </div>
         </div>
         <nav class="mobile-nav" aria-label="${t("Navigation mobile")}">
-          ${navButton("today", t("Aujourd'hui"), "today")}
+          ${navButton("today", t("Aujourd’hui"), "today")}
           ${navButton("tasks", t("Tâches"), "tasks", "", "overdue")}
           ${navButton("calendar", t("Agenda"), "calendar")}
           ${navButton("inbox", t("Boîte"), "inbox", "", true)}

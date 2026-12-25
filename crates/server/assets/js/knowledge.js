@@ -51,8 +51,8 @@
     const entries = knowledgeEntries();
     if (entries.length) return entries.map(knowledgeRowHtml).join("");
     return notesUI.q || notesUI.tag || notesUI.category || notesUI.filter === "linked"
-      ? emptyHtml(t("Rien ne correspond."), t("Essaie un autre mot ou retire un filtre."))
-      : emptyHtml(t("Rien ici pour l’instant."), t("Crée une note, ou ajoute un dossier de documents."), t("Ajouter une source"), () => openInstallerWizard("fichiers"), vignette("book"));
+      ? emptyHtml(t("Rien ne correspond"), t("Essaie un autre mot ou retire un filtre."))
+      : emptyHtml(t("Rien ici pour l’instant"), t("Crée une note, ou ajoute un dossier de documents."), t("Ajouter une source"), () => openInstallerWizard("fichiers"), vignette("book"));
   }
 
   function eventOptions(note) {
@@ -88,15 +88,15 @@
       <div class="link-chips" id="noteChips">${noteChipsHtml(note)}</div>
       <div class="note-tools">
         <div class="note-tabs" role="tablist" aria-label="${t("Lire ou modifier")}">
-          <button type="button" role="tab" id="noteTabPreview" aria-selected="${notesUI.tab === "preview"}">${t("Lire")}</button>
-          <button type="button" role="tab" id="noteTabWrite" aria-selected="${notesUI.tab === "write"}">${t("Modifier")}</button>
+          <button type="button" role="tab" id="noteTabPreview" data-note-tab="preview" aria-controls="notePreview" aria-selected="${notesUI.tab === "preview"}" tabindex="${notesUI.tab === "preview" ? 0 : -1}">${t("Lire")}</button>
+          <button type="button" role="tab" id="noteTabWrite" data-note-tab="write" aria-controls="noteWrite" aria-selected="${notesUI.tab === "write"}" tabindex="${notesUI.tab === "write" ? 0 : -1}">${t("Modifier")}</button>
         </div>
         <button class="btn btn-small btn-quiet note-pin-toggle" type="button" id="notePin" aria-pressed="${note.pinned ? "true" : "false"}">${icons.pushpin}<span>${note.pinned ? t("Épinglée") : t("Épingler")}</span></button>
         <button class="btn btn-small btn-quiet source-remove" type="button" id="noteDelete">${t("Supprimer")}</button>
       </div>
       <div class="note-panes" data-tab="${notesUI.tab}">
-        <textarea id="noteBody" class="note-body-input" spellcheck="true" aria-label="${t("Contenu en Markdown")}" placeholder="${t("Écris en Markdown. [[Titre]] relie une autre note.")}">${esc(note.body_md)}</textarea>
-        <div id="notePreview" class="note-preview obsidian-doc doc-rendered" aria-label="${t("Aperçu")}"></div>
+        <div id="noteWrite" class="note-write" role="tabpanel" aria-labelledby="noteTabWrite"><textarea id="noteBody" class="note-body-input" spellcheck="true" aria-label="${t("Contenu en Markdown")}" placeholder="${t("Écris en Markdown. [[Titre]] relie une autre note.")}">${esc(note.body_md)}</textarea></div>
+        <div id="notePreview" class="note-preview obsidian-doc doc-rendered" role="tabpanel" aria-labelledby="noteTabPreview"></div>
       </div>
       <section class="note-backlinks" id="noteBacklinks" aria-label="${t("Mentionné dans")}"></section>
     </div>`;
@@ -274,15 +274,11 @@
           await reload();
         } catch (failure) { toast(failure.message); }
       });
-      const setTab = (tab) => {
+      bindNoteTabs(main, (tab) => {
         notesUI.tab = tab;
         document.querySelector(".note-panes").dataset.tab = tab;
-        document.getElementById("noteTabWrite").setAttribute("aria-selected", String(tab === "write"));
-        document.getElementById("noteTabPreview").setAttribute("aria-selected", String(tab === "preview"));
         if (tab === "preview") renderNotePreview(body.value);
-      };
-      document.getElementById("noteTabWrite").addEventListener("click", () => setTab("write"));
-      document.getElementById("noteTabPreview").addEventListener("click", () => setTab("preview"));
+      });
       renderNotePreview(body.value);
       loadBacklinks(note.id);
     };
