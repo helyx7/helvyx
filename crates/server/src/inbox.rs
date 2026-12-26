@@ -2,10 +2,11 @@
 //! Actions: Lu, Créer une tâche, Planifier, Archiver, Corbeille (and Restaurer
 //! to undo). Documents and notes have their own views and never come here.
 
-use crate::tasks::{clean_title, resolve_due};
+use crate::tasks::{clean_title, page, resolve_due, total_count};
 use crate::{AppError, AppState};
 use axum::Json;
 use axum::extract::{Query, State};
+use axum::response::IntoResponse;
 use helvyx_core::inbox::INBOX_WHERE;
 use helvyx_core::models::Item;
 use helvyx_core::stamp::Stamp;
@@ -15,18 +16,23 @@ use serde_json::{Value, json};
 #[derive(Deserialize)]
 pub struct InboxQuery {
     source: Option<i64>,
+    limit: Option<i64>,
+    offset: Option<i64>,
 }
 
 pub async fn list(
     State(state): State<AppState>,
     Query(q): Query<InboxQuery>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<impl IntoResponse, AppError> {
+    let (limit, offset) = page(q.limit, q.offset, 500);
     let items: Vec<Item> = sqlx::query_as(&format!(
         "SELECT i.* FROM items i WHERE {INBOX_WHERE} AND ($1 IS NULL OR i.source_id = $2)
-         ORDER BY (i.status = 'new') DESC, i.fetched_at DESC, i.id DESC LIMIT 500"
+         ORDER BY (i.status = 'new') DESC, i.fetched_at DESC, i.id DESC LIMIT $3 OFFSET $4"
     ))
     .bind(q.source)
     .bind(q.source)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(&state.pool)
     .await?;
     // Groups: one per source, items without a source under "Autres".
@@ -41,6 +47,11 @@ pub async fn list(
     let (new, total) = helvyx_core::inbox::counts(&state.pool)
         .await
         .map_err(AppError::internal)?;
+    // The groups already hold the count of each source.
+    let filtered = match q.source {
+        None => total,
+        Some(id) => sources.iter().find(|s| s.0 == Some(id)).map_or(0, |s| s.2),
+    };
     let names: std::collections::HashMap<Option<i64>, String> = sources
         .iter()
         .map(|(id, name, _, _)| (*id, name.clone()))
@@ -54,7 +65,7 @@ pub async fn list(
             v
         })
         .collect();
-    Ok(Json(json!({
+    let body = json!({
         "items": items,
         "counts": { "new": new, "total": total },
         "sources": sources.iter().map(|(id, name, count, new)| json!({
@@ -64,7 +75,8 @@ pub async fn list(
             .await
             .map_err(AppError::internal)?
             .read_item_days,
-    })))
+    });
+    Ok((total_count(filtered), Json(body)))
 }
 
 #[derive(Deserialize)]

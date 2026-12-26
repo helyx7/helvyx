@@ -401,7 +401,7 @@ type SourceRow = (
 /// Read the facts from the database and the data directory.
 pub async fn gather(cfg: &Config, pool: &PgPool, now: DateTime<Utc>) -> Facts {
     let rows: Vec<SourceRow> = sqlx::query_as(
-        "SELECT s.id, s.name, s.kind, s.enabled <> 0, s.last_sync_at,
+        "SELECT s.id, s.name, s.kind, s.enabled, s.last_sync_at,
                 (SELECT max(r.finished_at) FROM sync_runs r WHERE r.source_id = s.id AND r.status = 'ok'),
                 s.last_status, s.last_error
              FROM sources s ORDER BY s.id",

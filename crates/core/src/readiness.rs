@@ -185,7 +185,7 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
 
     // A feed with unreadable events, or a folder with a file too large, still syncs (status ok): a warning, not an error.
     let unreadable: Vec<(String, String)> = sqlx::query_as(
-        "SELECT name, unreadable_note FROM sources WHERE enabled = 1 AND unreadable_note IS NOT NULL ORDER BY id",
+        "SELECT name, unreadable_note FROM sources WHERE enabled = true AND unreadable_note IS NOT NULL ORDER BY id",
     )
     .fetch_all(pool)
     .await

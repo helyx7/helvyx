@@ -509,4 +509,40 @@ mod tests {
             .unwrap_err();
         assert!(err.as_database_error().unwrap().is_check_violation());
     }
+
+    /// 0009 on a database in use: each source stays on or off, and a new one is on.
+    #[tokio::test]
+    async fn sources_boolean_migration_keeps_each_state() {
+        let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
+        let before = Migrator {
+            migrations: MIGRATOR.iter().filter(|m| m.version < 9).cloned().collect(),
+            ..Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO sources (kind, name, config, enabled) VALUES
+                 ('ics', 'off', '[1]', 0), ('ics', 'on', '[2]', 1);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        MIGRATOR.run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO sources (kind, name, config) VALUES ('ics', 'new', '[3]')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let states: Vec<(String, bool)> =
+            sqlx::query_as("SELECT name, enabled FROM sources ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            states,
+            [
+                ("off".into(), false),
+                ("on".into(), true),
+                ("new".into(), true)
+            ]
+        );
+    }
 }

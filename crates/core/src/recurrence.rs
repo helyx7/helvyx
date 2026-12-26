@@ -3,7 +3,9 @@
 //! Everything is computed in local wall-clock time (calendar timezone) so a
 //! 08:00 weekly task stays at 08:00 across DST changes.
 
-use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc, Weekday};
+use chrono::{
+    DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc, Weekday,
+};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
@@ -219,6 +221,26 @@ pub fn to_utc(tz: Tz, local: NaiveDateTime) -> Option<DateTime<Utc>> {
                 .earliest()
         })
         .map(|d| d.with_timezone(&Utc))
+}
+
+/// Can `to_utc` give nothing between `first` and `last`? Only where clocks jump by more
+/// than an hour (Troll each spring, Samoa's missing day in 2011).
+/// shortcut: one offset every 90 days, enough for every zone from 1975 on; sample more often
+/// if a zone ever undoes such a jump sooner.
+fn drops_local_times(tz: Tz, first: NaiveDateTime, last: NaiveDateTime) -> bool {
+    let offset = |t: NaiveDateTime| tz.offset_from_utc_datetime(&t).fix().local_minus_utc();
+    let end = last + Duration::days(1);
+    let mut at = first - Duration::days(1);
+    let mut before = offset(at);
+    while at < end {
+        at += Duration::days(90);
+        let after = offset(at);
+        if after - before > 3600 {
+            return true;
+        }
+        before = after;
+    }
+    false
 }
 
 // ---------------------------------------------------------------------------
@@ -491,7 +513,30 @@ impl RRule {
     ) -> Vec<DateTime<Utc>> {
         let mut out = Vec::new();
         let first = start.with_timezone(&tz).naive_local();
-        let mut emitted = 0u32;
+
+        // Skip ahead by whole steps to the last one that surely ends before `from`.
+        // The spare day covers any change of UTC offset.
+        let lead = (from - duration - Duration::days(1))
+            .with_timezone(&tz)
+            .naive_local()
+            .max(first);
+        let step = match self.freq {
+            Freq::Daily => Duration::days(self.interval as i64),
+            _ => Duration::weeks(self.interval as i64),
+        };
+        let mut skipped = ((lead - first).num_seconds() / step.num_seconds().max(1)) as i32;
+        if let Some(count) = self.count {
+            // COUNT needs the number of dates passed: one per step, unless BYDAY or a month
+            // decides (walked, 1000 dates at most) or the time zone dropped some of them.
+            skipped = skipped.min(count as i32);
+            if self.freq == Freq::Monthly
+                || !self.byday.is_empty()
+                || drops_local_times(tz, first, first + step * skipped)
+            {
+                skipped = 0;
+            }
+        }
+        let mut emitted = skipped as u32; // only read with COUNT
         let mut push = |local: NaiveDateTime, out: &mut Vec<DateTime<Utc>>| -> bool {
             let Some(utc) = to_utc(tz, local) else {
                 return true;
@@ -509,25 +554,13 @@ impl RRule {
             out.len() < max
         };
 
-        // Skip ahead cheaply for long-running daily/weekly series, by whole steps
-        // (only when COUNT does not need every instance counted).
-        let skip = |step: Duration| {
-            let lead = (from - duration - Duration::days(1))
-                .with_timezone(&tz)
-                .naive_local();
-            if self.count.is_some() || lead <= first {
-                return first;
-            }
-            first + step * ((lead - first).num_seconds() / step.num_seconds().max(1)) as i32
-        };
-
         match self.freq {
             Freq::Weekly if !self.byday.is_empty() => {
                 // The first instance is DTSTART itself, then every BYDAY day.
                 if !push(first, &mut out) {
                     return out;
                 }
-                let mut cursor = skip(Duration::weeks(self.interval as i64));
+                let mut cursor = first + step * skipped;
                 for _ in 0..20_000 {
                     cursor = next_weekly_byday(cursor, &self.byday, self.interval as i64);
                     if !push(cursor, &mut out) {
@@ -544,7 +577,13 @@ impl RRule {
                 let day = self.month_day.unwrap_or(first.day());
                 let month = self.month.unwrap_or(first.month());
                 let step = self.interval * if self.yearly { 12 } else { 1 };
-                for k in 0..5_000u32 {
+                // One step of margin. COUNT needs every date counted, so it walks from the start.
+                let months = (lead.year() - first.year()) * 12 + lead.month() as i32 - month as i32;
+                let k0 = match self.count {
+                    Some(_) => 0,
+                    None => (months.max(0) as u32 / step.max(1)).saturating_sub(1),
+                };
+                for k in k0..5_000u32 {
                     let (y, m) = add_months(first.year(), month, k * step);
                     let date = match self.nth {
                         Some((n, weekday)) => nth_weekday(y, m, n, weekday),
@@ -559,11 +598,7 @@ impl RRule {
                 }
             }
             _ => {
-                let step = match self.freq {
-                    Freq::Daily => Duration::days(self.interval as i64),
-                    _ => Duration::weeks(self.interval as i64),
-                };
-                let mut cursor = skip(step);
+                let mut cursor = first + step * skipped;
                 for _ in 0..20_000 {
                     if !push(cursor, &mut out) {
                         break;
@@ -966,6 +1001,198 @@ mod tests {
         );
         let got: Vec<String> = occ.into_iter().map(fmt).collect();
         assert_eq!(got, ["2026-12-01 23:00 Tue", "2026-12-02 23:00 Wed"]);
+    }
+
+    /// The definition, with no shortcut: every date from the first one, then the window.
+    fn plain_walk(
+        rule: &RRule,
+        start: DateTime<Utc>,
+        tz: Tz,
+        end: DateTime<Utc>,
+    ) -> Vec<DateTime<Utc>> {
+        let first = start.with_timezone(&tz).naive_local();
+        let mut dates = vec![first];
+        let mut day = first;
+        while day.and_utc() < end + Duration::days(2) {
+            let monday = |d: NaiveDateTime| {
+                d.date() - Duration::days(d.weekday().num_days_from_monday() as i64)
+            };
+            day += Duration::days(1);
+            let interval = rule.interval as i64;
+            let days = (day - first).num_days();
+            let months = (day.year() - first.year()) as i64 * 12 + day.month() as i64
+                - rule.month.unwrap_or(first.month()) as i64;
+            let hit = match rule.freq {
+                Freq::Daily => days % interval == 0,
+                Freq::Weekly if rule.byday.is_empty() => days % (7 * interval) == 0,
+                Freq::Weekly => {
+                    (monday(day) - monday(first)).num_days() / 7 % interval == 0
+                        && rule.byday.contains(&day.weekday())
+                }
+                Freq::Monthly => {
+                    months % (interval * if rule.yearly { 12 } else { 1 }) == 0
+                        && match rule.nth {
+                            Some((-1, w)) => {
+                                day.weekday() == w
+                                    && (day + Duration::days(7)).month() != day.month()
+                            }
+                            Some((n, w)) => {
+                                day.weekday() == w && (day.day() as i8 - 1) / 7 + 1 == n
+                            }
+                            None => day.day() == rule.month_day.unwrap_or(first.day()),
+                        }
+                }
+            };
+            if hit {
+                dates.push(day);
+            }
+        }
+        dates
+            .into_iter()
+            .filter_map(|d| to_utc(tz, d))
+            .take_while(|d| rule.until.is_none_or(|u| *d <= u))
+            .take(rule.count.unwrap_or(u32::MAX) as usize)
+            .collect()
+    }
+
+    fn assert_same_as_plain_walk(tz: Tz, starts: &[&str], windows: &[(&str, i64)]) {
+        let at = |s: &str| {
+            to_utc(
+                tz,
+                NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap(),
+            )
+            .unwrap()
+        };
+        let bases = [
+            "FREQ=DAILY",
+            "FREQ=DAILY;INTERVAL=3",
+            "FREQ=WEEKLY",
+            "FREQ=WEEKLY;INTERVAL=2",
+            "FREQ=WEEKLY;BYDAY=MO,WE",
+            "FREQ=WEEKLY;INTERVAL=3;BYDAY=SU",
+            "FREQ=MONTHLY",
+            "FREQ=MONTHLY;INTERVAL=5",
+            "FREQ=MONTHLY;BYMONTHDAY=31",
+            "FREQ=MONTHLY;BYDAY=5FR",
+            "FREQ=MONTHLY;INTERVAL=2;BYDAY=-1FR",
+            "FREQ=YEARLY",
+            "FREQ=YEARLY;INTERVAL=3",
+            "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29",
+            "FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU",
+            "FREQ=YEARLY;INTERVAL=2;BYMONTH=10;BYDAY=5SU",
+        ];
+        let limits = [
+            "",
+            ";COUNT=1",
+            ";COUNT=7",
+            ";COUNT=1000",
+            ";UNTIL=20180325T003000Z",
+            ";UNTIL=20201025",
+        ];
+        for start in starts.iter().map(|s| at(s)) {
+            for text in bases
+                .iter()
+                .flat_map(|b| limits.iter().map(move |l| format!("{b}{l}")))
+            {
+                let rule = RRule::parse(&text, tz).unwrap();
+                let whole = plain_walk(&rule, start, tz, at("2021-02-01 00:00"));
+                for (from, days) in windows {
+                    for day in 0..*days {
+                        let from = at(from) + Duration::days(day);
+                        // An hour, a stay over several days, one longer than a month.
+                        for hours in [1, 80, 1000] {
+                            let duration = Duration::hours(hours);
+                            for (width, max) in [(1, usize::MAX), (45, 2)] {
+                                let to = from + Duration::days(width);
+                                let expected: Vec<_> = whole
+                                    .iter()
+                                    .copied()
+                                    .filter(|s| *s < to && *s + duration > from)
+                                    .take(max)
+                                    .collect();
+                                assert_eq!(
+                                    rule.occurrences(start, duration, tz, from, to, max),
+                                    expected,
+                                    "{tz} {text} start {start} from {from} +{width} d, {hours} h"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 02:30 does not exist on the last Sunday of March and happens twice in October.
+    const STARTS: [&str; 5] = [
+        "2016-01-31 02:30",
+        "2016-02-29 02:30",
+        "2016-03-25 23:30",
+        "2017-08-30 09:00",
+        "2019-10-27 02:30",
+    ];
+
+    #[test]
+    fn occurrences_equal_a_plain_walk_around_spring_changes() {
+        let windows = [("2018-03-22 00:00", 6), ("2020-02-27 00:00", 6)];
+        assert_same_as_plain_walk(TZ, &STARTS, &windows);
+    }
+
+    #[test]
+    fn occurrences_equal_a_plain_walk_around_autumn_changes() {
+        let windows = [("2016-01-28 00:00", 5), ("2020-10-22 00:00", 11)];
+        assert_same_as_plain_walk(TZ, &STARTS, &windows);
+    }
+
+    #[test]
+    fn occurrences_equal_a_plain_walk_where_the_clock_drops_a_date() {
+        // Troll jumps two hours each spring, Samoa had no 30 December 2011.
+        let windows = [("2018-03-22 00:00", 6), ("2020-10-28 00:00", 4)];
+        assert_same_as_plain_walk(
+            chrono_tz::Antarctica::Troll,
+            &["2016-01-31 01:30", "2017-12-31 01:30"],
+            &windows,
+        );
+        assert_same_as_plain_walk(
+            chrono_tz::Pacific::Apia,
+            &["2011-11-30 10:00", "2010-01-01 10:00"],
+            &[("2011-12-28 00:00", 5), ("2012-09-24 00:00", 5)],
+        );
+    }
+
+    /// `cargo test --release -p helvyx-core --lib -- --ignored --nocapture occurrences_benchmark`
+    #[test]
+    #[ignore = "benchmark, run by hand in a release build"]
+    fn occurrences_benchmark() {
+        let (from, to) = (local("2026-12-01 00:00"), local("2027-01-01 00:00"));
+        for (text, first_year, years) in [
+            ("FREQ=MONTHLY", 2006, 10),
+            ("FREQ=MONTHLY;BYDAY=-1FR", 2006, 10),
+            ("FREQ=YEARLY", 2006, 10),
+            ("FREQ=DAILY;COUNT=1000", 2006, 10),
+            ("FREQ=DAILY;COUNT=1000", 2024, 1),
+            ("FREQ=WEEKLY;COUNT=1000", 2008, 10),
+            ("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=30", 2016, 10),
+            ("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=1000", 2016, 10),
+            ("FREQ=MONTHLY;COUNT=1000", 2006, 10),
+        ] {
+            let rule = RRule::parse(text, TZ).unwrap();
+            let starts: Vec<_> = (0..10_000)
+                .map(|i| {
+                    local(&format!("{first_year}-01-01 09:00")) + Duration::days(i % (365 * years))
+                })
+                .collect();
+            let clock = std::time::Instant::now();
+            let found: usize = starts
+                .iter()
+                .map(|s| {
+                    rule.occurrences(*s, Duration::hours(1), TZ, from, to, 500)
+                        .len()
+                })
+                .sum();
+            let ms = clock.elapsed().as_secs_f64() * 1000.0;
+            println!("{ms:9.3} ms  {found:6} found  10000 x {text} from {first_year}");
+        }
     }
 }
 

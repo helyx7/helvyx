@@ -390,6 +390,91 @@ async fn past_events_inbox_excludes_linked_decided_recurring_and_old_ones() {
     );
 }
 
+/// Events that ended about 3, 10, 20, 50 and 70 days ago; the id is that number.
+async fn insert_past_events(app: &App) {
+    for days in [3, 10, 20, 50, 70] {
+        insert_event(app, days, "Passé", Duration::days(days)).await;
+    }
+}
+
+async fn keep_past_events_30_days(app: &App) {
+    app.ok("PUT", "/api/defaults", Some(json!({"past_event_days": 30})))
+        .await;
+}
+
+async fn archive_all(app: &App, body: Value) -> Value {
+    app.ok("POST", "/api/events/past/decide-all", Some(body))
+        .await["count"]
+        .clone()
+}
+
+/// Every event left to decide, whatever its age: the API never shows those older than 60 days.
+async fn undecided(app: &App) -> Vec<i64> {
+    sqlx::query_scalar(
+        "SELECT id FROM events WHERE archived = 0 AND decided_at IS NULL ORDER BY id",
+    )
+    .fetch_all(&app.state.pool)
+    .await
+    .unwrap()
+}
+
+async fn assert_dashboard_past_events(app: &App, expected: i64) {
+    let dash = app.ok("GET", "/api/dashboard", None).await;
+    assert_eq!(dash["past_events"], expected);
+    assert_eq!(dash["totals"]["past_events"], expected);
+}
+
+#[tokio::test]
+async fn the_past_window_follows_a_longer_past_event_delay() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    insert_past_events(&app).await;
+    keep_past_events_30_days(&app).await;
+
+    let inbox = app.ok("GET", "/api/events/past", None).await;
+    assert_eq!(ids(&inbox), vec![3, 10, 20]);
+    assert_dashboard_past_events(&app, 3).await;
+    assert_eq!(archive_all(&app, json!({"action":"archive"})).await, 3);
+    assert_eq!(undecided(&app).await, vec![50, 70]);
+    assert_dashboard_past_events(&app, 0).await;
+}
+
+#[tokio::test]
+async fn the_past_window_is_never_shorter_than_14_days_by_default() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    insert_past_events(&app).await;
+
+    // past_event_days is 2 by default.
+    let inbox = app.ok("GET", "/api/events/past", None).await;
+    assert_eq!(ids(&inbox), vec![3, 10]);
+    assert_dashboard_past_events(&app, 2).await;
+    assert_eq!(archive_all(&app, json!({"action":"archive"})).await, 2);
+    assert_eq!(undecided(&app).await, vec![20, 50, 70]);
+    assert_dashboard_past_events(&app, 0).await;
+}
+
+#[tokio::test]
+async fn explicit_past_days_win_over_the_past_event_delay() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    insert_past_events(&app).await;
+    keep_past_events_30_days(&app).await;
+
+    let short = app.ok("GET", "/api/events/past?days=5", None).await;
+    assert_eq!(ids(&short), vec![3]);
+    // Clamped to 60 days.
+    let long = app.ok("GET", "/api/events/past?days=1000", None).await;
+    assert_eq!(ids(&long), vec![3, 10, 20, 50]);
+
+    let short = json!({"action":"archive", "days": 5});
+    assert_eq!(archive_all(&app, short).await, 1);
+    assert_eq!(undecided(&app).await, vec![10, 20, 50, 70]);
+    let long = json!({"action":"archive", "days": 1000});
+    assert_eq!(archive_all(&app, long).await, 3);
+    assert_eq!(undecided(&app).await, vec![70]);
+}
+
 #[tokio::test]
 async fn decide_creates_a_linked_task_archives_or_trashes() {
     let temp = TestDir::new();

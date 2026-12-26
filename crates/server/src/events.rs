@@ -979,15 +979,26 @@ pub struct PastQuery {
     days: Option<i64>,
 }
 
+/// Inbox window in days: the requested one, else at least the default and at least
+/// as long as past events stay in the agenda.
+pub(crate) async fn past_days(state: &AppState, requested: Option<i64>) -> Result<i64, AppError> {
+    let days = match requested {
+        Some(days) => days,
+        None => helvyx_core::cleanup::load(&state.pool, &state.cfg.cleanup)
+            .await
+            .map_err(AppError::internal)?
+            .past_event_days
+            .max(helvyx_core::trash::INBOX_DEFAULT_DAYS),
+    };
+    Ok(days.clamp(1, helvyx_core::trash::INBOX_MAX_DAYS))
+}
+
 /// Events that ended recently and wait for a decision.
 pub async fn past(
     State(state): State<AppState>,
     Query(q): Query<PastQuery>,
 ) -> Result<Json<Vec<EventView>>, AppError> {
-    let days = q
-        .days
-        .unwrap_or(helvyx_core::trash::INBOX_DEFAULT_DAYS)
-        .clamp(1, helvyx_core::trash::INBOX_MAX_DAYS);
+    let days = past_days(&state, q.days).await?;
     let rows = inbox_rows(&state.pool, days).await?;
     let mut out: Vec<EventView> = rows
         .iter()
@@ -1103,7 +1114,7 @@ pub async fn decide(
 #[serde(deny_unknown_fields)]
 pub struct DecideAll {
     action: String,
-    /// Inbox window, like `GET /api/events/past?days=` (default 14).
+    /// Inbox window, like `GET /api/events/past?days=` (default: see [`past_days`]).
     #[serde(default)]
     days: Option<i64>,
 }
@@ -1118,16 +1129,12 @@ pub async fn decide_all(
     if req.action != "archive" {
         return Err(AppError::bad("action groupée invalide (archive)"));
     }
-    let ids: Vec<i64> = inbox_rows(
-        &state.pool,
-        req.days
-            .unwrap_or(helvyx_core::trash::INBOX_DEFAULT_DAYS)
-            .clamp(1, helvyx_core::trash::INBOX_MAX_DAYS),
-    )
-    .await?
-    .into_iter()
-    .map(|e| e.id)
-    .collect();
+    let days = past_days(&state, req.days).await?;
+    let ids: Vec<i64> = inbox_rows(&state.pool, days)
+        .await?
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
     let mut tx = state.pool.begin().await?;
     // Same order as the automatic archive: neither waits for the other in a circle.
     sqlx::query("SELECT 1 FROM events WHERE id = ANY($1) ORDER BY id FOR UPDATE")
