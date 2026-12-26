@@ -3,6 +3,19 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.4.1.3] - 2026-12-26
+
+- **Search**: Ctrl+K searches inside tasks, notes, documents, events and inbox, and shows the passage found. French small words are ignored, and close titles are proposed after a typing mistake (optional `pg_trgm` extension, inbox not covered). New `GET /api/search`; `GET /api/events` accepts `q`. Migrations 0010 and 0011.
+- **Notes & Docs**: the list shows the passage found and marks the words; HTML inside a note stays plain text.
+- **Lists**: tasks, notes and inbox accept a `limit` up to 5000 and an `offset`, and return `X-Total-Count` (#146).
+- **Past events**: the list, "decide all" and the dashboard count use the same period: 14 days, or longer if the setting says so (#139).
+- **Repeated events**: most long series are computed from the requested period, not from their first date (#156).
+- **Health**: the report separates OK, damaged and not checked, so `integrity_ok` can be `null`. It also reports invalid indexes and a missing `pg_trgm`.
+- **Database**: `sources.enabled` is a real boolean, also in the API (migration 0009, #135). Damaged tag and label lists are refused, and two partial indexes are added (migration 0012). A statement stops after 8 seconds, except migrations.
+- **Sync**: a file put back to an earlier content is the current version again; an idle limit on the PostgreSQL server no longer cuts the live refresh; damaged tag and label lists no longer stop a SQLite import.
+- **Dependencies**: `cargo audit` goes from 6 vulnerabilities to 2; the last two wait for a newer sqlx (#162).
+- **PWA cache**: `helvyx-shell-v39`.
+
 ## [0.4.1.2] - 2026-12-25
 
 - **Live refresh (`LISTEN`/`NOTIFY`)**: CLI commands (`sync`, `source add-local`, `source add-ics`, `source remove`) emit `NOTIFY helvyx_refresh` with an empty payload, and `serve` forwards updates to open SSE streams using a dedicated 1-connection listener pool (#133).
