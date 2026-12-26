@@ -7,11 +7,26 @@ use axum::extract::{Query, State};
 use helvyx_core::inbox::INBOX_WHERE;
 use helvyx_core::stamp::Stamp;
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
 
 /// Longest snippet, in characters.
 const SNIPPET: usize = 300;
 
+/// Results at most when only close titles are found.
+const CLOSE_LIMIT: i64 = 5;
+
 const KINDS: [&str; 5] = ["tasks", "notes", "documents", "events", "inbox"];
+
+/// How the rows are found.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    /// Letters and digits only: by the stored vector.
+    Words,
+    /// With a sign: also the text as written.
+    Written,
+    /// A title with almost the same letters (`pg_trgm`), for a typing mistake.
+    Close,
+}
 
 #[derive(Deserialize)]
 pub struct SearchQuery {
@@ -23,6 +38,8 @@ pub struct SearchQuery {
 #[derive(Serialize)]
 pub struct SearchResults {
     query: String,
+    /// Nothing has the words asked for: the results are the closest titles.
+    approximate: bool,
     results: Vec<Hit>,
 }
 
@@ -55,18 +72,68 @@ pub async fn search(
     };
     let query = q.q.unwrap_or_default().trim().to_owned();
     if query.is_empty() {
-        let results = Vec::new();
-        return Ok(Json(SearchResults { query, results }));
+        return Ok(Json(SearchResults {
+            query,
+            approximate: false,
+            results: Vec::new(),
+        }));
     }
-    let mut results: Vec<Hit> = sqlx::query_as(&search_all_sql(&kinds, only_words(&query)))
+    let mode = if only_words(&query) {
+        Mode::Words
+    } else {
+        Mode::Written
+    };
+    let limit = q.limit.unwrap_or(20).clamp(1, 100);
+    let mut results: Vec<Hit> = sqlx::query_as(&search_all_sql(&kinds, mode))
         .bind(&query)
-        .bind(q.limit.unwrap_or(20).clamp(1, 100))
+        .bind(limit)
         .fetch_all(&state.pool)
         .await?;
+    let mut approximate = false;
+    if results.is_empty() && query.chars().count() >= 3 {
+        results = close_titles(&state.pool, &kinds, &query, limit).await?;
+        approximate = !results.is_empty();
+    }
     for hit in &mut results {
         hit.snippet = plain(&hit.snippet);
     }
-    Ok(Json(SearchResults { query, results }))
+    Ok(Json(SearchResults {
+        query,
+        approximate,
+        results,
+    }))
+}
+
+/// The titles closest to `query`, the closest first. Nothing without `pg_trgm`, which is optional.
+async fn close_titles(
+    pool: &PgPool,
+    kinds: &[&str],
+    query: &str,
+    limit: i64,
+) -> Result<Vec<Hit>, AppError> {
+    // The titles of the inbox have no trigram index: a search would read every item ever imported.
+    let kinds: Vec<&str> = kinds.iter().copied().filter(|k| *k != "inbox").collect();
+    if kinds.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut tx = pool.begin().await?;
+    let installed: bool = sqlx::query_scalar("SELECT to_regoperator('<%(text,text)') IS NOT NULL")
+        .fetch_one(&mut *tx)
+        .await?;
+    if !installed {
+        return Ok(Vec::new());
+    }
+    // LOCAL: the connection goes back to the pool with its usual threshold.
+    sqlx::query("SET LOCAL pg_trgm.word_similarity_threshold = 0.45")
+        .execute(&mut *tx)
+        .await?;
+    let found = sqlx::query_as(&search_all_sql(&kinds, Mode::Close))
+        .bind(query)
+        .bind(limit.min(CLOSE_LIMIT))
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(found)
 }
 
 /// One line without any `<` or `>`: the complete tags are already gone, a cut one may be left.
@@ -76,18 +143,28 @@ fn plain(raw: &str) -> String {
     line.chars().take(SNIPPET).collect()
 }
 
+/// The text shown for a task, as in `TASK_SELECT`: without a description of its own, the text of its item.
+const TASK_BODY: &str =
+    "coalesce(description, (SELECT body_md FROM items WHERE items.id = tasks.item_id))";
+
 /// The best rows of one kind. $1: text; $2: limit. `lead` and `body` give the snippet.
-fn kind_sql(kind: &str, words: bool) -> String {
+fn kind_sql(kind: &str, mode: Mode) -> String {
     // Words use the stored vector, and the title for a part of a word. With a sign, also the whole text as written.
     let found = |search: &str, title: &str, rest: &[&str]| {
+        if mode == Mode::Close {
+            return format!("fold_text($1) <% fold_text({title})");
+        }
         let mut columns = vec![title];
-        if !words {
+        if mode == Mode::Written {
             columns.extend(rest);
         }
         search_sql("$1", search, &columns)
     };
     let rank = |search: &str, title: &str, rest: &[&str]| {
-        if words {
+        if mode == Mode::Close {
+            return format!("word_similarity(fold_text($1), fold_text({title}))");
+        }
+        if mode == Mode::Words {
             // NULL without any word in the text (« ½ »).
             return format!("coalesce(ts_rank({search}, (SELECT search_query($1))), 0)");
         }
@@ -103,7 +180,7 @@ fn kind_sql(kind: &str, words: bool) -> String {
     let select = match kind {
         "tasks" => format!(
             "SELECT 'task' AS kind, id, title, category, false AS in_text, NULL::timestamptz AS start_at, due_at,
-                    NULL AS lead, description AS body, {} AS rank
+                    NULL AS lead, {TASK_BODY} AS body, {} AS rank
              FROM tasks WHERE trashed_at IS NULL AND purged = 0 AND {}",
             rank("search", "title", &["description", "json_list(labels)"]),
             found("search", "title", &["description", "json_list(labels)"]),
@@ -119,22 +196,32 @@ fn kind_sql(kind: &str, words: bool) -> String {
         "documents" => {
             let by_title = found("d.search", "d.title", &[]);
             let written = ["i.summary", "i.body_md"];
-            let text = search_sql("$1", "i.search", if words { &[] } else { &written });
+            let text = search_sql("$1", "i.search", if mode == Mode::Written { &written } else { &[] });
             let written = ["own.summary", "own.body_md"];
             // The title first. « C++ » written in the text only counts even if the title has the word « C ».
-            let in_text = if words {
-                format!("{by_title} IS NOT TRUE")
-            } else {
+            let in_text = if mode == Mode::Written {
                 format!(
                     "{} IS NOT TRUE AND ({by_title} IS NOT TRUE OR {} IS TRUE)",
                     literal_sql("$1", &["d.title"]),
                     literal_sql("$1", &written)
                 )
+            } else {
+                format!("{by_title} IS NOT TRUE")
+            };
+            let by_text = if mode == Mode::Close {
+                "false".to_owned()
+            } else {
+                format!(
+                    "d.id = ANY(ARRAY(
+                        SELECT max(l.id) FROM items i JOIN documents l ON l.item_id = i.id
+                        WHERE {text} GROUP BY i.id))"
+                )
             };
             let rank = format!(
                 "greatest({}, {})",
                 rank("d.search", "d.title", &[]),
-                rank("own.search", "own.title", &written)
+                // The title of the item (weight A) is not always the title shown: it does not count here.
+                rank("ts_filter(own.search, '{b,c,d}')", "d.title", &written)
             );
             // The text of an item belongs to its last document, as in `list_documents`: `own` is the item for that
             // one, nothing for the older ones.
@@ -146,9 +233,7 @@ fn kind_sql(kind: &str, words: bool) -> String {
                  LEFT JOIN items own ON own.id = d.item_id
                     AND NOT EXISTS (SELECT 1 FROM documents l WHERE l.item_id = d.item_id AND l.id > d.id)
                  WHERE (i.id IS NULL OR i.status NOT IN ('trashed', 'purged'))
-                   AND ({by_title} OR d.id = ANY(ARRAY(
-                        SELECT max(l.id) FROM items i JOIN documents l ON l.item_id = i.id
-                        WHERE {text} GROUP BY i.id)))"
+                   AND ({by_title} OR {by_text})"
             )
         }
         "events" => format!(
@@ -170,21 +255,28 @@ fn kind_sql(kind: &str, words: bool) -> String {
 }
 
 /// The best rows of all `kinds`. The snippets are computed last, for the rows returned only.
-fn search_all_sql(kinds: &[&str], words: bool) -> String {
-    let rows: Vec<String> = kinds.iter().map(|kind| kind_sql(kind, words)).collect();
+fn search_all_sql(kinds: &[&str], mode: Mode) -> String {
+    let rows: Vec<String> = kinds.iter().map(|kind| kind_sql(kind, mode)).collect();
     // No start and stop marks: plain text.
     let headline =
         "coalesce(ts_headline('public.helvyx_fr', left(body, 145000), (SELECT search_query($1)),
         'StartSel=\"\", StopSel=\"\", MaxWords=30, MinWords=12'), left(body, 300))";
-    let snippet = if words {
-        headline.to_owned()
-    } else {
-        // shortcut: folding makes « œ » two letters, so many of them before the match move the snippet; map the
-        // positions if that shows.
-        let at = "strpos(fold_text(body), fold_text($1))";
-        format!(
-            "CASE WHEN {at} > 0 THEN substr(body, greatest(1, {at} - 60), 300) ELSE {headline} END"
-        )
+    let snippet = match mode {
+        Mode::Words => headline.to_owned(),
+        Mode::Close => "left(body, 300)".to_owned(),
+        Mode::Written => {
+            // Folding makes « œ » two letters. The folded lengths of the pieces of 150 characters give the piece
+            // with the match, so the snippet starts 60 to 210 characters before it.
+            let at = "strpos(fold_text(body), fold_text($1))";
+            format!(
+                "CASE WHEN {at} > 0 THEN (
+                     SELECT substr(body, greatest(1, count(*)::int * 150 - 59), 300)
+                     FROM (SELECT sum(length(fold_text(piece[1]))) OVER (ORDER BY nth) AS folded
+                           FROM regexp_matches(body, '.{{1,150}}', 'g') WITH ORDINALITY AS t(piece, nth)) AS pieces
+                     WHERE folded < {at})
+                 ELSE {headline} END"
+            )
+        }
     };
     format!(
         r"SELECT kind, id, title, category, in_text, start_at, due_at, rank,
@@ -226,7 +318,7 @@ mod tests {
             ("events", "events_search", "events"),
             ("documents", "items_search", "items"),
         ] {
-            let sql = format!("EXPLAIN {}", search_all_sql(&[kind], true));
+            let sql = format!("EXPLAIN {}", search_all_sql(&[kind], Mode::Words));
             let plan: Vec<String> = sqlx::query_scalar(&sql)
                 .bind("reseau")
                 .bind(20_i64)
@@ -239,6 +331,42 @@ mod tests {
                 "{plan}"
             );
             assert!(!plan.contains(&format!("Seq Scan on {table}")), "{plan}");
+        }
+    }
+
+    /// The query of the endpoint for close titles, with its threshold.
+    #[tokio::test]
+    async fn the_close_titles_read_their_indexes() {
+        let pool = helvyx_core::testdb::pool().await;
+        sqlx::raw_sql(
+            "INSERT INTO tasks (title) SELECT md5(i::text) FROM generate_series(1, 5000) i;
+             INSERT INTO notes (title) SELECT md5(i::text) FROM generate_series(1, 5000) i;
+             INSERT INTO documents (title, path, sha256) SELECT md5(i::text), 'p', 'h' FROM generate_series(1, 5000) i;
+             INSERT INTO events (uid, title, start_at) SELECT 'e' || i, md5(i::text), now() FROM generate_series(1, 5000) i;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        // Also empties the waiting list of the GIN indexes, as autovacuum does: the insert above leaves it full.
+        sqlx::query("VACUUM ANALYZE").execute(&pool).await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SET LOCAL pg_trgm.word_similarity_threshold = 0.45")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        for kind in ["tasks", "notes", "documents", "events"] {
+            let sql = format!("EXPLAIN {}", search_all_sql(&[kind], Mode::Close));
+            let plan: Vec<String> = sqlx::query_scalar(&sql)
+                .bind("photosyntese")
+                .bind(CLOSE_LIMIT)
+                .fetch_all(&mut *tx)
+                .await
+                .unwrap();
+            let plan = plan.join("\n");
+            assert!(
+                plan.contains(&format!("Bitmap Index Scan on {kind}_title_trgm")),
+                "{plan}"
+            );
         }
     }
 }
