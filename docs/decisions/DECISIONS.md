@@ -483,6 +483,8 @@ PostgreSQL recalculait le vecteur de chaque texte au lieu d'utiliser l'index.
 **Conséquence** : la migration réécrit trois tables (5 à 8 s pour 2 000 notes, 6 000 tâches et 5 000 documents). Si les règles de
 `unaccent` ou la configuration de recherche changent, les vecteurs stockés doivent être recalculés.
 
+*Mise à jour (migration `0010`) :* `items` et `events` ont désormais eux aussi une colonne `search` stockée (et `tasks.search` inclut les étiquettes) ; toutes les lectures d'`items` passent par `ITEM_COLUMNS`.
+
 ## ADR-022 — Stored event span
 
 **Date:** 2026-12-23. **Status:** accepted.

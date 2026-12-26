@@ -622,11 +622,7 @@ fn push_filters<'a>(
     if let Some(text) = search_text(q) {
         // The stored vector has the words of the labels; a text with a sign is looked for in them as written.
         let columns = ["title", "description", "json_list(labels)"];
-        push_search(
-            qb,
-            text,
-            &columns[..if only_words(text) { 2 } else { 3 }],
-        );
+        push_search(qb, text, &columns[..if only_words(text) { 2 } else { 3 }]);
     }
     Ok(())
 }

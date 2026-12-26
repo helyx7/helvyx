@@ -26,8 +26,9 @@ pub async fn list(
 ) -> Result<impl IntoResponse, AppError> {
     let (limit, offset) = page(q.limit, q.offset, 500);
     let items: Vec<Item> = sqlx::query_as(&format!(
-        "SELECT i.* FROM items i WHERE {INBOX_WHERE} AND ($1 IS NULL OR i.source_id = $2)
-         ORDER BY (i.status = 'new') DESC, i.fetched_at DESC, i.id DESC LIMIT $3 OFFSET $4"
+        "SELECT {} FROM items i WHERE {INBOX_WHERE} AND ($1 IS NULL OR i.source_id = $2)
+         ORDER BY (i.status = 'new') DESC, i.fetched_at DESC, i.id DESC LIMIT $3 OFFSET $4",
+        crate::ITEM_COLUMNS
     ))
     .bind(q.source)
     .bind(q.source)

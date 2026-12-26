@@ -1,7 +1,9 @@
 //! Notes (#26): Markdown notes with tags, pinning, full-text search, a
 //! sanitized preview (the docs viewer's renderer) and section settings.
 
-use crate::tasks::{clean_category, literal_sql, nullable, only_words, page, search_sql, total_count};
+use crate::tasks::{
+    clean_category, literal_sql, nullable, only_words, page, search_sql, total_count,
+};
 use crate::{AppError, AppState, documents_view};
 use axum::Json;
 use axum::extract::{Path, Query, State};
