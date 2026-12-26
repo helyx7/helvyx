@@ -31,12 +31,12 @@
       // The week of its next occurrence: the search only knows the start of a series.
       open: async (record) => {
         let { start } = record;
-        if (new Date(start).getTime() < Date.now()) {
+        if (start && new Date(start).getTime() < Date.now()) {
           const listed = await api(`/api/events?q=${encodeURIComponent(record.label)}`).catch(() => []);
           const next = paletteEvents(listed.filter((event) => event.id === record.id))[0];
           if (next) start = occStart(next);
         }
-        if (Number.isFinite(new Date(start).getTime())) state.agendaDay = startOfLocalDay(new Date(start)).toISOString();
+        if (start && Number.isFinite(new Date(start).getTime())) state.agendaDay = startOfLocalDay(new Date(start)).toISOString();
         await navigate("calendar");
         openEventDialog(record.id);
       },
@@ -230,7 +230,7 @@
           const answers = await Promise.all(kinds.map((kind) => api(`/api/search?${new URLSearchParams({ q: query, kind, limit: 20 })}`, { signal: mine.signal })));
           if (mine.signal.aborted) return;
           hits = answers.flatMap((answer) => answer.results);
-          if (answers.length > 1) hits.sort((a, b) => b.rank - a.rank || b.id - a.id); // two kinds, one order
+          if (answers.length > 1) hits = hits.sort((a, b) => b.rank - a.rank || b.id - a.id).slice(0, 20); // two kinds, one order
           approximate = answers.some((answer) => answer.approximate === true);
         } catch {
           if (mine.signal.aborted) return;
