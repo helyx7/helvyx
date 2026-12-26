@@ -356,7 +356,8 @@ commande qui copie une ancienne base.
 - Le fuseau de l'utilisateur reste `calendar.timezone` de `config.toml`. Le hub le copie au démarrage
   dans la table `user_time_zone` pour le déclencheur. S'il a changé, les instants des journées
   entières sont recalculés : le 24 décembre reste le 24 décembre. Les instants avec heure ne bougent pas.
-- La répétition (RRULE, « tous les lundis ») reste calculée en Rust, dans le fuseau de l'utilisateur.
+- La répétition (RRULE, « tous les lundis ») reste calculée en Rust, dans le fuseau de la série
+  (`events.rrule_tz`, migration `0013`, #142), sinon dans celui de l'utilisateur.
 - En Rust, une colonne `timestamptz` se lit dans `helvyx_core::stamp::Stamp`, qui donne toujours la
   forme `…Z`. L'API garde des dates en texte RFC 3339.
 

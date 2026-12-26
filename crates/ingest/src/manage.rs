@@ -6,7 +6,7 @@
 //! this module except through [`url_hint`] (host only).
 
 use chrono::DateTime;
-use helvyx_core::{config::Config, models::Source, stamp::Stamp};
+use helvyx_core::{config::Config, models::Source, recurrence::RRule, stamp::Stamp};
 use serde::Serialize;
 use sqlx::PgPool;
 use std::path::{Path, PathBuf};
@@ -752,6 +752,8 @@ pub struct SourceView {
     pub unreadable_note: Option<String>,
     pub items: i64,
     pub events: i64,
+    /// Its events whose repeat cannot be read (rule out of the subset, or `RDATE`): some dates are missing.
+    pub unsupported_repeats: usize,
     pub documents: i64,
     pub created_at: Stamp,
     /// Next automatic sync (filled by the API; `None` when disabled).
@@ -774,6 +776,9 @@ struct SourceRow {
     created_at: Stamp,
     items: i64,
     events: i64,
+    /// Events with extra dates (`RDATE`), then the rules of the others.
+    rdate_events: i64,
+    rules: Vec<String>,
     documents: i64,
     color: Option<String>,
 }
@@ -792,6 +797,11 @@ fn to_view(r: SourceRow) -> SourceView {
         .last_error
         .as_deref()
         .map(|e| helvyx_core::syncerr::explain(&r.kind, &mask_urls(e)));
+    let unread_rules = r
+        .rules
+        .iter()
+        .filter(|rule| RRule::parse(rule, chrono_tz::UTC).is_err())
+        .count();
     SourceView {
         id: r.id,
         kind_label: kind_label(&r.kind),
@@ -807,6 +817,7 @@ fn to_view(r: SourceRow) -> SourceView {
         unreadable_note: r.unreadable_note,
         items: r.items,
         events: r.events,
+        unsupported_repeats: r.rdate_events as usize + unread_rules,
         documents: r.documents,
         created_at: r.created_at,
         next_sync_at: None,
@@ -818,6 +829,11 @@ const VIEW_SQL: &str = "SELECT s.id, s.kind, s.name, s.config, s.enabled, s.last
         s.last_error, s.unreadable_note, s.created_at,
         (SELECT count(*) FROM items i WHERE i.source_id = s.id AND i.status NOT IN ('trashed', 'purged')) AS items,
         (SELECT count(*) FROM events e JOIN items i ON e.item_id = i.id WHERE i.source_id = s.id) AS events,
+        (SELECT count(*) FROM events e JOIN items i ON e.item_id = i.id
+         WHERE i.source_id = s.id AND e.has_rdate AND e.trashed_at IS NULL AND e.purged = 0) AS rdate_events,
+        ARRAY(SELECT e.rrule FROM events e JOIN items i ON e.item_id = i.id
+              WHERE i.source_id = s.id AND e.rrule IS NOT NULL AND NOT e.has_rdate
+                AND e.trashed_at IS NULL AND e.purged = 0) AS rules,
         (SELECT count(*) FROM documents d JOIN items i ON d.item_id = i.id WHERE i.source_id = s.id) AS documents,
         s.color
      FROM sources s";

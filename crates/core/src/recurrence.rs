@@ -1,7 +1,8 @@
 //! Recurrence for tasks (JSON rule) and events (RRULE subset).
 //!
 //! Everything is computed in local wall-clock time (calendar timezone) so a
-//! 08:00 weekly task stays at 08:00 across DST changes.
+//! 08:00 weekly task stays at 08:00 across DST changes. A synced series uses the
+//! timezone its calendar names instead (`series_tz`).
 
 use chrono::{
     DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc, Weekday,
@@ -255,8 +256,15 @@ pub fn warn_unsupported_once(event_id: i64, error: &str) {
     static SEEN: OnceLock<Mutex<HashSet<i64>>> = OnceLock::new();
     let seen = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
     if seen.lock().map(|mut s| s.insert(event_id)).unwrap_or(false) {
-        tracing::warn!("event #{event_id}: unsupported RRULE, not expanded, no reminder: {error}");
+        tracing::warn!(
+            "event #{event_id}: unsupported RRULE: only the first date is shown and reminded: {error}"
+        );
     }
+}
+
+/// The zone a series is repeated in: `events.rrule_tz`, else the user's.
+pub fn series_tz(stored: Option<&str>, user: Tz) -> Tz {
+    stored.and_then(|name| name.parse().ok()).unwrap_or(user)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1221,6 +1229,7 @@ pub fn parse_exdates(json: Option<&str>) -> Excluded {
 
 /// Is the occurrence starting at `occ` deleted? A date-only EXDATE deletes
 /// every occurrence of its local day; an all-day series compares days only.
+/// `tz`: the zone of the series, as for `occurrences`.
 pub fn is_excluded(occ: DateTime<Utc>, all_day: bool, ex: &Excluded, tz: Tz) -> bool {
     let day = occ.with_timezone(&tz).date_naive();
     if all_day {

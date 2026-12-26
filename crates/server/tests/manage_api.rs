@@ -1162,7 +1162,7 @@ async fn monthly_task_keeps_the_31st_and_unsupported_rrule_is_flagged() {
     )
     .await
     .unwrap();
-    assert_eq!(n, 0, "no misleading reminder for an unsupported rule");
+    assert_eq!(n, 1, "the first date is certain, whatever the rule");
 }
 
 #[tokio::test]

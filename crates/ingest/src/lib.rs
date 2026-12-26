@@ -721,30 +721,39 @@ impl Engine {
             let rrule = raw
                 .as_ref()
                 .and_then(|v| v["rrule"].as_str().map(String::from));
+            let rrule_tz = raw.as_ref().and_then(|v| v["rrule_tz"].as_str());
+            let has_rdate = raw.as_ref().is_some_and(|v| v["has_rdate"] == true);
             let exdates = raw
                 .as_ref()
                 .and_then(|v| v["exdates"].as_array().filter(|a| !a.is_empty()))
                 .map(|a| serde_json::Value::Array(a.clone()).to_string());
-            let existed: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM events WHERE md5(uid) = md5($1) AND uid = $1)",
+            // One transaction: a crash cannot leave the new dates with a reminder at the old hour.
+            let mut tx = self.pool.begin().await?;
+            let before: Option<EventDates> = sqlx::query_as(
+                "SELECT start_at, rrule, rrule_tz, exdates FROM events
+                 WHERE md5(uid) = md5($1) AND uid = $1 FOR NO KEY UPDATE",
             )
             .bind(uid)
-            .fetch_one(&self.pool)
+            .fetch_optional(&mut *tx)
             .await?;
-            sqlx::query(
+            let existed = before.is_some();
+            // No row when another source keeps the event.
+            let written: Option<i64> = sqlx::query_scalar(
                 "INSERT INTO events
-                 (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule, exdates)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                 (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule, exdates, rrule_tz, has_rdate)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $14, $15)
                  ON CONFLICT(md5(uid)) DO UPDATE SET item_id = excluded.item_id, title = excluded.title,
                  description = excluded.description, start_at = excluded.start_at,
                  end_at = excluded.end_at, all_day = excluded.all_day, location = excluded.location,
                  category = excluded.category, labels = excluded.labels, rrule = excluded.rrule,
-                 exdates = excluded.exdates
+                 exdates = excluded.exdates, rrule_tz = excluded.rrule_tz,
+                 has_rdate = excluded.has_rdate
                  -- The first source keeps the event until it is switched off or removed; a manual one
                  -- (no item) is never overwritten.
                  WHERE events.item_id = excluded.item_id
                     OR ($13 AND EXISTS (SELECT 1 FROM items i JOIN sources s ON s.id = i.source_id
-                                        WHERE i.id = events.item_id AND s.enabled = false))",
+                                        WHERE i.id = events.item_id AND s.enabled = false))
+                 RETURNING id",
             )
             .bind(id)
             .bind(uid)
@@ -759,8 +768,20 @@ impl Engine {
             .bind(&rrule)
             .bind(&exdates)
             .bind(source.enabled)
-            .execute(&self.pool)
+            .bind(rrule_tz)
+            .bind(has_rdate)
+            .fetch_optional(&mut *tx)
             .await?;
+            if let (Some(event_id), Some((old_start, old_rrule, old_tz, old_exdates))) =
+                (written, before)
+                && (old_start != start_at
+                    || old_rrule != rrule
+                    || old_tz.as_deref() != rrule_tz
+                    || deleted_dates(old_exdates.as_deref()) != deleted_dates(exdates.as_deref()))
+            {
+                reminders::cancel_event_reminders(&mut *tx, event_id).await?;
+            }
+            tx.commit().await?;
 
             // First import of an all-day event or series: today's occurrence may have
             // its 07:00 push already passed (#17, #42).
@@ -1111,6 +1132,22 @@ pub fn resolve_path(data_dir: &Path, rel: &str) -> PathBuf {
     data_dir.join(rel)
 }
 
+/// What decides the dates of a stored event: start, rule, zone, deleted dates.
+type EventDates = (
+    DateTime<Utc>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// The deleted dates of a series in a fixed order: a feed may list them in another one.
+fn deleted_dates(json: Option<&str>) -> helvyx_core::recurrence::Excluded {
+    let mut dates = helvyx_core::recurrence::parse_exdates(json);
+    dates.instants.sort_unstable();
+    dates.days.sort_unstable();
+    dates
+}
+
 /// PostgreSQL text cannot hold a NUL character: one in a feed would lose the whole item.
 fn strip_nul(item: &mut IncomingItem) {
     let optional = [
@@ -1251,6 +1288,88 @@ mod trash_sync_tests {
                 (3, "last run"),
             ]
         );
+    }
+
+    /// A weekly event as the calendar source gives it, with a reminder that waits.
+    async fn waiting_reminder(engine: &Engine, source: &Source, raw: &str) -> IncomingItem {
+        let mut item = event("Cours");
+        item.raw = Some(raw.into());
+        engine.upsert(source, item.clone()).await.unwrap();
+        let queued = reminders::enqueue_event_reminders_at(
+            &engine.pool,
+            &engine.notifier,
+            "https://helvyx.example.test",
+            item.start_at.unwrap() - chrono::Duration::minutes(10),
+        )
+        .await
+        .unwrap();
+        assert_eq!(queued, 1);
+        item
+    }
+
+    async fn waiting(engine: &Engine) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM notifications WHERE status = 'pending'")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap()
+    }
+
+    const WEEKLY: &str = r#"{"rrule":"FREQ=WEEKLY","rrule_tz":"Europe/Zurich","exdates":["2026-05-08T08:00:00+00:00","2026-05-15"]}"#;
+
+    #[tokio::test]
+    async fn a_sync_that_moves_an_event_withdraws_its_waiting_reminder() {
+        let no_zone = WEEKLY.replace(r#""Europe/Zurich""#, "null");
+        let start = event("").start_at.unwrap();
+        for (case, before, after, new_start) in [
+            (
+                "start",
+                WEEKLY,
+                WEEKLY.to_string(),
+                start + chrono::Duration::hours(1),
+            ),
+            ("rule", WEEKLY, WEEKLY.replace("WEEKLY", "DAILY"), start),
+            (
+                "deleted dates",
+                WEEKLY,
+                WEEKLY.replace("05-08", "05-01"),
+                start,
+            ),
+            ("zone", WEEKLY, WEEKLY.replace("Zurich", "London"), start),
+            ("first zone", &no_zone, WEEKLY.to_string(), start),
+        ] {
+            let (engine, source) = engine().await;
+            let mut item = waiting_reminder(&engine, &source, before).await;
+            item.raw = Some(after);
+            item.start_at = Some(new_start);
+            engine.upsert(&source, item).await.unwrap();
+            assert_eq!(waiting(&engine).await, 0, "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sync_that_moves_nothing_keeps_the_waiting_reminder() {
+        let (engine, source) = engine().await;
+        let mut item = waiting_reminder(&engine, &source, WEEKLY).await;
+        item.title = "Cours de chimie".into();
+        item.location = Some("Salle 2".into());
+        // The same deleted dates, in another order.
+        item.raw = Some(WEEKLY.replace(
+            r#""2026-05-08T08:00:00+00:00","2026-05-15""#,
+            r#""2026-05-15","2026-05-08T08:00:00+00:00""#,
+        ));
+        engine.upsert(&source, item.clone()).await.unwrap();
+        assert_eq!(waiting(&engine).await, 1);
+
+        // Another source with the same event does not own it: its other hour changes nothing.
+        let second: Source = sqlx::query_as(
+            "INSERT INTO sources (id, kind, name, config) VALUES (2, 'ics', 'T', '[2]') RETURNING *",
+        )
+        .fetch_one(&engine.pool)
+        .await
+        .unwrap();
+        item.start_at = item.start_at.map(|at| at + chrono::Duration::hours(1));
+        engine.upsert(&second, item).await.unwrap();
+        assert_eq!(waiting(&engine).await, 1);
     }
 
     #[tokio::test]

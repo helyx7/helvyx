@@ -148,6 +148,11 @@ pub struct Event {
     pub all_day: i64,
     pub location: Option<String>,
     pub rrule: Option<String>,
+    /// IANA zone the series is repeated in; `None`: the user's (see `recurrence::series_tz`).
+    pub rrule_tz: Option<String>,
+    /// The calendar gives extra dates (`RDATE`), which are not shown.
+    #[serde(default)]
+    pub has_rdate: bool,
     pub category: Option<String>,
     pub labels: Option<String>,
     pub created_at: Stamp,
