@@ -1,7 +1,7 @@
 //! Notes (#26): Markdown notes with tags, pinning, full-text search, a
 //! sanitized preview (the docs viewer's renderer) and section settings.
 
-use crate::tasks::{clean_category, nullable};
+use crate::tasks::{clean_category, nullable, page, total_count};
 use crate::{AppError, AppState, documents_view};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -113,8 +113,11 @@ pub struct ListQuery {
     sort: Option<String>,
     event_id: Option<i64>,
     category: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
 }
 
+/// Every note that matches, without its body: the list counts them, sorts them, then loads one page.
 /// $1: text searched; $2, $3: tag; $4, $5: event; $6, $7: category.
 fn list_sql(searching: bool, order: &str) -> String {
     // Without `$1 IS NULL OR …`, a search always uses its index, as in `list_items`.
@@ -124,19 +127,19 @@ fn list_sql(searching: bool, order: &str) -> String {
         "$1::text IS NULL"
     };
     format!(
-        "{NOTE_SELECT}
+        "SELECT n.id, n.title, n.pinned FROM notes n
          WHERE {search}
            AND ($2 IS NULL OR $3 IN (SELECT json_list(n.tags)))
            AND ($4 IS NULL OR n.event_id = $5)
            AND ($6 IS NULL OR n.category = $7)
-         ORDER BY {order} LIMIT 500"
+         ORDER BY {order}"
     )
 }
 
 pub async fn list(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<impl IntoResponse, AppError> {
     let settings = load_settings(&state).await?;
     let sort = q.sort.as_deref().unwrap_or(&settings.sort);
     let text = q.q.as_deref().filter(|s| !s.trim().is_empty());
@@ -157,7 +160,7 @@ pub async fn list(
         .as_deref()
         .map(str::trim)
         .filter(|c| !c.is_empty());
-    let mut notes: Vec<Note> = sqlx::query_as(&list_sql(text.is_some(), order))
+    let mut found: Vec<(i64, String, bool)> = sqlx::query_as(&list_sql(text.is_some(), order))
         .bind(text)
         .bind(&tag)
         .bind(&tag)
@@ -168,25 +171,42 @@ pub async fn list(
         .fetch_all(&state.pool)
         .await?;
     if sort == "title" && !ranked {
-        notes.sort_by_cached_key(|n| {
+        found.sort_by_cached_key(|(id, title, pinned)| {
             (
-                std::cmp::Reverse(n.pinned),
-                title_key(&n.title),
-                std::cmp::Reverse(n.id),
+                std::cmp::Reverse(*pinned),
+                title_key(title),
+                std::cmp::Reverse(*id),
             )
         });
     }
+    let total = found.len() as i64;
+    let (limit, offset) = page(q.limit, q.offset, 500);
+    let ids: Vec<i64> = found
+        .iter()
+        .skip(offset as usize)
+        .take(limit as usize)
+        .map(|n| n.0)
+        .collect();
+    let notes: Vec<Note> = sqlx::query_as(&format!(
+        "{NOTE_SELECT} JOIN unnest($1::bigint[]) WITH ORDINALITY AS page(id, place) ON page.id = n.id
+         ORDER BY page.place"
+    ))
+    .bind(ids)
+    .fetch_all(&state.pool)
+    .await?;
     let all_tags: Vec<(String, i64)> = sqlx::query_as(
         "SELECT value, count(*) FROM notes, json_list(notes.tags) AS value GROUP BY value ORDER BY 2 DESC, 1",
     )
     .fetch_all(&state.pool)
     .await?;
     let notes: Vec<Note> = notes.into_iter().map(Note::versioned).collect();
-    Ok(Json(json!({
+    let body = json!({
         "notes": notes,
+        "total": total,
         "tags": all_tags.into_iter().map(|(t, n)| json!({"tag": t, "count": n})).collect::<Vec<_>>(),
         "sort": sort,
-    })))
+    });
+    Ok((total_count(total), Json(body)))
 }
 
 #[derive(Deserialize)]

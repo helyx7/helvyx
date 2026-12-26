@@ -70,9 +70,9 @@ corbeille, sans décision ni tâche liée. Choix possibles (`POST /api/events/{i
 crée une tâche manuelle liée, `archive` archive, `trash` met à la corbeille.
 
 Sans décision, il est archivé après `past_event_days` (2 jours par défaut, de 1 à 30, réglable dans
-Réglages ; voir [trash.md](trash.md#délais)). La page ne montre aussi que les 14 derniers jours
-(`days` de `GET /api/events/past`, 60 au maximum). La durée réelle dans « À décider » est la plus
-courte des deux : `past_event_days` ou 14 jours.
+Réglages ; voir [trash.md](trash.md#délais)). Sans paramètre `days`, `GET /api/events/past` et
+`POST /api/events/past/decide-all` utilisent le plus grand entre 14 jours et `past_event_days`
+(60 au maximum ; un `days` explicite reste prioritaire jusqu'à 60).
 Filtre unique : `PAST_EVENT_FILTER` (`crates/core/src/trash.rs`).
 
 ## Flux ICS exporté

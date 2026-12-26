@@ -849,7 +849,9 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     .fetch_one(&state.pool)
     .await?;
     let mut totals = totals;
-    (totals.past_events, totals.trash) = helvyx_core::trash::counts(&state.pool)
+    // Same window as `GET /api/events/past`, so the badge and the list agree.
+    let past_days = events::past_days(&state, None).await?;
+    (totals.past_events, totals.trash) = helvyx_core::trash::counts(&state.pool, past_days)
         .await
         .map_err(AppError::internal)?;
 
@@ -1858,7 +1860,7 @@ async fn sync_source(
 
 async fn sync_all_sources(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let sources: Vec<Source> =
-        sqlx::query_as("SELECT * FROM sources WHERE enabled = 1 ORDER BY id")
+        sqlx::query_as("SELECT * FROM sources WHERE enabled = true ORDER BY id")
             .fetch_all(&state.pool)
             .await?;
     let count = sources.len();

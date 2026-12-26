@@ -584,4 +584,28 @@ mod tests {
         );
         let _ = std::fs::remove_file(&file);
     }
+
+    #[tokio::test]
+    async fn disabled_and_enabled_sources_import_as_booleans() {
+        let (file, mut old) = old_database("sources-bool").await;
+        sqlx::raw_sql(
+            "INSERT INTO sources (kind, name, config, enabled) VALUES
+                 ('ics', 'off', '[1]', 0), ('ics', 'on', '[2]', 1);",
+        )
+        .execute(&mut old)
+        .await
+        .unwrap();
+        old.close().await.unwrap();
+        let pool = sqlx::PgPool::connect(&crate::testdb::url().await)
+            .await
+            .unwrap();
+        import(&file, &pool, "Europe/Zurich", true).await.unwrap();
+        let states: Vec<(String, bool)> =
+            sqlx::query_as("SELECT name, enabled FROM sources ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(states, [("off".into(), false), ("on".into(), true)]);
+        let _ = std::fs::remove_file(&file);
+    }
 }

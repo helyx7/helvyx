@@ -189,7 +189,7 @@ impl Engine {
             }
         };
         let sources = match sqlx::query_as::<_, Source>(
-            "SELECT * FROM sources WHERE enabled = 1 ORDER BY id",
+            "SELECT * FROM sources WHERE enabled = true ORDER BY id",
         )
         .fetch_all(&self.pool)
         .await
@@ -744,7 +744,7 @@ impl Engine {
                  -- (no item) is never overwritten.
                  WHERE events.item_id = excluded.item_id
                     OR ($13 AND EXISTS (SELECT 1 FROM items i JOIN sources s ON s.id = i.source_id
-                                        WHERE i.id = events.item_id AND s.enabled = 0))",
+                                        WHERE i.id = events.item_id AND s.enabled = false))",
             )
             .bind(id)
             .bind(uid)
@@ -758,7 +758,7 @@ impl Engine {
             .bind(&labels)
             .bind(&rrule)
             .bind(&exdates)
-            .bind(source.enabled != 0)
+            .bind(source.enabled)
             .execute(&self.pool)
             .await?;
 
@@ -1213,9 +1213,9 @@ mod trash_sync_tests {
         let (engine, _) = engine().await;
         // Disabled sources: the sync adds no run of its own.
         sqlx::raw_sql(
-            "UPDATE sources SET enabled = 0;
+            "UPDATE sources SET enabled = false;
              INSERT INTO sources (id, kind, name, config, enabled) VALUES
-                 (2, 'ics', 'En panne', '[2]', 0), (3, 'ics', 'Arrêtée', '[3]', 0);
+                 (2, 'ics', 'En panne', '[2]', false), (3, 'ics', 'Arrêtée', '[3]', false);
              INSERT INTO sync_runs (source_id, started_at, finished_at, status, error)
              SELECT source, now() - days * interval '1 day', now() - days * interval '1 day', status, name
              FROM (VALUES
@@ -1783,7 +1783,7 @@ mod trash_sync_tests {
         assert_eq!(cached, [3]);
         // A source that is off too takes nothing; a manual event is still never overwritten.
         let off = Source {
-            enabled: 0,
+            enabled: false,
             ..second.clone()
         };
         engine.upsert(&off, named("cours", "Deux")).await.unwrap();
@@ -2794,7 +2794,7 @@ mod health_cache_tests {
         let notifier = Notifier::new(cfg.notifications.clone());
         let engine = Engine::new(Arc::new(cfg), pool.clone(), notifier, tx);
         // A source of an unknown kind fails at once, without any network access.
-        sqlx::query("INSERT INTO sources (kind, name, config, enabled, schedule_hours, created_at) VALUES ('inconnu', 'test', '{}', 1, 24, now())")
+        sqlx::query("INSERT INTO sources (kind, name, config, enabled, schedule_hours, created_at) VALUES ('inconnu', 'test', '{}', true, 24, now())")
             .execute(&pool)
             .await
             .unwrap();

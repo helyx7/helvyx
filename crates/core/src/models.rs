@@ -19,7 +19,7 @@ pub struct Source {
     pub kind: String,
     pub name: String,
     pub config: String,
-    pub enabled: i64,
+    pub enabled: bool,
     pub schedule_hours: i64,
     pub last_sync_at: Option<Stamp>,
     pub last_status: Option<String>,

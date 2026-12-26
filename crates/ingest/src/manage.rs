@@ -251,7 +251,7 @@ async fn probe(
         kind: kind.to_string(),
         name: String::new(),
         config: config.to_string(),
-        enabled: 1,
+        enabled: true,
         schedule_hours: 0,
         last_sync_at: None,
         last_status: None,
@@ -570,7 +570,7 @@ pub async fn update(
     if let Some(enabled) = enabled {
         let mut tx = pool.begin().await?;
         sqlx::query("UPDATE sources SET enabled = $1 WHERE id = $2")
-            .bind(enabled as i64)
+            .bind(enabled)
             .bind(id)
             .execute(&mut *tx)
             .await?;
@@ -766,7 +766,7 @@ struct SourceRow {
     kind: String,
     name: String,
     config: String,
-    enabled: i64,
+    enabled: bool,
     last_sync_at: Option<Stamp>,
     last_status: Option<String>,
     last_error: Option<String>,
@@ -798,7 +798,7 @@ fn to_view(r: SourceRow) -> SourceView {
         kind: r.kind,
         name: r.name,
         category,
-        enabled: r.enabled != 0,
+        enabled: r.enabled,
         location,
         last_sync_at: r.last_sync_at,
         last_status: r.last_status,
