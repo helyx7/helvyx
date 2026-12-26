@@ -92,7 +92,7 @@ Propriétés importantes :
 
 Instants en `timestamptz` (UTC) ; une journée entière a aussi sa date civile (`tasks.due_date`,
 `events.start_date`, `events.end_date`), remplie par un déclencheur. Recherche : sans
-accents, début de mot ou racine française ; colonne `search` calculée par PostgreSQL et index GIN pour `notes`, `tasks` (avec étiquettes), `documents`, `events` et `items` (ADR-021, migration `0010`), exposée aussi par la route authentifiée `GET /api/search`. Durée d'un événement : colonne `events.span` calculée par
+accents, début de mot ou racine française ; colonne `search` calculée par PostgreSQL et index GIN pour `notes`, `tasks` (avec étiquettes), `documents`, `events` et `items` (ADR-021, migrations `0010` et `0011` : petits mots français, apostrophe courbe et secours `pg_trgm` sur fautes de frappe), exposée aussi par la route authentifiée `GET /api/search`, avec index partiels et contraintes `IS JSON ARRAY` (migration `0012`). Durée d'un événement : colonne `events.span` calculée par
 PostgreSQL, index GiST (ADR-022).
 
 Migrations : `crates/core/migrations-pg/*.sql`, appliquées par sqlx au démarrage. Ne jamais modifier une
