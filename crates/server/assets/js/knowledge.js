@@ -13,6 +13,51 @@
     if (query === notesUI.q.trim()) notesUI.docMatches = new Map(found.map((doc) => [doc.id, Boolean(doc.in_text)]));
   }
 
+  // The passage of each note and document found, by "kind:id". Without an answer, the rows keep their usual excerpt.
+  async function loadPassages() {
+    const query = notesUI.q.trim();
+    const ask = (kind) => api(`/api/search?${new URLSearchParams({ q: query, kind, limit: 50 })}`).then((answer) => answer.results, () => []);
+    const found = query ? (await Promise.all([ask("notes"), ask("documents")])).flat() : [];
+    if (query === notesUI.q.trim()) notesUI.passages = new Map(found.map((hit) => [`${hit.kind}:${hit.id}`, passageOf(hit.snippet, query)]));
+  }
+
+  // Where the words of a search stand in a text, as [start, end]. Folding goes letter by letter, so the positions stay true.
+  function wordRanges(text, query) {
+    const folded = Array.from(text, (letter) => { const plain = fold(letter); return plain.length === letter.length ? plain : letter; }).join("");
+    const whole = "(?![\\p{L}\\p{N}])";
+    const words = fold(query).split(/[\s_]+/).filter(Boolean).sort((a, b) => b.length - a.length).map((word) => {
+      const exact = (part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (word.length === 1) return exact(word) + whole;
+      // The server also finds the singular: only as a whole word, or « cours » would mark « courrier ».
+      return word.length > 3 && /[sx]$/.test(word) ? `${exact(word)}|${exact(word.slice(0, -1))}${whole}` : exact(word);
+    });
+    return words.length ? [...folded.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join("|")})`, "gu"))].map((found) => [found.index, found.index + found[0].length]) : [];
+  }
+
+  // One line of text that starts shortly before the first word found.
+  function passageOf(snippet, query) {
+    const text = stripMarkdown(snippet).normalize("NFC");
+    const at = wordRanges(text, query)[0]?.[0] ?? 0;
+    const start = at > 40 ? Math.min(text.indexOf(" ", at - 30) + 1 || at, at) : 0;
+    return `${start ? "… " : ""}${text.slice(start, start + 200)}`;
+  }
+
+  // Wraps the words found in <mark>. Only text nodes are written: what looks like HTML stays text.
+  function markWords(node, query) {
+    const text = node.textContent.normalize("NFC");
+    const parts = [];
+    let end = 0;
+    for (const [from, to] of wordRanges(text, query)) {
+      const mark = document.createElement("mark");
+      mark.textContent = text.slice(from, to);
+      parts.push(text.slice(end, from), mark);
+      end = to;
+    }
+    if (parts.length) node.replaceChildren(...parts, text.slice(end));
+  }
+
+  const resultCount = (count) => (count ? plural(count, "résultat") : t("Aucun résultat."));
+
   // What the list shows for the current tab, category, search and sort. Pinned notes stay first.
   function knowledgeEntries() {
     const { filter, category, tag } = notesUI;
@@ -37,12 +82,13 @@
 
   function knowledgeRowHtml({ type, item, title, category, date, pinned }) {
     const note = type === "note";
-    const excerpt = note ? noteExcerpt(item.body_md) || t("Note vide") : item.description;
+    const passage = notesUI.q.trim() && notesUI.passages?.get(`${note ? "note" : "document"}:${item.id}`);
+    const excerpt = passage || (note ? noteExcerpt(item.body_md) || t("Note vide") : item.description);
     const folder = note ? "" : String(item.folder || "").split("/").pop();
     const current = note ? item.id === notesUI.active : item.id === notesUI.doc;
     return `<button class="note-row" type="button" data-type="${type}" data-id="${Number(item.id)}" data-pattern="${categoryPattern(type, category)}" aria-current="${current}">
       <span class="note-row-title"${note ? "" : ` title="${esc(docPath(item))}"`}>${pinned ? `<span class="note-pin" role="img" aria-label="${t("Épinglée")}">${icons.pushpin}</span>` : ""}<span class="note-row-name">${esc(title)}</span></span>
-      ${excerpt ? `<span class="note-row-excerpt">${esc(excerpt)}</span>` : ""}
+      ${excerpt ? `<span class="note-row-excerpt${passage ? " is-passage" : ""}">${esc(excerpt)}</span>` : ""}
       <span class="note-row-meta">${notesUI.filter === "notes" ? "" : `<span class="doc-kind">${note ? t("Note") : docKindLabel(item)}</span>`}${!note && notesUI.docMatches.get(item.id) ? `<span>${t("Trouvé dans le texte")}</span>` : ""}${folder ? `<span class="note-row-folder">${esc(folder)}</span>` : ""}${category ? `<span class="tag">${esc(category)}</span>` : ""}${note ? noteTags(item).map((t) => `<span class="tag">${esc(t)}</span>`).join("") : ""}${note ? "" : `<span>${formatBytes(item.size)}</span>`}<span>${esc(formatDate(date, { dateOnly: true }))}</span></span>
     </button>`;
   }
@@ -149,7 +195,7 @@
     await flushNoteSave();
     const settings = await optionalApi("/api/notes/settings");
     if (settings) { notesUI.settings = settings; if (!notesUI.sortTouched) notesUI.sort = settings.sort; }
-    const [docs, events] = await Promise.all([api("/api/documents"), api("/api/events").catch(() => []), loadNotesList(), loadCategories(), loadDocMatches()]);
+    const [docs, events] = await Promise.all([api("/api/documents"), api("/api/events").catch(() => []), loadNotesList(), loadCategories(), loadDocMatches(), loadPassages()]);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     state.documents = notesUI.docs = docs;
     notesUI.events = events;
@@ -167,6 +213,7 @@
             <div class="docs-filters" role="group" aria-label="${t("Filtrer par étiquette")}" id="noteTagFilters"></div>
           </div>
           <button type="button" id="noteNew" hidden></button><!-- pressed by « Nouveau » in the header (primaryAction) -->
+          <p class="visually-hidden" id="noteCount" role="status" aria-live="polite"></p>
           <div class="note-list" id="noteList"></div>
           ${rollmenu("note-settings", t("Réglages des notes"), `
             <label class="form-field">${t("Tri par défaut")}<select id="noteDefaultSort"><option value="updated"${notesUI.settings.sort === "updated" ? " selected" : ""}>${t("Récentes")}</option><option value="title"${notesUI.settings.sort === "title" ? " selected" : ""}>${t("Titre A–Z")}</option></select></label>
@@ -179,7 +226,11 @@
     const main = document.getElementById("noteMain");
     const layout = document.getElementById("knowledgeView");
     const paintList = () => {
+      if (!list || !list.isConnected) return; // the page was left while the search was running
       list.innerHTML = knowledgeListHtml();
+      const query = notesUI.q.trim();
+      if (query) list.querySelectorAll(".note-row-name, .note-row-excerpt").forEach((node) => markWords(node, query));
+      document.getElementById("noteCount").textContent = query ? resultCount(list.querySelectorAll(".note-row").length) : "";
       const sort = document.getElementById("noteSort");
       sort.options[0].hidden = sort.options[0].disabled = !notesUI.q.trim(); // only a search has a best match
       sort.value = notesSort();
@@ -189,7 +240,7 @@
       document.getElementById("knowledgeCategories").innerHTML = categories.map((name) => tab("category", name, esc(name), name === notesUI.category)).join("");
       document.getElementById("noteTagFilters").innerHTML = (notesUI.filter === "documents" && !notesUI.tag ? [] : notesUI.tags).map(({ tag, count }) => tab("tag", tag, `${esc(tag)} <span>${count}</span>`, tag === notesUI.tag)).join("");
     };
-    const reload = async () => { await Promise.all([loadNotesList(), loadDocMatches()]); paintList(); };
+    const reload = async () => { await Promise.all([loadNotesList(), loadDocMatches(), loadPassages()]); paintList(); };
     const markCurrent = () => list.querySelectorAll(".note-row").forEach((row) => row.setAttribute("aria-current", String(Number(row.dataset.id) === (row.dataset.type === "note" ? notesUI.active : notesUI.doc))));
     const close = () => {
       notesUI.active = null;

@@ -793,6 +793,9 @@ dialog.palette[open], dialog.palette[open]::backdrop { transition-duration: var(
 .palette-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette-kind { padding: 2px 8px; border-radius: 0; color: var(--faint); font-size: var(--fs-2xs); }
 .palette-list li[aria-selected="true"] .palette-kind { background: var(--hover); color: var(--rub); }
+.palette-snippet { grid-column: 2 / -1; overflow: hidden; color: var(--ink2); font: 13px/18px var(--font); text-overflow: ellipsis; white-space: nowrap; }
+.palette-list li:has(.palette-snippet) { row-gap: 0; padding-block: var(--space-2); }
+.palette-list .palette-note { display: block; min-height: 0; padding-top: var(--space-3); color: var(--ink2); font: 13px/18px var(--font); cursor: default; }
 .palette-list .palette-empty { grid-template-columns: minmax(0, 1fr); color: var(--faint); cursor: default; }
 .palette-hint { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-4) var(--space-3); border-top: 1px solid var(--line); color: var(--faint); font-size: var(--fs-2xs); }
 @media (max-width: 767px) {
@@ -1659,7 +1662,7 @@ dialog, .sheet, .palette-panel, .more-options { background: var(--raised); color
 dialog.sheet { border-inline-start: 1px solid var(--ink); outline: 3px solid var(--ink); outline-offset: 3px; } .preview-chip { background: none; border-color: var(--ctl); color: var(--ink); }
 .palette-panel { border: 1px solid var(--ink); } .palette-panel::before { display: none; } .palette-search { border-bottom: 1px solid var(--ink); } .palette-search > svg { color: var(--ink2); }
 .palette-filters { padding-block: 0; gap: 20px; } .palette-filters button { min-height: 44px; padding: 0; color: var(--ink2); font: 500 14px/20px var(--font); } .palette-filters button[aria-selected="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -3px 0 var(--ink); }
-.palette-panel > .palette-list { padding: 0; } .palette-list li { color: var(--ink); padding-inline: 16px; font: 16px/24px var(--font); } .palette-list li:is([aria-selected="true"]) { background: var(--ink); color: var(--raised); } .palette-list li[aria-selected="true"]::before { display: none; } .palette-list li[aria-selected="true"] :is(svg, .palette-kind, mark) { background: none; color: inherit; }
+.palette-panel > .palette-list { padding: 0; } .palette-list li { color: var(--ink); padding-inline: 16px; font: 16px/24px var(--font); } .palette-list li:is([aria-selected="true"]) { background: var(--ink); color: var(--raised); } .palette-list li[aria-selected="true"]::before { display: none; } .palette-list li[aria-selected="true"] :is(svg, .palette-kind, .palette-snippet) { background: none; color: inherit; }
 .more-options .dialog-body button { font: 500 20px/26px var(--font-display); }
 @media (min-width: 768px) { .btn:is(.phone-back, .settings-back) { display: none; } } @media (min-width: 768px) { .btn.note-back { display: none; } }
 @media (max-width: 767px) { dialog.sheet { border: 0; border-top: 1px solid var(--ink); } .dialog-head, .task-form-head { align-items: center; } }
@@ -1688,6 +1691,8 @@ input[type="checkbox"]:not([role="switch"], .switch input) { appearance: none; f
 .note-row-title { display: flex; gap: 8px; overflow: visible; overflow-wrap: anywhere; } .note-row-name { min-width: 0; } .note-row-title > .note-pin { flex: none; align-items: center; height: 24px; } /* the pin sits on the first line, the next lines start under the title */ .note-row-meta { margin-top: 4px; font-variant-numeric: lining-nums tabular-nums; } .note-row-folder { overflow-wrap: anywhere; }
 .notes-side .search-bar { margin: 0; } .notes-side .docs-filters:empty { display: none; } .notes-side .notes-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
 @media (min-width: 1800px) { .notes-side .knowledge-categories { flex-basis: 100%; } } /* the sort takes its own row, there is room */
+.note-row-excerpt.is-passage { display: -webkit-box; overflow-wrap: anywhere; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } /* the words found stay in view */
+.note-row mark { background: var(--hover); color: var(--ink); box-shadow: inset 0 -1px 0 var(--ink); }
 .note-list { grid-auto-rows: max-content; } /* else a list taller than the screen squeezes its rows to their min-height */
 .note-list .note-row { transition: background-color var(--t-touch) var(--e-in), box-shadow var(--t-in) var(--e-in); }
 .doc-sheet-tab { transition: background-color var(--t-touch), color var(--t-touch), scale var(--t-touch) var(--e-in); } .doc-sheet-tab:hover:not([aria-pressed="true"]) { background: var(--hover); } .doc-sheet-tab:active { scale: .97; }
