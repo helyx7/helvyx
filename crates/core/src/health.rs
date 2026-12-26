@@ -51,7 +51,14 @@ pub struct Facts {
     pub failed_sends: i64,
     pub last_sent_at: Option<String>,
     pub pending: i64,
-    pub integrity_ok: bool,
+    /// `None`: not known, the server runs without checksums.
+    pub integrity_ok: Option<bool>,
+    /// `None` when the server does not answer.
+    pub data_checksums: Option<bool>,
+    /// Indexes PostgreSQL does not use, left by an interrupted build.
+    pub invalid_indexes: i64,
+    /// Optional extension: faster search inside words.
+    pub pg_trgm: bool,
     pub disk_free_gb: Option<u64>,
     pub backup_age_days: Option<f64>,
     pub db_bytes: Option<u64>,
@@ -198,7 +205,7 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             action: "helvyx notify history, puis helvyx notify test".into(),
         });
     }
-    if !facts.integrity_ok {
+    if facts.integrity_ok == Some(false) {
         out.push(Problem {
             id: "database:integrity".into(),
             area: "base",
@@ -207,6 +214,31 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             title: "Base de données abîmée".into(),
             detail: "PostgreSQL ne répond pas ou signale des pages abîmées".into(),
             action: "Ne pas continuer à écrire : sauvegarder le dossier de données, puis vérifier avec helvyx doctor".into(),
+        });
+    }
+    if facts.data_checksums == Some(false) {
+        out.push(Problem {
+            id: "database:checksums".into(),
+            area: "base",
+            technical: None,
+            level: Level::Warning,
+            title: "Intégrité de la base non vérifiée".into(),
+            detail: "les sommes de contrôle de PostgreSQL sont désactivées : une page abîmée ne serait pas signalée".into(),
+            action: "Arrêter PostgreSQL, puis lancer pg_checksums --enable sur son dossier de données (PostgreSQL 18 les active par défaut à la création, avec initdb)".into(),
+        });
+    }
+    if facts.invalid_indexes > 0 {
+        out.push(Problem {
+            id: "database:indexes".into(),
+            area: "base",
+            technical: None,
+            level: Level::Warning,
+            title: "Index de la base invalides".into(),
+            detail: format!(
+                "{} index que PostgreSQL n'utilise pas",
+                facts.invalid_indexes
+            ),
+            action: "Lancer REINDEX DATABASE dans psql, sur la base de helvyx".into(),
         });
     }
     if let Some(gb) = facts.disk_free_gb.filter(|gb| *gb < DISK_MIN_GB) {
@@ -361,9 +393,40 @@ pub fn readiness_split(checks: &[Check]) -> (Vec<Problem>, Vec<PassingCheck>) {
     (problems, passing)
 }
 
+/// Database checks that pass, and the optional extension.
+fn database_passing(facts: &Facts) -> Vec<PassingCheck> {
+    let check = |label: &str, detail: &str, unset| PassingCheck {
+        label: label.into(),
+        detail: detail.into(),
+        unset,
+    };
+    let mut out = Vec::new();
+    if facts.data_checksums == Some(true) && facts.integrity_ok == Some(true) {
+        out.push(check(
+            "Intégrité de la base",
+            "sommes de contrôle actives, aucune page abîmée signalée",
+            false,
+        ));
+    }
+    // No answer from the server: nothing is known about the extension.
+    if facts.data_checksums.is_some() {
+        out.push(if facts.pg_trgm {
+            check("Extension pg_trgm", "installée", false)
+        } else {
+            check(
+                "Extension pg_trgm",
+                "absente : la recherche marche, sans ses index (docs/exploitation/SERVER.md)",
+                true,
+            )
+        });
+    }
+    out
+}
+
 /// Assemble the report: facts, readiness, problems and the one-line summary.
 pub fn assemble(facts: Facts, checks: &[Check], now: DateTime<Utc>) -> Health {
-    let (readiness_problems, passing) = readiness_split(checks);
+    let (readiness_problems, mut passing) = readiness_split(checks);
+    passing.extend(database_passing(&facts));
     let mut problems = assess(&facts, now);
     problems.extend(readiness_problems);
     problems.sort_by_key(|p| p.level);
@@ -443,15 +506,36 @@ pub async fn gather(cfg: &Config, pool: &PgPool, now: DateTime<Utc>) -> Facts {
             .fetch_one(pool)
             .await
             .unwrap_or((0,));
-    // Damaged pages PostgreSQL has met so far (0 when the server runs without checksums).
+    let data_checksums: Option<bool> =
+        sqlx::query_scalar("SELECT current_setting('data_checksums') = 'on'")
+            .fetch_one(pool)
+            .await
+            .ok();
+    // Damaged pages PostgreSQL has met so far: it only looks for them with checksums.
     // No answer at all is a problem too.
-    let integrity_ok = sqlx::query_scalar::<_, bool>(
-        "SELECT coalesce(checksum_failures, 0) = 0 FROM pg_stat_database
-         WHERE datname = current_database()",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap_or(false);
+    let integrity_ok = if data_checksums == Some(false) {
+        None
+    } else {
+        Some(
+            sqlx::query_scalar::<_, bool>(
+                "SELECT coalesce(checksum_failures, 0) = 0 FROM pg_stat_database
+                 WHERE datname = current_database()",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap_or(false),
+        )
+    };
+    let invalid_indexes: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM pg_index WHERE NOT indisvalid")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
+    let pg_trgm: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm')")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(false);
     let db_bytes: Option<i64> = sqlx::query_scalar("SELECT pg_database_size(current_database())")
         .fetch_one(pool)
         .await
@@ -468,6 +552,9 @@ pub async fn gather(cfg: &Config, pool: &PgPool, now: DateTime<Utc>) -> Facts {
         last_sent_at: last_sent_at.map(Into::into),
         pending,
         integrity_ok,
+        data_checksums,
+        invalid_indexes,
+        pg_trgm,
         disk_free_gb: crate::readiness::free_gb(data_dir),
         backup_age_days: crate::readiness::newest_backup_age_days(&data_dir.join("backups")),
         db_bytes: db_bytes.map(|b| b as u64),
@@ -514,7 +601,10 @@ mod tests {
             failed_sends: 0,
             last_sent_at: None,
             pending: 0,
-            integrity_ok: true,
+            integrity_ok: Some(true),
+            data_checksums: Some(true),
+            invalid_indexes: 0,
+            pg_trgm: true,
             disk_free_gb: Some(40),
             backup_age_days: Some(1.0),
             db_bytes: Some(1024),
@@ -653,7 +743,7 @@ mod tests {
     fn notifications_database_disk_and_backup_problems() {
         let mut f = healthy();
         f.failed_sends = 2;
-        f.integrity_ok = false;
+        f.integrity_ok = Some(false);
         f.disk_free_gb = Some(1);
         f.backup_age_days = Some(10.9);
         let problems = assess(&f, now());
@@ -671,6 +761,24 @@ mod tests {
         assert_eq!(problems[3].detail, "dernière sauvegarde il y a 10 jours");
         f.failed_sends = 1;
         assert_eq!(assess(&f, now())[2].detail, "1 envoi ntfy échoué en 24 h");
+    }
+
+    #[test]
+    fn integrity_is_ok_only_with_checksums() {
+        let labels = |f: &Facts| -> Vec<String> {
+            let passing = build(f.clone(), now()).passing;
+            passing.into_iter().map(|c| c.label).collect()
+        };
+        let mut f = healthy();
+        assert_eq!(labels(&f), ["Intégrité de la base", "Extension pg_trgm"]);
+        f.data_checksums = Some(false);
+        f.integrity_ok = None;
+        f.invalid_indexes = 2;
+        let problems = assess(&f, now());
+        let ids: Vec<&str> = problems.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["database:checksums", "database:indexes"]);
+        assert!(problems.iter().all(|p| p.level == Level::Warning));
+        assert_eq!(labels(&f), ["Extension pg_trgm"]);
     }
 
     #[test]
@@ -703,7 +811,7 @@ mod tests {
         let facts = gather(&cfg, &pool, now()).await;
         assert_eq!(facts.failed_sends, 1);
         assert_eq!(facts.last_sent_at.as_deref(), Some(&*Stamp::from(recent)));
-        assert!(facts.integrity_ok);
+        assert_ne!(facts.integrity_ok, Some(false));
     }
 
     #[test]
@@ -821,7 +929,10 @@ mod readiness_tests {
             failed_sends: 0,
             last_sent_at: None,
             pending: 0,
-            integrity_ok: true,
+            integrity_ok: Some(true),
+            data_checksums: Some(true),
+            invalid_indexes: 0,
+            pg_trgm: true,
             disk_free_gb: Some(40),
             backup_age_days: Some(1.0),
             db_bytes: None,

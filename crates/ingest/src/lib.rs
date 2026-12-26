@@ -1014,13 +1014,16 @@ impl Engine {
         if !path.exists() {
             tokio::fs::write(&path, &doc.bytes).await?;
         }
-        let exists: Option<(i64,)> =
-            sqlx::query_as("SELECT id FROM documents WHERE sha256 = $1 AND item_id = $2")
-                .bind(&sha)
-                .bind(item_id)
-                .fetch_optional(&self.pool)
-                .await?;
-        if exists.is_none() {
+        // The last row of an item is its current content. A file put back to an earlier content gets a new last
+        // row; the earlier one keeps its links and annotations.
+        // shortcut: one document per item, compare per file name once a source gives several.
+        let current: Option<String> = sqlx::query_scalar(
+            "SELECT sha256 FROM documents WHERE item_id = $1 ORDER BY id DESC LIMIT 1",
+        )
+        .bind(item_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        if current.as_deref() != Some(sha.as_str()) {
             sqlx::query(
                 "INSERT INTO documents (item_id, title, path, mime, sha256, size)
                  VALUES ($1, $2, $3, $4, $5, $6)",
