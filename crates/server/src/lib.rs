@@ -1311,9 +1311,13 @@ async fn list_documents(
                 .push("))");
         }
         if !tasks::only_words(text) {
-            qb.push(" OR fold_text(i.body_md) LIKE '%' || regexp_replace(fold_text(")
+            for column in ["i.summary", "i.body_md"] {
+                qb.push(format!(
+                    " OR fold_text({column}) LIKE '%' || regexp_replace(fold_text("
+                ))
                 .push_bind(text)
                 .push(tasks::LIKE_ESCAPED);
+            }
         }
         qb.push(")");
         qb.push(" GROUP BY i.id))");
