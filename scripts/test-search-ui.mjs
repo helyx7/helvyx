@@ -92,6 +92,7 @@ try {
     const real = window.fetch;
     window.fetch = async (url, options) => {
       window.__calls.push(String(url));
+      if (url === "/api/sources" && window.__slowSources) await new Promise((done) => setTimeout(done, window.__slowSources));
       const made = String(url).startsWith("/api/search") && window.__answer?.(new URL(url, location.href).searchParams);
       if (!made) return real(url, options);
       await new Promise((done) => setTimeout(done, made.wait || 0)); // answers even when it was dropped: the worst case
@@ -189,6 +190,198 @@ try {
     await sleep(800);
     check(`a dropped request that ends in ${status} changes nothing`, await js(`document.getElementById("offlineBanner")?.hidden === true && !!document.querySelector("[data-view]")`));
   }
+  await answer("null");
+  // ---------- Filters of the palette: added and removed with the keyboard, and announced ----------
+  const keys = { Tab: 9, Enter: 13, Escape: 27, Home: 36, ArrowDown: 40 };
+  const key = async (name, modifiers = 0) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: keys[name], modifiers, ...(name === "Enter" && type === "keyDown" ? { text: "\r" } : {}) }); };
+  const focused = () => js(`(() => { const node = document.activeElement; return node.name || node.dataset.limit || (node.hasAttribute("data-limit-open") ? "open" : node.type === "submit" ? "submit" : node.getAttribute("role")); })()`);
+  const said = () => text("#paletteLimitSaid");
+  const formOpen = () => js(`!document.getElementById("paletteLimits").hidden`);
+  // From the search field: Tab passes the button that clears the text, when there is a text, then the kinds.
+  const toFilters = async () => { await js(`document.querySelector("#palette input").focus()`); for (let i = 0; i < 4 && await focused() !== "open"; i++) await key("Tab"); return focused(); };
+  // A date as typed on the keyboard: its parts come in the order of the browser's language.
+  const order = await js(`new Intl.DateTimeFormat().formatToParts(new Date()).map((part) => part.type).filter((type) => type !== "literal")`);
+  const typeDate = async (date, parts = 3) => {
+    const [year, month, day] = date.split("-");
+    for (const digit of order.slice(0, parts).map((part) => ({ year, month, day })[part]).join("")) for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: digit, code: `Digit${digit}`, windowsVirtualKeyCode: 48 + Number(digit), ...(type === "keyDown" ? { text: digit } : {}) });
+  };
+  const formReady = () => until(() => js(`document.querySelectorAll('#paletteLimits [name="source"] option').length > 1`));
+  const tabTo = async (name) => { for (let i = 0; i < 12 && await focused() !== name; i++) await key("Tab"); return focused(); };
+  const inView = (selector) => js(`(() => { const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight; })()`);
+  for (const [width, height] of [[1280, 900], [390, 844]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 768 });
+    await js(`document.getElementById("palette").close()`);
+    await until(() => js(`!document.getElementById("palette")`));
+    await js("HelvyxUI.openPalette()");
+    // Each search answers with its own filters: the title says what was asked.
+    await answer(`(query) => ({ body: { results: [{ ...${JSON.stringify(hit("x"))}, title: ["from", "to", "source", "category", "tag"].filter((name) => query.has(name)).map((name) => name + "=" + query.get(name)).join("&") || "sans filtre" }] } })`);
+    await fill("#palette input", "examen");
+    const label = () => text("#paletteList .palette-label");
+    check(`${width} px, no filter: none is sent`, await until(async () => await label() === "sans filtre"), await label());
+    // How the keyboard fills each field, and what the button, the request and the announcement then say.
+    for (const [name, enter, words, value] of [
+      ["from", () => typeDate("2027-01-01"), "À partir du 1 janv. 2027", "2027-01-01"],
+      ["to", () => typeDate("2027-01-31"), "Jusqu’au 31 janv. 2027", "2027-01-31"],
+      ["source", () => key("ArrowDown"), "Source : search", "900"],
+      ["category", () => key("ArrowDown"), null, null],
+      ["tag", () => send("Input.insertText", { text: "#chimie" }), "Étiquette : chimie", "chimie"],
+    ]) {
+      check(`${width} px, ${name}: Tab reaches the button that adds a filter`, await toFilters() === "open", await focused());
+      await key("Enter");
+      check(`${width} px, ${name}: Enter opens the form on its first field`, await until(async () => await formOpen() && await focused() === "from"), await focused());
+      await formReady();
+      // A date field takes one Tab for each of its parts.
+      for (let i = 0; i < 12 && await focused() !== name; i++) await key("Tab");
+      check(`${width} px, ${name}: Tab reaches its field`, await focused() === name, await focused());
+      await enter();
+      const chosen = value ?? await js("document.activeElement.value");
+      const shown = words ?? `Catégorie : ${chosen}`;
+      for (let i = 0; i < 12 && await focused() !== "submit"; i++) await key("Tab");
+      await key("Enter");
+      check(`${width} px, ${name}: the search asks for it, and for no empty filter`, await until(async () => await label() === `${name}=${chosen}`), [await label(), await searches()]);
+      check(`${width} px, ${name}: added, announced, and the focus is back in the search`, await said() === `Filtre ajouté : ${shown}` && !await formOpen() && await focused() === "combobox", [await said(), await focused()]);
+      check(`${width} px, ${name}: a button names what it removes`, (await js(`[...document.querySelectorAll("#palette [data-limit]")].map((chip) => chip.getAttribute("aria-label") + "|" + chip.textContent.trim())`)).join() === `Retirer le filtre : ${shown}|${shown}`, await texts("#palette [data-limit]"));
+      await toFilters();
+      await key("Tab");
+      check(`${width} px, ${name}: Tab reaches that button`, await focused() === name, await focused());
+      await key("Enter");
+      check(`${width} px, ${name}: removed, announced, and the search is asked again`, await until(async () => await label() === "sans filtre") && await said() === `Filtre retiré : ${shown}` && await focused() === "open" && !await js(`!!document.querySelector("#palette [data-limit]")`), [await label(), await said(), await focused()]);
+    }
+    const setAll = (values) => js(`(() => { const form = document.getElementById("paletteLimits"); if (form.hidden) document.querySelector("[data-limit-open]").click(); const values = ${JSON.stringify(values)}; for (const name in values) form.elements[name].value = values[name]; form.requestSubmit(); })()`);
+    // Written in part, the browser gives an empty value: it must not pass for « no date ».
+    await toFilters();
+    await key("Enter");
+    await formReady();
+    await js("window.__calls = []; true");
+    await typeDate("2027-01-31", 2);
+    await tabTo("submit");
+    await key("Enter");
+    check(`${width} px, a date typed in part is said in the form, nothing is asked`, await until(async () => await text("#paletteLimits .form-error") === "Cette date n’est pas complète.") && await formOpen() && await focused() === "from" && !(await searches()).length, [await text("#paletteLimits .form-error"), await focused(), await searches()]);
+    await key("Escape");
+    await key("Enter");
+    await formReady();
+    check(`${width} px, opened again, the form has no trace of that date`, !await js(`document.getElementById("paletteLimits").elements.from.validity.badInput`));
+    await key("Escape");
+
+    // A year of five digits is a date for the browser, not for the search: a longer one must never close the form in silence.
+    await toFilters();
+    await key("Enter");
+    await formReady();
+    await js(`window.__errors = []; addEventListener("error", (event) => window.__errors.push(event.message)); window.__calls = []; true`);
+    for (const name of ["from", "to"]) {
+      await js(`(() => { const { from, to } = document.getElementById("paletteLimits").elements; from.value = to.value = ""; document.getElementById("paletteLimits").elements.${name}.value = "12027-01-01"; })()`);
+      await tabTo("submit");
+      await key("Enter");
+      check(`${width} px, ${name}: a year of five digits is said in the form, nothing is asked`, await until(async () => await text("#paletteLimits .form-error") === "L’année doit avoir quatre chiffres.", 2000) && await formOpen() && await focused() === name && !(await searches()).length && !(await js("window.__errors.length")), [await text("#paletteLimits .form-error"), await formOpen(), await focused(), await js("window.__errors")]);
+      if (!await formOpen()) { await toFilters(); await key("Enter"); await formReady(); }
+    }
+    await key("Escape");
+
+    // « Toutes » chosen while the lists still load: their answer must not bring the old choice back.
+    const category = await js(`document.getElementById("paletteLimits").elements.category.options[1].value`);
+    await setAll({ source: "900", category });
+    await until(async () => await label() === `source=900&category=${category}`);
+    await js("window.__slowSources = 700; window.__calls = []; true");
+    await toFilters();
+    await key("Enter");
+    for (const name of ["source", "category"]) { await tabTo(name); await key("Home"); }
+    const early = await js(`(() => { const { source, category } = document.getElementById("paletteLimits").elements; return [source.value, category.value].join(); })()`);
+    await sleep(1000);
+    await js("window.__slowSources = 0; true");
+    const late = await js(`(() => { const { source, category } = document.getElementById("paletteLimits").elements; return [source.value, category.value].join(); })()`);
+    await tabTo("submit");
+    await key("Enter");
+    check(`${width} px, « Toutes » chosen before the lists arrive stays chosen`, early === "," && late === "," && await until(async () => await label() === "sans filtre", 3000) && !(await texts("#palette [data-limit]")).length, [early, late, await label(), await texts("#palette [data-limit]")]);
+
+    await setAll({ from: "2027-01-01", to: "2027-01-31", tag: "R&D <b>" });
+    check(`${width} px, three filters together`, await until(async () => await label() === "from=2027-01-01&to=2027-01-31&tag=R&D <b>") && (await texts("#palette [data-limit]")).at(-1).trim() === "Étiquette : R&D <b>", [await label(), await texts("#palette [data-limit]")]);
+    check(`${width} px, a filter on: pages and actions leave the list`, (await texts("#paletteList .palette-group")).join() === "Notes", await texts("#paletteList .palette-group"));
+    await shot(`palette-filters-${width}`);
+    await toFilters();
+    await key("Tab");
+    await key("Enter");
+    check(`${width} px, one removed: the focus goes to the next one`, await until(async () => await label() === "to=2027-01-31&tag=R&D <b>") && await focused() === "to", [await label(), await focused()]);
+    check(`${width} px, that filter is whole on the screen`, await inView('#palette [data-limit="to"]'));
+    await toFilters();
+    await key("Enter");
+    await formReady();
+    check(`${width} px, every field and « Appliquer » are whole on the screen`, await js(`[...document.getElementById("paletteLimits").elements].every((node) => { node.scrollIntoView({ block: "nearest" }); const box = node.getBoundingClientRect(); const form = node.form.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && box.top >= form.top && box.bottom <= form.bottom && box.bottom <= innerHeight; })`));
+    check(`${width} px, the form opens with the filters that are on`, (await js(`["from", "to", "tag"].map((name) => document.getElementById("paletteLimits").elements[name].value)`)).join() === ",2027-01-31,R&D <b>");
+    await shot(`palette-filters-form-${width}`);
+    await key("Escape");
+    check(`${width} px, Escape closes the form, not the search`, !await formOpen() && await js(`document.getElementById("palette").open`) && await focused() === "open", await focused());
+    await js("window.__calls = []; true");
+    await setAll({ from: "2027-02-01", to: "2027-01-31" });
+    check(`${width} px, a last day before the first is said in the form, nothing is asked`, await formOpen() && await text("#paletteLimits .form-error") === "Le dernier jour ne peut pas être avant le premier." && await focused() === "to" && !(await searches()).length, [await text("#paletteLimits .form-error"), await searches()]);
+    await setAll({ from: "", to: "2027-01-31", tag: "" });
+    await until(async () => await label() === "to=2027-01-31");
+
+    // Only the server knows that a source is gone: its 400 is shown and announced, never an empty list.
+    await answer(`() => ({ status: 400, body: { error: "source inconnue" } })`);
+    await fill("#palette input", "corbeille");
+    check(`${width} px, a 400 is shown as a message`, await until(async () => await text("#paletteList .palette-note") === "Source inconnue") && (await texts("#paletteList li")).length === 1, await texts("#paletteList li"));
+    check(`${width} px, a 400 is announced`, await count() === "Source inconnue", await count());
+    await shot(`palette-400-${width}`);
+    await answer(`() => ({ status: 500, body: { error: "panne" } })`);
+    await fill("#palette input", "corbeille ");
+    check(`${width} px, the search fails with a filter: no unfiltered title takes its place`, await until(async () => await text("#paletteList .palette-note") === "La recherche n’a pas abouti. Réessaie, ou retire les filtres.") && (await texts("#paletteList li")).length === 1, await texts("#paletteList li"));
+    await answer(`(query) => ({ body: { results: [{ ...${JSON.stringify(hit("x"))}, title: "to=" + query.get("to") }] } })`);
+    await toFilters();
+    await key("Enter");
+    await formReady();
+    await tabTo("submit");
+    await key("Enter");
+    check(`${width} px, after a failure, « Appliquer » with the same filters searches again`, await until(async () => await label() === "to=2027-01-31", 3000) && (await searches()).length === 1, [await label(), await searches()]);
+    await js("window.__calls = []; true");
+    await toFilters();
+    await key("Enter");
+    await formReady();
+    await tabTo("submit");
+    await key("Enter");
+    await sleep(400);
+    check(`${width} px, after a success, the same filters ask nothing`, !(await searches()).length, await searches());
+    await js(`document.querySelector('[data-palette-filter="views"]').click()`);
+    check(`${width} px, Pages & Actions has no filters`, await until(async () => (await texts("#paletteList .palette-label")).includes("Corbeille")) && await js(`document.querySelector(".palette-limits").hidden`), await texts("#paletteList .palette-label"));
+    check(`${width} px, nothing is wider than the screen`, await js("document.documentElement.scrollWidth <= innerWidth"));
+  }
+  // ---------- The form by touch, also on a phone held sideways: « Appliquer » is under the finger ----------
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  for (const [width, height] of [[844, 390], [390, 844], [1280, 900]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 1280 });
+    for (const values of [{}, { from: "2027-01-01", to: "2027-01-31", source: "900", tag: "R&D <b>" }]) {
+      await js(`document.getElementById("palette").close()`);
+      await until(() => js(`!document.getElementById("palette")`));
+      await js("HelvyxUI.openPalette()");
+      await fill("#palette input", "examen");
+      await js(`document.querySelector("[data-limit-open]").click()`);
+      await formReady();
+      const on = Object.keys(values).length;
+      if (on) {
+        await js(`(() => { const form = document.getElementById("paletteLimits"); const values = ${JSON.stringify(values)}; for (const name in values) form.elements[name].value = values[name]; form.requestSubmit(); })()`);
+        await until(async () => (await texts("#palette [data-limit]")).length === on);
+        await until(async () => (await texts("#paletteList .palette-label")).length > 0);
+        check(`${width} x ${height} px, ${on} filters, form closed: a result is in view`, await js(`(() => { const list = document.getElementById("paletteList").getBoundingClientRect(); const row = document.querySelector("#paletteList .palette-label").getBoundingClientRect(); const panel = document.querySelector(".palette-panel").getBoundingClientRect(); return row.top >= list.top && row.bottom <= Math.min(list.bottom, panel.bottom, innerHeight); })()`));
+        await js(`document.querySelector("[data-limit-open]").click()`);
+        await formReady();
+      }
+      await sleep(400); // the window has its place after its entrance motion
+      const seen = await js(`(() => {
+        const form = document.getElementById("paletteLimits");
+        form.scrollTop = form.scrollHeight;
+        const button = form.querySelector('[type="submit"]');
+        const box = button.getBoundingClientRect();
+        const panel = document.querySelector(".palette-panel").getBoundingClientRect();
+        const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return { inside: box.top >= panel.top && box.bottom <= panel.bottom && box.left >= panel.left && box.right <= panel.right,
+          screen: box.top >= 0 && box.bottom <= innerHeight, hit: button.contains(top), form: form.clientHeight,
+          button: [box.top, box.bottom], panel: [panel.top, panel.bottom] };
+      })()`);
+      check(`${width} x ${height} px, ${on} filters: with the form scrolled to its end, « Appliquer » can be touched`, seen.inside && seen.screen && seen.hit, seen);
+      await shot(`palette-touch-${width}-${on}`);
+    }
+  }
+  await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await send("Emulation.clearDeviceMetricsOverride");
   await answer("null");
   await js(`document.getElementById("palette").close()`);
   await until(() => js(`!document.getElementById("palette")`));

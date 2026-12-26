@@ -62,7 +62,7 @@
       if (task) return `<li class="absolute px-0.5 py-px" style="${place(block)}">${agendaTask(task, { line: true, className: "h-full bg-card" })}</li>`;
       const undecided = state.pastEventIds.has(Number(event.id));
       const cal = calendarLabel(event);
-      const label = `${t("{0} : {1}", [eventTime(event, day), event.title])}${cal ? `, ${cal}` : ""}${event.location ? `, ${event.location}` : ""}${event.recurring ? t(", répété") : ""}${event.conflict ? t(", chevauchement") : ""}${undecided ? t(", à décider") : ""}${event.hidden ? t(", masqué") : ""}`;
+      const label = `${t("{0} : {1}", [eventTime(event, day), event.title])}${cal ? `, ${cal}` : ""}${event.location ? `, ${event.location}` : ""}${event.recurring ? t(", répété") : ""}${event.conflict ? t(", chevauchement") : ""}${undecided ? t(", à décider") : ""}${event.hidden ? t(", masqué") : ""}${repeatSaid(event)}`;
       const height = end - at;
       const low = height < 46;
       const roomy = height >= 74;
@@ -76,7 +76,7 @@
       // Calendar name shrinks with ellipsis so hours stay whole (full name always in label).
       const showCal = cal && !low && !tight && !crowded && (roomy || block.columns === 1);
       const calHtml = showCal ? `<span class="min-w-0 truncate type-meta font-medium text-ink">${esc(cal)}</span>` : "";
-      const time = `<span class="${compact && !(low && startOnly && !crowded) ? `min-w-0 ${low ? "shrink-[99] " : ""}overflow-hidden text-ellipsis` : "flex-none"} whitespace-nowrap type-meta text-ink2">${event.conflict && !word ? `<span class="conflict-mark is-icon">${OVERLAP_ICON}</span> ` : ""}${undecided ? `<span class="font-semibold text-rub">${tight || crowded ? "¶" : `${t("À décider")} ·`} </span>` : ""}${esc(startOnly ? timeLabel(occStart(event)) : eventTime(event, day))}</span>`;
+      const time = `<span class="${compact && !(low && startOnly && !crowded) ? `min-w-0 ${low ? "shrink-[99] " : ""}overflow-hidden text-ellipsis` : "flex-none"} whitespace-nowrap type-meta text-ink2">${event.conflict && !word ? `<span class="conflict-mark is-icon">${OVERLAP_ICON}</span> ` : ""}${repeatPartial(event) ? `${repeatSign(event)} ` : ""}${undecided ? `<span class="font-semibold text-rub">${tight || crowded ? "¶" : `${t("À décider")} ·`} </span>` : ""}${esc(startOnly ? timeLabel(occStart(event)) : eventTime(event, day))}</span>`;
       const dot = tight || crowded ? "" : '<span class="dot"></span>'; // the edge already has the colour
       const clamp = roomy ? (height >= 110 ? "line-clamp-3 wrap-anywhere" : "line-clamp-2 wrap-anywhere") : "truncate";
       const title = `<span class="day-event-title min-w-0 ${clamp} ${low ? "type-small" : "type-title leading-5"} group-hover:underline ${past || event.hidden ? "text-ink2" : "font-semibold"}">${esc(event.title)}</span>`;

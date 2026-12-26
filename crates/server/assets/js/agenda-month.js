@@ -34,10 +34,10 @@
     const long = "first" in slot;
     const until = long && !event.all_day && slot.last && !slot.first ? eventTime(event, slot.day) : "";
     const time = event.all_day || (long && !slot.first) ? "" : timeLabel(occStart(event));
-    const label = `${time ? `${time} ` : event.all_day && !long ? t("Journée : ") : ""}${event.title}${long ? `${slot.first ? t(", premier jour") : slot.last ? `${t(", dernier jour")}${until ? `, ${until}` : ""}` : t(", suite")}` : ""}${event.recurring ? t(", répété") : ""}`;
+    const label = `${time ? `${time} ` : event.all_day && !long ? t("Journée : ") : ""}${event.title}${long ? `${slot.first ? t(", premier jour") : slot.last ? `${t(", dernier jour")}${until ? `, ${until}` : ""}` : t(", suite")}` : ""}${event.recurring ? t(", répété") : ""}${repeatSaid(event)}`;
     // One bar: a part runs over the padding of its cell and into the gap, up to the edge of the grid.
     const bar = long ? `flex-1 ${slot.first ? "" : `rounded-s-none ${slot.day.getDay() === 1 ? "-ms-2" : "-ms-3"}`} ${slot.last ? "" : `rounded-e-none ${slot.day.getDay() === 0 ? "-me-2" : "-me-3"}`}` : "";
-    return `<li class="${long ? "flex" : ""}"><button type="button" class="group flex ${line} tint ${bar}" style="--hue:${eventHue(event)}" title="${esc(event.title)}" aria-label="${esc(label)}" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">${long && !slot.title ? "" : `<span class="dot"></span>${time ? `<time class="flex-none text-ink2 max-wide:hidden">${time}</time>` : ""}<span class="${name} font-semibold">${esc(event.title)}</span>`}${until ? `<span class="flex-none text-ink2 ${slot.title ? "max-wide:hidden" : ""}">${until}</span>` : ""}</button></li>`;
+    return `<li class="${long ? "flex" : ""}"><button type="button" class="group flex ${line} tint ${bar}" style="--hue:${eventHue(event)}" title="${esc(event.title + repeatSaid(event))}" aria-label="${esc(label)}" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">${long && !slot.title ? "" : `<span class="dot"></span>${repeatSign(event)}${time ? `<time class="flex-none text-ink2 max-wide:hidden">${time}</time>` : ""}<span class="${name} font-semibold">${esc(event.title)}</span>`}${until ? `<span class="flex-none text-ink2 ${slot.title ? "max-wide:hidden" : ""}">${until}</span>` : ""}</button></li>`;
   }
 
   // PC: titles in the grid. Phone: one dot per entry. A day opens in the Jour view.
@@ -56,7 +56,8 @@
       const isToday = sameDay(day, now);
       const eventCount = items.filter((item) => item.event).length;
       const late = items.filter((item) => item.task && isOverdue(item.task)).length;
-      const facts = [eventCount ? plural(eventCount, "événement") : "", items.length - eventCount ? plural(items.length - eventCount, "échéance") : "", late ? t("{0} à décider", [late]) : ""].filter(Boolean).join(", ");
+      const partial = items.filter((item) => item.event && repeatPartial(item.event)).length;
+      const facts = [eventCount ? plural(eventCount, "événement") : "", items.length - eventCount ? plural(items.length - eventCount, "échéance") : "", late ? t("{0} à décider", [late]) : "", partial ? plural(partial, "répétition lue en partie", "répétitions lues en partie") : ""].filter(Boolean).join(", ");
       const outside = day.getMonth() !== chosen.getMonth();
       // Four dots of 8 px are wider than a day of 36 px (a phone of 320 px).
       const small = items.length > 3 ? "width:6px;height:6px" : "";

@@ -143,6 +143,7 @@
         </section>` : ""}
         <section class="sheet-section" ${only("event")}>
           <h3>${t("Quand")}</h3>
+          ${event && repeatPartial(event) ? `<p class="repeat-partial is-note" tabindex="-1">${icons.alert}<span>${t("Helvyx ne lit pas toute la répétition de cet événement. Des dates peuvent manquer. Vérifie-les dans l’agenda d’origine.")}</span></p>` : ""}
           ${editable ? `<label class="switch-field is-inline"><span>${t("Journée entière")}</span><span class="switch"><input type="checkbox" role="switch" name="all_day" ${event?.all_day ? "checked" : ""}><span class="visually-hidden">${t("Journée entière")}</span></span></label>
           <div class="event-span">
             ${field(t("Début"), `<input name="date" type="date" value="${dateInputValue(start)}">`)}
@@ -289,7 +290,8 @@
     dialog.showModal();
     dialog.dispatchEvent(new Event("editor-shown"));
     noteTab(form.elements.note.value.trim() ? "preview" : "write");
-    (editable ? form.elements.title : form.querySelector('[data-note-tab][aria-selected="true"]')).focus();
+    // The warning is above the note: the focus on the note would scroll it out of view on a phone.
+    (editable ? form.elements.title : form.querySelector(".repeat-partial") || form.querySelector('[data-note-tab][aria-selected="true"]')).focus();
   }
 
   // The known categories, one tap each; the field stays free. A second tap empties it.
