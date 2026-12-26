@@ -254,11 +254,16 @@ async fn words_are_found_through_french_punctuation() {
     )
     .await;
     for (q, notes, all) in [
-        // Every word must be there, as a word or its start: « Lundi » for « l ».
+        // The small word « l » does not count: only « examen » must be there.
         (
             "l'examen",
             &["Examen de chimie", "Révisions"][..],
-            &["note Examen de chimie", "note Révisions"][..],
+            &[
+                "event Examen (chimie)",
+                "inbox Chimie",
+                "note Examen de chimie",
+                "note Révisions",
+            ][..],
         ),
         (
             "chimie,%20examen",
@@ -304,7 +309,10 @@ async fn kind_limit_and_an_empty_text() {
     }
     for query in ["", "?q=", "?q=%20%20"] {
         let body = app.ok(&format!("/api/search{query}")).await;
-        assert_eq!(body, serde_json::json!({ "query": "", "results": [] }));
+        assert_eq!(
+            body,
+            serde_json::json!({ "query": "", "approximate": false, "results": [] })
+        );
     }
     assert_eq!(app.ok("/api/search?q=%20Curie%20").await["query"], "Curie");
 
@@ -475,8 +483,7 @@ async fn documents_are_found_by_their_text_through_punctuation() {
         "/api/documents?q=chimie,%20examen",
         "/api/documents?q=l'examen%20chimie",
     ] {
-        let found: &[&str] = if path.contains("l'") { &[] } else { &["a.md"] };
-        assert_eq!(app.titles(path).await, found, "{path}");
+        assert_eq!(app.titles(path).await, ["a.md"], "{path}");
     }
     assert_eq!(app.found("q=chimie,%20examen").await, ["document a.md"]);
     // The title has the word « C », only the text has « C++ ».
