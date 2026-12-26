@@ -116,7 +116,7 @@ pub struct ListQuery {
 }
 
 /// Where a text with a sign is looked for as written.
-const AS_WRITTEN: [&str; 3] = ["n.title", "n.body_md", "n.tags"];
+const AS_WRITTEN: [&str; 3] = ["n.title", "n.body_md", "json_list(n.tags)"];
 
 /// $1: text searched; $2, $3: tag; $4, $5: event; $6, $7: category.
 fn list_sql(text: Option<&str>, order: &str) -> String {

@@ -400,3 +400,95 @@ async fn the_stored_vectors_of_events_and_items_use_their_index() {
         assert!(!plan.contains("Seq Scan"), "{plan}");
     }
 }
+
+#[tokio::test]
+async fn a_text_without_any_word_is_no_error() {
+    let app = App::with(
+        "INSERT INTO notes (title) VALUES ('Dose ½'), ('Autre');
+         INSERT INTO tasks (title) VALUES ('Verser ½ litre'), ('Autre');",
+    )
+    .await;
+    assert_eq!(
+        app.found("q=%C2%BD").await,
+        ["note Dose ½", "task Verser ½ litre"]
+    );
+    // An accent alone.
+    for kind in ["all", "tasks", "notes", "documents", "events", "inbox"] {
+        app.search(&format!("q=%CC%81&kind={kind}")).await;
+    }
+}
+
+#[tokio::test]
+async fn a_blank_text_does_not_filter_the_items() {
+    let app = App::with(ROWS).await;
+    let all = app.titles("/api/items").await;
+    assert_eq!(all.len(), 4);
+    for q in ["", "%20%20"] {
+        assert_eq!(app.titles(&format!("/api/items?q={q}")).await, all, "{q}");
+    }
+}
+
+/// Labels and tags are stored as JSON: its brackets, quotes and commas are not their text.
+#[tokio::test]
+async fn the_json_of_the_labels_is_not_searched() {
+    let app = App::with(
+        r#"INSERT INTO tasks (title, labels) VALUES ('Sans', '[]'), ('Avec', '["a+b", "c\"d"]'), ('Abîmée', 'pas [du] "json"');
+           INSERT INTO notes (title, tags) VALUES ('Sans', '[]'), ('Avec', '["a+b", "c\"d"]');"#,
+    )
+    .await;
+    for (q, found) in [
+        ("%5B", &[][..]),
+        ("%5D", &[]),
+        ("%22,", &[]),
+        ("%22", &["Avec"]),
+        ("a%2Bb", &["Avec"]),
+    ] {
+        assert_eq!(
+            app.titles(&format!("/api/tasks?q={q}")).await,
+            found,
+            "tasks {q}"
+        );
+        assert_eq!(
+            app.titles(&format!("/api/notes?q={q}")).await,
+            found,
+            "notes {q}"
+        );
+        let both: Vec<String> = ["note", "task"]
+            .iter()
+            .flat_map(|kind| found.iter().map(move |title| format!("{kind} {title}")))
+            .collect();
+        assert_eq!(app.found(&format!("q={q}")).await, both, "{q}");
+    }
+}
+
+#[tokio::test]
+async fn documents_are_found_by_their_text_through_punctuation() {
+    let app = App::with(
+        "INSERT INTO items (id, external_id, kind, title, summary, body_md) VALUES
+             (1, 'a', 'document', 'a.md', NULL, 'Un examen de chimie'),
+             (2, 'b', 'document', 'Cours C.pdf', NULL, 'Du C++ moderne'),
+             (3, 'c', 'document', 'c.md', 'Résumé en F#', NULL);
+         INSERT INTO documents (item_id, title, path, sha256) SELECT id, title, 'p', external_id FROM items;",
+    )
+    .await;
+    for path in [
+        "/api/documents?q=chimie,%20examen",
+        "/api/documents?q=l'examen%20chimie",
+    ] {
+        let found: &[&str] = if path.contains("l'") { &[] } else { &["a.md"] };
+        assert_eq!(app.titles(path).await, found, "{path}");
+    }
+    assert_eq!(app.found("q=chimie,%20examen").await, ["document a.md"]);
+    // The title has the word « C », only the text has « C++ ».
+    let cpp = &app.search("q=c%2B%2B&kind=documents").await[0];
+    assert_eq!(
+        (text(cpp, "title"), &cpp["in_text"]),
+        ("Cours C.pdf", &Value::Bool(true))
+    );
+    let sharp = &app.search("q=F%23&kind=documents").await[0];
+    assert_eq!(
+        (text(sharp, "title"), text(sharp, "snippet")),
+        ("c.md", "Résumé en F#")
+    );
+    assert!(sharp["rank"].as_f64().unwrap() > 1.0, "{sharp}");
+}

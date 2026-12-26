@@ -88,7 +88,8 @@ fn kind_sql(kind: &str, words: bool) -> String {
     };
     let rank = |search: &str, title: &str, rest: &[&str]| {
         if words {
-            return format!("ts_rank({search}, (SELECT search_query($1)))");
+            // NULL without any word in the text (« ½ »).
+            return format!("coalesce(ts_rank({search}, (SELECT search_query($1))), 0)");
         }
         // The text as written comes before its words alone: 32 keeps ts_rank under 1.
         let rank = format!("coalesce(ts_rank({search}, (SELECT search_query($1)), 32), 0)");
@@ -104,31 +105,38 @@ fn kind_sql(kind: &str, words: bool) -> String {
             "SELECT 'task' AS kind, id, title, category, false AS in_text, NULL::timestamptz AS start_at, due_at,
                     NULL AS lead, description AS body, {} AS rank
              FROM tasks WHERE trashed_at IS NULL AND purged = 0 AND {}",
-            rank("search", "title", &["description", "labels"]),
-            found("search", "title", &["description", "labels"]),
+            rank("search", "title", &["description", "json_list(labels)"]),
+            found("search", "title", &["description", "json_list(labels)"]),
         ),
         "notes" => format!(
             "SELECT 'note' AS kind, id, title, nullif(category, '') AS category, false AS in_text,
                     NULL::timestamptz AS start_at, NULL::timestamptz AS due_at,
                     NULL AS lead, body_md AS body, {} AS rank
              FROM notes WHERE {}",
-            rank("search", "title", &["body_md", "tags"]),
-            found("search", "title", &["body_md", "tags"]),
+            rank("search", "title", &["body_md", "json_list(tags)"]),
+            found("search", "title", &["body_md", "json_list(tags)"]),
         ),
         "documents" => {
             let by_title = found("d.search", "d.title", &[]);
-            let text: &[&str] = if words { &[] } else { &["i.body_md"] };
+            // « C++ » as written: the word « C » of a title does not hide the text of the file.
+            let in_title = if words {
+                by_title.clone()
+            } else {
+                literal_sql("$1", &["d.title"])
+            };
+            let written = ["i.summary", "i.body_md"];
+            let text: &[&str] = if words { &[] } else { &written };
             let in_text = search_sql("$1", "i.search", text);
             let rank = format!(
                 "greatest({}, {})",
                 rank("d.search", "d.title", &[]),
-                rank("i.search", "i.title", &["i.body_md"])
+                rank("i.search", "i.title", &written)
             );
             // The text of an item belongs to its last document, as in `list_documents`.
             format!(
-                "SELECT 'document' AS kind, d.id, d.title, i.category, {by_title} IS NOT TRUE AS in_text,
+                "SELECT 'document' AS kind, d.id, d.title, i.category, {in_title} IS NOT TRUE AS in_text,
                         NULL::timestamptz AS start_at, NULL::timestamptz AS due_at,
-                        NULL AS lead, i.body_md AS body, {rank} AS rank
+                        i.summary AS lead, i.body_md AS body, {rank} AS rank
                  FROM documents d LEFT JOIN items i ON i.id = d.item_id
                  WHERE (i.id IS NULL OR i.status NOT IN ('trashed', 'purged'))
                    AND ({by_title} OR d.id = ANY(ARRAY(

@@ -473,14 +473,25 @@ pub(crate) fn only_words(text: &str) -> bool {
 /// Folded, then escaped: folding turns `％`, `＿` and `＼` into LIKE wildcards.
 pub(crate) const LIKE_ESCAPED: &str = r"), '([\\%_])', '\\\1', 'g') || '%'";
 
+/// Before and after the text of `column LIKE <text>`. `json_list(labels)`: one of its elements, not the raw
+/// JSON, where `[` or `"` is in every row.
+fn as_written(column: &str) -> (String, &'static str) {
+    let like = "LIKE '%' || regexp_replace(fold_text(";
+    if column.starts_with("json_list(") {
+        let from = format!("EXISTS (SELECT 1 FROM {column} AS v WHERE fold_text(v) {like}");
+        (from, ")")
+    } else {
+        (format!("fold_text({column}) {like}"), "")
+    }
+}
+
 /// Rows with the text of the parameter `param` (`$1`) as written anywhere in one of `columns`.
 pub(crate) fn literal_sql(param: &str, columns: &[&str]) -> String {
     let any: Vec<String> = columns
         .iter()
         .map(|column| {
-            format!(
-                "fold_text({column}) LIKE '%' || regexp_replace(fold_text({param}{LIKE_ESCAPED}"
-            )
+            let (before, after) = as_written(column);
+            format!("{before}{param}{LIKE_ESCAPED}{after}")
         })
         .collect();
     format!("({})", any.join(" OR "))
@@ -512,11 +523,11 @@ pub(crate) fn push_search<'a>(
             .push("))");
     }
     for column in columns {
-        qb.push(format!(
-            " OR fold_text({column}) LIKE '%' || regexp_replace(fold_text("
-        ))
-        .push_bind(text)
-        .push(LIKE_ESCAPED);
+        let (before, after) = as_written(column);
+        qb.push(format!(" OR {before}"))
+            .push_bind(text)
+            .push(LIKE_ESCAPED)
+            .push(after);
     }
     qb.push(")");
 }
@@ -586,7 +597,7 @@ pub async fn list(
     let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
     if let Some(text) = text {
         // The stored vector has the words of the labels; a text with a sign is looked for in them as written.
-        let columns = ["title", "description", "labels"];
+        let columns = ["title", "description", "json_list(labels)"];
         push_search(
             &mut qb,
             text,

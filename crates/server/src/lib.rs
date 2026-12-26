@@ -976,7 +976,7 @@ async fn list_items(
     let offset = q.offset.unwrap_or(0).max(0);
     // Without `$7 IS NULL OR …`, and with search_query in a subquery (it runs once), a search always uses its
     // index. Otherwise PostgreSQL reads every text again: 10 s for a common word in 10 000 items.
-    let text = q.q.as_deref().map(str::trim);
+    let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
     // With a sign (« C++ »), also the text as written, and first.
     let columns = ["i.title", "i.summary", "i.body_md"];
     let rank = "ts_rank(i.search, (SELECT search_query($7))) DESC NULLS LAST, ";
@@ -1302,15 +1302,15 @@ async fn list_documents(
         qb.push(
             " OR d.id = ANY(ARRAY(SELECT max(own.id) FROM items i JOIN documents own ON own.item_id = i.id WHERE ",
         );
-        if tasks::only_words(text) {
-            qb.push("i.search @@ (SELECT search_query(")
-                .push_bind(text)
-                .push("))");
-        } else {
-            qb.push("fold_text(i.body_md) LIKE '%' || regexp_replace(fold_text(")
+        qb.push("(i.search @@ (SELECT search_query(")
+            .push_bind(text)
+            .push("))");
+        if !tasks::only_words(text) {
+            qb.push(" OR fold_text(i.body_md) LIKE '%' || regexp_replace(fold_text(")
                 .push_bind(text)
                 .push(tasks::LIKE_ESCAPED);
         }
+        qb.push(")");
         qb.push(" GROUP BY i.id))");
         qb.push(")");
     } else {

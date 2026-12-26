@@ -1,7 +1,7 @@
 //! Events: manual events CRUD, local fields on synced events, expansion of
 //! recurring series.
 
-use crate::tasks::{TaskView, clean_category, nullable, search_sql};
+use crate::tasks::{TaskView, clean_category, nullable, only_words, search_sql};
 use crate::{AppError, AppState};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -388,7 +388,13 @@ pub async fn list(
 
 /// Ids of the events with `text` in their title, place or description.
 async fn matching(pool: &PgPool, text: &str) -> Result<HashSet<i64>, sqlx::Error> {
-    let found = search_sql("$1", "search", &["title", "location", "description"]);
+    // Words alone: the vector only, the text columns have no index.
+    let columns: &[&str] = if only_words(text) {
+        &[]
+    } else {
+        &["title", "location", "description"]
+    };
+    let found = search_sql("$1", "search", columns);
     let ids: Vec<i64> = sqlx::query_scalar(&format!("SELECT id FROM events WHERE {found}"))
         .bind(text)
         .fetch_all(pool)
