@@ -470,27 +470,73 @@ pub(crate) fn only_words(text: &str) -> bool {
         .all(|c| c.is_alphanumeric() || c.is_whitespace() || matches!(c, '\u{300}'..='\u{36f}'))
 }
 
+/// Words, with nothing but the signs that stand between words: « l'examen », « chimie, examen ». Not « C++ » or
+/// « doc-12 »: their signs are part of the name, and the word « C » alone is another one.
+pub(crate) fn separate_words(text: &str) -> bool {
+    let between = ['\'', '’', ',', ';', '!', '?', '(', ')', '"', '«', '»'];
+    only_words(&text.replace(between, " "))
+}
+
+/// The end of `fold_text(column) LIKE '%' || regexp_replace(fold_text(<text>`.
+/// Folded, then escaped: folding turns `％`, `＿` and `＼` into LIKE wildcards.
+pub(crate) const LIKE_ESCAPED: &str = r"), '([\\%_])', '\\\1', 'g') || '%'";
+
+/// Before and after the text of `column LIKE <text>`. `json_list(labels)`: one of its elements, not the raw
+/// JSON, where `[` or `"` is in every row.
+fn as_written(column: &str) -> (String, &'static str) {
+    let like = "LIKE '%' || regexp_replace(fold_text(";
+    if column.starts_with("json_list(") {
+        let from = format!("EXISTS (SELECT 1 FROM {column} AS v WHERE fold_text(v) {like}");
+        (from, ")")
+    } else {
+        (format!("fold_text({column}) {like}"), "")
+    }
+}
+
+/// Rows with the text of the parameter `param` (`$1`) as written anywhere in one of `columns`.
+pub(crate) fn literal_sql(param: &str, columns: &[&str]) -> String {
+    let any: Vec<String> = columns
+        .iter()
+        .map(|column| {
+            let (before, after) = as_written(column);
+            format!("{before}{param}{LIKE_ESCAPED}{after}")
+        })
+        .collect();
+    format!("({})", any.join(" OR "))
+}
+
+/// Rows with every word of `param` in the stored vector `search`, or its text as written in one of `columns`.
+/// The words count for a text with a sign too: « l'examen » or « chimie, examen » is not always written so.
+pub(crate) fn search_sql(param: &str, search: &str, columns: &[&str]) -> String {
+    let words = format!("{search} @@ (SELECT search_query({param}))");
+    if columns.is_empty() {
+        words
+    } else {
+        format!("({words} OR {})", literal_sql(param, columns))
+    }
+}
+
 /// Rows with `text` as written anywhere in one of `columns`. Words alone also find the rows that have every
-/// one of them (start of a word or French stem, column `search`); « 100% » or « doc-12 » stay literal.
+/// one of them (start of a word or French stem, column `search`), whatever is between them; « 100% » or
+/// « doc-12 » stay literal.
 pub(crate) fn push_search<'a>(
     qb: &mut QueryBuilder<'a, Postgres>,
     text: &'a str,
     columns: &[&str],
 ) {
     qb.push(" AND (false");
-    if only_words(text) {
+    if separate_words(text) {
         // In a subquery, search_query runs once. Written directly, it runs again for every row.
         qb.push(" OR search @@ (SELECT search_query(")
             .push_bind(text)
             .push("))");
     }
     for column in columns {
-        // Folded, then escaped: folding turns `％`, `＿` and `＼` into LIKE wildcards.
-        qb.push(format!(
-            " OR fold_text({column}) LIKE '%' || regexp_replace(fold_text("
-        ))
-        .push_bind(text)
-        .push(r"), '([\\%_])', '\\\1', 'g') || '%'");
+        let (before, after) = as_written(column);
+        qb.push(format!(" OR {before}"))
+            .push_bind(text)
+            .push(LIKE_ESCAPED)
+            .push(after);
     }
     qb.push(")");
 }
@@ -498,7 +544,7 @@ pub(crate) fn push_search<'a>(
 /// First sort key of a search: the best match. A row found by a part of a word only has rank 0.
 /// Nothing for a text with a sign: the usual order stays.
 pub(crate) fn push_rank<'a>(qb: &mut QueryBuilder<'a, Postgres>, text: &'a str) {
-    if only_words(text) {
+    if separate_words(text) {
         qb.push("ts_rank(search, (SELECT search_query(")
             .push_bind(text)
             .push("))) DESC, ");
@@ -574,7 +620,9 @@ fn push_filters<'a>(
         qb.push(" AND event_id = ").push_bind(e);
     }
     if let Some(text) = search_text(q) {
-        push_search(qb, text, &["title", "description"]);
+        // The stored vector has the words of the labels; a text with a sign is looked for in them as written.
+        let columns = ["title", "description", "json_list(labels)"];
+        push_search(qb, text, &columns[..if only_words(text) { 2 } else { 3 }]);
     }
     Ok(())
 }
