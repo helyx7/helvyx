@@ -1299,7 +1299,6 @@ async fn list_documents(
         tasks::push_search(&mut qb, text, &["title"]);
         // The item holds the text of a text file as it is now; a changed file has one more row here, so only the last
         // one counts. An array, not `IN`: PostgreSQL can still use the indexes on both sides of the OR.
-        // shortcut: a file put back to an earlier content gets no new row, its label is then on the row in between.
         qb.push(
             " OR d.id = ANY(ARRAY(SELECT max(own.id) FROM items i JOIN documents own ON own.item_id = i.id WHERE ",
         );

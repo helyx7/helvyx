@@ -328,6 +328,10 @@ fn normalize_legacy(
                 *s = None;
             }
             // IgnoredAny: only the syntax counts, as for `IS JSON ARRAY`.
+            ("notes", "tags", Value::Text(s @ None))
+            | ("tasks", "labels", Value::Text(s @ None)) => {
+                *s = Some("[]".into());
+            }
             ("notes", "tags", Value::Text(Some(s))) | ("tasks", "labels", Value::Text(Some(s)))
                 if serde_json::from_str::<Vec<serde::de::IgnoredAny>>(s).is_err() =>
             {
