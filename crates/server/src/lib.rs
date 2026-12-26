@@ -849,7 +849,9 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     .fetch_one(&state.pool)
     .await?;
     let mut totals = totals;
-    (totals.past_events, totals.trash) = helvyx_core::trash::counts(&state.pool)
+    // Same window as `GET /api/events/past`, so the badge and the list agree.
+    let past_days = events::past_days(&state, None).await?;
+    (totals.past_events, totals.trash) = helvyx_core::trash::counts(&state.pool, past_days)
         .await
         .map_err(AppError::internal)?;
 

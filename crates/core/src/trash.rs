@@ -32,10 +32,10 @@ pub const PAST_EVENT_FILTER: &str = "e.rrule IS NULL AND e.hidden = 0 AND e.purg
     AND NOT EXISTS (SELECT 1 FROM tasks t
                     WHERE t.event_id = e.id OR (e.item_id IS NOT NULL AND t.item_id = e.item_id))";
 
-/// `(past events in the default inbox window, trashed tasks + events)`.
-pub async fn counts(pool: &PgPool) -> Result<(i64, i64)> {
+/// Past events in the inbox window (`past_days` days), then trashed tasks, events and items.
+pub async fn counts(pool: &PgPool, past_days: i64) -> Result<(i64, i64)> {
     let now = chrono::Utc::now();
-    let since = now - chrono::Duration::days(INBOX_DEFAULT_DAYS);
+    let since = now - chrono::Duration::days(past_days);
     let (past,): (i64,) = sqlx::query_as(&format!(
         "SELECT count(*) FROM events e WHERE {PAST_EVENT_FILTER}"
     ))

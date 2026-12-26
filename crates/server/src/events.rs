@@ -981,7 +981,7 @@ pub struct PastQuery {
 
 /// Inbox window in days: the requested one, else at least the default and at least
 /// as long as past events stay in the agenda.
-async fn past_days(state: &AppState, requested: Option<i64>) -> Result<i64, AppError> {
+pub(crate) async fn past_days(state: &AppState, requested: Option<i64>) -> Result<i64, AppError> {
     let days = match requested {
         Some(days) => days,
         None => helvyx_core::cleanup::load(&state.pool, &state.cfg.cleanup)
