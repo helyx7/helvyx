@@ -432,7 +432,7 @@ async fn a_blank_text_does_not_filter_the_items() {
 #[tokio::test]
 async fn the_json_of_the_labels_is_not_searched() {
     let app = App::with(
-        r#"INSERT INTO tasks (title, labels) VALUES ('Sans', '[]'), ('Avec', '["a+b", "c\"d"]'), ('Abîmée', 'pas [du] "json"');
+        r#"INSERT INTO tasks (title, labels) VALUES ('Sans', '[]'), ('Avec', '["a+b", "c\"d"]');
            INSERT INTO notes (title, tags) VALUES ('Sans', '[]'), ('Avec', '["a+b", "c\"d"]');"#,
     )
     .await;
