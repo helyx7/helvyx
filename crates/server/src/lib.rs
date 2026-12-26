@@ -6,6 +6,7 @@ mod highlight;
 mod inbox;
 mod notes;
 mod quick_add;
+mod search;
 mod setup;
 mod tasks;
 mod trash;
@@ -308,6 +309,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(health_report))
         .route("/api/dashboard", get(dashboard))
         .route("/api/stats", get(stats))
+        .route("/api/search", get(search::search))
         .route("/api/inbox", get(inbox::list))
         .route("/api/inbox/action", post(inbox::action))
         .route("/api/items", get(list_items))
@@ -885,23 +887,23 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     .fetch_all(&state.pool)
     .await?;
 
-    let upcoming: Vec<Item> = sqlx::query_as(
-        "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at >= $1 AND status != 'done' AND status NOT IN ('trashed', 'purged')
-         ORDER BY due_at, id LIMIT 8",
-    )
+    let upcoming: Vec<Item> = sqlx::query_as(&format!(
+        "SELECT {ITEM_COLUMNS} FROM items WHERE due_at IS NOT NULL AND due_at >= $1 AND status != 'done' AND status NOT IN ('trashed', 'purged')
+         ORDER BY due_at, id LIMIT 8"
+    ))
     .bind(now)
     .fetch_all(&state.pool)
     .await?;
 
-    let overdue: Vec<Item> = sqlx::query_as(
-        "SELECT * FROM items WHERE due_at IS NOT NULL AND due_at < $1 AND status != 'done' AND status NOT IN ('trashed', 'purged')
-         ORDER BY due_at, id LIMIT 8",
-    )
+    let overdue: Vec<Item> = sqlx::query_as(&format!(
+        "SELECT {ITEM_COLUMNS} FROM items WHERE due_at IS NOT NULL AND due_at < $1 AND status != 'done' AND status NOT IN ('trashed', 'purged')
+         ORDER BY due_at, id LIMIT 8"
+    ))
     .bind(now)
     .fetch_all(&state.pool)
     .await?;
 
-    let recent: Vec<Item> = sqlx::query_as("SELECT * FROM items WHERE status NOT IN ('trashed', 'purged') ORDER BY fetched_at DESC, id DESC LIMIT 10")
+    let recent: Vec<Item> = sqlx::query_as(&format!("SELECT {ITEM_COLUMNS} FROM items WHERE status NOT IN ('trashed', 'purged') ORDER BY fetched_at DESC, id DESC LIMIT 10"))
         .fetch_all(&state.pool)
         .await?;
 
@@ -964,9 +966,9 @@ struct ItemQuery {
     offset: Option<i64>,
 }
 
-/// Title, summary and text of an item `i`, written as in the index `items_search`.
-const ITEM_SEARCH: &str =
-    "search_vector(i.title || ' ' || coalesce(i.summary, '') || ' ' || coalesce(i.body_md, ''))";
+/// The columns of [`Item`]. Not `*`: `search` is for the database only.
+pub(crate) const ITEM_COLUMNS: &str = "id, source_id, external_id, kind, title, summary, body_md, url, author, category,
+    labels, due_at, start_at, end_at, status, priority, content_hash, raw, fetched_at, created_at, updated_at";
 
 async fn list_items(
     State(state): State<AppState>,
@@ -976,19 +978,31 @@ async fn list_items(
     let offset = q.offset.unwrap_or(0).max(0);
     // Without `$7 IS NULL OR …`, and with search_query in a subquery (it runs once), a search always uses its
     // index. Otherwise PostgreSQL reads every text again: 10 s for a common word in 10 000 items.
-    let search = if q.q.is_some() {
-        format!("{ITEM_SEARCH} @@ (SELECT search_query($7))")
-    } else {
-        "$7::text IS NULL".into()
+    let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    // With a sign (« C++ »), also the text as written, and first.
+    let columns = ["i.title", "i.summary", "i.body_md"];
+    let rank = "ts_rank(i.search, (SELECT search_query($7))) DESC NULLS LAST, ";
+    let (search, rank) = match text {
+        Some(text) if tasks::only_words(text) => {
+            (tasks::search_sql("$7", "i.search", &[]), rank.to_owned())
+        }
+        Some(_) => (
+            tasks::search_sql("$7", "i.search", &columns),
+            format!(
+                "{} IS TRUE DESC, {rank}",
+                tasks::literal_sql("$7", &columns)
+            ),
+        ),
+        None => ("$7::text IS NULL".into(), String::new()),
     };
     let rows: Vec<Item> = sqlx::query_as(&format!(
-        "SELECT * FROM items i
+        "SELECT {ITEM_COLUMNS} FROM items i
          WHERE i.status NOT IN ('trashed', 'purged')
            AND ($1 IS NULL OR i.category = $2)
            AND ($3 IS NULL OR i.kind = $4)
            AND ($5 IS NULL OR i.status = $6)
            AND {search}
-         ORDER BY i.fetched_at DESC, i.id DESC LIMIT $8 OFFSET $9"
+         ORDER BY {rank}i.fetched_at DESC, i.id DESC LIMIT $8 OFFSET $9"
     ))
     .bind(&q.category)
     .bind(&q.category)
@@ -996,7 +1010,7 @@ async fn list_items(
     .bind(&q.kind)
     .bind(&q.status)
     .bind(&q.status)
-    .bind(&q.q)
+    .bind(text)
     .bind(limit)
     .bind(offset)
     .fetch_all(&state.pool)
@@ -1008,7 +1022,7 @@ async fn get_item(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, AppError> {
-    let item: Item = sqlx::query_as("SELECT * FROM items WHERE id = $1")
+    let item: Item = sqlx::query_as(&format!("SELECT {ITEM_COLUMNS} FROM items WHERE id = $1"))
         .bind(id)
         .fetch_optional(&state.pool)
         .await?
@@ -1284,17 +1298,26 @@ async fn list_documents(
         tasks::push_search(&mut qb, text, &["title"]);
         qb.push(") IS NOT TRUE AS in_text FROM documents d WHERE (true");
         tasks::push_search(&mut qb, text, &["title"]);
-        if tasks::only_words(text) {
-            // The item holds the text of a text file as it is now; a changed file has one more row here, so only the last
-            // one counts. An array, not `IN`: PostgreSQL can still use the indexes on both sides of the OR.
-            // shortcut: a file put back to an earlier content gets no new row, its label is then on the row in between.
-            qb.push(format!(
-                " OR d.id = ANY(ARRAY(SELECT max(own.id) FROM items i JOIN documents own ON own.item_id = i.id
-                   WHERE {ITEM_SEARCH} @@ (SELECT search_query("
-            ))
-            .push_bind(text)
-            .push(")) GROUP BY i.id))");
+        // The item holds the text of a text file as it is now; a changed file has one more row here, so only the last
+        // one counts. An array, not `IN`: PostgreSQL can still use the indexes on both sides of the OR.
+        // shortcut: a file put back to an earlier content gets no new row, its label is then on the row in between.
+        qb.push(
+            " OR d.id = ANY(ARRAY(SELECT max(own.id) FROM items i JOIN documents own ON own.item_id = i.id WHERE ",
+        );
+        // As for the title in `push_search`: « C++ » is not the word « C ».
+        qb.push("(false");
+        if tasks::separate_words(text) {
+            qb.push(" OR i.search @@ (SELECT search_query(")
+                .push_bind(text)
+                .push("))");
         }
+        if !tasks::only_words(text) {
+            qb.push(" OR fold_text(i.body_md) LIKE '%' || regexp_replace(fold_text(")
+                .push_bind(text)
+                .push(tasks::LIKE_ESCAPED);
+        }
+        qb.push(")");
+        qb.push(" GROUP BY i.id))");
         qb.push(")");
     } else {
         qb.push("false AS in_text FROM documents d WHERE true");

@@ -3010,8 +3010,8 @@ async fn documents_are_found_by_their_text_after_the_titles() {
         ("q=plantes", vec![(2, true)]),
         // A word of the title and a word of the text.
         ("q=week%20plantes", vec![(2, true)]),
-        // With a sign, only the title is searched.
-        ("q=plantes.", vec![]),
+        // With a sign, the text as written, in the title and in the file.
+        ("q=plantes.", vec![(2, true)]),
         ("q=week", vec![(2, false), (1, false)]),
         (
             "",

@@ -1,7 +1,7 @@
 //! Events: manual events CRUD, local fields on synced events, expansion of
 //! recurring series.
 
-use crate::tasks::{TaskView, clean_category, nullable};
+use crate::tasks::{TaskView, clean_category, nullable, only_words, search_sql};
 use crate::{AppError, AppState};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -17,6 +17,7 @@ use helvyx_core::stamp::Stamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct EventView {
@@ -236,6 +237,8 @@ pub struct EventQuery {
     to: Option<String>,
     #[serde(default)]
     include_hidden: bool,
+    /// Only the events with this text in their title, place or description.
+    q: Option<String>,
 }
 
 fn parse_bound(
@@ -351,12 +354,22 @@ pub async fn list(
         .bind(before)
         .fetch_all(&state.pool)
         .await?;
+    let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    let found = match text {
+        Some(text) => Some(matching(&state.pool, text, q.include_hidden).await?),
+        None => None,
+    };
     let mut out: Vec<EventView> = Vec::new();
     let mut around: Vec<EventView> = Vec::new();
     for e in &rows {
         around.extend(expand(e, tz, before, from, 500));
         around.extend(expand(e, tz, to, after, 500));
-        out.extend(expand(e, tz, from, to, 500));
+        let listed = expand(e, tz, from, to, 500);
+        // An event the search leaves out can still overlap one it returns.
+        match &found {
+            Some(ids) if !ids.contains(&e.id) => around.extend(listed),
+            _ => out.extend(listed),
+        }
         if out.len() >= 3000 {
             break;
         }
@@ -371,6 +384,30 @@ pub async fn list(
     enrich(&state, &mut out);
     with_origin(&state.pool, &mut out).await?;
     Ok(Json(out))
+}
+
+/// Ids of the events with `text` in their title, place or description, among those `in_range_sql` can return.
+async fn matching(
+    pool: &PgPool,
+    text: &str,
+    include_archived: bool,
+) -> Result<HashSet<i64>, sqlx::Error> {
+    // Words alone: the vector only, the text columns have no index.
+    let columns: &[&str] = if only_words(text) {
+        &[]
+    } else {
+        &["title", "location", "description"]
+    };
+    let found = search_sql("$1", "search", columns);
+    let ids: Vec<i64> = sqlx::query_scalar(&format!(
+        "SELECT id FROM events
+         WHERE purged = 0 AND trashed_at IS NULL AND ($2 OR archived = 0) AND {found}"
+    ))
+    .bind(text)
+    .bind(include_archived)
+    .fetch_all(pool)
+    .await?;
+    Ok(ids.into_iter().collect())
 }
 
 /// Fills `source_kind` and `item_kind` (the UI's origin chip) from each event's item.
