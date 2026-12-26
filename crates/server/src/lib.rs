@@ -829,9 +829,9 @@ async fn health_report(
 
 async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let now = Utc::now();
-    let totals: Totals = sqlx::query_as(
+    let mut totals: Totals = sqlx::query_as(
         "SELECT
-           (SELECT count(*) FROM items WHERE status NOT IN ('trashed', 'purged')) AS items,
+           0::bigint AS items,
            (SELECT count(*) FROM items WHERE status = 'new') AS unread,
            (SELECT count(*) FROM documents) AS documents,
            (SELECT count(*) FROM notes) AS notes,
@@ -841,16 +841,13 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
              AND trashed_at IS NULL AND purged = 0) AS tasks_open,
            (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
              AND trashed_at IS NULL AND purged = 0
-             AND due_at IS NOT NULL AND due_at < $2
-             AND (remind_at IS NULL OR remind_at <= $3)) AS tasks_overdue,
+             AND due_at < $1
+             AND (remind_at IS NULL OR remind_at <= $1)) AS tasks_overdue,
            0::bigint AS past_events, 0::bigint AS trash",
     )
     .bind(now)
-    .bind(now)
-    .bind(now)
     .fetch_one(&state.pool)
     .await?;
-    let mut totals = totals;
     // Same window as `GET /api/events/past`, so the badge and the list agree.
     let past_days = events::past_days(&state, None).await?;
     (totals.past_events, totals.trash) = helvyx_core::trash::counts(&state.pool, past_days)
@@ -877,6 +874,8 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     )
     .fetch_all(&state.pool)
     .await?;
+    // Every active item has exactly one kind.
+    totals.items = by_kind.iter().map(|row| row.count).sum();
 
     let since = Utc::now() - Duration::days(30);
     let per_day: Vec<DayRow> = sqlx::query_as(
@@ -1300,7 +1299,6 @@ async fn list_documents(
         tasks::push_search(&mut qb, text, &["title"]);
         // The item holds the text of a text file as it is now; a changed file has one more row here, so only the last
         // one counts. An array, not `IN`: PostgreSQL can still use the indexes on both sides of the OR.
-        // shortcut: a file put back to an earlier content gets no new row, its label is then on the row in between.
         qb.push(
             " OR d.id = ANY(ARRAY(SELECT max(own.id) FROM items i JOIN documents own ON own.item_id = i.id WHERE ",
         );
@@ -1312,9 +1310,13 @@ async fn list_documents(
                 .push("))");
         }
         if !tasks::only_words(text) {
-            qb.push(" OR fold_text(i.body_md) LIKE '%' || regexp_replace(fold_text(")
+            for column in ["i.summary", "i.body_md"] {
+                qb.push(format!(
+                    " OR fold_text({column}) LIKE '%' || regexp_replace(fold_text("
+                ))
                 .push_bind(text)
                 .push(tasks::LIKE_ESCAPED);
+            }
         }
         qb.push(")");
         qb.push(" GROUP BY i.id))");

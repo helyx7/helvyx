@@ -269,7 +269,7 @@ async fn copy_table(
     })
 }
 
-/// Align unconstrained SQLite rows with migration 0008 CHECK/FK rules before insert and digest.
+/// Align unconstrained SQLite rows with the CHECK/FK rules of migrations 0008 and 0012 before insert and digest.
 fn normalize_legacy(
     table: &str,
     columns: &[Column],
@@ -326,6 +326,16 @@ fn normalize_legacy(
                 if !matches!(s.as_deref(), None | Some("ok" | "error")) =>
             {
                 *s = None;
+            }
+            // IgnoredAny: only the syntax counts, as for `IS JSON ARRAY`.
+            ("notes", "tags", Value::Text(s @ None))
+            | ("tasks", "labels", Value::Text(s @ None)) => {
+                *s = Some("[]".into());
+            }
+            ("notes", "tags", Value::Text(Some(s))) | ("tasks", "labels", Value::Text(Some(s)))
+                if serde_json::from_str::<Vec<serde::de::IgnoredAny>>(s).is_err() =>
+            {
+                *s = "[]".into();
             }
             _ => {}
         }
@@ -582,6 +592,42 @@ mod tests {
                 (Some(5), None, "sent".into(), 3),
             ]
         );
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[tokio::test]
+    async fn damaged_json_lists_import_as_empty_ones() {
+        let (file, mut old) = old_database("legacy-0012").await;
+        sqlx::raw_sql(
+            r#"INSERT INTO notes (title, tags) VALUES
+                   ('a', 'oops'), ('b', '{}'), ('c', '["cours", "\ud800"]'), ('d', ' [] ');
+               INSERT INTO tasks (title, labels) VALUES
+                   ('a', ''), ('b', '123'), ('c', '["cours"]'), ('d', '["a"] x');
+               INSERT INTO sources (kind, name, config) VALUES ('ics', 's', 'oops');"#,
+        )
+        .execute(&mut old)
+        .await
+        .unwrap();
+        old.close().await.unwrap();
+        let pool = sqlx::PgPool::connect(&crate::testdb::url().await)
+            .await
+            .unwrap();
+        let report = import(&file, &pool, "Europe/Zurich", true).await.unwrap();
+        assert!(report.iter().all(|t| t.identical));
+        for (sql, expected) in [
+            (
+                "SELECT tags FROM notes ORDER BY id",
+                &["[]", "[]", r#"["cours", "\ud800"]"#, " [] "][..],
+            ),
+            (
+                "SELECT labels FROM tasks ORDER BY id",
+                &["[]", "[]", r#"["cours"]"#, "[]"],
+            ),
+            ("SELECT config FROM sources", &["oops"]),
+        ] {
+            let stored: Vec<String> = sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap();
+            assert_eq!(stored, expected, "{sql}");
+        }
         let _ = std::fs::remove_file(&file);
     }
 

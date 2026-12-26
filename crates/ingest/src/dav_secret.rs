@@ -86,7 +86,16 @@ pub async fn move_out_of_database(pool: &PgPool, data_dir: &Path) -> Result<usiz
     if !rows.is_empty() {
         // A plain UPDATE leaves the old row in the table's file.
         // shortcut: a session opening at this very moment can keep it until the next vacuum.
-        sqlx::query("VACUUM FULL sources").execute(pool).await?;
+        // Run without the runtime pool's 8 s statement timeout so a concurrent dump does not cancel it.
+        let mut conn = pool.acquire().await?;
+        sqlx::query("SET statement_timeout = 0")
+            .execute(&mut *conn)
+            .await?;
+        let vacuum = sqlx::query("VACUUM FULL sources").execute(&mut *conn).await;
+        let _ = sqlx::query("RESET statement_timeout")
+            .execute(&mut *conn)
+            .await;
+        vacuum?;
     }
     Ok(rows.len())
 }

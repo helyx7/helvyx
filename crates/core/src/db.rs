@@ -12,13 +12,24 @@ pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations-pg");
 /// PostgreSQL channel that tells a running hub that another process changed the data.
 pub const REFRESH_CHANNEL: &str = "helvyx_refresh";
 
+/// Limit of one statement in the running hub: below the 10 s a request waits for a free connection.
+const STATEMENT_TIMEOUT: &str = "8s";
+
 /// Open the hub's database, bring its schema up to date and fill in the defaults.
 pub async fn connect(cfg: &Config) -> Result<PgPool> {
     cfg.ensure_dirs()?;
-    let pool = open(cfg).await?;
+    // A migration may take longer than a request: it runs on connections without the limit.
+    let setup = open(cfg).await?;
+    let ready = set_up(&setup, cfg).await;
+    setup.close().await;
+    ready?;
+    open_with(options(cfg)?.options([("statement_timeout", STATEMENT_TIMEOUT)])).await
+}
+
+async fn set_up(pool: &PgPool, cfg: &Config) -> Result<()> {
     // Never start from zero beside data that was not imported.
     let old = cfg.sqlite_path();
-    if old.exists() && is_empty(&pool).await? {
+    if old.exists() && is_empty(pool).await? {
         bail!(
             "la base PostgreSQL est vide et une ancienne base existe : {0}\n\
              → l'importer : helvyx db import-sqlite {0}\n\
@@ -26,12 +37,15 @@ pub async fn connect(cfg: &Config) -> Result<PgPool> {
             old.display()
         );
     }
-    prepare(&pool, cfg).await?;
-    Ok(pool)
+    prepare(pool, cfg).await
 }
 
-/// Connection only: no schema change.
+/// Connection only: no schema change, and no limit on the time of a statement.
 pub async fn open(cfg: &Config) -> Result<PgPool> {
+    open_with(options(cfg)?).await
+}
+
+fn options(cfg: &Config) -> Result<PgConnectOptions> {
     if cfg.database.url.trim().is_empty() {
         bail!(
             "aucune base PostgreSQL configurée : mettre HELVYX_DATABASE_URL=postgres://… dans {} \
@@ -42,6 +56,13 @@ pub async fn open(cfg: &Config) -> Result<PgPool> {
     // The parse error could quote the address, and its password.
     let opts = PgConnectOptions::from_str(cfg.database.url.trim())
         .map_err(|_| anyhow::anyhow!("adresse PostgreSQL illisible (HELVYX_DATABASE_URL)"))?;
+    // The listener of the hub takes the options of its pool: a server policy must not end it while it waits.
+    Ok(opts
+        .application_name("helvyx")
+        .options([("idle_session_timeout", "0")]))
+}
+
+async fn open_with(opts: PgConnectOptions) -> Result<PgPool> {
     let place = format!("{}:{}", opts.get_host(), opts.get_port());
     PgPoolOptions::new()
         .max_connections(8)
