@@ -469,6 +469,13 @@ pub(crate) fn only_words(text: &str) -> bool {
         .all(|c| c.is_alphanumeric() || c.is_whitespace() || matches!(c, '\u{300}'..='\u{36f}'))
 }
 
+/// Words, with nothing but the signs that stand between words: « l'examen », « chimie, examen ». Not « C++ » or
+/// « doc-12 »: their signs are part of the name, and the word « C » alone is another one.
+pub(crate) fn separate_words(text: &str) -> bool {
+    let between = ['\'', '’', ',', ';', '!', '?', '(', ')', '"', '«', '»'];
+    only_words(&text.replace(between, " "))
+}
+
 /// The end of `fold_text(column) LIKE '%' || regexp_replace(fold_text(<text>`.
 /// Folded, then escaped: folding turns `％`, `＿` and `＼` into LIKE wildcards.
 pub(crate) const LIKE_ESCAPED: &str = r"), '([\\%_])', '\\\1', 'g') || '%'";
@@ -509,14 +516,15 @@ pub(crate) fn search_sql(param: &str, search: &str, columns: &[&str]) -> String 
 }
 
 /// Rows with `text` as written anywhere in one of `columns`. Words alone also find the rows that have every
-/// one of them (start of a word or French stem, column `search`); « 100% » or « doc-12 » stay literal.
+/// one of them (start of a word or French stem, column `search`), whatever is between them; « 100% » or
+/// « doc-12 » stay literal.
 pub(crate) fn push_search<'a>(
     qb: &mut QueryBuilder<'a, Postgres>,
     text: &'a str,
     columns: &[&str],
 ) {
     qb.push(" AND (false");
-    if only_words(text) {
+    if separate_words(text) {
         // In a subquery, search_query runs once. Written directly, it runs again for every row.
         qb.push(" OR search @@ (SELECT search_query(")
             .push_bind(text)
@@ -535,7 +543,7 @@ pub(crate) fn push_search<'a>(
 /// First sort key of a search: the best match. A row found by a part of a word only has rank 0.
 /// Nothing for a text with a sign: the usual order stays.
 pub(crate) fn push_rank<'a>(qb: &mut QueryBuilder<'a, Postgres>, text: &'a str) {
-    if only_words(text) {
+    if separate_words(text) {
         qb.push("ts_rank(search, (SELECT search_query(")
             .push_bind(text)
             .push("))) DESC, ");

@@ -1302,9 +1302,13 @@ async fn list_documents(
         qb.push(
             " OR d.id = ANY(ARRAY(SELECT max(own.id) FROM items i JOIN documents own ON own.item_id = i.id WHERE ",
         );
-        qb.push("(i.search @@ (SELECT search_query(")
-            .push_bind(text)
-            .push("))");
+        // As for the title in `push_search`: « C++ » is not the word « C ».
+        qb.push("(false");
+        if tasks::separate_words(text) {
+            qb.push(" OR i.search @@ (SELECT search_query(")
+                .push_bind(text)
+                .push("))");
+        }
         if !tasks::only_words(text) {
             qb.push(" OR fold_text(i.body_md) LIKE '%' || regexp_replace(fold_text(")
                 .push_bind(text)

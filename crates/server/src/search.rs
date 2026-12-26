@@ -118,36 +118,43 @@ fn kind_sql(kind: &str, words: bool) -> String {
         ),
         "documents" => {
             let by_title = found("d.search", "d.title", &[]);
-            // « C++ » as written: the word « C » of a title does not hide the text of the file.
-            let in_title = if words {
-                by_title.clone()
-            } else {
-                literal_sql("$1", &["d.title"])
-            };
             let written = ["i.summary", "i.body_md"];
-            let text: &[&str] = if words { &[] } else { &written };
-            let in_text = search_sql("$1", "i.search", text);
+            let text = search_sql("$1", "i.search", if words { &[] } else { &written });
+            let written = ["own.summary", "own.body_md"];
+            // The title first. « C++ » written in the text only counts even if the title has the word « C ».
+            let in_text = if words {
+                format!("{by_title} IS NOT TRUE")
+            } else {
+                format!(
+                    "{} IS NOT TRUE AND ({by_title} IS NOT TRUE OR {} IS TRUE)",
+                    literal_sql("$1", &["d.title"]),
+                    literal_sql("$1", &written)
+                )
+            };
             let rank = format!(
                 "greatest({}, {})",
                 rank("d.search", "d.title", &[]),
-                rank("i.search", "i.title", &written)
+                rank("own.search", "own.title", &written)
             );
-            // The text of an item belongs to its last document, as in `list_documents`.
+            // The text of an item belongs to its last document, as in `list_documents`: `own` is the item for that
+            // one, nothing for the older ones.
             format!(
-                "SELECT 'document' AS kind, d.id, d.title, i.category, {in_title} IS NOT TRUE AS in_text,
+                "SELECT 'document' AS kind, d.id, d.title, i.category, {in_text} AS in_text,
                         NULL::timestamptz AS start_at, NULL::timestamptz AS due_at,
-                        i.summary AS lead, i.body_md AS body, {rank} AS rank
+                        own.summary AS lead, own.body_md AS body, {rank} AS rank
                  FROM documents d LEFT JOIN items i ON i.id = d.item_id
+                 LEFT JOIN items own ON own.id = d.item_id
+                    AND NOT EXISTS (SELECT 1 FROM documents l WHERE l.item_id = d.item_id AND l.id > d.id)
                  WHERE (i.id IS NULL OR i.status NOT IN ('trashed', 'purged'))
                    AND ({by_title} OR d.id = ANY(ARRAY(
-                        SELECT max(own.id) FROM items i JOIN documents own ON own.item_id = i.id
-                        WHERE {in_text} GROUP BY i.id)))"
+                        SELECT max(l.id) FROM items i JOIN documents l ON l.item_id = i.id
+                        WHERE {text} GROUP BY i.id)))"
             )
         }
         "events" => format!(
             "SELECT 'event' AS kind, id, title, category, false AS in_text, start_at, NULL::timestamptz AS due_at,
                     location AS lead, description AS body, {} AS rank
-             FROM events WHERE trashed_at IS NULL AND purged = 0 AND archived = 0 AND {}",
+             FROM events WHERE trashed_at IS NULL AND purged = 0 AND archived = 0 AND hidden = 0 AND {}",
             rank("search", "title", &["location", "description"]),
             found("search", "title", &["location", "description"]),
         ),

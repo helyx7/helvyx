@@ -492,3 +492,68 @@ async fn documents_are_found_by_their_text_through_punctuation() {
     );
     assert!(sharp["rank"].as_f64().unwrap() > 1.0, "{sharp}");
 }
+
+/// `GET /api/documents` and the documents of `GET /api/search` say the same about the title and the text.
+#[tokio::test]
+async fn a_document_is_in_text_only_when_its_text_matches() {
+    let app = App::with(
+        "INSERT INTO items (id, external_id, kind, title, body_md) VALUES
+             (1, 'a', 'document', 'notes.md', 'Le cours de langage C'),
+             (2, 'b', 'document', 'Langage C.md', 'Du C++ moderne'),
+             (3, 'c', 'document', 'labo.md', 'Un examen de chimie');
+         INSERT INTO documents (id, item_id, title, path, sha256) VALUES
+             (1, NULL, 'Cours C.pdf', 'p', 'a'), (2, NULL, 'Examen de chimie.pdf', 'p', 'b'),
+             (3, 1, 'notes.md', 'p', 'c'), (4, 2, 'Langage C.md', 'p', 'd'), (5, 2, 'Langage C.md', 'p', 'e'),
+             (6, 3, 'labo.md', 'p', 'f');",
+    )
+    .await;
+    let rows = |body: &Value| -> Vec<(i64, bool)> {
+        let mut rows: Vec<(i64, bool)> = body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| (d["id"].as_i64().unwrap(), d["in_text"] == true))
+            .collect();
+        rows.sort();
+        rows
+    };
+    // Only the last document of an item has its text. The word « C » is not « C++ ».
+    assert_eq!(rows(&app.ok("/api/documents?q=c%2B%2B").await), [(5, true)]);
+    let search = app.ok("/api/search?q=c%2B%2B&kind=documents").await;
+    assert_eq!(search["results"][0]["id"], 5);
+    let search = rows(&search["results"]);
+    assert!(
+        search.contains(&(5, true)) && search.contains(&(4, false)),
+        "{search:?}"
+    );
+    assert!(search.contains(&(1, false)), "{search:?}");
+    for q in ["chimie,%20examen", "chimie%20examen", "examen%20(chimie)"] {
+        let found = [(2, false), (6, true)];
+        assert_eq!(
+            rows(&app.ok(&format!("/api/documents?q={q}")).await),
+            found,
+            "{q}"
+        );
+        let search = app.ok(&format!("/api/search?q={q}&kind=documents")).await;
+        assert_eq!(rows(&search["results"]), found, "{q}");
+    }
+}
+
+#[tokio::test]
+async fn hidden_events_stay_out_and_archived_ones_follow_the_list() {
+    let app = App::with(
+        "INSERT INTO events (uid, title, start_at, hidden, archived, trashed_at, purged) VALUES
+             ('a', 'Labo', '2026-12-24T09:00Z', 0, 0, NULL, 0), ('b', 'Labo caché', '2026-12-24T10:00Z', 1, 0, NULL, 0),
+             ('c', 'Labo archivé', '2026-12-24T11:00Z', 0, 1, NULL, 0), ('d', 'Labo jeté', '2026-12-24T12:00Z', 0, 0, now(), 0),
+             ('e', 'Labo purgé', '2026-12-24T13:00Z', 0, 0, NULL, 1);",
+    )
+    .await;
+    assert_eq!(app.found("q=labo").await, ["event Labo"]);
+    let period = "/api/events?from=2026-12-20&to=2026-12-30&q=labo";
+    assert_eq!(app.titles(period).await, ["Labo"]);
+    let all = format!("{period}&include_hidden=true");
+    assert_eq!(
+        app.titles(&all).await,
+        ["Labo", "Labo caché", "Labo archivé"]
+    );
+}

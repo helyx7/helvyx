@@ -356,7 +356,7 @@ pub async fn list(
         .await?;
     let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
     let found = match text {
-        Some(text) => Some(matching(&state.pool, text).await?),
+        Some(text) => Some(matching(&state.pool, text, q.include_hidden).await?),
         None => None,
     };
     let mut out: Vec<EventView> = Vec::new();
@@ -386,8 +386,12 @@ pub async fn list(
     Ok(Json(out))
 }
 
-/// Ids of the events with `text` in their title, place or description.
-async fn matching(pool: &PgPool, text: &str) -> Result<HashSet<i64>, sqlx::Error> {
+/// Ids of the events with `text` in their title, place or description, among those `in_range_sql` can return.
+async fn matching(
+    pool: &PgPool,
+    text: &str,
+    include_archived: bool,
+) -> Result<HashSet<i64>, sqlx::Error> {
     // Words alone: the vector only, the text columns have no index.
     let columns: &[&str] = if only_words(text) {
         &[]
@@ -395,10 +399,14 @@ async fn matching(pool: &PgPool, text: &str) -> Result<HashSet<i64>, sqlx::Error
         &["title", "location", "description"]
     };
     let found = search_sql("$1", "search", columns);
-    let ids: Vec<i64> = sqlx::query_scalar(&format!("SELECT id FROM events WHERE {found}"))
-        .bind(text)
-        .fetch_all(pool)
-        .await?;
+    let ids: Vec<i64> = sqlx::query_scalar(&format!(
+        "SELECT id FROM events
+         WHERE purged = 0 AND trashed_at IS NULL AND ($2 OR archived = 0) AND {found}"
+    ))
+    .bind(text)
+    .bind(include_archived)
+    .fetch_all(pool)
+    .await?;
     Ok(ids.into_iter().collect())
 }
 
