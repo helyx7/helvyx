@@ -754,6 +754,7 @@
     "Intégrité": "Integrity",
     "Vérification de la base.": "Database check.",
     "Échec": "Failed",
+    "Non vérifiée": "Not checked",
     "Diagnostic technique": "Technical diagnostic",
     "Le serveur lance une synchro au démarrage puis selon la fréquence configurée.": "The server starts a sync at startup, then at the chosen interval.",
     "Chargement des réglages": "Loading the settings",
