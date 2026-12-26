@@ -24,11 +24,14 @@
   // Where the words of a search stand in a text, as [start, end]. Folding goes letter by letter, so the positions stay true.
   function wordRanges(text, query) {
     const folded = Array.from(text, (letter) => { const plain = fold(letter); return plain.length === letter.length ? plain : letter; }).join("");
-    const words = fold(query).split(/[\s_]+/).filter(Boolean)
-      .map((word) => (word.length > 3 ? word.replace(/[sx]$/, "") : word)) // the server also finds the singular
-      .sort((a, b) => b.length - a.length)
-      .map((word) => { const exact = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); return word.length > 1 ? exact : `(?<![\\p{L}\\p{N}])${exact}(?![\\p{L}\\p{N}])`; });
-    return words.length ? [...folded.matchAll(new RegExp(words.join("|"), "gu"))].map((found) => [found.index, found.index + found[0].length]) : [];
+    const whole = "(?![\\p{L}\\p{N}])";
+    const words = fold(query).split(/[\s_]+/).filter(Boolean).sort((a, b) => b.length - a.length).map((word) => {
+      const exact = (part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (word.length === 1) return exact(word) + whole;
+      // The server also finds the singular: only as a whole word, or « cours » would mark « courrier ».
+      return word.length > 3 && /[sx]$/.test(word) ? `${exact(word)}|${exact(word.slice(0, -1))}${whole}` : exact(word);
+    });
+    return words.length ? [...folded.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join("|")})`, "gu"))].map((found) => [found.index, found.index + found[0].length]) : [];
   }
 
   // One line of text that starts shortly before the first word found.
@@ -223,6 +226,7 @@
     const main = document.getElementById("noteMain");
     const layout = document.getElementById("knowledgeView");
     const paintList = () => {
+      if (!list || !list.isConnected) return; // the page was left while the search was running
       list.innerHTML = knowledgeListHtml();
       const query = notesUI.q.trim();
       if (query) list.querySelectorAll(".note-row-name, .note-row-excerpt").forEach((node) => markWords(node, query));

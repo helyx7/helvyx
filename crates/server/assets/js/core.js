@@ -126,6 +126,8 @@
       setServerOnline(false);
       throw failure;
     }
+    // Dropped after the answer came: its status must not change the login or offline state.
+    if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     if ([502, 503, 504].includes(response.status)) {
       const failure = new Error(t("Le serveur Helvyx ne répond pas. Vérifie ta connexion et que l’hôte est allumé."));
       failure.offline = true;

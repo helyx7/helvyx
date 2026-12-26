@@ -36,7 +36,7 @@
           const next = paletteEvents(listed.filter((event) => event.id === record.id))[0];
           if (next) start = occStart(next);
         }
-        state.agendaDay = startOfLocalDay(new Date(start)).toISOString();
+        if (Number.isFinite(new Date(start).getTime())) state.agendaDay = startOfLocalDay(new Date(start)).toISOString();
         await navigate("calendar");
         openEventDialog(record.id);
       },
@@ -230,6 +230,7 @@
           const answers = await Promise.all(kinds.map((kind) => api(`/api/search?${new URLSearchParams({ q: query, kind, limit: 20 })}`, { signal: mine.signal })));
           if (mine.signal.aborted) return;
           hits = answers.flatMap((answer) => answer.results);
+          if (answers.length > 1) hits.sort((a, b) => b.rank - a.rank || b.id - a.id); // two kinds, one order
           approximate = answers.some((answer) => answer.approximate === true);
         } catch {
           if (mine.signal.aborted) return;

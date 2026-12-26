@@ -146,8 +146,12 @@ try {
     await press(key, code);
     check(`filters: ${key} goes to ${name}`, await tab() === `1,${name},true,1`, await tab());
   }
-  check("filter Notes & Docs shows notes and documents", await until(async () => await count() === "2 résultats") && (await texts("#paletteList .palette-group")).join() === "Notes,Documents", [await count(), await texts("#paletteList .palette-group")]);
-  await press("Home", 36);
+  check("filter Notes & Docs shows notes and documents", await until(async () => await count() === "2 résultats") && (await texts("#paletteList .palette-group")).sort().join() === "Documents,Notes", [await count(), await texts("#paletteList .palette-group")]);
+  await answer(`(query) => ({ body: { results: query.get("kind") === "notes" ? [${JSON.stringify(hit("Note faible", { rank: 0.1 }))}] : [${JSON.stringify(hit("Fort.md", { kind: "document", rank: 0.9 }))}] } })`);
+  await fill("#palette input", "ordre");
+  check("filter Notes & Docs: the kind of the best result is first", await until(async () => (await texts("#paletteList .palette-group")).join() === "Documents,Notes"), await texts("#paletteList .palette-group"));
+  await press("Home", 36); // the focus is in the field: the filter is reset below
+  await js(`document.querySelector('[data-palette-filter="all"]').click()`);
 
   await answer(`() => (${JSON.stringify({ body: { query: "x", approximate: true, results: [hit(XSS, { snippet: `avant ${XSS} &amp; après` })] } })})`);
   await fill("#palette input", "onerror");
@@ -176,6 +180,15 @@ try {
   await fill("#palette input", "");
   await sleep(800);
   check("a dropped request does not show the offline banner", await js(`document.getElementById("offlineBanner").hidden`) === true);
+  // The same with an answer that comes after the drop: an old 502 or 401 says nothing about now.
+  for (const status of [502, 401]) {
+    await answer(`() => ({ wait: 500, status: ${status}, body: { error: "vieux" } })`);
+    await fill("#palette input", "zephyr");
+    await until(async () => (await searches()).length === 1);
+    await fill("#palette input", "");
+    await sleep(800);
+    check(`a dropped request that ends in ${status} changes nothing`, await js(`document.getElementById("offlineBanner")?.hidden === true && !!document.querySelector("[data-view]")`));
+  }
   await answer("null");
   await js(`document.getElementById("palette").close()`);
   await until(() => js(`!document.getElementById("palette")`));
@@ -210,6 +223,25 @@ try {
   await until(async () => await text("#noteList .note-row-name") === "R&D <b>amp</b> & co");
   check("\"amp\" leaves & and < as written", await text("#noteList .note-row-name") === "R&D <b>amp</b> & co" && (await text("#noteList .note-row-excerpt")).includes("Vis & écrou") && (await texts("#noteList mark")).join() === "amp,amp", [await text("#noteList .note-row-name"), await text("#noteList .note-row-excerpt"), await texts("#noteList mark")]);
 
+  // A plural marks its singular as a whole word, never the start of another word.
+  for (const [query, passage, expected] of [
+    ["cours", "Le cours, un courrier, la cour et des Cours.", "cours,cour,Cours"],
+    ["mois", "Ce mois, au moins un moine.", "mois"],
+    ["prix", "Le prix, en principe.", "prix"],
+    ["réseaux", "Un réseau, deux RÉSEAUX, sousréseau.", "réseau,RÉSEAUX"],
+  ]) {
+    await answer("null");
+    await fill("#noteSearch", "");
+    await until(() => js(`document.querySelectorAll("#noteList .note-row").length === 5`));
+    // The server lists the row, so its text holds the passage too.
+    await answer(`(query) => query.get("kind") === "documents" ? { body: { results: [{ ...${JSON.stringify(hit("x", { kind: "document", snippet: passage }))}, id: 901 }] } } : null`);
+    psql(`\\c ${DB}\nUPDATE items SET body_md = '${passage}' WHERE id = 901;`);
+    await fill("#noteSearch", query);
+    const marked = () => texts('#noteList .note-row[data-type="doc"] .is-passage mark');
+    check(`"${query}" marks ${expected}`, await until(async () => (await marked()).join() === expected, 4000), await marked());
+  }
+  await answer("null");
+
   await fill("#noteSearch", "introuvable");
   check("notes: no result is announced", await until(async () => await text("#noteCount") === "Aucun résultat."), await text("#noteCount"));
   await fill("#noteSearch", "");
@@ -223,6 +255,18 @@ try {
     const integrity = () => js(`[...document.querySelectorAll('[data-section="status"] .settings-value')].at(-1)?.textContent ?? null`);
     check(`integrity ${value} is shown as ${shown}`, await until(async () => await integrity() === shown, 5000), await integrity());
   }
+  // The page is left while a search waits: no error.
+  await js(`HelvyxUI.navigate("notes")`);
+  await until(() => js(`!!document.querySelector("#noteList .note-row")`));
+  await js(`window.__errors = []; addEventListener("unhandledrejection", (event) => window.__errors.push(String(event.reason))); addEventListener("error", (event) => window.__errors.push(event.message)); true`);
+  await fill("#noteSearch", "zephyr");
+  await js(`document.activeElement.blur(); HelvyxUI.navigate("stats")`);
+  await sleep(1200);
+  check("leaving Notes & Docs during a search throws nothing", (await js("window.__errors.length")) === 0 && !await js(`!!document.getElementById("noteCount")`), await js("window.__errors"));
+  await js(`HelvyxUI.navigate("notes")`);
+  await until(() => js(`!!document.getElementById("noteSearch")`));
+  await fill("#noteSearch", "");
+  await sleep(400);
   check("no text from outside ran", await js("window.__xss === undefined"));
 } catch (error) {
   console.log(`FAIL ${error.stack}`);
