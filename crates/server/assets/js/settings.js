@@ -239,7 +239,7 @@
       ${settingsGroup(t("Base"), [
         settingsRow(t("Migrations"), t("Schéma appliqué sur la base."), `<span class="settings-value">${t("{0} sur {1}{2}", [f.migrations_applied, f.migrations_expected, f.migrations_latest ? ` ${t("· dernière {0}", [String(f.migrations_latest).padStart(4, "0")])}` : ""])}</span>`),
         settingsRow(t("Taille"), t("Place prise par la base PostgreSQL."), `<span class="settings-value">${esc(dbSize)}</span>`),
-        settingsRow(t("Intégrité"), t("Vérification de la base."), `<span class="settings-value">${f.integrity_ok ? "OK" : t("Échec")}</span>`),
+        settingsRow(t("Intégrité"), t("Vérification de la base."), `<span class="settings-value">${f.integrity_ok === null ? t("Non vérifiée") : f.integrity_ok ? "OK" : t("Échec")}</span>`),
       ].join(""))}
       ${rollmenu("health-diagnostic", t("Diagnostic technique"), `<p class="settings-source-detail">${t("Le serveur lance une synchro au démarrage puis selon la fréquence configurée.")}</p><pre class="item-summary settings-dump">${esc(JSON.stringify(settings, null, 2))}</pre>`)}
       </div>`;
