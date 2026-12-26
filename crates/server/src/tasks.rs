@@ -469,6 +469,34 @@ pub(crate) fn only_words(text: &str) -> bool {
         .all(|c| c.is_alphanumeric() || c.is_whitespace() || matches!(c, '\u{300}'..='\u{36f}'))
 }
 
+/// The end of `fold_text(column) LIKE '%' || regexp_replace(fold_text(<text>`.
+/// Folded, then escaped: folding turns `％`, `＿` and `＼` into LIKE wildcards.
+pub(crate) const LIKE_ESCAPED: &str = r"), '([\\%_])', '\\\1', 'g') || '%'";
+
+/// Rows with the text of the parameter `param` (`$1`) as written anywhere in one of `columns`.
+pub(crate) fn literal_sql(param: &str, columns: &[&str]) -> String {
+    let any: Vec<String> = columns
+        .iter()
+        .map(|column| {
+            format!(
+                "fold_text({column}) LIKE '%' || regexp_replace(fold_text({param}{LIKE_ESCAPED}"
+            )
+        })
+        .collect();
+    format!("({})", any.join(" OR "))
+}
+
+/// Rows with every word of `param` in the stored vector `search`, or its text as written in one of `columns`.
+/// The words count for a text with a sign too: « l'examen » or « chimie, examen » is not always written so.
+pub(crate) fn search_sql(param: &str, search: &str, columns: &[&str]) -> String {
+    let words = format!("{search} @@ (SELECT search_query({param}))");
+    if columns.is_empty() {
+        words
+    } else {
+        format!("({words} OR {})", literal_sql(param, columns))
+    }
+}
+
 /// Rows with `text` as written anywhere in one of `columns`. Words alone also find the rows that have every
 /// one of them (start of a word or French stem, column `search`); « 100% » or « doc-12 » stay literal.
 pub(crate) fn push_search<'a>(
@@ -484,12 +512,11 @@ pub(crate) fn push_search<'a>(
             .push("))");
     }
     for column in columns {
-        // Folded, then escaped: folding turns `％`, `＿` and `＼` into LIKE wildcards.
         qb.push(format!(
             " OR fold_text({column}) LIKE '%' || regexp_replace(fold_text("
         ))
         .push_bind(text)
-        .push(r"), '([\\%_])', '\\\1', 'g') || '%'");
+        .push(LIKE_ESCAPED);
     }
     qb.push(")");
 }
@@ -558,7 +585,13 @@ pub async fn list(
     }
     let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
     if let Some(text) = text {
-        push_search(&mut qb, text, &["title", "description"]);
+        // The stored vector has the words of the labels; a text with a sign is looked for in them as written.
+        let columns = ["title", "description", "labels"];
+        push_search(
+            &mut qb,
+            text,
+            &columns[..if only_words(text) { 2 } else { 3 }],
+        );
     }
     let desc = match q.order.as_deref() {
         None => None,

@@ -1,7 +1,7 @@
 //! Notes (#26): Markdown notes with tags, pinning, full-text search, a
 //! sanitized preview (the docs viewer's renderer) and section settings.
 
-use crate::tasks::{clean_category, nullable};
+use crate::tasks::{clean_category, literal_sql, nullable, only_words, search_sql};
 use crate::{AppError, AppState, documents_view};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -115,13 +115,17 @@ pub struct ListQuery {
     category: Option<String>,
 }
 
+/// Where a text with a sign is looked for as written.
+const AS_WRITTEN: [&str; 3] = ["n.title", "n.body_md", "n.tags"];
+
 /// $1: text searched; $2, $3: tag; $4, $5: event; $6, $7: category.
-fn list_sql(searching: bool, order: &str) -> String {
+fn list_sql(text: Option<&str>, order: &str) -> String {
     // Without `$1 IS NULL OR …`, a search always uses its index, as in `list_items`.
-    let search = if searching {
-        "n.search @@ (SELECT search_query($1))"
-    } else {
-        "$1::text IS NULL"
+    let search = match text {
+        Some(text) if only_words(text) => search_sql("$1", "n.search", &[]),
+        // « C++ » or « doc-12 »: also the text as written.
+        Some(_) => search_sql("$1", "n.search", &AS_WRITTEN),
+        None => "$1::text IS NULL".into(),
     };
     format!(
         "{NOTE_SELECT}
@@ -139,10 +143,15 @@ pub async fn list(
 ) -> Result<Json<Value>, AppError> {
     let settings = load_settings(&state).await?;
     let sort = q.sort.as_deref().unwrap_or(&settings.sort);
-    let text = q.q.as_deref().filter(|s| !s.trim().is_empty());
+    let text = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
     // A search is sorted by rank, unless the request asks for a sort.
     let ranked = text.is_some() && q.sort.is_none();
+    let as_written = format!(
+        "n.pinned DESC, {} DESC, ts_rank(n.search, (SELECT search_query($1))) DESC NULLS LAST, n.updated_at DESC, n.id DESC",
+        literal_sql("$1", &AS_WRITTEN)
+    );
     let order = match sort {
+        _ if ranked && !text.is_some_and(only_words) => as_written.as_str(),
         _ if ranked => {
             "n.pinned DESC, ts_rank(n.search, (SELECT search_query($1))) DESC, n.updated_at DESC, n.id DESC"
         }
@@ -157,7 +166,7 @@ pub async fn list(
         .as_deref()
         .map(str::trim)
         .filter(|c| !c.is_empty());
-    let mut notes: Vec<Note> = sqlx::query_as(&list_sql(text.is_some(), order))
+    let mut notes: Vec<Note> = sqlx::query_as(&list_sql(text, order))
         .bind(text)
         .bind(&tag)
         .bind(&tag)
@@ -547,7 +556,7 @@ mod tests {
              ANALYZE notes;
              SET plan_cache_mode = force_generic_plan;
              PREPARE notes_list (text, text, text, bigint, bigint, text, text) AS {}",
-            list_sql(true, "n.id")
+            list_sql(Some("reseau"), "n.id")
         ))
         .execute(&mut *db)
         .await

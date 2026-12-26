@@ -509,4 +509,81 @@ mod tests {
             .unwrap_err();
         assert!(err.as_database_error().unwrap().is_check_violation());
     }
+
+    /// 0010 on a database in use, with or without `pg_trgm`: same rows, and the vectors have the new fields.
+    #[tokio::test]
+    async fn search_upgrade_migration_keeps_old_data() {
+        for trigrams in [true, false] {
+            let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
+            let sql_of = |sql: &str| match trigrams {
+                true => sql.to_string(),
+                false => sql.replace("EXISTS pg_trgm", "EXISTS pg_trgm_absent"),
+            };
+            for migration in MIGRATOR.iter().filter(|m| m.version < 10) {
+                let sql = sql_of(&migration.sql);
+                sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+            }
+            // The longest vector: every word once.
+            sqlx::raw_sql(
+                r#"INSERT INTO events (uid, title, start_at, location, description) VALUES
+                       ('a', 'Réunion', '2026-10-25T09:00Z', 'Bâtiment Curie', 'Budget annuel'),
+                       ('b', 'Vide', '2026-10-25T09:00Z', NULL, NULL);
+                   INSERT INTO tasks (title, labels, description) VALUES
+                       ('Rapport', '["chimie"]', 'à relire'), ('Abîmée', 'pas du json', NULL);
+                   INSERT INTO items (external_id, title, summary, body_md) VALUES
+                       ('a', 'Cours', 'Résumé', 'Les réseaux'), ('b', 'Vide', NULL, NULL),
+                       ('c', 'Long', NULL, (SELECT string_agg(to_hex(i), ' ') FROM generate_series(65536, 100000) i));
+                   INSERT INTO notes (title) VALUES ('Note');"#,
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let text = async |sql: &str| -> Vec<String> {
+                sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap()
+            };
+            let all = "SELECT (to_jsonb(e) - 'search')::text FROM events e
+                       UNION ALL SELECT (to_jsonb(t) - 'search')::text FROM tasks t
+                       UNION ALL SELECT (to_jsonb(i) - 'search')::text FROM items i
+                       UNION ALL SELECT (to_jsonb(n) - 'search')::text FROM notes n ORDER BY 1";
+            let before = text(all).await;
+            assert_eq!(before.len(), 8);
+            let migration = MIGRATOR
+                .iter()
+                .find(|m| m.version == 10)
+                .expect("migration 0010");
+            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+            assert_eq!(text(all).await, before);
+
+            for (table, word, title) in [
+                ("events", "reunion", "Réunion"),
+                ("events", "curie", "Réunion"),
+                ("events", "budget", "Réunion"),
+                ("tasks", "chimie", "Rapport"),
+                ("tasks", "relire", "Rapport"),
+                ("items", "resume", "Cours"),
+                ("items", "reseau", "Cours"),
+            ] {
+                let found =
+                    format!("SELECT title FROM {table} WHERE search @@ search_query('{word}')");
+                assert_eq!(text(&found).await, [title], "{table} {word}");
+            }
+            // The vector follows a change.
+            sqlx::raw_sql("UPDATE tasks SET labels = '[]' WHERE title = 'Rapport'")
+                .execute(&pool)
+                .await
+                .unwrap();
+            let label = "SELECT title FROM tasks WHERE search @@ search_query('chimie')";
+            assert!(text(label).await.is_empty());
+
+            let indexes = "SELECT indexname::text FROM pg_indexes
+                           WHERE indexname IN ('events_search', 'tasks_search', 'items_search') ORDER BY 1";
+            assert_eq!(
+                text(indexes).await,
+                ["events_search", "items_search", "tasks_search"]
+            );
+            let index = "SELECT indexname::text FROM pg_indexes
+                         WHERE indexname IN ('events_title_trgm', 'notes_title_trgm')";
+            assert_eq!(text(index).await.len(), if trigrams { 2 } else { 0 });
+        }
+    }
 }

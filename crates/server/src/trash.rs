@@ -52,9 +52,10 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError
     ))
     .fetch_all(pool)
     .await?;
-    let items: Vec<Item> = sqlx::query_as(
-        "SELECT * FROM items WHERE status = 'trashed' ORDER BY trashed_at DESC, id DESC LIMIT 500",
-    )
+    let items: Vec<Item> = sqlx::query_as(&format!(
+        "SELECT {} FROM items WHERE status = 'trashed' ORDER BY trashed_at DESC, id DESC LIMIT 500",
+        crate::ITEM_COLUMNS
+    ))
     .fetch_all(pool)
     .await?;
     let event_views = |rows: &[Event]| -> Vec<EventView> {
