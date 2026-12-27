@@ -4,6 +4,7 @@
 //! refused, and the password is only sent once the final address is known.
 
 use anyhow::{Context, Result, bail};
+use helvyx_core::lang::tr;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use reqwest::{Method, StatusCode, Url, header};
@@ -15,7 +16,9 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_CALENDARS: usize = 100;
 const MAX_REDIRECTS: usize = 3;
-const LABEL: &str = "serveur CalDAV";
+fn label() -> &'static str {
+    tr("CalDAV server", "serveur CalDAV")
+}
 
 /// One request for every step: each server only fills what it knows.
 const PROPS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -100,11 +103,17 @@ fn entries(xml: &str) -> Result<Vec<Entry>> {
                 }
             }
             Ok(_) => {}
-            Err(_) => bail!("réponse du serveur CalDAV illisible"),
+            Err(_) => bail!(tr(
+                "unreadable CalDAV server response",
+                "réponse du serveur CalDAV illisible"
+            )),
         }
     }
     if !multistatus {
-        bail!("réponse du serveur CalDAV illisible");
+        bail!(tr(
+            "unreadable CalDAV server response",
+            "réponse du serveur CalDAV illisible"
+        ));
     }
     Ok(out)
 }
@@ -125,15 +134,26 @@ async fn well_known(dav: &Dav<'_>) -> Result<Option<Url>> {
             .get(header::LOCATION)
             .and_then(|v| v.to_str().ok())
             .and_then(|to| url.join(to).ok())
-            .context("réponse du serveur CalDAV illisible")?;
+            .context(tr(
+                "unreadable CalDAV server response",
+                "réponse du serveur CalDAV illisible",
+            ))?;
         if next.origin() != dav.base.origin() {
             // The host only: the user can type it if they know it.
             let host = next.host_str().unwrap_or_default();
-            bail!("{LABEL} : redirection refusée vers {host}");
+            bail!(tr!(
+                "{}: redirect refused to {host}",
+                "{} : redirection refusée vers {host}",
+                label()
+            ));
         }
         url = next;
     }
-    bail!("{LABEL} : redirection refusée, il y en a trop");
+    bail!(tr!(
+        "{}: redirect refused, there are too many",
+        "{} : redirection refusée, il y en a trop",
+        label()
+    ));
 }
 
 /// Nothing for CalDAV at this address: the well-known one may know better. A redirect is often
@@ -145,7 +165,7 @@ fn is_missing(error: &anyhow::Error) -> bool {
 
 /// Calendars of the account that hold events. `cfg.url` is the server, or directly a calendar.
 pub(crate) async fn discover(cfg: &DavCfg, allow_private: bool) -> Result<Vec<Calendar>> {
-    let dav = Dav::connect(cfg, allow_private, TIMEOUT, LABEL)?;
+    let dav = Dav::connect(cfg, allow_private, TIMEOUT, label())?;
     let ask = async |url: &Url, depth| {
         let bytes = dav
             .send(
@@ -187,12 +207,16 @@ pub(crate) async fn discover(cfg: &DavCfg, allow_private: bool) -> Result<Vec<Ca
     }
     if !found.iter().any(|e| e.calendar) {
         if !found.iter().any(|e| e.home.is_some()) {
-            at = first(found, &at, |e| e.principal)
-                .context("réponse du serveur CalDAV illisible : compte introuvable")?;
+            at = first(found, &at, |e| e.principal).context(tr(
+                "unreadable CalDAV server response: account not found",
+                "réponse du serveur CalDAV illisible : compte introuvable",
+            ))?;
             found = ask(&at, "0").await?;
         }
-        at = first(found, &at, |e| e.home)
-            .context("réponse du serveur CalDAV illisible : agendas introuvables")?;
+        at = first(found, &at, |e| e.home).context(tr(
+            "unreadable CalDAV server response: calendars not found",
+            "réponse du serveur CalDAV illisible : agendas introuvables",
+        ))?;
         found = ask(&at, "1").await?;
     }
 

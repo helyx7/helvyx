@@ -5,6 +5,7 @@
 //! a warning. Nothing here writes to the vault.
 
 use chrono::{NaiveDate, NaiveTime};
+use helvyx_core::lang::tr;
 
 /// One note, split into its parts.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -114,7 +115,10 @@ fn properties(yaml: &str) -> (Vec<(String, Vec<String>)>, Vec<String>) {
             .flatten()
             .filter(|(k, v)| !k.trim().is_empty() && (v.is_empty() || v.starts_with([' ', '\t'])));
         let Some((key, value)) = entry else {
-            warnings.push(format!("Propriétés illisibles, ligne {number}"));
+            warnings.push(tr!(
+                "Unreadable properties, line {number}",
+                "Propriétés illisibles, ligne {number}"
+            ));
             out.push((String::new(), vec![line.trim().to_string()]));
             continue;
         };
@@ -134,7 +138,10 @@ fn properties(yaml: &str) -> (Vec<(String, Vec<String>)>, Vec<String>) {
         let values = if value.starts_with('[') && !value.starts_with("[[") {
             let whole = format!("{value} {}", below.join(" "));
             if !whole.trim_end().ends_with(']') {
-                warnings.push(format!("Propriétés illisibles, ligne {number}"));
+                warnings.push(tr!(
+                    "Unreadable properties, line {number}",
+                    "Propriétés illisibles, ligne {number}"
+                ));
             }
             split_list(whole.trim())
         } else if value.is_empty() || matches!(value, "|" | ">" | "|-" | ">-") {
@@ -154,7 +161,10 @@ fn properties(yaml: &str) -> (Vec<(String, Vec<String>)>, Vec<String>) {
             if let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\''))
                 && (value.len() < 2 || !value.ends_with(quote))
             {
-                warnings.push(format!("Propriétés illisibles, ligne {number}"));
+                warnings.push(tr!(
+                    "Unreadable properties, line {number}",
+                    "Propriétés illisibles, ligne {number}"
+                ));
             }
             let mut text = unquote(value);
             for more in below.iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
@@ -163,7 +173,10 @@ fn properties(yaml: &str) -> (Vec<(String, Vec<String>)>, Vec<String>) {
             vec![text]
         };
         if out.iter().any(|(k, _)| *k == key) {
-            warnings.push(format!("Propriété « {key} » en double, ligne {number}"));
+            warnings.push(tr!(
+                "Duplicate property “{key}”, line {number}",
+                "Propriété « {key} » en double, ligne {number}"
+            ));
         }
         out.push((key, values));
     }

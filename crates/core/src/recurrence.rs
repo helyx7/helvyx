@@ -4,6 +4,7 @@
 //! 08:00 weekly task stays at 08:00 across DST changes. A synced series uses the
 //! timezone its calendar names instead (`series_tz`).
 
+use crate::lang::tr;
 use chrono::{
     DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc, Weekday,
 };
@@ -68,25 +69,43 @@ fn weekday_from_iso(n: u8) -> Option<Weekday> {
 }
 
 impl Recurrence {
-    /// French, user-facing validation errors.
+    /// User-facing validation errors in the active language.
     pub fn validate(&mut self) -> Result<(), String> {
         if !(1..=365).contains(&self.interval) {
-            return Err("l'intervalle de répétition doit être entre 1 et 365".into());
+            return Err(tr(
+                "repeat interval must be between 1 and 365",
+                "l'intervalle de répétition doit être entre 1 et 365",
+            )
+            .into());
         }
         if self.weekdays.iter().any(|d| weekday_from_iso(*d).is_none()) {
-            return Err("jours de la semaine invalides (1 = lundi … 7 = dimanche)".into());
+            return Err(tr(
+                "invalid weekdays (1 = Monday … 7 = Sunday)",
+                "jours de la semaine invalides (1 = lundi … 7 = dimanche)",
+            )
+            .into());
         }
         if !self.weekdays.is_empty() && self.freq != Freq::Weekly {
-            return Err(
-                "les jours de la semaine ne s'utilisent qu'avec une répétition hebdomadaire".into(),
-            );
+            return Err(tr(
+                "weekdays can only be used with weekly repeats",
+                "les jours de la semaine ne s'utilisent qu'avec une répétition hebdomadaire",
+            )
+            .into());
         }
         if let Some(d) = self.month_day {
             if !(1..=31).contains(&d) {
-                return Err("jour du mois invalide (1 à 31)".into());
+                return Err(tr(
+                    "invalid day of month (1 to 31)",
+                    "jour du mois invalide (1 à 31)",
+                )
+                .into());
             }
             if self.freq != Freq::Monthly {
-                return Err("le jour du mois ne s'utilise qu'avec une répétition mensuelle".into());
+                return Err(tr(
+                    "day of month can only be used with monthly repeats",
+                    "le jour du mois ne s'utilise qu'avec une répétition mensuelle",
+                )
+                .into());
             }
         }
         self.weekdays.sort_unstable();
@@ -372,7 +391,9 @@ impl RRule {
             until: None,
         };
         for part in raw.split(';').filter(|p| !p.trim().is_empty()) {
-            let (k, v) = part.split_once('=').ok_or("règle de répétition invalide")?;
+            let (k, v) = part
+                .split_once('=')
+                .ok_or_else(|| tr("invalid repeat rule", "règle de répétition invalide"))?;
             match k.trim().to_ascii_uppercase().as_str() {
                 "FREQ" => {
                     freq = Some(match v.trim().to_ascii_uppercase().as_str() {
@@ -384,10 +405,11 @@ impl RRule {
                             Freq::Monthly
                         }
                         _ => {
-                            return Err(
-                                "répétition : FREQ doit être DAILY, WEEKLY, MONTHLY ou YEARLY"
-                                    .into(),
-                            );
+                            return Err(tr(
+                                "repeat: FREQ must be DAILY, WEEKLY, MONTHLY, or YEARLY",
+                                "répétition : FREQ doit être DAILY, WEEKLY, MONTHLY ou YEARLY",
+                            )
+                            .into());
                         }
                     })
                 }
@@ -397,7 +419,12 @@ impl RRule {
                         .parse()
                         .ok()
                         .filter(|n| (1..=365).contains(n))
-                        .ok_or("répétition : INTERVAL entre 1 et 365")?
+                        .ok_or_else(|| {
+                            tr(
+                                "repeat: INTERVAL must be between 1 and 365",
+                                "répétition : INTERVAL entre 1 et 365",
+                            )
+                        })?
                 }
                 "BYDAY" => byday = Some(v.to_ascii_uppercase()),
                 "BYSETPOS" => setpos = Some(v),
@@ -407,7 +434,12 @@ impl RRule {
                             .parse()
                             .ok()
                             .filter(|n| (1..=31).contains(n))
-                            .ok_or("répétition : BYMONTHDAY entre 1 et 31")?,
+                            .ok_or_else(|| {
+                                tr(
+                                    "repeat: BYMONTHDAY must be between 1 and 31",
+                                    "répétition : BYMONTHDAY entre 1 et 31",
+                                )
+                            })?,
                     )
                 }
                 "BYMONTH" => {
@@ -416,7 +448,12 @@ impl RRule {
                             .parse()
                             .ok()
                             .filter(|n| (1..=12).contains(n))
-                            .ok_or("répétition : BYMONTH entre 1 et 12")?,
+                            .ok_or_else(|| {
+                                tr(
+                                    "repeat: BYMONTH must be between 1 and 12",
+                                    "répétition : BYMONTH entre 1 et 12",
+                                )
+                            })?,
                     )
                 }
                 "COUNT" => {
@@ -425,28 +462,56 @@ impl RRule {
                             .parse()
                             .ok()
                             .filter(|n| (1..=1000).contains(n))
-                            .ok_or("répétition : COUNT entre 1 et 1000")?,
+                            .ok_or_else(|| {
+                                tr(
+                                    "repeat: COUNT must be between 1 and 1000",
+                                    "répétition : COUNT entre 1 et 1000",
+                                )
+                            })?,
                     )
                 }
                 "UNTIL" => {
-                    rule.until =
-                        Some(parse_until(v, tz).ok_or("répétition : UNTIL invalide (AAAAMMJJ)")?)
+                    rule.until = Some(parse_until(v, tz).ok_or_else(|| {
+                        tr(
+                            "repeat: invalid UNTIL (YYYYMMDD)",
+                            "répétition : UNTIL invalide (AAAAMMJJ)",
+                        )
+                    })?)
                 }
                 "WKST" => {}
-                other => return Err(format!("répétition : « {other} » n'est pas pris en charge")),
+                other => {
+                    return Err(tr!(
+                        "repeat: “{other}” is not supported",
+                        "répétition : « {other} » n'est pas pris en charge"
+                    ));
+                }
             }
         }
-        rule.freq = freq.ok_or("répétition : FREQ manquant")?;
+        rule.freq = freq.ok_or_else(|| tr("repeat: missing FREQ", "répétition : FREQ manquant"))?;
         match (rule.freq, byday) {
             (Freq::Weekly, Some(days)) => {
-                rule.byday = parse_byday(&days).ok_or("répétition : BYDAY invalide (MO,TU,…)")?;
+                rule.byday = parse_byday(&days).ok_or_else(|| {
+                    tr(
+                        "repeat: invalid BYDAY (MO,TU,…)",
+                        "répétition : BYDAY invalide (MO,TU,…)",
+                    )
+                })?;
             }
             (Freq::Monthly, Some(day)) => {
                 let nth = parse_nth(&day, setpos.take());
-                rule.nth = Some(nth.ok_or("répétition : BYDAY invalide (2TU, -1FR…)")?);
+                rule.nth = Some(nth.ok_or_else(|| {
+                    tr(
+                        "repeat: invalid BYDAY (2TU, -1FR…)",
+                        "répétition : BYDAY invalide (2TU, -1FR…)",
+                    )
+                })?);
             }
             (Freq::Daily, Some(_)) => {
-                return Err("répétition : BYDAY impossible avec FREQ=DAILY".into());
+                return Err(tr(
+                    "repeat: BYDAY cannot be used with FREQ=DAILY",
+                    "répétition : BYDAY impossible avec FREQ=DAILY",
+                )
+                .into());
             }
             (_, None) => {}
         }
@@ -458,10 +523,18 @@ impl RRule {
             || (rule.month.is_some() && !rule.yearly)
             || (rule.yearly && placed && rule.month.is_none())
         {
-            return Err("répétition : combinaison de règles non prise en charge".into());
+            return Err(tr(
+                "repeat: unsupported combination of rules",
+                "répétition : combinaison de règles non prise en charge",
+            )
+            .into());
         }
         if rule.count.is_some() && rule.until.is_some() {
-            return Err("répétition : COUNT et UNTIL ne peuvent pas être combinés".into());
+            return Err(tr(
+                "repeat: COUNT and UNTIL cannot be combined",
+                "répétition : COUNT et UNTIL ne peuvent pas être combinés",
+            )
+            .into());
         }
         Ok(rule)
     }

@@ -103,7 +103,7 @@ Chaque endroit qui liste les types :
 
 | Fichier | Quoi |
 |---|---|
-| `sources/mod.rs` | `KINDS` et `fetcher` |
+| `sources/mod.rs` | `kinds` et `fetcher` |
 | `manage.rs` | `checked_config`, `replace`, `kind_label`, `to_view` |
 | `core/src/syncerr.rs` | `words`, et le conseil pour 401 et 403 |
 

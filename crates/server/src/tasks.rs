@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
+use helvyx_core::lang::tr;
 use helvyx_core::models::Task;
 use helvyx_core::recurrence::{Recurrence, to_utc};
 use helvyx_core::stamp::Stamp;
@@ -219,9 +220,10 @@ pub async fn get(
 pub(crate) fn clean_title(raw: &str) -> Result<String, AppError> {
     let t = raw.trim();
     if t.is_empty() || t.chars().count() > 240 {
-        return Err(AppError::bad(
+        return Err(AppError::bad(tr(
+            "title must be 1 to 240 characters",
             "le titre doit contenir de 1 à 240 caractères",
-        ));
+        )));
     }
     Ok(t.to_string())
 }
@@ -229,9 +231,10 @@ pub(crate) fn clean_title(raw: &str) -> Result<String, AppError> {
 fn clean_description(raw: Option<String>) -> Result<Option<String>, AppError> {
     let Some(d) = raw else { return Ok(None) };
     if d.chars().count() > 20_000 {
-        return Err(AppError::bad(
+        return Err(AppError::bad(tr(
+            "description too long (20,000 characters max)",
             "description trop longue (20 000 caractères max)",
-        ));
+        )));
     }
     let d = d.trim();
     Ok(Some(d.to_string()).filter(|d| !d.is_empty()))
@@ -239,7 +242,10 @@ fn clean_description(raw: Option<String>) -> Result<Option<String>, AppError> {
 
 fn clean_priority(p: i64) -> Result<i64, AppError> {
     if !(0..=3).contains(&p) {
-        return Err(AppError::bad("la priorité doit être comprise entre 0 et 3"));
+        return Err(AppError::bad(tr(
+            "priority must be between 0 and 3",
+            "la priorité doit être comprise entre 0 et 3",
+        )));
     }
     Ok(p)
 }
@@ -249,7 +255,10 @@ pub(crate) fn clean_category(raw: Option<String>) -> Result<Option<String>, AppE
         return Ok(None);
     };
     if c.chars().count() > 60 {
-        return Err(AppError::bad("catégorie trop longue (60 caractères max)"));
+        return Err(AppError::bad(tr(
+            "category too long (60 characters max)",
+            "catégorie trop longue (60 caractères max)",
+        )));
     }
     Ok(Some(c))
 }
@@ -262,14 +271,17 @@ fn clean_tags(raw: Vec<String>) -> Result<String, AppError> {
             continue;
         }
         if t.chars().count() > 40 {
-            return Err(AppError::bad("étiquette trop longue (40 caractères max)"));
+            return Err(AppError::bad(tr(
+                "tag too long (40 characters max)",
+                "étiquette trop longue (40 caractères max)",
+            )));
         }
         if !tags.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
             tags.push(t);
         }
     }
     if tags.len() > 20 {
-        return Err(AppError::bad("20 étiquettes au maximum"));
+        return Err(AppError::bad(tr("20 tags max", "20 étiquettes au maximum")));
     }
     Ok(serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into()))
 }
@@ -295,7 +307,10 @@ fn clean_recurrence(
 
 fn clean_estimate(m: Option<i64>) -> Result<Option<i64>, AppError> {
     if m.is_some_and(|m| !(1..=10_080).contains(&m)) {
-        return Err(AppError::bad("durée estimée entre 1 minute et 7 jours"));
+        return Err(AppError::bad(tr(
+            "estimated duration must be between 1 minute and 7 days",
+            "durée estimée entre 1 minute et 7 jours",
+        )));
     }
     Ok(m)
 }
@@ -303,9 +318,10 @@ fn clean_estimate(m: Option<i64>) -> Result<Option<i64>, AppError> {
 fn clean_check_text(raw: &str) -> Result<String, AppError> {
     let t = raw.trim();
     if t.is_empty() || t.chars().count() > 300 {
-        return Err(AppError::bad(
+        return Err(AppError::bad(tr(
+            "a checklist item must be 1 to 300 characters",
             "un point de liste contient de 1 à 300 caractères",
-        ));
+        )));
     }
     Ok(t.to_string())
 }
@@ -318,18 +334,23 @@ pub(crate) fn resolve_due(
     tz: Tz,
 ) -> Result<Option<(Stamp, bool)>, AppError> {
     match (due_at, due_date) {
-        (Some(_), Some(_)) => Err(AppError::bad(
+        (Some(_), Some(_)) => Err(AppError::bad(tr(
+            "provide either a due date with time or a date only, not both",
             "donne soit une échéance avec heure, soit une date, pas les deux",
-        )),
+        ))),
         (Some(at), None) => Ok(Some((crate::parse_task_due(at)?, false))),
         (None, Some(date)) => {
-            let d = NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d")
-                .map_err(|_| AppError::bad("date invalide (AAAA-MM-JJ)"))?;
+            let d = NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d").map_err(|_| {
+                AppError::bad(tr(
+                    "invalid date (YYYY-MM-DD)",
+                    "date invalide (AAAA-MM-JJ)",
+                ))
+            })?;
             let end = to_utc(
                 tz,
                 d.and_time(NaiveTime::from_hms_opt(23, 59, 0).unwrap_or_default()),
             )
-            .ok_or_else(|| AppError::bad("date invalide"))?;
+            .ok_or_else(|| AppError::bad(tr("invalid date", "date invalide")))?;
             Ok(Some((end.into(), true)))
         }
         (None, None) => Ok(None),
@@ -343,7 +364,10 @@ async fn check_event(pool: &PgPool, event_id: Option<i64>) -> Result<(), AppErro
             .fetch_optional(pool)
             .await?;
         if found.is_none() {
-            return Err(AppError::bad("événement lié introuvable"));
+            return Err(AppError::bad(tr(
+                "linked event not found",
+                "événement lié introuvable",
+            )));
         }
     }
     Ok(())
@@ -427,7 +451,12 @@ fn status_filter(q: &TaskQuery, w: RecentWindows) -> Result<String, AppError> {
                 w.done_hours, w.retired_hours
             ),
             "all" => "1 = 1".into(),
-            _ => return Err(AppError::bad("filtre de tâches invalide")),
+            _ => {
+                return Err(AppError::bad(tr(
+                    "invalid task filter",
+                    "filtre de tâches invalide",
+                )));
+            }
         });
     }
     let raw = q.status.as_deref().unwrap_or("active");
@@ -438,9 +467,10 @@ fn status_filter(q: &TaskQuery, w: RecentWindows) -> Result<String, AppError> {
             "active" => statuses.extend(["open", "late"]),
             "open" | "late" | "done" | "dismissed" => statuses.push(s),
             _ => {
-                return Err(AppError::bad(
+                return Err(AppError::bad(tr(
+                    "invalid task status (open, late, done, dismissed, active, all)",
                     "statut de tâche invalide (open, late, done, dismissed, active, all)",
-                ));
+                )));
             }
         }
     }
@@ -460,7 +490,7 @@ fn iso(raw: &str) -> Result<DateTime<Utc>, AppError> {
     }
     DateTime::parse_from_rfc3339(raw)
         .map(|d| d.with_timezone(&Utc))
-        .map_err(|_| AppError::bad("date de filtre invalide"))
+        .map_err(|_| AppError::bad(tr("invalid filter date", "date de filtre invalide")))
 }
 
 /// Letters and digits only: the search looks for words. With a sign, only for the text as written.
@@ -644,7 +674,12 @@ pub async fn list(
         None => None,
         Some("asc") => Some(false),
         Some("desc") => Some(true),
-        Some(_) => return Err(AppError::bad("ordre invalide (asc ou desc)")),
+        Some(_) => {
+            return Err(AppError::bad(tr(
+                "invalid order (asc or desc)",
+                "ordre invalide (asc ou desc)",
+            )));
+        }
     };
     let dir = |default_desc: bool| {
         if desc.unwrap_or(default_desc) {
@@ -670,9 +705,10 @@ pub async fn list(
         "title" => format!("lower(title) {}, id", dir(false)),
         "manual" => format!("position {}, id", dir(false)),
         _ => {
-            return Err(AppError::bad(
+            return Err(AppError::bad(tr(
+                "invalid sort (due, priority, created, title, manual)",
                 "tri invalide (due, priority, created, title, manual)",
-            ));
+            )));
         }
     };
     qb.push(order);
@@ -742,8 +778,13 @@ pub async fn create(
     State(state): State<AppState>,
     body: Result<Json<TaskCreate>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<TaskView>), AppError> {
-    let Json(req) =
-        body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let Json(req) = body.map_err(|e| {
+        let detail = e.body_text();
+        AppError::bad(tr!(
+            "invalid request: {detail}",
+            "requête invalide : {detail}"
+        ))
+    })?;
     let tz = state.notifier.timezone();
     let title = clean_title(&req.title)?;
     let description = clean_description(req.description)?;
@@ -755,7 +796,10 @@ pub async fn create(
     let recurrence = clean_recurrence(req.recurrence, due.as_ref().map(|d| &*d.0), tz)?;
     check_event(&state.pool, req.event_id).await?;
     if req.checklist.len() > 100 {
-        return Err(AppError::bad("100 points de liste au maximum"));
+        return Err(AppError::bad(tr(
+            "100 checklist items max",
+            "100 points de liste au maximum",
+        )));
     }
     let checklist = req
         .checklist
@@ -777,7 +821,10 @@ pub async fn create(
                 .fetch_optional(&state.pool)
                 .await?;
         if existing.is_some() {
-            return Err(AppError::bad("cet élément possède déjà une tâche"));
+            return Err(AppError::bad(tr(
+                "this item already has a task",
+                "cet élément possède déjà une tâche",
+            )));
         }
     }
 
@@ -857,8 +904,13 @@ pub async fn update(
     Path(id): Path<i64>,
     body: Result<Json<TaskPatch>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<TaskView>, AppError> {
-    let Json(p) =
-        body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let Json(p) = body.map_err(|e| {
+        let detail = e.body_text();
+        AppError::bad(tr!(
+            "invalid request: {detail}",
+            "requête invalide : {detail}"
+        ))
+    })?;
     let current: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
@@ -868,9 +920,10 @@ pub async fn update(
     task_state
         .require_active()
         .map_err(|refusal| match refusal {
-            TaskRefusal::Inactive => {
-                AppError::bad("seules les tâches actives peuvent être modifiées")
-            }
+            TaskRefusal::Inactive => AppError::bad(tr(
+                "only active tasks can be edited",
+                "seules les tâches actives peuvent être modifiées",
+            )),
             other => other.into(),
         })?;
     let tz = state.notifier.timezone();
@@ -1035,7 +1088,7 @@ pub async fn check_add(
     Path(id): Path<i64>,
     body: Result<Json<CheckCreate>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<TaskView>), AppError> {
-    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    let Json(req) = body.map_err(|_| AppError::bad(tr("invalid request", "requête invalide")))?;
     require_task(&state.pool, id).await?;
     let text = clean_check_text(&req.text)?;
     let (count,): (i64,) = sqlx::query_as("SELECT count(*) FROM task_checklist WHERE task_id = $1")
@@ -1043,7 +1096,10 @@ pub async fn check_add(
         .fetch_one(&state.pool)
         .await?;
     if count >= 100 {
-        return Err(AppError::bad("100 points de liste au maximum"));
+        return Err(AppError::bad(tr(
+            "100 checklist items max",
+            "100 points de liste au maximum",
+        )));
     }
     sqlx::query(
         "INSERT INTO task_checklist (task_id, text, position)
@@ -1067,7 +1123,7 @@ pub async fn check_update(
     Path((id, item)): Path<(i64, i64)>,
     body: Result<Json<CheckPatch>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<TaskView>, AppError> {
-    let Json(p) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    let Json(p) = body.map_err(|_| AppError::bad(tr("invalid request", "requête invalide")))?;
     let text = p.text.as_deref().map(clean_check_text).transpose()?;
     let done = sqlx::query(
         "UPDATE task_checklist SET text = coalesce($1, text), done = coalesce($2, done), position = coalesce($3, position)
@@ -1114,7 +1170,7 @@ pub async fn check_order(
     Path(id): Path<i64>,
     body: Result<Json<CheckOrder>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<TaskView>, AppError> {
-    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    let Json(req) = body.map_err(|_| AppError::bad(tr("invalid request", "requête invalide")))?;
     require_task(&state.pool, id).await?;
     let existing: Vec<(i64,)> = sqlx::query_as("SELECT id FROM task_checklist WHERE task_id = $1")
         .bind(id)
@@ -1125,9 +1181,10 @@ pub async fn check_order(
     have.sort_unstable();
     want.sort_unstable();
     if have != want {
-        return Err(AppError::bad(
+        return Err(AppError::bad(tr(
+            "the order must contain each checklist item exactly once",
             "l'ordre doit contenir chaque point de la liste une seule fois",
-        ));
+        )));
     }
     let mut tx = state.pool.begin().await?;
     for (pos, item) in req.ids.iter().enumerate() {
@@ -1244,11 +1301,12 @@ pub async fn reschedule_to(
         .num_days();
     sqlx::query(
         "INSERT INTO notifications (task_id, kind, title, status, dedupe_key)
-         SELECT id, 'reminder', 'Reporté : ' || title, 'skipped', $1 FROM tasks WHERE id = $2
+         SELECT id, 'reminder', $3 || title, 'skipped', $1 FROM tasks WHERE id = $2
                  ON CONFLICT DO NOTHING",
     )
     .bind(format!("task:{id}:{}:{days}", due.date_naive()))
     .bind(id)
+    .bind(tr("Rescheduled: ", "Reporté : "))
     .execute(pool)
     .await?;
     Ok(())

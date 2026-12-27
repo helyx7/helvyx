@@ -5,6 +5,7 @@
 //! et `helvyx doctor` affichent le même résultat.
 
 use crate::config::Config;
+use crate::lang::{plural, tr};
 use crate::readiness::{self, Check, Status};
 use crate::stamp::Stamp;
 use chrono::{DateTime, Duration, Utc};
@@ -123,11 +124,6 @@ const COVERED_BY_FACTS: &[&str] = &["disk", "backup", "sync", "sources", "schedu
 /// Optional services: a warning here means « not configured », shown as info, never a problem.
 const OPTIONAL: &[&str] = &["moodle", "microsoft", "obsidian"];
 
-/// `3 envois`, `1 envoi`: French takes the singular at 0 and 1.
-fn counted(n: i64, one: &str, many: &str) -> String {
-    format!("{n} {}", if n.abs() <= 1 { one } else { many })
-}
-
 /// Pure: the problems implied by the facts at `now`, errors first.
 pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
     let mut out = Vec::new();
@@ -135,7 +131,6 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
     for source in facts.sources.iter().filter(|s| s.enabled) {
         let id = format!("source:{}", source.name);
         if source.last_status.as_deref() == Some("error") {
-            // The stored text is raw: say it in plain French, keep the raw text behind a disclosure.
             let friendly = source
                 .last_error
                 .as_deref()
@@ -152,9 +147,15 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
                 detail: friendly
                     .as_ref()
                     .map(|f| f.message.clone())
-                    .unwrap_or_else(|| "La dernière synchro a échoué.".into()),
+                    .unwrap_or_else(|| {
+                        tr("The last sync failed.", "La dernière synchro a échoué.").into()
+                    }),
                 action: friendly.map(|f| f.action).unwrap_or_else(|| {
-                    "Réglages → Sources : vérifie la source, puis « Synchroniser ».".into()
+                    tr(
+                        "Settings → Sources: check the source, then “Sync”.",
+                        "Réglages → Sources : vérifie la source, puis « Synchroniser ».",
+                    )
+                    .into()
                 }),
             });
             continue;
@@ -170,19 +171,38 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
                 area: "sources",
                 technical: None,
                 level: Level::Warning,
-                title: format!("Source jamais synchronisée : {}", source.name),
-                detail: "aucune synchro réussie pour cette source".into(),
-                action: "Réglages → Sources : « Synchroniser »".into(),
+                title: tr!(
+                    "Source never synced: {}",
+                    "Source jamais synchronisée : {}",
+                    source.name
+                ),
+                detail: tr(
+                    "no successful sync for this source",
+                    "aucune synchro réussie pour cette source",
+                )
+                .into(),
+                action: tr(
+                    "Settings → Sources: “Sync”",
+                    "Réglages → Sources : « Synchroniser »",
+                )
+                .into(),
             }),
-            Some(t) if t < silent_before => out.push(Problem {
+            Some(at) if at < silent_before => out.push(Problem {
                 id,
                 area: "sources",
                 technical: None,
                 level: Level::Warning,
-                title: format!("Source muette : {}", source.name),
-                detail: format!("aucune synchro depuis {} h", (now - t).num_hours()),
-                action: "Réglages → Sources : « Synchroniser » ; si ça persiste, vérifie le lien"
-                    .into(),
+                title: tr!("Silent source: {}", "Source muette : {}", source.name),
+                detail: tr!(
+                    "no sync for {} h",
+                    "aucune synchro depuis {} h",
+                    (now - at).num_hours()
+                ),
+                action: tr(
+                    "Settings → Sources: “Sync”; if this persists, check the link",
+                    "Réglages → Sources : « Synchroniser » ; si ça persiste, vérifie le lien",
+                )
+                .into(),
             }),
             Some(_) => {}
         }
@@ -193,16 +213,23 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             area: "notifications",
             technical: None,
             level: Level::Warning,
-            title: "Notifications en échec".into(),
-            detail: format!(
+            title: tr("Notifications not sent", "Notifications en échec").into(),
+            detail: tr!(
+                "{} in {FAILED_WINDOW_HOURS} h",
                 "{} en {FAILED_WINDOW_HOURS} h",
-                counted(
+                plural(
                     facts.failed_sends,
+                    "failed ntfy message",
+                    "failed ntfy messages",
                     "envoi ntfy échoué",
                     "envois ntfy échoués"
                 )
             ),
-            action: "helvyx notify history, puis helvyx notify test".into(),
+            action: tr(
+                "helvyx notify history, then helvyx notify test",
+                "helvyx notify history, puis helvyx notify test",
+            )
+            .into(),
         });
     }
     if facts.integrity_ok == Some(false) {
@@ -211,9 +238,17 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             area: "base",
             technical: None,
             level: Level::Error,
-            title: "Base de données abîmée".into(),
-            detail: "PostgreSQL ne répond pas ou signale des pages abîmées".into(),
-            action: "Ne pas continuer à écrire : sauvegarder le dossier de données, puis vérifier avec helvyx doctor".into(),
+            title: tr("Database damaged", "Base de données abîmée").into(),
+            detail: tr(
+                "PostgreSQL is not responding or reports damaged pages",
+                "PostgreSQL ne répond pas ou signale des pages abîmées",
+            )
+            .into(),
+            action: tr(
+                "Stop writing: back up the data folder, then check with helvyx doctor",
+                "Ne pas continuer à écrire : sauvegarder le dossier de données, puis vérifier avec helvyx doctor",
+            )
+            .into(),
         });
     }
     if facts.data_checksums == Some(false) {
@@ -222,9 +257,21 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             area: "base",
             technical: None,
             level: Level::Warning,
-            title: "Intégrité de la base non vérifiée".into(),
-            detail: "les sommes de contrôle de PostgreSQL sont désactivées : une page abîmée ne serait pas signalée".into(),
-            action: "Arrêter PostgreSQL, puis lancer pg_checksums --enable sur son dossier de données (PostgreSQL 18 les active par défaut à la création, avec initdb)".into(),
+            title: tr(
+                "Database integrity not checked",
+                "Intégrité de la base non vérifiée",
+            )
+            .into(),
+            detail: tr(
+                "PostgreSQL data checksums are disabled: a damaged page would not be reported",
+                "les sommes de contrôle de PostgreSQL sont désactivées : une page abîmée ne serait pas signalée",
+            )
+            .into(),
+            action: tr(
+                "Stop PostgreSQL, then run pg_checksums --enable on its data directory (PostgreSQL 18 enables them by default in initdb)",
+                "Arrêter PostgreSQL, puis lancer pg_checksums --enable sur son dossier de données (PostgreSQL 18 les active par défaut à la création, avec initdb)",
+            )
+            .into(),
         });
     }
     if facts.invalid_indexes > 0 {
@@ -233,12 +280,19 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             area: "base",
             technical: None,
             level: Level::Warning,
-            title: "Index de la base invalides".into(),
-            detail: format!(
-                "{} index que PostgreSQL n'utilise pas",
-                facts.invalid_indexes
+            title: tr("Invalid database indexes", "Index de la base invalides").into(),
+            detail: plural(
+                facts.invalid_indexes,
+                "index that PostgreSQL does not use",
+                "indexes that PostgreSQL does not use",
+                "index que PostgreSQL n'utilise pas",
+                "index que PostgreSQL n'utilise pas",
             ),
-            action: "Lancer REINDEX DATABASE dans psql, sur la base de helvyx".into(),
+            action: tr(
+                "Run REINDEX DATABASE in psql on the helvyx database",
+                "Lancer REINDEX DATABASE dans psql, sur la base de helvyx",
+            )
+            .into(),
         });
     }
     if let Some(gb) = facts.disk_free_gb.filter(|gb| *gb < DISK_MIN_GB) {
@@ -247,9 +301,16 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             area: "serveur",
             technical: None,
             level: Level::Error,
-            title: "Disque presque plein".into(),
-            detail: format!("{gb} Go libres sur le disque des données"),
-            action: "Libérer de l'espace sur le disque des données".into(),
+            title: tr("Disk almost full", "Disque presque plein").into(),
+            detail: tr!(
+                "{gb} GB free on the data disk",
+                "{gb} Go libres sur le disque des données"
+            ),
+            action: tr(
+                "Free up space on the data disk",
+                "Libérer de l'espace sur le disque des données",
+            )
+            .into(),
         });
     }
     match facts.backup_age_days {
@@ -258,21 +319,30 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             area: "serveur",
             technical: None,
             level: Level::Warning,
-            title: "Aucune sauvegarde".into(),
-            detail: "aucune sauvegarde locale trouvée".into(),
-            action: "scripts/backup.sh, puis copie hors site".into(),
+            title: tr("No backup", "Aucune sauvegarde").into(),
+            detail: tr("no local backup found", "aucune sauvegarde locale trouvée").into(),
+            action: tr(
+                "scripts/backup.sh, then off-site copy",
+                "scripts/backup.sh, puis copie hors site",
+            )
+            .into(),
         }),
         Some(days) if days > BACKUP_MAX_DAYS => out.push(Problem {
             id: "server:backup".into(),
             area: "serveur",
             technical: None,
             level: Level::Warning,
-            title: "Sauvegarde ancienne".into(),
-            detail: format!(
+            title: tr("Old backup", "Sauvegarde ancienne").into(),
+            detail: tr!(
+                "last backup {} ago",
                 "dernière sauvegarde il y a {}",
-                counted(days.floor() as i64, "jour", "jours")
+                plural(days.floor() as i64, "day", "days", "jour", "jours")
             ),
-            action: "scripts/backup.sh, puis copie hors site".into(),
+            action: tr(
+                "scripts/backup.sh, then off-site copy",
+                "scripts/backup.sh, puis copie hors site",
+            )
+            .into(),
         }),
         Some(_) => {}
     }
@@ -282,30 +352,46 @@ pub fn assess(facts: &Facts, now: DateTime<Utc>) -> Vec<Problem> {
             area: "base",
             technical: None,
             level: Level::Error,
-            title: "Base plus récente que le programme".into(),
-            detail: format!(
-                "{} migrations appliquées, ce programme n'en connaît que {}",
-                facts.migrations_applied, facts.migrations_expected
-            ),
-            action: "Installer la version la plus récente de helvyx avec scripts/update.sh ; ne pas revenir à une version plus ancienne sur cette base".into(),
+            title: tr(
+                "Database newer than the program",
+                "Base plus récente que le programme",
+            )
+            .into(),
+            detail: tr!("{} migrations applied, this program only knows {}", "{} migrations appliquées, ce programme n'en connaît que {}", facts.migrations_applied, facts.migrations_expected),
+            action: tr(
+                "Install the latest version of helvyx with scripts/update.sh; do not downgrade on this database",
+                "Installer la version la plus récente de helvyx avec scripts/update.sh ; ne pas revenir à une version plus ancienne sur cette base",
+            )
+            .into(),
         });
     } else if facts.migrations_applied < facts.migrations_expected {
+        let (applied, expected) = (facts.migrations_applied, facts.migrations_expected);
+        let words = plural(
+            applied,
+            "migration applied",
+            "migrations applied",
+            "migration appliquée",
+            "migrations appliquées",
+        );
         out.push(Problem {
             id: "database:migrations".into(),
             area: "base",
             technical: None,
             level: Level::Warning,
-            title: "Migrations de base en attente".into(),
-            detail: format!(
-                "{} sur {}",
-                counted(
-                    facts.migrations_applied,
-                    "migration appliquée",
-                    "migrations appliquées"
-                ),
-                facts.migrations_expected
+            title: tr(
+                "Pending database migrations",
+                "Migrations de base en attente",
+            )
+            .into(),
+            detail: tr!(
+                "{applied} of {expected} migrations applied",
+                "{words} sur {expected}"
             ),
-            action: "Redémarrer helvyx : les migrations s'appliquent au démarrage".into(),
+            action: tr(
+                "Restart helvyx: migrations run at startup",
+                "Redémarrer helvyx : les migrations s'appliquent au démarrage",
+            )
+            .into(),
         });
     }
     out.extend(update_problem(facts.update.as_ref(), now));
@@ -322,17 +408,33 @@ fn update_problem(update: Option<&UpdateStatus>, now: DateTime<Utc>) -> Option<P
         level: Level::Warning,
         title,
         detail,
-        action: "journalctl -u helvyx-update, puis scripts/self-update.sh si besoin".into(),
+        action: tr(
+            "journalctl -u helvyx-update, then scripts/self-update.sh if needed",
+            "journalctl -u helvyx-update, puis scripts/self-update.sh si besoin",
+        )
+        .into(),
     };
     let Some(update) = update else {
         return Some(problem(
-            "Mise à jour automatique : aucune trace".into(),
-            "le service helvyx-update n'a jamais écrit de résultat".into(),
+            tr(
+                "Automatic update: no record",
+                "Mise à jour automatique : aucune trace",
+            )
+            .into(),
+            tr(
+                "the helvyx-update service has never written a result",
+                "le service helvyx-update n'a jamais écrit de résultat",
+            )
+            .into(),
         ));
     };
     if update.result == "failed" || update.result == "refused" {
         return Some(problem(
-            "Dernière mise à jour automatique échouée".into(),
+            tr(
+                "Last automatic update failed",
+                "Dernière mise à jour automatique échouée",
+            )
+            .into(),
             update.message.clone(),
         ));
     }
@@ -342,10 +444,15 @@ fn update_problem(update: Option<&UpdateStatus>, now: DateTime<Utc>) -> Option<P
     let age = (now - checked).num_hours() as f64 / 24.0;
     (age > UPDATE_MAX_DAYS).then(|| {
         problem(
-            "Mise à jour automatique : pas de contrôle récent".into(),
-            format!(
+            tr(
+                "Automatic update: no recent check",
+                "Mise à jour automatique : pas de contrôle récent",
+            )
+            .into(),
+            tr!(
+                "last check {} ago",
                 "dernier contrôle il y a {}",
-                counted(age.floor() as i64, "jour", "jours")
+                plural(age.floor() as i64, "day", "days", "jour", "jours")
             ),
         )
     })
@@ -362,7 +469,7 @@ pub fn readiness_split(checks: &[Check]) -> (Vec<Problem>, Vec<PassingCheck>) {
             passing.push(PassingCheck {
                 label: check.label.into(),
                 detail: if optional_unset {
-                    "non configuré".into()
+                    tr("not configured", "non configuré").into()
                 } else {
                     check.detail.clone()
                 },
@@ -384,10 +491,9 @@ pub fn readiness_split(checks: &[Check]) -> (Vec<Problem>, Vec<PassingCheck>) {
             },
             title: check.label.into(),
             detail: check.detail.clone(),
-            action: check
-                .action
-                .clone()
-                .unwrap_or_else(|| "Voir Réglages → État du hub".into()),
+            action: check.action.clone().unwrap_or_else(|| {
+                tr("See Settings → Hub status", "Voir Réglages → État du hub").into()
+            }),
         });
     }
     (problems, passing)
@@ -403,19 +509,29 @@ fn database_passing(facts: &Facts) -> Vec<PassingCheck> {
     let mut out = Vec::new();
     if facts.data_checksums == Some(true) && facts.integrity_ok == Some(true) {
         out.push(check(
-            "Intégrité de la base",
-            "sommes de contrôle actives, aucune page abîmée signalée",
+            tr("Database integrity", "Intégrité de la base"),
+            tr(
+                "checksums enabled, no damaged pages reported",
+                "sommes de contrôle actives, aucune page abîmée signalée",
+            ),
             false,
         ));
     }
     // No answer from the server: nothing is known about the extension.
     if facts.data_checksums.is_some() {
         out.push(if facts.pg_trgm {
-            check("Extension pg_trgm", "installée", false)
+            check(
+                tr("pg_trgm extension", "Extension pg_trgm"),
+                tr("installed", "installée"),
+                false,
+            )
         } else {
             check(
-                "Extension pg_trgm",
-                "absente : la recherche marche, sans ses index (docs/exploitation/SERVER.md)",
+                tr("pg_trgm extension", "Extension pg_trgm"),
+                tr(
+                    "missing: search works without its indexes (docs/exploitation/SERVER.md)",
+                    "absente : la recherche marche, sans ses index (docs/exploitation/SERVER.md)",
+                ),
                 true,
             )
         });
@@ -431,9 +547,9 @@ pub fn assemble(facts: Facts, checks: &[Check], now: DateTime<Utc>) -> Health {
     problems.extend(readiness_problems);
     problems.sort_by_key(|p| p.level);
     let (status, summary) = match problems.len() {
-        0 => ("ok", "Tout va bien".to_string()),
-        1 => ("problems", "1 problème".to_string()),
-        n => ("problems", format!("{n} problèmes")),
+        0 => ("ok", tr("All good", "Tout va bien").to_string()),
+        1 => ("problems", tr("1 problem", "1 problème").to_string()),
+        n => ("problems", tr!("{n} problems", "{n} problèmes")),
     };
     Health {
         status,
@@ -630,7 +746,7 @@ mod tests {
         let mut f = healthy();
         f.update = None;
         let problems = assess(&f, now());
-        assert_eq!(problems[0].title, "Mise à jour automatique : aucune trace");
+        assert_eq!(problems[0].title, "Automatic update: no record");
 
         let mut f = healthy();
         f.update = Some(UpdateStatus {
@@ -638,10 +754,7 @@ mod tests {
             ..update_at(now(), "failed")
         });
         let problems = assess(&f, now());
-        assert_eq!(
-            problems[0].title,
-            "Dernière mise à jour automatique échouée"
-        );
+        assert_eq!(problems[0].title, "Last automatic update failed");
         assert_eq!(
             problems[0].detail,
             "v0.3.0 en échec, retour à la version précédente"
@@ -650,7 +763,7 @@ mod tests {
         let mut f = healthy();
         f.update = Some(update_at(now() - Duration::hours(24 * 4 + 3), "uptodate"));
         let problems = assess(&f, now());
-        assert_eq!(problems[0].detail, "dernier contrôle il y a 4 jours");
+        assert_eq!(problems[0].detail, "last check 4 days ago");
     }
 
     #[test]
@@ -679,7 +792,7 @@ mod tests {
     fn healthy_hub_says_all_is_well() {
         let report = build(healthy(), now());
         assert_eq!(report.status, "ok");
-        assert_eq!(report.summary, "Tout va bien");
+        assert_eq!(report.summary, "All good");
         assert!(report.problems.is_empty());
     }
 
@@ -688,7 +801,7 @@ mod tests {
         let mut f = healthy();
         f.sources[0].last_status = Some("error".into());
         f.sources[0].kind = "ics".into();
-        f.sources[0].last_error = Some("le flux ICS a répondu 404 Not Found".into());
+        f.sources[0].last_error = Some("the ICS feed responded 404 Not Found".into());
         f.sources.push(SourceFact {
             name: "Moodle".into(),
             kind: "ics".into(),
@@ -722,20 +835,20 @@ mod tests {
             titles,
             [
                 "Cours",
-                "Source muette : Moodle",
-                "Source jamais synchronisée : Jamais",
+                "Silent source: Moodle",
+                "Source never synced: Jamais",
             ]
         );
         assert_eq!(
             report.problems[0].detail,
-            "Le calendrier est introuvable (HTTP 404)."
+            "The calendar was not found (HTTP 404)."
         );
         assert_eq!(
             report.problems[0].technical.as_deref(),
-            Some("le flux ICS a répondu 404 Not Found")
+            Some("the ICS feed responded 404 Not Found")
         );
-        assert_eq!(report.problems[1].detail, "aucune synchro depuis 30 h");
-        assert_eq!(report.summary, "3 problèmes");
+        assert_eq!(report.problems[1].detail, "no sync for 30 h");
+        assert_eq!(report.summary, "3 problems");
         assert_eq!(report.status, "problems");
     }
 
@@ -757,10 +870,10 @@ mod tests {
                 "server:backup",
             ]
         );
-        assert_eq!(problems[2].detail, "2 envois ntfy échoués en 24 h");
-        assert_eq!(problems[3].detail, "dernière sauvegarde il y a 10 jours");
+        assert_eq!(problems[2].detail, "2 failed ntfy messages in 24 h");
+        assert_eq!(problems[3].detail, "last backup 10 days ago");
         f.failed_sends = 1;
-        assert_eq!(assess(&f, now())[2].detail, "1 envoi ntfy échoué en 24 h");
+        assert_eq!(assess(&f, now())[2].detail, "1 failed ntfy message in 24 h");
     }
 
     #[test]
@@ -770,7 +883,7 @@ mod tests {
             passing.into_iter().map(|c| c.label).collect()
         };
         let mut f = healthy();
-        assert_eq!(labels(&f), ["Intégrité de la base", "Extension pg_trgm"]);
+        assert_eq!(labels(&f), ["Database integrity", "pg_trgm extension"]);
         f.data_checksums = Some(false);
         f.integrity_ok = None;
         f.invalid_indexes = 2;
@@ -778,7 +891,7 @@ mod tests {
         let ids: Vec<&str> = problems.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["database:checksums", "database:indexes"]);
         assert!(problems.iter().all(|p| p.level == Level::Warning));
-        assert_eq!(labels(&f), ["Extension pg_trgm"]);
+        assert_eq!(labels(&f), ["pg_trgm extension"]);
     }
 
     #[test]
@@ -788,7 +901,7 @@ mod tests {
         let problems = assess(&f, now());
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].level, Level::Warning);
-        assert_eq!(problems[0].title, "Aucune sauvegarde");
+        assert_eq!(problems[0].title, "No backup");
     }
 
     #[tokio::test]
@@ -826,10 +939,7 @@ mod tests {
         assert_eq!(problems[0].level, Level::Error);
         assert_eq!(problems[0].id, "database:migrations-newer");
         f.migrations_applied = 17;
-        assert_eq!(
-            assess(&f, now())[0].detail,
-            "17 migrations appliquées sur 18"
-        );
+        assert_eq!(assess(&f, now())[0].detail, "17 of 18 migrations applied");
     }
 
     #[tokio::test]
@@ -911,7 +1021,7 @@ mod readiness_tests {
         assert!(
             passing
                 .iter()
-                .all(|c| c.unset && c.detail == "non configuré")
+                .all(|c| c.unset && c.detail == "not configured")
         );
     }
 
@@ -950,6 +1060,6 @@ mod readiness_tests {
         let now = Utc::now();
         let report = assemble(facts, &[check("offsite", Status::Warn)], now);
         assert_eq!(report.status, "problems");
-        assert_eq!(report.summary, "1 problème");
+        assert_eq!(report.summary, "1 problem");
     }
 }

@@ -152,7 +152,7 @@ async fn ics_url_is_validated_and_never_returned() {
     assert!(!text.contains("TOPSECRET123"), "{text}");
     let v: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(v["source"]["location"], "moodle.example.ch/…");
-    assert_eq!(v["source"]["kind_label"], "Calendrier ICS");
+    assert_eq!(v["source"]["kind_label"], "ICS calendar");
     assert_eq!(v["source"]["category"], "École");
 
     let dup = send(
@@ -406,12 +406,12 @@ async fn failing_feeds_never_leak_the_token() {
         (
             "Injoignable",
             "http://127.0.0.1:1/cal.ics?authtoken=TOPSECRET123".to_string(),
-            "injoignable",
+            "unreachable",
         ),
         (
             "Redirigé",
             format!("http://{redirect}/cal.ics?authtoken=TOPSECRET123"),
-            "autre site",
+            "another site",
         ),
     ];
     for (name, url, expect) in feeds {
@@ -594,7 +594,7 @@ async fn unreadable_events_are_a_readiness_warning_not_an_error() {
     assert_eq!(check["status"], "warn");
     assert_eq!(
         check["detail"],
-        "Moodle : 2 événement(s) illisible(s) dans le flux"
+        "Moodle: 2 événement(s) illisible(s) dans le flux"
     );
 }
 
@@ -652,10 +652,7 @@ async fn source_test_reports_a_failure_in_french_without_secrets() {
             .await
             .unwrap();
         assert!(!report.ok);
-        assert!(
-            report.message.starts_with("Impossible de joindre"),
-            "{report:?}"
-        );
+        assert!(report.message.starts_with("Cannot reach"), "{report:?}");
         let text = serde_json::to_string(&report).unwrap();
         for secret in ["TOPSECRET123", "alice", "PASS456"] {
             assert!(!text.contains(secret), "{kind}: {text}");

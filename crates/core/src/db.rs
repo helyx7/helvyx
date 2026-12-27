@@ -1,4 +1,5 @@
 use crate::config::Config;
+use crate::lang::tr;
 use anyhow::{Context, Result, bail};
 use chrono_tz::Tz;
 use sqlx::PgPool;
@@ -30,12 +31,15 @@ async fn set_up(pool: &PgPool, cfg: &Config) -> Result<()> {
     // Never start from zero beside data that was not imported yet.
     let old = cfg.sqlite_path();
     if old.exists() && is_empty(pool).await? {
-        bail!(
+        bail!(tr!(
+            "the PostgreSQL database is empty and an old SQLite database exists: {}\n\
+                 → migrate through v0.4.1.3 first to import it (docs/exploitation/SERVER.md, “Venir de SQLite”)\n\
+                 → or start fresh: rename this file",
             "la base PostgreSQL est vide et une ancienne base SQLite existe : {}\n\
-             → passer d'abord par v0.4.1.3 pour l'importer (docs/exploitation/SERVER.md, « Venir de SQLite »)\n\
-             → ou repartir de zéro : renommer ce fichier",
+                 → passer d'abord par v0.4.1.3 pour l'importer (docs/exploitation/SERVER.md, « Venir de SQLite »)\n\
+                 → ou repartir de zéro : renommer ce fichier",
             old.display()
-        );
+        ));
     }
     prepare(pool, cfg).await
 }
@@ -47,15 +51,22 @@ pub async fn open(cfg: &Config) -> Result<PgPool> {
 
 fn options(cfg: &Config) -> Result<PgConnectOptions> {
     if cfg.database.url.trim().is_empty() {
-        bail!(
+        let env_file = Config::secrets_dir().join("database.env");
+        bail!(tr!(
+            "no PostgreSQL database configured: set HELVYX_DATABASE_URL=postgres://… in {} \
+                 (see docs/exploitation/SERVER.md, “Base de données”)",
             "aucune base PostgreSQL configurée : mettre HELVYX_DATABASE_URL=postgres://… dans {} \
-             (voir docs/exploitation/SERVER.md, « Base de données »)",
-            Config::secrets_dir().join("database.env").display()
-        );
+                 (voir docs/exploitation/SERVER.md, « Base de données »)",
+            env_file.display()
+        ));
     }
     // The parse error could quote the address, and its password.
-    let opts = PgConnectOptions::from_str(cfg.database.url.trim())
-        .map_err(|_| anyhow::anyhow!("adresse PostgreSQL illisible (HELVYX_DATABASE_URL)"))?;
+    let opts = PgConnectOptions::from_str(cfg.database.url.trim()).map_err(|_| {
+        anyhow::anyhow!(tr(
+            "invalid PostgreSQL address (HELVYX_DATABASE_URL)",
+            "adresse PostgreSQL illisible (HELVYX_DATABASE_URL)"
+        ))
+    })?;
     // The listener of the hub takes the options of its pool: a server policy must not end it while it waits.
     Ok(opts
         .application_name("helvyx")
@@ -69,7 +80,12 @@ async fn open_with(opts: PgConnectOptions) -> Result<PgPool> {
         .acquire_timeout(Duration::from_secs(10))
         .connect_with(opts)
         .await
-        .with_context(|| format!("connexion à PostgreSQL ({place})"))
+        .with_context(|| {
+            tr!(
+                "connecting to PostgreSQL ({place})",
+                "connexion à PostgreSQL ({place})"
+            )
+        })
 }
 
 /// Ask the running hub, if any, to refresh its open pages. The payload stays empty: every role
@@ -147,31 +163,50 @@ async fn set_time_zone(pool: &PgPool, tz: Tz) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    tracing::info!("fuseau horaire : {old} remplacé par {}", tz.name());
+    tracing::info!(
+        "{}",
+        tr!(
+            "time zone: {old} replaced by {}",
+            "fuseau horaire : {old} remplacé par {}",
+            tz.name()
+        )
+    );
+    Ok(())
+}
+
+/// Name and colour of the first categories, in the language of the server.
+fn first_categories() -> [(&'static str, &'static str); 7] {
+    [
+        (tr("School", "École"), "#5b8def"),
+        (tr("Work", "Travail"), "#e0a458"),
+        (tr("Admin", "Administratif"), "#9b7ede"),
+        (tr("Projects", "Projets"), "#4fb286"),
+        (tr("Personal", "Personnel"), "#e06c75"),
+        (tr("Urgent", "Urgent"), "#d9534f"),
+        (tr("To sort", "À trier"), "#7d8590"),
+    ]
+}
+
+/// Only for a hub that has no category: the names are the user's own from then on, and a later change of
+/// language neither renames nor adds one.
+async fn seed_categories(pool: &PgPool, first: [(&str, &str); 7]) -> Result<()> {
+    let (names, colors): (Vec<&str>, Vec<&str>) = first.into_iter().unzip();
+    sqlx::query(
+        "INSERT INTO categories (name, color, rules, sort)
+         SELECT name, color, '[]', place - 1
+         FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS first (name, color, place)
+         WHERE NOT EXISTS (SELECT 1 FROM categories)
+         ON CONFLICT (name) DO NOTHING",
+    )
+    .bind(names)
+    .bind(colors)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
 async fn seed(pool: &PgPool) -> Result<()> {
-    let defaults = [
-        ("École", "#5b8def"),
-        ("Travail", "#e0a458"),
-        ("Administratif", "#9b7ede"),
-        ("Projets", "#4fb286"),
-        ("Personnel", "#e06c75"),
-        ("Urgent", "#d9534f"),
-        ("À trier", "#7d8590"),
-    ];
-    for (i, (name, color)) in defaults.iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO categories (name, color, rules, sort) VALUES ($1, $2, '[]', $3)
-             ON CONFLICT(name) DO NOTHING",
-        )
-        .bind(name)
-        .bind(color)
-        .bind(i as i64)
-        .execute(pool)
-        .await?;
-    }
+    seed_categories(pool, first_categories()).await?;
 
     let settings = [
         ("ui.locale", "\"fr\""),
@@ -216,7 +251,52 @@ pub async fn set_setting(pool: &PgPool, key: &str, value: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::{Lang, with_lang};
     use crate::stamp::Stamp;
+
+    async fn category_names(pool: &PgPool) -> Vec<String> {
+        sqlx::query_scalar("SELECT name FROM categories ORDER BY sort")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_new_hub_gets_its_categories_in_its_language() {
+        for (lang, expected) in [
+            (
+                Lang::En,
+                "School, Work, Admin, Projects, Personal, Urgent, To sort",
+            ),
+            (
+                Lang::Fr,
+                "École, Travail, Administratif, Projets, Personnel, Urgent, À trier",
+            ),
+        ] {
+            let pool = crate::testdb::pool().await;
+            sqlx::query("DELETE FROM categories")
+                .execute(&pool)
+                .await
+                .unwrap();
+            seed_categories(&pool, with_lang(lang, first_categories))
+                .await
+                .unwrap();
+            assert_eq!(category_names(&pool).await.join(", "), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_restart_leaves_the_categories_of_a_hub_alone() {
+        let pool = crate::testdb::pool().await;
+        sqlx::raw_sql(
+            "DELETE FROM categories; INSERT INTO categories (name, color, rules) VALUES ('École', '#123456', '[]')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        prepare(&pool, &Config::default()).await.unwrap();
+        assert_eq!(category_names(&pool).await, ["École"]);
+    }
 
     #[tokio::test]
     async fn an_all_day_row_keeps_its_date_when_the_time_zone_changes() {

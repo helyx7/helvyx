@@ -6,6 +6,7 @@
 
 use anyhow::{Context, Result, bail};
 use chrono_tz::Tz;
+use helvyx_core::lang::tr;
 use quick_xml::Reader;
 use quick_xml::events::{BytesRef, Event};
 use reqwest::{Method, StatusCode, Url};
@@ -51,12 +52,19 @@ impl<'a> Dav<'a> {
         timeout: Duration,
         label: &'static str,
     ) -> Result<Self> {
-        let base =
-            Url::parse(&cfg.url).map_err(|_| anyhow::anyhow!("adresse du {label} invalide"))?;
+        let base = Url::parse(&cfg.url).map_err(|_| {
+            anyhow::anyhow!(tr!(
+                "invalid address of the {label}",
+                "adresse du {label} invalide"
+            ))
+        })?;
         // Basic Auth over plain HTTP would show the password to the network. Loopback
         // never leaves the machine (local DavMail), and still needs `allow_private`.
         if base.scheme() != "https" && !is_loopback_http(&base) {
-            bail!("adresse invalide : https:// est obligatoire pour envoyer un mot de passe");
+            bail!(tr(
+                "invalid address: https:// is required to send a password",
+                "adresse invalide : https:// est obligatoire pour envoyer un mot de passe",
+            ));
         }
         let client = client(
             &base,
@@ -80,7 +88,13 @@ impl<'a> Dav<'a> {
             .header("Depth", "0")
             .send()
             .await
-            .map_err(|e| anyhow::anyhow!("{label} injoignable : {}", describe(&e)))
+            .map_err(|e| {
+                anyhow::anyhow!(tr!(
+                    "{label} unreachable: {}",
+                    "{label} injoignable : {}",
+                    describe(&e)
+                ))
+            })
     }
 
     /// Send one request; only `expected` is accepted. `url` must be on the host of `base`.
@@ -95,7 +109,10 @@ impl<'a> Dav<'a> {
     ) -> Result<Vec<u8>> {
         let label = self.label;
         if url.origin() != self.base.origin() {
-            bail!("{label} : adresse vers un autre site refusée");
+            bail!(tr!(
+                "{label}: redirect to another site refused",
+                "{label} : adresse vers un autre site refusée"
+            ));
         }
         let method = Method::from_bytes(method.as_bytes()).context("DAV method")?;
         let mut request = self
@@ -108,16 +125,25 @@ impl<'a> Dav<'a> {
                 .header("Content-Type", "application/xml; charset=utf-8")
                 .body(xml);
         }
-        let resp = request
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("{label} injoignable : {}", describe(&e)))?;
+        let resp = request.send().await.map_err(|e| {
+            let detail = describe(&e);
+            anyhow::anyhow!(tr!(
+                "{label} unreachable: {detail}",
+                "{label} injoignable : {detail}"
+            ))
+        })?;
         let status = resp.status();
         if status.is_redirection() {
-            bail!("{label} : redirection refusée");
+            bail!(tr!(
+                "{label}: redirect refused",
+                "{label} : redirection refusée"
+            ));
         }
         if status != expected {
-            bail!("le {label} a répondu {status}");
+            bail!(tr!(
+                "the {label} responded {status}",
+                "le {label} a répondu {status}"
+            ));
         }
         read_bounded(resp, max, label).await
     }
@@ -176,11 +202,17 @@ fn calendar_data(xml: &str) -> Result<(String, usize)> {
             Ok(Event::CData(t)) if inside => out.push_str(&t.xml10_content()),
             Ok(Event::GeneralRef(r)) if inside => out.push_str(&reference(&r)),
             Ok(_) => {}
-            Err(_) => bail!("réponse du serveur CalDAV illisible"),
+            Err(_) => bail!(tr(
+                "unreadable CalDAV server response",
+                "réponse du serveur CalDAV illisible",
+            )),
         }
     }
     if !multistatus {
-        bail!("réponse du serveur CalDAV illisible");
+        bail!(tr(
+            "unreadable CalDAV server response",
+            "réponse du serveur CalDAV illisible",
+        ));
     }
     Ok((out, failed))
 }
@@ -197,8 +229,12 @@ pub struct CalDav {
 impl CalDav {
     pub fn from_config(raw: &str, tz: Tz, allow_private: bool) -> Result<Self> {
         Ok(Self {
-            cfg: serde_json::from_str(raw)
-                .map_err(|_| anyhow::anyhow!("configuration CalDAV illisible"))?,
+            cfg: serde_json::from_str(raw).map_err(|_| {
+                anyhow::anyhow!(tr(
+                    "unreadable CalDAV configuration",
+                    "configuration CalDAV illisible"
+                ))
+            })?,
             tz,
             allow_private,
         })
@@ -325,7 +361,7 @@ END:VCALENDAR]]></cal:calendar-data></d:prop></d:propstat></d:response>
         assert!(
             fetch("https://10.0.0.5/", false)
                 .await
-                .contains("privée refusée")
+                .contains("private address refused")
         );
     }
 
@@ -382,10 +418,7 @@ END:VCALENDAR]]></cal:calendar-data></d:prop></d:propstat></d:response>
         let engine = crate::Engine::new(std::sync::Arc::new(cfg), pool.clone(), notifier, tx);
         for (expected, note) in [
             (vec!["a", "b", "c"], None),
-            (
-                vec!["a", "b", "c"],
-                Some("1 événement(s) illisible(s) dans le flux"),
-            ),
+            (vec!["a", "b", "c"], Some("1 unreadable event in the feed")),
             (vec!["a"], None),
         ] {
             let source = sqlx::query_as("SELECT * FROM sources WHERE id = 1")

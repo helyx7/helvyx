@@ -3,6 +3,7 @@
 
 use crate::config::{SyncConfig, parse_hhmm};
 use crate::db;
+use crate::lang::tr;
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
@@ -51,12 +52,17 @@ impl SyncSettings {
 
     pub fn validate(&self) -> Result<(), String> {
         if !(MIN_INTERVAL_MINUTES..=MAX_INTERVAL_MINUTES).contains(&self.interval_minutes) {
-            return Err(format!(
+            return Err(tr!(
+                "sync interval must be between {MIN_INTERVAL_MINUTES} minutes and 7 days",
                 "l'intervalle de synchronisation doit être entre {MIN_INTERVAL_MINUTES} minutes et 7 jours"
             ));
         }
         if parse_hhmm(&self.daily_time).is_none() {
-            return Err("heure de synchronisation invalide (format HH:MM)".into());
+            return Err(tr(
+                "invalid sync time (HH:MM format)",
+                "heure de synchronisation invalide (format HH:MM)",
+            )
+            .into());
         }
         Ok(())
     }

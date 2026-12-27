@@ -142,7 +142,7 @@ async fn another_period_is_refused_with_a_message() {
         let response = send(&app, &format!("/api/stats?period={query}"), Some(&cookie)).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query:?}");
         let error = body_json(response).await["error"].to_string();
-        assert!(error.contains("7d, 30d ou 12w"), "{error}");
+        assert!(error.contains("7d, 30d or 12w"), "{error}");
     }
 }
 

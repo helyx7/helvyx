@@ -26,6 +26,7 @@ use helvyx_core::auth;
 use helvyx_core::config::Config;
 use helvyx_core::config::NotificationSettingsPatch;
 use helvyx_core::db;
+use helvyx_core::lang::tr;
 use helvyx_core::models::{
     Annotation, Category, CountRow, Dashboard, DayRow, Document, Event, Item, Note, Notification,
     Source, SyncRun, Task, Totals, User,
@@ -139,7 +140,7 @@ impl AppError {
     pub fn unauthorized() -> Self {
         Self {
             status: StatusCode::UNAUTHORIZED,
-            message: "authentification requise".into(),
+            message: tr("authentication required", "authentification requise").into(),
         }
     }
     pub fn forbidden(msg: impl Into<String>) -> Self {
@@ -151,7 +152,7 @@ impl AppError {
     pub fn not_found() -> Self {
         Self {
             status: StatusCode::NOT_FOUND,
-            message: "introuvable".into(),
+            message: tr("not found", "introuvable").into(),
         }
     }
     pub fn too_many(msg: impl Into<String>) -> Self {
@@ -176,7 +177,7 @@ impl AppError {
         tracing::error!("internal error: {e}");
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
-            message: "erreur interne".into(),
+            message: tr("internal error", "erreur interne").into(),
         }
     }
 }
@@ -194,7 +195,10 @@ impl From<sqlx::Error> for AppError {
             .and_then(|d| d.code())
             .is_some_and(|code| code == "22021")
         {
-            return Self::bad("le texte contient un caractère interdit");
+            return Self::bad(tr(
+                "the text contains a forbidden character",
+                "le texte contient un caractère interdit",
+            ));
         }
         Self::internal(e)
     }
@@ -435,7 +439,10 @@ async fn auth_mw(
     }
     let m = req.method();
     if m != axum::http::Method::GET && m != axum::http::Method::HEAD {
-        return Err(AppError::forbidden("lecture seule pour les agents"));
+        return Err(AppError::forbidden(tr(
+            "read-only for agents",
+            "lecture seule pour les agents",
+        )));
     }
     let Some(user) = auth::sole_user(&state.pool).await? else {
         return Err(AppError::unauthorized());
@@ -453,11 +460,23 @@ async fn healthz(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
         Ok(Ok(_)) => true,
         // The error is not logged: it can quote the server's address.
         Ok(Err(_)) => {
-            tracing::warn!("/healthz : la base de données refuse la connexion ou la requête");
+            tracing::warn!(
+                "{}",
+                tr!(
+                    "/healthz: the database refuses the connection or the query",
+                    "/healthz : la base de données refuse la connexion ou la requête"
+                )
+            );
             false
         }
         Err(_) => {
-            tracing::warn!("/healthz : pas de réponse de la base de données en 800 ms");
+            tracing::warn!(
+                "{}",
+                tr!(
+                    "/healthz: no answer from the database in 800 ms",
+                    "/healthz : pas de réponse de la base de données en 800 ms"
+                )
+            );
             false
         }
     };
@@ -481,13 +500,19 @@ async fn index(State(state): State<AppState>) -> Result<Response, AppError> {
         .into_response())
 }
 
-async fn manifest() -> Response {
+/// English, or French with `?lang=fr`: the page asks for the language of the device.
+async fn manifest(Query(q): Query<HashMap<String, String>>) -> Response {
+    let french = q.get("lang").is_some_and(|lang| lang == "fr");
     (
         [
             (header::CONTENT_TYPE, "application/manifest+json"),
             (header::CACHE_CONTROL, "public, max-age=3600"),
         ],
-        include_str!("../assets/manifest.webmanifest"),
+        if french {
+            include_str!("../assets/manifest.fr.webmanifest")
+        } else {
+            include_str!("../assets/manifest.webmanifest")
+        },
     )
         .into_response()
 }
@@ -521,7 +546,13 @@ fn assetlinks_json(android: &helvyx_core::config::AndroidConfig) -> Value {
                     .iter()
                     .all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit()));
             if !valid {
-                tracing::warn!("[android] empreinte SHA-256 ignorée : format invalide");
+                tracing::warn!(
+                    "{}",
+                    tr!(
+                        "[android] SHA-256 fingerprint ignored: invalid format",
+                        "[android] empreinte SHA-256 ignorée : format invalide"
+                    )
+                );
             }
             valid
         })
@@ -673,9 +704,10 @@ async fn login(
 ) -> Result<Response, AppError> {
     // Counted before the password work, so a burst cannot start more than the limit at once.
     if !state.login_limiter.allow() {
-        return Err(AppError::too_many(
+        return Err(AppError::too_many(tr(
+            "too many attempts: try again in a minute",
             "trop d'essais : réessaie dans une minute",
-        ));
+        )));
     }
     let user = auth::find_user(&state.pool, &req.username).await?;
     let hash = user.as_ref().map(|u| u.password_hash.clone());
@@ -685,13 +717,19 @@ async fn login(
             .await
             .map_err(AppError::internal)?;
     let Some(user) = user.filter(|_| valid) else {
-        return Err(AppError::bad("identifiants invalides"));
+        return Err(AppError::bad(tr(
+            "invalid credentials",
+            "identifiants invalides",
+        )));
     };
     state.login_limiter.give_back();
     let Some(token) =
         auth::open_session(&state.pool, &user, state.cfg.server.session_hours).await?
     else {
-        return Err(AppError::bad("identifiants invalides"));
+        return Err(AppError::bad(tr(
+            "invalid credentials",
+            "identifiants invalides",
+        )));
     };
     Ok((
         [(header::SET_COOKIE, session_cookie(&state.cfg, &token))],
@@ -777,9 +815,11 @@ fn store_ntfy_topic(
             tracing::error!("ntfy topic not saved: {e}");
             AppError {
                 status: StatusCode::INTERNAL_SERVER_ERROR,
-                message:
-                    "config.toml est illisible : corrige-le sur le serveur. Rien n'a été enregistré"
-                        .into(),
+                message: tr(
+                    "config.toml cannot be read: fix it on the server. Nothing was saved",
+                    "config.toml est illisible : corrige-le sur le serveur. Rien n'a été enregistré",
+                )
+                .into(),
             }
         })?
         .unwrap_or_default();
@@ -956,7 +996,12 @@ async fn stats(
     Query(q): Query<StatsQuery>,
 ) -> Result<Json<helvyx_core::stats::Stats>, AppError> {
     let period = helvyx_core::stats::Period::parse(q.period.as_deref().unwrap_or("30d"))
-        .ok_or_else(|| AppError::bad("période inconnue : choisis 7d, 30d ou 12w"))?;
+        .ok_or_else(|| {
+            AppError::bad(tr(
+                "unknown period: choose 7d, 30d or 12w",
+                "période inconnue : choisis 7d, 30d ou 12w",
+            ))
+        })?;
     let tz = state.notifier.timezone();
     let module_of = |title: &str| state.enrichment.library().event(title, None).module_label;
     let stats = helvyx_core::stats::compute(&state.pool, tz, Utc::now(), period, &module_of)
@@ -1088,12 +1133,18 @@ async fn patch_item(
             "new" | "read" | "sorted" | "archived" | "trashed" | "purged"
         )
     {
-        return Err(AppError::bad("statut d'élément invalide"));
+        return Err(AppError::bad(tr(
+            "invalid item status",
+            "statut d'élément invalide",
+        )));
     }
     if let Some(priority) = p.priority
         && !(0..=3).contains(&priority)
     {
-        return Err(AppError::bad("priorité invalide (0 à 3)"));
+        return Err(AppError::bad(tr(
+            "invalid priority (0 to 3)",
+            "priorité invalide (0 à 3)",
+        )));
     }
     sqlx::query(
         "UPDATE items SET status = coalesce($1, status), priority = coalesce($2, priority),
@@ -1170,15 +1221,15 @@ async fn task_action(
         }
         "reschedule" => {
             let status = next_status(TaskAction::Reschedule)?;
-            let raw = req
-                .due_at
-                .as_deref()
-                .ok_or_else(|| AppError::bad("choisis une nouvelle échéance"))?;
+            let raw = req.due_at.as_deref().ok_or_else(|| {
+                AppError::bad(tr("choose a new due date", "choisis une nouvelle échéance"))
+            })?;
             let due_at = parse_task_due(raw)?;
             if due_at.at() <= Utc::now() {
-                return Err(AppError::bad(
+                return Err(AppError::bad(tr(
+                    "the new due date must be in the future",
                     "la nouvelle échéance doit être dans le futur",
-                ));
+                )));
             }
             sqlx::query(
                 "UPDATE tasks SET due_at = $1, due_all_day = 0, status = $2, done_at = NULL,
@@ -1212,10 +1263,18 @@ async fn task_action(
                     Snooze::parse(preset)?.target(Utc::now(), tz)
                 }
                 (None, Some(raw)) => parse_task_due(raw)?.at(),
-                (None, None) => return Err(AppError::bad("choisis quand te le rappeler")),
+                (None, None) => {
+                    return Err(AppError::bad(tr(
+                        "choose when to be reminded",
+                        "choisis quand te le rappeler",
+                    )));
+                }
             };
             if remind <= Utc::now() {
-                return Err(AppError::bad("le rappel doit être dans le futur"));
+                return Err(AppError::bad(tr(
+                    "the reminder must be in the future",
+                    "le rappel doit être dans le futur",
+                )));
             }
             snooze_until(&state.pool, id, status, remind).await?;
         }
@@ -1248,7 +1307,12 @@ async fn task_action(
                 .await?;
             }
         }
-        _ => return Err(AppError::bad("action de tâche invalide")),
+        _ => {
+            return Err(AppError::bad(tr(
+                "invalid task action",
+                "action de tâche invalide",
+            )));
+        }
     }
 
     let task = tasks::load(&state.pool, state.notifier.timezone(), id).await?;
@@ -1259,8 +1323,12 @@ async fn task_action(
 }
 
 pub(crate) fn parse_task_due(raw: &str) -> Result<Stamp, AppError> {
-    let date = DateTime::parse_from_rfc3339(raw)
-        .map_err(|_| AppError::bad("date invalide : utilise une date ISO avec fuseau"))?;
+    let date = DateTime::parse_from_rfc3339(raw).map_err(|_| {
+        AppError::bad(tr(
+            "invalid date: use an ISO date with timezone",
+            "date invalide : utilise une date ISO avec fuseau",
+        ))
+    })?;
     Ok(date.with_timezone(&Utc).trunc_subsecs(0).into())
 }
 
@@ -1473,9 +1541,13 @@ async fn document_view(
     }
     let path = state.cfg.paths.data_dir.join(&doc.path);
     let missing = || {
-        Ok(Json(
-            json!({ "kind": kind, "note": "Fichier introuvable sur le disque. Lance une synchronisation." }),
-        ))
+        Ok(Json(json!({
+            "kind": kind,
+            "note": tr(
+                "File not found on disk. Run a sync.",
+                "Fichier introuvable sur le disque. Lance une synchronisation.",
+            ),
+        })))
     };
     let size = match tokio::fs::metadata(&path).await {
         Ok(meta) => meta.len() as usize,
@@ -1488,15 +1560,17 @@ async fn document_view(
         documents_view::MAX_RENDER_BYTES
     };
     if size > limit {
-        return Ok(Json(
-            json!({ "kind": kind, "note": documents_view::TOO_LARGE_NOTE }),
-        ));
+        return Ok(Json(json!({
+            "kind": kind,
+            "note": documents_view::too_large_note(),
+        })));
     }
     // Take a render slot before loading the file, so waiting requests do not hold blobs in memory.
     let Some(permit) = documents_view::render_slot(std::time::Duration::from_secs(5)).await else {
-        return Err(AppError::unavailable(
+        return Err(AppError::unavailable(tr(
+            "Preview is busy. Try again in a moment.",
             "Aperçu occupé. Réessaie dans un instant.",
-        ));
+        )));
     };
     let bytes = match tokio::fs::read(&path).await {
         Ok(bytes) => bytes,
@@ -1519,7 +1593,12 @@ async fn document_view(
         }),
     )
     .await
-    .map_err(|_| AppError::unavailable("L’aperçu prend trop de temps. Télécharge le fichier."))?
+    .map_err(|_| {
+        AppError::unavailable(tr(
+            "Preview is taking too long. Download the file.",
+            "L’aperçu prend trop de temps. Télécharge le fichier.",
+        ))
+    })?
     .map_err(AppError::internal)?;
     match rendered {
         Ok(value) => Ok(Json(value)),
@@ -1534,9 +1613,12 @@ impl From<SourceError> for AppError {
             SourceError::Duplicate(id) => AppError {
                 status: StatusCode::CONFLICT,
                 message: if id > 0 {
-                    format!("cette source existe déjà (#{id})")
+                    tr!(
+                        "this source already exists (#{id})",
+                        "cette source existe déjà (#{id})"
+                    )
                 } else {
-                    "cette source existe déjà".into()
+                    tr("this source already exists", "cette source existe déjà").into()
                 },
             },
             // The only 428 of the API: ask, then send again with `confirm`.
@@ -1572,7 +1654,11 @@ fn outcome_json(kind: &str, o: &helvyx_ingest::SyncOutcome) -> Value {
 fn sync_busy() -> AppError {
     AppError {
         status: StatusCode::CONFLICT,
-        message: "une synchronisation est déjà en cours".into(),
+        message: tr(
+            "a sync is already running",
+            "une synchronisation est déjà en cours",
+        )
+        .into(),
     }
 }
 
@@ -1645,7 +1731,12 @@ async fn put_sync_settings(
     State(state): State<AppState>,
     body: Result<Json<schedule::SyncSettingsPatch>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, AppError> {
-    let Json(patch) = body.map_err(|_| AppError::bad("réglages de synchronisation invalides"))?;
+    let Json(patch) = body.map_err(|_| {
+        AppError::bad(tr(
+            "invalid sync settings",
+            "réglages de synchronisation invalides",
+        ))
+    })?;
     let current = schedule::load_settings(&state.pool, &state.cfg.sync).await?;
     let next = current.patched(patch).map_err(AppError::bad)?;
     schedule::save_settings(&state.pool, &next).await?;
@@ -1686,7 +1777,7 @@ async fn create_source(
     State(state): State<AppState>,
     body: Result<Json<CreateSourceReq>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
-    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    let Json(req) = body.map_err(|_| AppError::bad(tr("invalid request", "requête invalide")))?;
     let input = SourceInput {
         url: req.url,
         path: req.path,
@@ -1725,7 +1816,10 @@ async fn create_source(
                 tracing::error!("first sync of source #{id} failed: {}", e.message);
                 json!({
                     "status": "error", "new": 0, "updated": 0, "skipped": 0, "failed": 0,
-                    "error": "erreur interne pendant la première synchronisation",
+                    "error": tr(
+                        "internal error during the first sync",
+                        "erreur interne pendant la première synchronisation",
+                    ),
                 })
             }
         };
@@ -1757,7 +1851,7 @@ async fn discover_calendars(
     body: Result<Json<DiscoverReq>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Vec<Calendar>>, AppError> {
     // The rejection text could quote the body, password included.
-    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    let Json(req) = body.map_err(|_| AppError::bad(tr("invalid request", "requête invalide")))?;
     let input = SourceInput {
         url: Some(req.url),
         username: Some(req.username),
@@ -1774,7 +1868,7 @@ async fn test_source(
     body: Result<Json<TestSourceReq>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<manage::TestReport>, AppError> {
     // The rejection text could quote the body, password included.
-    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    let Json(req) = body.map_err(|_| AppError::bad(tr("invalid request", "requête invalide")))?;
     Ok(Json(
         manage::test_source(&state.cfg, &req.kind, &req.config).await?,
     ))
@@ -1809,7 +1903,7 @@ async fn update_source(
     Path(id): Path<i64>,
     body: Result<Json<UpdateSourceReq>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<SourceView>, AppError> {
-    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    let Json(req) = body.map_err(|_| AppError::bad(tr("invalid request", "requête invalide")))?;
     manage::update(
         &state.pool,
         id,
@@ -1841,7 +1935,7 @@ async fn replace_source(
     body: Result<Json<ReplaceSourceReq>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<SourceView>, AppError> {
     // The rejection text could quote the body, password included.
-    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    let Json(req) = body.map_err(|_| AppError::bad(tr("invalid request", "requête invalide")))?;
     let input = SourceInput {
         url: req.url,
         username: req.username,
@@ -1974,9 +2068,10 @@ async fn list_notifications(
         status,
         "all" | "pending" | "sending" | "sent" | "failed" | "skipped"
     ) {
-        return Err(AppError::bad(
+        return Err(AppError::bad(tr(
+            "unknown status (all, pending, sent, failed, skipped)",
             "statut inconnu (all, pending, sent, failed, skipped)",
-        ));
+        )));
     }
     let rows: Vec<Notification> = sqlx::query_as(
         "SELECT * FROM notifications WHERE ($1 = 'all' OR status = $2)
@@ -2002,7 +2097,10 @@ async fn test_notification(State(state): State<AppState>) -> Result<Json<Value>,
         Err(e) => {
             let _ = state.tx.send("refresh".into());
             tracing::warn!("test notification failed: {e}");
-            Err(AppError::bad_gateway(format!("échec de l'envoi : {e}")))
+            Err(AppError::bad_gateway(tr!(
+                "send failed: {e}",
+                "échec de l'envoi : {e}"
+            )))
         }
     }
 }
@@ -2039,7 +2137,8 @@ async fn put_notification_settings(
     State(state): State<AppState>,
     body: Result<Json<NotificationSettingsPatch>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, AppError> {
-    let Json(patch) = body.map_err(|_| AppError::bad("réglages invalides"))?;
+    let Json(patch) =
+        body.map_err(|_| AppError::bad(tr("invalid settings", "réglages invalides")))?;
     let next = state
         .notifier
         .settings()
@@ -2062,17 +2161,22 @@ async fn notification_action(
 ) -> Result<Json<Value>, AppError> {
     // Public route: limit token guessing before touching the database.
     if !state.action_limiter.allow() {
-        return Err(AppError::too_many(
+        return Err(AppError::too_many(tr(
+            "too many requests: try again in a minute",
             "trop de requêtes : réessaie dans une minute",
-        ));
+        )));
     }
-    let Json(req) = body.map_err(|_| AppError::bad("requête invalide"))?;
+    let Json(req) = body.map_err(|_| AppError::bad(tr("invalid request", "requête invalide")))?;
     let Some((target, action)) =
         notifications::redeem_action_token(&state.pool, &req.token).await?
     else {
         return Err(AppError {
             status: StatusCode::FORBIDDEN,
-            message: "lien expiré ou déjà utilisé : ouvre Helvyx".into(),
+            message: tr(
+                "link expired or already used: open Helvyx",
+                "lien expiré ou déjà utilisé : ouvre Helvyx",
+            )
+            .into(),
         });
     };
     let task_id = match target {
@@ -2097,13 +2201,17 @@ async fn notification_action(
     let message = match action.as_str() {
         notifications::ACTION_COMPLETE => {
             tasks::complete(&state.pool, state.notifier.timezone(), &task).await?;
-            format!("Terminé : {}", task.title)
+            tr!("Done: {}", "Terminé : {}", task.title)
         }
         notifications::ACTION_POSTPONE => {
             let tz = state.notifier.timezone();
             let next = postponed_due(task.due_at.as_deref(), Utc::now(), tz);
             tasks::reschedule_to(&state.pool, tz, &task, next).await?;
-            format!("Reporté d'un jour : {}", task.title)
+            tr!(
+                "Rescheduled to the next day: {}",
+                "Reporté d'un jour : {}",
+                task.title
+            )
         }
         notifications::ACTION_SNOOZE_HOUR | notifications::ACTION_SNOOZE_TOMORROW => {
             let tz = state.notifier.timezone();
@@ -2114,9 +2222,16 @@ async fn notification_action(
             };
             let status = transition(&task.state(), TaskAction::Snooze, Utc::now())?;
             snooze_until(&state.pool, task_id, status, preset.target(Utc::now(), tz)).await?;
-            format!("Rappel {} : {}", preset.label(), task.title)
+            tr!(
+                "Reminder {}: {}",
+                "Rappel {} : {}",
+                preset.label(),
+                task.title
+            )
         }
-        _ => return Err(AppError::bad("action inconnue")),
+        _ => {
+            return Err(AppError::bad(tr("unknown action", "action inconnue")));
+        }
     };
     cancel_pending_task_reminders(&state.pool, task_id).await?;
     tracing::info!("notification action {action} on task {task_id}");
@@ -2149,15 +2264,21 @@ async fn put_defaults(
     let mut changes: Vec<(String, Option<i64>)> = Vec::with_capacity(body.len());
     for (key, value) in body {
         if !helvyx_core::cleanup::KEYS.contains(&key.as_str()) {
-            return Err(AppError::bad(format!("réglage inconnu : {key}")));
+            return Err(AppError::bad(tr!(
+                "unknown setting: {key}",
+                "réglage inconnu : {key}"
+            )));
         }
         if value.is_null() {
             changes.push((key, None));
             continue;
         }
-        let days = value
-            .as_i64()
-            .ok_or_else(|| AppError::bad("le délai doit être un nombre entier de jours"))?;
+        let days = value.as_i64().ok_or_else(|| {
+            AppError::bad(tr(
+                "delay must be a whole number of days",
+                "le délai doit être un nombre entier de jours",
+            ))
+        })?;
         helvyx_core::cleanup::CleanupSettings::check(&key, days).map_err(AppError::bad)?;
         changes.push((key, Some(days)));
     }
@@ -2189,7 +2310,10 @@ async fn put_settings(
     for (k, v) in body {
         let v = if k == "sync_interval_minutes" {
             let minutes = v.as_i64().ok_or_else(|| {
-                AppError::bad("la fréquence de synchro doit être un nombre entier de minutes")
+                AppError::bad(tr(
+                    "sync interval must be a whole number of minutes",
+                    "la fréquence de synchro doit être un nombre entier de minutes",
+                ))
             })?;
             json!(helvyx_core::config::clamp_sync_interval(minutes))
         } else {
@@ -2287,20 +2411,33 @@ async fn calendar_feed(
 }
 
 pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
+    helvyx_core::lang::set_default(cfg.lang);
     let cfg = Arc::new(cfg);
     let pool = db::connect(&cfg).await?;
     // Passwords stored in the database by older versions. A failure is not
     // fatal: such a source still syncs, and the next start tries again.
     match helvyx_ingest::dav_secret::move_out_of_database(&pool, &cfg.paths.data_dir).await {
         Ok(0) => {}
-        Ok(n) => tracing::info!("{n} mot(s) de passe de source sorti(s) de la base"),
+        Ok(n) => tracing::info!(
+            "{}",
+            tr!(
+                "source passwords moved out of the database: {n}",
+                "{n} mot(s) de passe de source sorti(s) de la base"
+            )
+        ),
         Err(e) => tracing::warn!("moving source passwords out of the database failed: {e}"),
     }
     // Crash recovery: a push claimed before a crash/restart is marked failed,
     // never re-sent automatically (it may already be on the phone).
     match notifications::fail_interrupted_sends(&pool).await {
         Ok(0) => {}
-        Ok(n) => tracing::warn!("{n} notification(s) interrompue(s) marquée(s) en échec"),
+        Ok(n) => tracing::warn!(
+            "{}",
+            tr!(
+                "interrupted notifications marked as failed: {n}",
+                "{n} notification(s) interrompue(s) marquée(s) en échec"
+            )
+        ),
         Err(e) => tracing::warn!("notification crash recovery failed: {e}"),
     }
     let (tx, _) = broadcast::channel(128);

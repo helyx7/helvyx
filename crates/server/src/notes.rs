@@ -10,6 +10,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use helvyx_core::db;
+use helvyx_core::lang::tr;
 use helvyx_core::models::Note;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,6 +18,8 @@ use std::collections::HashSet;
 
 const MAX_BODY: usize = 200_000;
 const MAX_TAGS: usize = 20;
+/// Stored, and compared by the page (notes.js, knowledge.js): the same in every language.
+const UNTITLED: &str = "Sans titre";
 const SETTINGS_KEY: &str = "notes_settings";
 
 /// Note columns with the titles of the linked event and document.
@@ -37,12 +40,18 @@ async fn check_links(
     if let Some(id) = event_id
         && !crate::events::exists(pool, id).await?
     {
-        return Err(AppError::bad("événement lié introuvable"));
+        return Err(AppError::bad(tr(
+            "linked event not found",
+            "événement lié introuvable",
+        )));
     }
     if let Some(id) = document_id
         && !crate::events::document_exists(pool, id).await?
     {
-        return Err(AppError::bad("document lié introuvable"));
+        return Err(AppError::bad(tr(
+            "linked document not found",
+            "document lié introuvable",
+        )));
     }
     Ok(())
 }
@@ -56,12 +65,18 @@ fn clean_tags(raw: Vec<String>) -> Result<Vec<String>, AppError> {
             continue;
         }
         if tag.chars().count() > 40 {
-            return Err(AppError::bad("une étiquette fait 40 caractères au maximum"));
+            return Err(AppError::bad(tr(
+                "a tag is 40 characters at most",
+                "une étiquette fait 40 caractères au maximum",
+            )));
         }
         out.push(tag);
     }
     if out.len() > MAX_TAGS {
-        return Err(AppError::bad("20 étiquettes au maximum par note"));
+        return Err(AppError::bad(tr(
+            "20 tags at most per note",
+            "20 étiquettes au maximum par note",
+        )));
     }
     Ok(out)
 }
@@ -69,10 +84,13 @@ fn clean_tags(raw: Vec<String>) -> Result<Vec<String>, AppError> {
 fn clean_title(raw: &str) -> Result<String, AppError> {
     let t = raw.trim();
     if t.chars().count() > 160 {
-        return Err(AppError::bad("le titre fait 160 caractères au maximum"));
+        return Err(AppError::bad(tr(
+            "the title is 160 characters at most",
+            "le titre fait 160 caractères au maximum",
+        )));
     }
     Ok(if t.is_empty() {
-        "Sans titre".into()
+        UNTITLED.into()
     } else {
         t.into()
     })
@@ -101,9 +119,10 @@ fn title_key(raw: &str) -> String {
 
 fn clean_body(raw: &str) -> Result<(), AppError> {
     if raw.chars().count() > MAX_BODY {
-        return Err(AppError::bad(
+        return Err(AppError::bad(tr(
+            "the note is too long (200,000 characters)",
             "la note est trop longue (200 000 caractères)",
-        ));
+        )));
     }
     Ok(())
 }
@@ -163,7 +182,12 @@ pub async fn list(
         // Titles are ordered in Rust below (accent-aware), not by the database's collation.
         "title" => "n.pinned DESC, n.id DESC",
         "updated" => "n.pinned DESC, n.updated_at DESC, n.id DESC",
-        _ => return Err(AppError::bad("tri invalide (updated ou title)")),
+        _ => {
+            return Err(AppError::bad(tr(
+                "invalid sort (updated or title)",
+                "tri invalide (updated ou title)",
+            )));
+        }
     };
     let tag = q.tag.as_deref().map(|t| t.trim().to_lowercase());
     let category = q
@@ -322,7 +346,10 @@ pub async fn update(
         .await?;
     let current = load(&mut *tx, id).await?;
     if p.base_version.is_some_and(|base| base != current.version) {
-        let error = "cette note a été modifiée ailleurs : rien n'a été enregistré";
+        let error = tr(
+            "this note was modified elsewhere: nothing was saved",
+            "cette note a été modifiée ailleurs : rien n'a été enregistré",
+        );
         let body = Json(json!({ "error": error, "note": current }));
         return Ok((StatusCode::CONFLICT, body).into_response());
     }
@@ -544,13 +571,19 @@ pub async fn put_settings(
     let mut s = load_settings(&state).await?;
     if let Some(sort) = p.sort {
         if !matches!(sort.as_str(), "updated" | "title") {
-            return Err(AppError::bad("tri invalide (updated ou title)"));
+            return Err(AppError::bad(tr(
+                "invalid sort (updated or title)",
+                "tri invalide (updated ou title)",
+            )));
         }
         s.sort = sort;
     }
     if let Some(template) = p.template {
         if template.len() > 20_000 {
-            return Err(AppError::bad("le modèle est trop long (20 000 caractères)"));
+            return Err(AppError::bad(tr(
+                "the template is too long (20,000 characters)",
+                "le modèle est trop long (20 000 caractères)",
+            )));
         }
         s.template = template;
     }

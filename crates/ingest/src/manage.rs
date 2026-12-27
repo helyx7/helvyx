@@ -6,6 +6,7 @@
 //! this module except through [`url_hint`] (host only).
 
 use chrono::DateTime;
+use helvyx_core::lang::{plural, tr};
 use helvyx_core::{config::Config, models::Source, recurrence::RRule, stamp::Stamp};
 use serde::Serialize;
 use sqlx::PgPool;
@@ -30,11 +31,17 @@ impl std::fmt::Display for SourceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SourceError::Invalid(m) => f.write_str(m),
-            SourceError::Duplicate(id) => write!(f, "cette source existe déjà (#{id})"),
-            SourceError::Unrelated => f.write_str(
+            SourceError::Duplicate(id) => f.write_str(&tr!(
+                "this source already exists (#{id})",
+                "cette source existe déjà (#{id})"
+            )),
+            SourceError::Unrelated => f.write_str(tr(
+                "this address contains none of the items already imported: confirm to replace it anyway",
                 "cette adresse ne contient aucun des éléments déjà importés : confirme pour la remplacer quand même",
-            ),
-            SourceError::NotFound => f.write_str("source introuvable"),
+            )),
+            SourceError::NotFound => {
+                f.write_str(tr("source not found", "source introuvable"))
+            }
             SourceError::Internal(e) => write!(f, "{e}"),
         }
     }
@@ -55,10 +62,16 @@ fn invalid(msg: &str) -> SourceError {
 pub fn clean_name(raw: &str) -> Result<String, SourceError> {
     let name: String = raw.trim().chars().filter(|c| !c.is_control()).collect();
     if name.is_empty() {
-        return Err(invalid("donne un nom à la source"));
+        return Err(invalid(tr(
+            "enter a name for the source",
+            "donne un nom à la source",
+        )));
     }
     if name.chars().count() > 80 {
-        return Err(invalid("nom trop long (80 caractères max)"));
+        return Err(invalid(tr(
+            "name too long (80 characters max)",
+            "nom trop long (80 caractères max)",
+        )));
     }
     Ok(name)
 }
@@ -71,9 +84,10 @@ pub fn clean_color(hue: Option<i64>) -> Result<Option<String>, SourceError> {
     match hue {
         None => Ok(None),
         Some(hue) if CALENDAR_HUES.contains(&hue) => Ok(Some(hue.to_string())),
-        Some(_) => Err(invalid(
+        Some(_) => Err(invalid(tr(
+            "unknown calendar color: choose a color from the palette",
             "couleur d’agenda inconnue : choisis une couleur de la palette",
-        )),
+        ))),
     }
 }
 
@@ -84,7 +98,10 @@ pub fn clean_category(raw: Option<&str>) -> Result<Option<String>, SourceError> 
         return Ok(None);
     }
     if cat.chars().count() > 40 {
-        return Err(invalid("catégorie trop longue (40 caractères max)"));
+        return Err(invalid(tr(
+            "category too long (40 characters max)",
+            "catégorie trop longue (40 caractères max)",
+        )));
     }
     Ok(Some(cat))
 }
@@ -94,20 +111,31 @@ pub fn clean_category(raw: Option<&str>) -> Result<Option<String>, SourceError> 
 pub fn normalize_ics_url(raw: &str, allow_private: bool) -> Result<String, SourceError> {
     let raw = raw.trim();
     if raw.is_empty() {
-        return Err(invalid("colle l'adresse de la source (https://…)"));
+        return Err(invalid(tr(
+            "paste the address of the source (https://…)",
+            "colle l'adresse de la source (https://…)",
+        )));
     }
     if raw.len() > 4096 {
-        return Err(invalid("adresse trop longue"));
+        return Err(invalid(tr("address too long", "adresse trop longue")));
     }
-    let parsed = url::Url::parse(&crate::sources::ics::fetch_url(raw))
-        .map_err(|_| invalid("adresse invalide : elle doit commencer par https://"))?;
+    let parsed = url::Url::parse(&crate::sources::ics::fetch_url(raw)).map_err(|_| {
+        invalid(tr(
+            "invalid address: it must start with https://",
+            "adresse invalide : elle doit commencer par https://",
+        ))
+    })?;
     if parsed.scheme() != "https" {
-        return Err(invalid(
+        return Err(invalid(tr(
+            "the address must start with https:// (or webcal://)",
             "l'adresse doit commencer par https:// (ou webcal://)",
-        ));
+        )));
     }
     if parsed.host_str().is_none_or(|h| h.is_empty()) {
-        return Err(invalid("adresse invalide : nom de domaine manquant"));
+        return Err(invalid(tr(
+            "invalid address: missing domain name",
+            "adresse invalide : nom de domaine manquant",
+        )));
     }
     crate::sources::ics::check_public_url(&parsed, allow_private).map_err(SourceError::Invalid)?;
     Ok(parsed.to_string())
@@ -127,12 +155,13 @@ fn normalize_dav_url(kind: &str, raw: &str, allow_private: bool) -> Result<Strin
     let mut url = match local {
         Some(url) => url,
         None => url::Url::parse(&normalize_ics_url(raw, allow_private)?)
-            .map_err(|_| invalid("adresse invalide"))?,
+            .map_err(|_| invalid(tr("invalid address", "adresse invalide")))?,
     };
     if !url.username().is_empty() || url.password().is_some() {
-        return Err(invalid(
+        return Err(invalid(tr(
+            "put the username and password in their fields, not in the address",
             "mets l'identifiant et le mot de passe dans leurs champs, pas dans l'adresse",
-        ));
+        )));
     }
     url.set_query(None);
     url.set_fragment(None);
@@ -177,16 +206,23 @@ fn checked_config(
             let username = input.username.as_deref().unwrap_or_default().trim();
             let password = input.password.as_deref().unwrap_or_default();
             if username.is_empty() || password.is_empty() {
-                return Err(invalid(
+                return Err(invalid(tr(
+                    "username and password are required",
                     "l'identifiant et le mot de passe sont obligatoires",
-                ));
+                )));
             }
             if username.len() > 320 || password.len() > 1024 {
-                return Err(invalid("identifiant ou mot de passe trop long"));
+                return Err(invalid(tr(
+                    "username or password too long",
+                    "identifiant ou mot de passe trop long",
+                )));
             }
             // Basic Auth separates the two with the first colon.
             if username.contains(':') {
-                return Err(invalid("l'identifiant ne peut pas contenir « : »"));
+                return Err(invalid(tr(
+                    "username cannot contain “:”",
+                    "l'identifiant ne peut pas contenir « : »",
+                )));
             }
             Ok((
                 serde_json::json!({
@@ -203,10 +239,16 @@ fn checked_config(
             };
             let token = input.password.as_deref().unwrap_or_default().trim();
             if token.is_empty() {
-                return Err(invalid("le jeton d'accès est obligatoire"));
+                return Err(invalid(tr(
+                    "access token is required",
+                    "le jeton d'accès est obligatoire",
+                )));
             }
             if token.len() > 1024 || !token.bytes().all(|b| b.is_ascii_graphic()) {
-                return Err(invalid("ce jeton n'est pas valide : copie-le de nouveau"));
+                return Err(invalid(tr(
+                    "this token is not valid: copy it again",
+                    "ce jeton n'est pas valide : copie-le de nouveau",
+                )));
             }
             Ok((
                 serde_json::json!({ "url": url, "password": token, "category": category }),
@@ -220,9 +262,10 @@ fn checked_config(
                 "path",
             ))
         }
-        _ => Err(invalid(
+        _ => Err(invalid(tr(
+            "unknown source type (ics, rss, caldav, webdav, github, gitlab, or local)",
             "type de source inconnu (ics, rss, caldav, webdav, github, gitlab ou local)",
-        )),
+        ))),
     }
 }
 
@@ -266,7 +309,10 @@ async fn probe(
     Ok(
         match tokio::time::timeout(TEST_TIMEOUT, fetcher.probe()).await {
             Ok(result) => result,
-            Err(_) => Err(anyhow::anyhow!("source injoignable : délai dépassé")),
+            Err(_) => Err(anyhow::anyhow!(tr(
+                "source unreachable: request timed out",
+                "source injoignable : délai dépassé",
+            ))),
         },
     )
 }
@@ -275,7 +321,11 @@ async fn probe(
 fn failure(kind: &str, error: &anyhow::Error) -> (String, String) {
     let friendly = helvyx_core::syncerr::explain(kind, &error.to_string());
     let message = match friendly.code {
-        "unknown" => "La source ne peut pas être lue : regarde le détail.".into(),
+        "unknown" => tr(
+            "The source cannot be read: check the details.",
+            "La source ne peut pas être lue : regarde le détail.",
+        )
+        .into(),
         _ => format!("{} {}", friendly.message, friendly.action),
     };
     (message, friendly.detail)
@@ -311,12 +361,31 @@ pub async fn test_source(
                     .collect(),
                 latency_ms,
                 message: match items.len() {
-                    0 => "Connexion réussie, mais la source est vide.".into(),
-                    1 => "Connexion réussie : 1 élément trouvé.".into(),
-                    n => format!("Connexion réussie : {n} éléments trouvés."),
+                    0 => tr(
+                        "Connected, but the source is empty.",
+                        "Connexion réussie, mais la source est vide.",
+                    )
+                    .into(),
+                    1 => tr(
+                        "Connected: 1 item found.",
+                        "Connexion réussie : 1 élément trouvé.",
+                    )
+                    .into(),
+                    n => tr!(
+                        "Connected: {n} items found.",
+                        "Connexion réussie : {n} éléments trouvés."
+                    ),
                 },
                 detail: (fetched.unreadable > 0)
-                    .then(|| format!("{} élément(s) illisible(s)", fetched.unreadable))
+                    .then(|| {
+                        plural(
+                            fetched.unreadable as i64,
+                            "unreadable item",
+                            "unreadable items",
+                            "élément(s) illisible(s)",
+                            "élément(s) illisible(s)",
+                        )
+                    })
                     .or(skipped),
             }
         }
@@ -348,9 +417,10 @@ pub async fn discover_calendars(
     )
     .await
     .unwrap_or_else(|_| {
-        Err(anyhow::anyhow!(
-            "serveur CalDAV injoignable : délai dépassé"
-        ))
+        Err(anyhow::anyhow!(tr(
+            "CalDAV server unreachable: request timed out",
+            "serveur CalDAV injoignable : délai dépassé",
+        )))
     });
     found.map_err(|e| {
         let friendly = helvyx_core::syncerr::explain("caldav", &e.to_string());
@@ -368,32 +438,45 @@ pub async fn discover_calendars(
 pub fn resolve_local_path(raw: &str, roots: Option<&[PathBuf]>) -> Result<PathBuf, SourceError> {
     let raw = raw.trim();
     if raw.is_empty() {
-        return Err(invalid("choisis un dossier"));
+        return Err(invalid(tr("choose a folder", "choisis un dossier")));
     }
     let Some(roots) = roots else {
         return Ok(PathBuf::from(raw));
     };
     if roots.is_empty() {
-        return Err(invalid(
+        return Err(invalid(tr(
+            "no allowed folders: add [sources] local_roots in config.toml",
             "aucun dossier autorisé : ajoute [sources] local_roots dans config.toml",
-        ));
+        )));
     }
     let path = Path::new(raw);
     if !path.is_absolute() {
-        return Err(invalid("chemin absolu attendu"));
+        return Err(invalid(tr(
+            "absolute path expected",
+            "chemin absolu attendu",
+        )));
     }
-    let canonical = path
-        .canonicalize()
-        .map_err(|_| invalid("dossier introuvable sur le serveur"))?;
+    let canonical = path.canonicalize().map_err(|_| {
+        invalid(tr(
+            "folder not found on the server",
+            "dossier introuvable sur le serveur",
+        ))
+    })?;
     if !canonical.is_dir() {
-        return Err(invalid("ce chemin n'est pas un dossier"));
+        return Err(invalid(tr(
+            "this path is not a folder",
+            "ce chemin n'est pas un dossier",
+        )));
     }
     let allowed = roots
         .iter()
         .filter_map(|r| r.canonicalize().ok())
         .any(|root| canonical.starts_with(&root));
     if !allowed {
-        return Err(invalid("ce dossier n'est pas dans les dossiers autorisés"));
+        return Err(invalid(tr(
+            "this folder is not inside the allowed folders",
+            "ce dossier n'est pas dans les dossiers autorisés",
+        )));
     }
     Ok(canonical)
 }
@@ -621,9 +704,10 @@ pub async fn replace(
         "ics" | "rss" => {}
         "caldav" | "webdav" | "github" | "gitlab" => {
             if input.url.is_none() && input.username.is_none() && input.password.is_none() {
-                return Err(invalid(
+                return Err(invalid(tr(
+                    "enter the new address, username, or password",
                     "donne la nouvelle adresse, l'identifiant ou le mot de passe",
-                ));
+                )));
             }
             let url =
                 normalize_dav_url(kind, input.url.as_deref().unwrap_or(old_url), allow_private)?;
@@ -635,9 +719,10 @@ pub async fn replace(
                 // The stored password belongs to the old server: never send it to another one.
                 let origin = |u: &str| url::Url::parse(u).ok().map(|u| u.origin());
                 if origin(&url) != origin(old_url) {
-                    return Err(invalid(
+                    return Err(invalid(tr(
+                        "this address is on another server: also enter the password",
                         "cette adresse est sur un autre serveur : donne aussi le mot de passe",
-                    ));
+                    )));
                 }
                 input.password = old_password.clone();
             }
@@ -646,7 +731,12 @@ pub async fn replace(
                 input.username = old["username"].as_str().map(str::to_string);
             }
         }
-        _ => return Err(invalid("cette source n'a pas de lien à remplacer")),
+        _ => {
+            return Err(invalid(tr(
+                "this source has no link to replace",
+                "cette source n'a pas de lien à remplacer",
+            )));
+        }
     }
     let (mut config, key) = checked_config(kind, &input, allow_private, None)?;
     let url = config[key].as_str().unwrap_or_default().to_string();
@@ -720,11 +810,11 @@ pub use helvyx_core::mask::{mask_urls, url_hint};
 
 pub fn kind_label(kind: &str) -> &'static str {
     match kind {
-        "ics" => "Calendrier ICS",
-        "local" => "Dossier",
-        "rss" => "Flux RSS",
-        "caldav" => "Agenda CalDAV",
-        "webdav" => "Dossier WebDAV",
+        "ics" => tr("ICS calendar", "Calendrier ICS"),
+        "local" => tr("Folder", "Dossier"),
+        "rss" => tr("RSS feed", "Flux RSS"),
+        "caldav" => tr("CalDAV calendar", "Agenda CalDAV"),
+        "webdav" => tr("WebDAV folder", "Dossier WebDAV"),
         "github" => "GitHub",
         "gitlab" => "GitLab",
         "graph" => "Microsoft 365",
@@ -967,7 +1057,7 @@ mod tests {
         assert!(resolve_local_path(inside.to_str().unwrap(), Some(&[])).is_err());
         #[cfg(unix)]
         {
-            let link = root.join("lien");
+            let link = root.join("link");
             let _ = std::os::unix::fs::symlink(&outside, &link);
             assert!(resolve_local_path(link.to_str().unwrap(), Some(&roots)).is_err());
         }
@@ -1369,7 +1459,7 @@ mod tests {
         // Another server without its password: it is not even contacted.
         let (other, seen) = fake::server(vec![agenda(&["a"])]);
         let r = try_with(input(Some(format!("{other}/c/")), None), true).await;
-        assert!(matches!(&r, Err(SourceError::Invalid(m)) if m.contains("mot de passe")));
+        assert!(matches!(&r, Err(SourceError::Invalid(m)) if m.contains("password")));
         assert!(seen.lock().unwrap().is_empty());
 
         let (locked, _) = fake::server(vec![fake::http("401 Unauthorized", "NEWSECRET")]);
@@ -1377,7 +1467,7 @@ mod tests {
         let Err(SourceError::Invalid(message)) = r else {
             panic!("a refused login must be refused");
         };
-        assert!(message.contains("mot de passe"), "{message}");
+        assert!(message.contains("password"), "{message}");
         assert!(
             !message.contains("NEWSECRET") && !message.contains("127.0.0.1"),
             "{message}"

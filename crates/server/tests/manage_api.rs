@@ -190,7 +190,7 @@ async fn task_crud_with_rich_fields() {
     assert!(
         app.bad("POST", "/api/tasks", json!({"title":"x","priority":4}))
             .await
-            .contains("priorité")
+            .contains("priority")
     );
     app.bad("POST", "/api/tasks", json!({"title":""})).await;
     app.bad(
@@ -627,7 +627,7 @@ async fn synced_events_are_read_only_but_can_be_hidden_annotated_and_exported() 
     let msg = app
         .bad("PATCH", "/api/events/7", json!({"title":"Autre"}))
         .await;
-    assert!(msg.contains("synchronisé"));
+    assert!(msg.contains("synced"));
     // A synced event can be trashed too (restorable).
     assert_eq!(
         app.ok("DELETE", "/api/events/7", None).await["trashed"],
@@ -1643,7 +1643,7 @@ async fn health_lists_a_failing_source_first_and_needs_login() {
     assert_eq!(h["problems"][0]["title"], "Moodle");
     assert_eq!(
         h["problems"][0]["detail"],
-        "Le calendrier est introuvable (HTTP 404)."
+        "The calendar was not found (HTTP 404)."
     );
     assert_eq!(
         h["problems"][0]["technical"],
@@ -2297,7 +2297,7 @@ async fn sync_errors_come_back_in_plain_french_with_the_raw_text_as_detail() {
     assert_eq!(moodle["last_error_info"]["code"], "http_not_found");
     assert_eq!(
         moodle["last_error_info"]["message"],
-        "Le calendrier est introuvable (HTTP 404)."
+        "The calendar was not found (HTTP 404)."
     );
     assert_eq!(
         moodle["last_error_info"]["detail"],
@@ -2503,10 +2503,10 @@ async fn reschedule_to_an_exact_time_is_no_longer_all_day() {
 /// The rules live in `helvyx_core::task`; this checks that the API follows them.
 #[tokio::test]
 async fn task_actions_follow_the_state_diagram() {
-    const INACTIVE: &str = "cette tâche n'est plus active";
-    const TRASHED: &str = "cette tâche est dans la corbeille : restaure-la d'abord";
-    const NOT_EDITABLE: &str = "seules les tâches actives peuvent être modifiées";
-    const NOT_TRASHED: &str = "seul un élément de la corbeille peut être supprimé pour de bon";
+    const INACTIVE: &str = "this task is no longer active";
+    const TRASHED: &str = "this task is in the trash: restore it first";
+    const NOT_EDITABLE: &str = "only active tasks can be edited";
+    const NOT_TRASHED: &str = "only an item in the trash can be deleted permanently";
     const STATUSES: [&str; 4] = ["open", "late", "done", "dismissed"];
 
     let temp = TestDir::new();
@@ -2535,8 +2535,8 @@ async fn task_actions_follow_the_state_diagram() {
             // The state is checked before the request body.
             action(json!({"action":"reschedule"})),
             [
-                "choisis une nouvelle échéance",
-                "choisis une nouvelle échéance",
+                "choose a new due date",
+                "choose a new due date",
                 INACTIVE,
                 INACTIVE,
             ],
@@ -2555,8 +2555,8 @@ async fn task_actions_follow_the_state_diagram() {
         (
             action(json!({"action":"snooze"})),
             [
-                "choisis quand te le rappeler",
-                "choisis quand te le rappeler",
+                "choose when to be reminded",
+                "choose when to be reminded",
                 INACTIVE,
                 INACTIVE,
             ],

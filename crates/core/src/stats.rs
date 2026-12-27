@@ -3,6 +3,7 @@
 //! Each figure has one definition, written in `docs/domain/statistics.md`. A figure over days says which
 //! ones ([`Figure`], both included, in the calendar timezone); a figure as of now says its instant ([`Now`]).
 
+use crate::lang::tr;
 use std::collections::HashMap;
 
 use anyhow::{Result, anyhow};
@@ -189,8 +190,12 @@ impl Days {
     }
 
     fn midnight(&self, day: NaiveDate) -> Result<DateTime<Utc>> {
-        to_utc(self.tz, day.and_time(NaiveTime::MIN))
-            .ok_or_else(|| anyhow!("minuit introuvable pour {day}"))
+        to_utc(self.tz, day.and_time(NaiveTime::MIN)).ok_or_else(|| {
+            anyhow!(tr!(
+                "midnight not found for {day}",
+                "minuit introuvable pour {day}"
+            ))
+        })
     }
 }
 

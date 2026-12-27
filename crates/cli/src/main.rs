@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail};
+use helvyx_core::lang::{plural, tr};
 
 use clap::{Parser, Subcommand};
 use helvyx_core::config::Config;
@@ -13,7 +14,7 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 
 #[derive(Parser)]
-#[command(name = "helvyx", version = helvyx_core::app_version(), about = "Helvyx — hub personnel (Rust)")]
+#[command(name = "helvyx", version = helvyx_core::app_version(), about = "Helvyx — personal hub (Rust)")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -160,6 +161,7 @@ async fn main() -> Result<()> {
 
 async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
     let mut cfg = Config::load()?;
+    helvyx_core::lang::set_default(cfg.lang);
     if let Some(b) = bind {
         cfg.server.bind = b;
     }
@@ -202,7 +204,13 @@ async fn serve(bind: Option<String>, port: Option<u16>) -> Result<()> {
             .await
             {
                 Ok((sent, failed)) if sent + failed > 0 => {
-                    tracing::info!("notifications: {sent} envoyée(s), {failed} échec(s)");
+                    tracing::info!(
+                        "{}",
+                        tr!(
+                            "notifications: {sent} sent, {failed} failed",
+                            "notifications: {sent} envoyée(s), {failed} échec(s)"
+                        )
+                    );
                 }
                 Ok(_) => {}
                 Err(e) => tracing::warn!("notification worker: {e}"),
@@ -259,23 +267,33 @@ fn read_password_line(mut input: impl std::io::BufRead) -> Result<String> {
 fn ask_password(command: &str, username: &str, from_stdin: bool) -> Result<String> {
     if from_stdin {
         if std::io::stdin().is_terminal() {
-            bail!(
+            bail!(tr!(
+                "--password-stdin reads the password from a pipe, not from a terminal: \
+                 printf '%s\\n' PASSWORD | helvyx user {command} {username} --password-stdin",
                 "--password-stdin lit le mot de passe dans un tube, pas dans un terminal : \
                  printf '%s\\n' MOT_DE_PASSE | helvyx user {command} {username} --password-stdin"
-            );
+            ));
         }
         return read_password_line(std::io::stdin().lock());
     }
-    let first = rpassword::prompt_password(format!("Mot de passe pour {username} : "))?;
-    let second = rpassword::prompt_password("Confirmer le mot de passe : ")?;
+    let first = rpassword::prompt_password(tr!(
+        "Password for {username}: ",
+        "Mot de passe pour {username} : "
+    ))?;
+    let second =
+        rpassword::prompt_password(tr("Confirm password: ", "Confirmer le mot de passe : "))?;
     if first != second {
-        bail!("les mots de passe ne correspondent pas");
+        bail!(tr(
+            "passwords do not match",
+            "les mots de passe ne correspondent pas"
+        ));
     }
     Ok(first)
 }
 
 async fn user(cmd: UserCmd) -> Result<()> {
     let cfg = Config::load()?;
+    helvyx_core::lang::set_default(cfg.lang);
     let pool = db::connect(&cfg).await?;
     match cmd {
         UserCmd::Add {
@@ -284,7 +302,15 @@ async fn user(cmd: UserCmd) -> Result<()> {
         } => {
             let password = ask_password("add", &username, password_stdin)?;
             let user = helvyx_core::auth::create_user(&pool, &username, &password).await?;
-            println!("utilisateur créé : {} (id {})", user.username, user.id);
+            println!(
+                "{}",
+                tr!(
+                    "user created: {} (id {})",
+                    "utilisateur créé : {} (id {})",
+                    user.username,
+                    user.id
+                )
+            );
         }
         UserCmd::Passwd {
             username,
@@ -292,7 +318,20 @@ async fn user(cmd: UserCmd) -> Result<()> {
         } => {
             let password = ask_password("passwd", &username, password_stdin)?;
             let closed = helvyx_core::auth::set_password(&pool, &username, &password).await?;
-            println!("mot de passe changé : {username} ({closed} session(s) fermée(s))");
+            println!(
+                "{}",
+                tr!(
+                    "password changed: {username} ({})",
+                    "mot de passe changé : {username} ({})",
+                    plural(
+                        closed as i64,
+                        "session closed",
+                        "sessions closed",
+                        "session fermée",
+                        "sessions fermées"
+                    )
+                )
+            );
         }
         UserCmd::List => {
             let rows: Vec<(i64, String, Stamp)> =
@@ -311,6 +350,7 @@ async fn user(cmd: UserCmd) -> Result<()> {
 /// differently. Prevents duplicates across repeated `source add` calls.
 async fn source(cmd: SourceCmd) -> Result<()> {
     let cfg = Config::load()?;
+    helvyx_core::lang::set_default(cfg.lang);
     let pool = db::connect(&cfg).await?;
     match cmd {
         SourceCmd::AddLocal {
@@ -331,10 +371,22 @@ async fn source(cmd: SourceCmd) -> Result<()> {
             {
                 Ok(_) => {
                     db::notify_refresh(&pool).await;
-                    println!("source locale ajoutée : {name}")
+                    println!(
+                        "{}",
+                        tr!(
+                            "local source added: {name}",
+                            "source locale ajoutée : {name}"
+                        )
+                    );
                 }
                 Err(SourceError::Duplicate(id)) => {
-                    println!("source locale déjà présente (#{id}) : {name}")
+                    println!(
+                        "{}",
+                        tr!(
+                            "local source already exists (#{id}): {name}",
+                            "source locale déjà présente (#{id}) : {name}"
+                        )
+                    );
                 }
                 Err(e) => bail!("{e}"),
             }
@@ -356,10 +408,23 @@ async fn source(cmd: SourceCmd) -> Result<()> {
             {
                 Ok(_) => {
                     db::notify_refresh(&pool).await;
-                    println!("source ICS ajoutée : {name} ({})", manage::url_hint(&url))
+                    let hint = manage::url_hint(&url);
+                    println!(
+                        "{}",
+                        tr!(
+                            "ICS source added: {name} ({hint})",
+                            "source ICS ajoutée : {name} ({hint})"
+                        )
+                    );
                 }
                 Err(SourceError::Duplicate(id)) => {
-                    println!("source ICS déjà présente (#{id}) : {name}")
+                    println!(
+                        "{}",
+                        tr!(
+                            "ICS source already exists (#{id}): {name}",
+                            "source ICS déjà présente (#{id}) : {name}"
+                        )
+                    );
                 }
                 Err(e) => bail!("{e}"),
             }
@@ -369,7 +434,7 @@ async fn source(cmd: SourceCmd) -> Result<()> {
                 .fetch_all(&pool)
                 .await?;
             if rows.is_empty() {
-                println!("aucune source");
+                println!("{}", tr("no sources", "aucune source"));
             }
             for s in rows {
                 println!(
@@ -379,20 +444,38 @@ async fn source(cmd: SourceCmd) -> Result<()> {
                     s.name,
                     s.enabled,
                     s.last_status.as_deref().unwrap_or("-"),
-                    s.last_sync_at.as_deref().unwrap_or("jamais")
+                    s.last_sync_at
+                        .as_deref()
+                        .unwrap_or_else(|| tr("never", "jamais"))
                 );
             }
         }
         SourceCmd::Remove { id } => match manage::remove(&pool, &cfg.paths.data_dir, id).await {
             Ok((name, items)) => {
                 db::notify_refresh(&pool).await;
-                println!("source supprimée : {name} (#{id}) et ses {items} élément(s) importé(s)")
+                println!(
+                    "{}",
+                    tr!(
+                        "source removed: {name} (#{id}), with {}",
+                        "source supprimée : {name} (#{id}), avec {}",
+                        plural(
+                            items,
+                            "imported item",
+                            "imported items",
+                            "élément importé",
+                            "éléments importés"
+                        )
+                    )
+                );
             }
-            Err(SourceError::NotFound) => bail!("source {id} introuvable (helvyx source list)"),
+            Err(SourceError::NotFound) => bail!(tr!(
+                "source {id} not found (helvyx source list)",
+                "source {id} introuvable (helvyx source list)"
+            )),
             Err(e) => bail!("{e}"),
         },
         SourceCmd::Kinds => {
-            for (kind, description) in helvyx_ingest::KINDS {
+            for (kind, description) in helvyx_ingest::kinds() {
                 println!("{kind:<10} {description}");
             }
         }
@@ -402,6 +485,7 @@ async fn source(cmd: SourceCmd) -> Result<()> {
 
 async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
     let cfg = Arc::new(Config::load()?);
+    helvyx_core::lang::set_default(cfg.lang);
     let pool = db::connect(&cfg).await?;
     let (tx, _) = broadcast::channel(16);
     let notifier = notifier_for(&cfg, &pool).await;
@@ -412,11 +496,11 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
             .bind(id)
             .fetch_optional(&pool)
             .await?
-            .with_context(|| format!("source {id} introuvable"))?;
-        let guard = engine
-            .lock_sync()
-            .await
-            .context("verrou de synchronisation indisponible")?;
+            .with_context(|| tr!("source {id} not found", "source {id} introuvable"))?;
+        let guard = engine.lock_sync().await.context(tr(
+            "sync lock unavailable",
+            "verrou de synchronisation indisponible",
+        ))?;
         vec![(s.name.clone(), engine.sync_source_locked(&guard, &s).await)]
     } else {
         // A manual full sync counts for the schedule like an automatic one.
@@ -435,14 +519,21 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
                 o.new, o.updated, o.skipped, o.failed
             );
         } else {
+            let err = o
+                .error
+                .map(|e| tr!(" error={e}", " erreur={e}"))
+                .unwrap_or_default();
+            let warn = o.warning.map(|w| format!("\n  ! {w}")).unwrap_or_default();
             println!(
-                "{name}: nouveaux={} mis à jour={} inchangés={} échecs={}{}{}",
-                o.new,
-                o.updated,
-                o.skipped,
-                o.failed,
-                o.error.map(|e| format!(" erreur={e}")).unwrap_or_default(),
-                o.warning.map(|w| format!("\n  ! {w}")).unwrap_or_default()
+                "{}",
+                tr!(
+                    "{name}: new={} updated={} unchanged={} failed={}{err}{warn}",
+                    "{name}: nouveaux={} mis à jour={} inchangés={} échecs={}{err}{warn}",
+                    o.new,
+                    o.updated,
+                    o.skipped,
+                    o.failed
+                )
             );
         }
     }
@@ -461,18 +552,32 @@ async fn notifier_for(cfg: &Config, pool: &sqlx::PgPool) -> Notifier {
 
 async fn agent(cmd: AgentCmd) -> Result<()> {
     let cfg = Config::load()?;
+    helvyx_core::lang::set_default(cfg.lang);
     let pool = db::connect(&cfg).await?;
     match cmd {
         AgentCmd::Token => {
             let token = helvyx_core::auth::create_agent_token(&pool).await?;
             println!("{token}");
             eprintln!(
-                "Jeton agent (lecture seule). Copie-le maintenant : il ne sera plus affiché."
+                "{}",
+                tr(
+                    "Agent token (read-only). Copy it now: it will not be shown again.",
+                    "Jeton agent (lecture seule). Copie-le maintenant : il ne sera plus affiché."
+                )
             );
         }
         AgentCmd::Revoke => {
             let n = helvyx_core::auth::revoke_agent_tokens(&pool).await?;
-            println!("{n} jeton(s) agent révoqué(s).");
+            println!(
+                "{}",
+                plural(
+                    n as i64,
+                    "agent token revoked",
+                    "agent tokens revoked",
+                    "jeton agent révoqué",
+                    "jetons agent révoqués"
+                )
+            );
         }
     }
     Ok(())
@@ -480,36 +585,42 @@ async fn agent(cmd: AgentCmd) -> Result<()> {
 
 async fn notify(cmd: NotifyCmd) -> Result<()> {
     let cfg = Config::load()?;
+    helvyx_core::lang::set_default(cfg.lang);
     let pool = db::connect(&cfg).await?;
     let notifier = notifier_for(&cfg, &pool).await;
     let base = cfg.server.base_url.clone();
     match cmd {
         NotifyCmd::Test => {
             if !notifier.ntfy_configured() && !notifier.config().desktop {
-                bail!(
+                bail!(tr!(
+                    "no channel configured: set ntfy_topic in {}",
                     "aucun canal configuré : définis ntfy_topic dans {}",
                     Config::config_path().display()
-                );
+                ));
             }
             let notice = helvyx_ingest::test_notice(&base);
             let (id, delivery) = helvyx_ingest::send_now(&pool, &notifier, "test", &notice).await?;
             println!(
-                "✓ notification #{id} envoyée via : {}",
-                delivery.channels.join(", ")
+                "{}",
+                tr!(
+                    "✓ notification #{id} sent via: {}",
+                    "✓ notification #{id} envoyée via : {}",
+                    delivery.channels.join(", ")
+                )
             );
             for e in delivery.errors {
                 println!("  ! {e}");
             }
             if notifier.ntfy_configured() {
-                println!(
-                    "  ntfy : {} (jeton : {})",
-                    notifier.config().ntfy_url.trim_end_matches('/'),
-                    if notifier.ntfy_token_set() {
-                        "oui"
-                    } else {
-                        "non"
-                    }
-                );
+                let ncfg = notifier.config();
+                let url = ncfg.ntfy_url.trim_end_matches('/');
+                let has_token = notifier.ntfy_token_set();
+                let set = if has_token {
+                    tr("yes", "oui")
+                } else {
+                    tr("no", "non")
+                };
+                println!("  ntfy: {url} ({})", tr!("token: {set}", "jeton : {set}"));
             }
         }
         NotifyCmd::Send { title, body, quiet } => {
@@ -524,24 +635,39 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
             let (id, delivery) =
                 helvyx_ingest::send_now(&pool, &notifier, "alert", &notice).await?;
             if delivery.channels.is_empty() {
-                bail!(
+                bail!(tr!(
+                    "notification #{id} not sent: {}",
                     "notification #{id} non envoyée : {}",
-                    delivery.errors.join(" ; ")
-                );
+                    delivery.errors.join(tr("; ", " ; "))
+                ));
             }
             println!(
-                "✓ notification #{id} envoyée via : {}",
-                delivery.channels.join(", ")
+                "{}",
+                tr!(
+                    "✓ notification #{id} sent via: {}",
+                    "✓ notification #{id} envoyée via : {}",
+                    delivery.channels.join(", ")
+                )
             );
         }
         NotifyCmd::Digest => match helvyx_ingest::send_digest_now(&pool, &notifier, &base).await? {
             Some((id, delivery)) => {
                 println!(
-                    "✓ résumé #{id} envoyé via : {}",
-                    delivery.channels.join(", ")
-                )
+                    "{}",
+                    tr!(
+                        "✓ digest #{id} sent via: {}",
+                        "✓ résumé #{id} envoyé via : {}",
+                        delivery.channels.join(", ")
+                    )
+                );
             }
-            None => println!("rien aujourd'hui : pas d'échéance, de retard ni d'événement"),
+            None => println!(
+                "{}",
+                tr(
+                    "nothing today: no due dates, overdue tasks, or events",
+                    "rien aujourd'hui : pas d'échéance, de retard ni d'événement"
+                )
+            ),
         },
         NotifyCmd::History { limit } => {
             type HistoryRow = (i64, String, String, String, Stamp, Option<String>);
@@ -553,7 +679,7 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
             .fetch_all(&pool)
             .await?;
             if rows.is_empty() {
-                println!("aucune notification");
+                println!("{}", tr("no notifications", "aucune notification"));
             }
             for (id, kind, status, title, at, error) in rows {
                 println!("#{id:<5} {at:<20} {kind:<8} {status:<8} {title}");
@@ -568,6 +694,7 @@ async fn notify(cmd: NotifyCmd) -> Result<()> {
 
 async fn doctor(json: bool) -> Result<()> {
     let cfg = Config::load()?;
+    helvyx_core::lang::set_default(cfg.lang);
     let pool = db::connect(&cfg).await?;
     let report = helvyx_core::readiness::check(&cfg, &pool).await;
     let health = helvyx_core::health::report(&cfg, &pool, chrono::Utc::now()).await;
@@ -578,13 +705,16 @@ async fn doctor(json: bool) -> Result<()> {
     }
 
     println!(
-        "helvyx {} — état\n  config {}  |  données {}\n",
-        helvyx_core::app_version(),
-        Config::config_path().display(),
-        cfg.paths.data_dir.display()
+        "{}",
+        tr!(
+            "helvyx {} — status\n  config {}  |  data {}\n",
+            "helvyx {} — état\n  config {}  |  données {}\n",
+            helvyx_core::app_version(),
+            Config::config_path().display(),
+            cfg.paths.data_dir.display()
+        )
     );
-
-    println!("État : {}", health.summary);
+    println!("{}", tr!("Status: {}", "État : {}", health.summary));
     for problem in &health.problems {
         let mark = match problem.level {
             helvyx_core::health::Level::Error => '✗',
@@ -608,19 +738,38 @@ async fn doctor(json: bool) -> Result<()> {
     }
 
     println!(
-        "\n{} prêt(s), {} à vérifier, {} manquant(s).",
-        report.ok, report.warnings, report.missing
+        "{}",
+        tr!(
+            "\n{} ready, {} to check, {} missing.",
+            "\n{} prêt(s), {} à vérifier, {} manquant(s).",
+            report.ok,
+            report.warnings,
+            report.missing
+        )
     );
     if report.android_ready {
-        println!("Téléphone : prêt — lance `helvyx connect` pour le lien et le QR code.");
+        println!(
+            "{}",
+            tr(
+                "Phone: ready — run `helvyx connect` for the link and QR code.",
+                "Téléphone : prêt — lance `helvyx connect` pour le lien et le QR code."
+            )
+        );
     } else {
-        println!("Téléphone : pas encore prêt — voir docs/guides/ANDROID.md.");
+        println!(
+            "{}",
+            tr(
+                "Phone: not ready yet — see docs/guides/ANDROID.md.",
+                "Téléphone : pas encore prêt — voir docs/guides/ANDROID.md."
+            )
+        );
     }
     Ok(())
 }
 
 async fn connect() -> Result<()> {
     let cfg = Config::load()?;
+    helvyx_core::lang::set_default(cfg.lang);
     let base = cfg.server.base_url.trim_end_matches('/');
     let https = base.starts_with("https://");
     let port = cfg.server.port;
@@ -628,59 +777,197 @@ async fn connect() -> Result<()> {
     let ntfy = cfg.notifications.ntfy_url.trim_end_matches('/');
     let topic = cfg.notifications.ntfy_topic.trim();
 
-    println!("Helvyx — connecter un téléphone\n");
+    println!(
+        "{}",
+        tr(
+            "Helvyx — connect a phone\n",
+            "Helvyx — connecter un téléphone\n"
+        )
+    );
 
-    println!("PARTIE 1 — SUR L'ORDINATEUR (une seule fois)");
+    println!(
+        "{}",
+        tr(
+            "PART 1 — ON THE COMPUTER (once)",
+            "PARTIE 1 — SUR L'ORDINATEUR (une seule fois)"
+        )
+    );
     if https {
-        println!("  ✓ HTTPS prêt : {base}\n");
+        println!(
+            "{}",
+            tr!("  ✓ HTTPS ready: {base}\n", "  ✓ HTTPS prêt : {base}\n")
+        );
     } else {
-        println!("  ✗ Pas encore de HTTPS : la PWA ne peut pas s'installer.\n");
-        println!("    a) installe Tailscale :");
+        println!(
+            "{}",
+            tr(
+                "  ✗ No HTTPS yet: the PWA cannot be installed.\n",
+                "  ✗ Pas encore de HTTPS : la PWA ne peut pas s'installer.\n"
+            )
+        );
+        println!(
+            "{}",
+            tr("    a) install Tailscale:", "    a) installe Tailscale :")
+        );
         println!("         curl -fsSL https://tailscale.com/install.sh | sh");
         println!("         sudo tailscale up");
         println!("         sudo tailscale serve --bg {port}");
-        println!("    b) note l'URL affichée (https://….ts.net) et déclare-la dans");
-        println!("       {} :", conf.display());
+        println!(
+            "{}",
+            tr(
+                "    b) note the displayed URL (https://….ts.net) and set it in",
+                "    b) note l'URL affichée (https://….ts.net) et déclare-la dans"
+            )
+        );
+        println!("       {}:", conf.display());
         println!("         [server]");
         println!("         base_url = \"https://….ts.net\"");
         println!("         secure_cookies = true");
-        println!("    c) redémarre : systemctl --user restart helvyx");
-        println!("       (sur le Pi : sudo systemctl restart helvyx)\n");
+        println!(
+            "{}",
+            tr(
+                "    c) restart: systemctl --user restart helvyx",
+                "    c) redémarre : systemctl --user restart helvyx"
+            )
+        );
+        println!(
+            "{}",
+            tr(
+                "       (on the Pi: sudo systemctl restart helvyx)\n",
+                "       (sur le Pi : sudo systemctl restart helvyx)\n"
+            )
+        );
     }
 
     if topic.is_empty() {
         let suggestion = format!("helvyx-{}", random_hex(12));
-        println!("  ✗ Aucun sujet ntfy : le téléphone ne recevra rien.\n");
-        println!("    a) génère un sujet long et imprévisible :");
-        println!("         openssl rand -hex 12     (exemple : {suggestion})");
-        println!("    b) dans {} :", conf.display());
+        println!(
+            "{}",
+            tr(
+                "  ✗ No ntfy topic: the phone will receive nothing.\n",
+                "  ✗ Aucun sujet ntfy : le téléphone ne recevra rien.\n"
+            )
+        );
+        println!(
+            "{}",
+            tr(
+                "    a) generate a long, hard-to-guess topic:",
+                "    a) génère un sujet long et imprévisible :"
+            )
+        );
+        println!(
+            "{}",
+            tr!(
+                "         openssl rand -hex 12     (example: {suggestion})\n    b) in {}:",
+                "         openssl rand -hex 12     (exemple : {suggestion})\n    b) dans {} :",
+                conf.display()
+            )
+        );
         println!("         [notifications]");
         println!("         ntfy_url = \"https://ntfy.sh\"");
         println!("         ntfy_topic = \"{suggestion}\"");
-        println!("    c) redémarre le service, puis teste :");
+        println!(
+            "{}",
+            tr(
+                "    c) restart the service, then test:",
+                "    c) redémarre le service, puis teste :"
+            )
+        );
         println!("         curl -d \"test helvyx\" {ntfy}/{suggestion}\n");
     } else {
-        println!("  ✓ ntfy prêt : sujet « {topic} »");
+        println!(
+            "{}",
+            tr!(
+                "  ✓ ntfy ready: topic “{topic}”",
+                "  ✓ ntfy prêt : sujet « {topic} »"
+            )
+        );
         println!("    {ntfy}/{topic}\n");
     }
 
-    println!("PARTIE 2 — SUR LE TÉLÉPHONE ANDROID (une seule fois)");
-    println!("  1. Installe l'app « Tailscale » (Play Store), connecte-toi avec le");
-    println!("     MÊME compte que sur l'ordinateur, active le VPN.");
-    println!("     Sans elle, une URL https://….ts.net ne répond pas.");
+    println!(
+        "{}",
+        tr(
+            "PART 2 — ON THE ANDROID PHONE (once)",
+            "PARTIE 2 — SUR LE TÉLÉPHONE ANDROID (une seule fois)"
+        )
+    );
+    println!(
+        "{}",
+        tr(
+            "  1. Install the “Tailscale” app (Play Store), sign in with the",
+            "  1. Installe l'app « Tailscale » (Play Store), connecte-toi avec le"
+        )
+    );
+    println!(
+        "{}",
+        tr(
+            "     SAME account as on the computer, and turn on the VPN.",
+            "     MÊME compte que sur l'ordinateur, active le VPN."
+        )
+    );
+    println!(
+        "{}",
+        tr(
+            "     Without it, an https://….ts.net URL does not respond.",
+            "     Sans elle, une URL https://….ts.net ne répond pas."
+        )
+    );
     if topic.is_empty() {
-        println!("  2. Installe l'app « ntfy » (Play Store ou F-Droid) et abonne-toi");
-        println!("     au sujet défini en partie 1 (bouton « Subscribe to topic »).");
+        println!(
+            "{}",
+            tr(
+                "  2. Install the “ntfy” app (Play Store or F-Droid) and subscribe",
+                "  2. Installe l'app « ntfy » (Play Store ou F-Droid) et abonne-toi"
+            )
+        );
+        println!(
+            "{}",
+            tr(
+                "     to the topic set in part 1 (“Subscribe to topic” button).",
+                "     au sujet défini en partie 1 (bouton « Subscribe to topic »)."
+            )
+        );
     } else {
-        println!("  2. Installe l'app « ntfy » (Play Store ou F-Droid),");
-        println!("     « Subscribe to topic » → {topic}");
+        println!(
+            "{}",
+            tr(
+                "  2. Install the “ntfy” app (Play Store or F-Droid),",
+                "  2. Installe l'app « ntfy » (Play Store ou F-Droid),"
+            )
+        );
+        println!("     “Subscribe to topic” → {topic}");
     }
-    println!("     Autorise les notifications et désactive l'optimisation de");
-    println!("     batterie pour ntfy (sinon les rappels arrivent en retard).");
+    println!(
+        "{}",
+        tr(
+            "     Allow notifications and turn off battery optimization",
+            "     Autorise les notifications et désactive l'optimisation de"
+        )
+    );
+    println!(
+        "{}",
+        tr(
+            "     for ntfy (otherwise reminders arrive late).",
+            "     batterie pour ntfy (sinon les rappels arrivent en retard)."
+        )
+    );
 
     if https {
-        println!("  3. Ouvre {base} dans Chrome, connecte-toi,");
-        println!("     menu ⋮ → « Installer l'application ».");
+        println!(
+            "{}",
+            tr!(
+                "  3. Open {base} in Chrome, sign in,",
+                "  3. Ouvre {base} dans Chrome, connecte-toi,"
+            )
+        );
+        println!(
+            "{}",
+            tr(
+                "     menu ⋮ → “Install app”.",
+                "     menu ⋮ → « Installer l'application »."
+            )
+        );
         println!();
         let code = qrcode::QrCode::new(base.as_bytes())?;
         let qr = code
@@ -690,27 +977,82 @@ async fn connect() -> Result<()> {
             .build();
         println!("{qr}");
     } else {
-        println!("  3. Une fois la partie 1 terminée, ouvre l'URL https dans Chrome,");
-        println!("     connecte-toi, puis menu ⋮ → « Installer l'application ».");
+        println!(
+            "{}",
+            tr(
+                "  3. Once part 1 is done, open the HTTPS URL in Chrome,",
+                "  3. Une fois la partie 1 terminée, ouvre l'URL https dans Chrome,"
+            )
+        );
+        println!(
+            "{}",
+            tr(
+                "     sign in, then menu ⋮ → “Install app”.",
+                "     connecte-toi, puis menu ⋮ → « Installer l'application »."
+            )
+        );
     }
-    println!("  4. Calendrier : app Calendrier → « Ajouter un calendrier →");
-    println!("     Depuis une URL » → colle :");
+    println!(
+        "{}",
+        tr(
+            "  4. Calendar: Calendar app → “Add calendar →",
+            "  4. Calendrier : app Calendrier → « Ajouter un calendrier →"
+        )
+    );
+    println!(
+        "{}",
+        tr("     From URL” → paste:", "     Depuis une URL » → colle :")
+    );
     println!("     {base}/cal/{}/helvyx.ics", cfg.calendar.token);
-    println!("  5. Teste : Réglages → « Envoyer un test » dans Helvyx, puis coupe");
-    println!("     le Wi-Fi et rouvre l'app (la coquille s'ouvre hors ligne).\n");
+    println!(
+        "{}",
+        tr(
+            "  5. Test: Settings → “Send a test” in Helvyx, then turn off",
+            "  5. Teste : Réglages → « Envoyer un test » dans Helvyx, puis coupe"
+        )
+    );
+    println!(
+        "{}",
+        tr(
+            "     Wi-Fi and reopen the app (the shell opens offline).\n",
+            "     le Wi-Fi et rouvre l'app (la coquille s'ouvre hors ligne).\n"
+        )
+    );
 
-    println!("PARTIE 3 — TERMUX (optionnel, pour le terminal)");
+    println!(
+        "{}",
+        tr(
+            "PART 3 — TERMUX (optional, for the terminal)",
+            "PARTIE 3 — TERMUX (optionnel, pour le terminal)"
+        )
+    );
     println!("  pkg install curl");
     println!("  curl -fsS {base}/healthz");
-    if topic.is_empty() {
-        println!("  curl -s {ntfy}/<sujet>/json        # notifications en direct");
+    let topic = if topic.is_empty() {
+        tr("<topic>", "<sujet>")
     } else {
-        println!("  curl -s {ntfy}/{topic}/json        # notifications en direct");
-    }
+        topic
+    };
+    println!(
+        "  curl -s {ntfy}/{topic}/json        # {}",
+        tr("live notifications", "notifications en direct")
+    );
     println!("  termux-open-url {base}");
     println!();
-    println!("Application du quotidien : la PWA installée (pas encore d'APK).");
-    println!("Guide complet et dépannage : docs/guides/ANDROID.md");
+    println!(
+        "{}",
+        tr(
+            "Daily app: the installed PWA (no APK yet).",
+            "Application du quotidien : la PWA installée (pas encore d'APK)."
+        )
+    );
+    println!(
+        "{}",
+        tr(
+            "Full guide and troubleshooting: docs/guides/ANDROID.md",
+            "Guide complet et dépannage : docs/guides/ANDROID.md"
+        )
+    );
     Ok(())
 }
 

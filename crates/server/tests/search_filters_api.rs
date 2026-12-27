@@ -307,18 +307,15 @@ async fn a_wrong_filter_is_refused_in_french() {
     ] {
         for side in ["from", "to"] {
             let message = app.refused(&format!("q=examen&{side}={date}")).await;
-            assert_eq!(message, "date de filtre invalide (AAAA-MM-JJ)", "{date}");
+            assert_eq!(message, "invalid filter date (YYYY-MM-DD)", "{date}");
         }
     }
     for source in ["99", "", "abc", "99999999999999999999"] {
         let message = app.refused(&format!("q=examen&source={source}")).await;
-        assert_eq!(message, "source inconnue", "{source}");
+        assert_eq!(message, "unknown source", "{source}");
     }
     let message = app.refused("q=examen&from=2027-02-01&to=2027-01-31").await;
-    assert_eq!(
-        message,
-        "la fin de la période ne peut pas précéder son début"
-    );
+    assert_eq!(message, "period end cannot be before its start");
     // Also without a text, as for `kind`.
     app.refused("from=demain").await;
 }

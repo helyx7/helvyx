@@ -4,6 +4,7 @@
 //! other `.ics` endpoint. The parser lives in `helvyx_core::ics`.
 
 use anyhow::{Context, Result};
+use helvyx_core::lang::tr;
 
 use chrono_tz::Tz;
 use reqwest::StatusCode;
@@ -32,23 +33,23 @@ pub(super) fn describe(e: &reqwest::Error) -> String {
             }
             src = inner.source();
         }
-        return "redirection refusée".into();
+        return tr("redirect refused", "redirection refusée").into();
     }
     if e.is_timeout() {
-        return "délai dépassé".into();
+        return tr("request timed out", "délai dépassé").into();
     }
     if e.is_connect() {
         // May be our resolver refusing a private address.
         let mut src: Option<&dyn std::error::Error> = std::error::Error::source(e);
         while let Some(inner) = src {
             if inner.to_string().contains("allow_private_ics") {
-                return PRIVATE_REFUSED.into();
+                return private_refused().into();
             }
             src = inner.source();
         }
-        return "connexion impossible".into();
+        return tr("connection failed", "connexion impossible").into();
     }
-    "erreur réseau".into()
+    tr("network error", "erreur réseau").into()
 }
 
 /// Hard cap on a downloaded calendar (invariant: bounded downloads).
@@ -144,16 +145,24 @@ pub fn check_public_url(url: &reqwest::Url, allow_private: bool) -> Result<(), S
         return Ok(());
     }
     match url.host() {
-        Some(url::Host::Ipv4(ip)) if is_private_ip(IpAddr::V4(ip)) => Err(PRIVATE_REFUSED.into()),
-        Some(url::Host::Ipv6(ip)) if is_private_ip(IpAddr::V6(ip)) => Err(PRIVATE_REFUSED.into()),
-        Some(url::Host::Domain(d)) if is_private_hostname(d) => Err(PRIVATE_REFUSED.into()),
-        None => Err("adresse invalide : nom de domaine manquant".into()),
+        Some(url::Host::Ipv4(ip)) if is_private_ip(IpAddr::V4(ip)) => Err(private_refused().into()),
+        Some(url::Host::Ipv6(ip)) if is_private_ip(IpAddr::V6(ip)) => Err(private_refused().into()),
+        Some(url::Host::Domain(d)) if is_private_hostname(d) => Err(private_refused().into()),
+        None => Err(tr(
+            "invalid address: missing domain name",
+            "adresse invalide : nom de domaine manquant",
+        )
+        .into()),
         _ => Ok(()),
     }
 }
 
-pub const PRIVATE_REFUSED: &str =
-    "adresse locale ou privée refusée (autoriser avec [sources] allow_private_ics = true)";
+pub fn private_refused() -> &'static str {
+    tr(
+        "local or private address refused (allow it with [sources] allow_private_ics = true)",
+        "adresse locale ou privée refusée (autoriser avec [sources] allow_private_ics = true)",
+    )
+}
 
 /// DNS resolver that drops private addresses, so a public name pointing to
 /// 10.x / 127.x (DNS rebinding) cannot be used to reach the local network.
@@ -168,7 +177,7 @@ impl reqwest::dns::Resolve for PublicOnlyResolver {
                 .filter(|a| !is_private_ip(a.ip()))
                 .collect();
             if addrs.is_empty() {
-                return Err(PRIVATE_REFUSED.into());
+                return Err(private_refused().into());
             }
             Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
         })
@@ -182,14 +191,20 @@ fn redirect_policy(original: &reqwest::Url) -> reqwest::redirect::Policy {
     let https = original.scheme() == "https";
     reqwest::redirect::Policy::custom(move |attempt| {
         if attempt.previous().len() >= MAX_REDIRECTS {
-            return attempt.error("trop de redirections");
+            return attempt.error(tr("too many redirects", "trop de redirections"));
         }
         let next = attempt.url();
         if next.host_str().unwrap_or_default().to_ascii_lowercase() != host {
-            return attempt.error("redirection vers un autre site refusée");
+            return attempt.error(tr(
+                "redirect to another site refused",
+                "redirection vers un autre site refusée",
+            ));
         }
         if https && next.scheme() != "https" {
-            return attempt.error("redirection vers http refusée");
+            return attempt.error(tr(
+                "redirect to http refused",
+                "redirection vers http refusée",
+            ));
         }
         attempt.follow()
     })
@@ -230,7 +245,7 @@ impl SourceFetcher for IcsFeed {
 
     async fn fetch(&self) -> Result<Fetched> {
         let feed = Feed {
-            label: "flux ICS",
+            label: tr("ICS feed", "flux ICS"),
             url: &self.cfg.url,
             allow_private: self.allow_private,
             etag: self.etag.as_deref(),
@@ -244,7 +259,10 @@ impl SourceFetcher for IcsFeed {
         let body = String::from_utf8_lossy(&reply.bytes);
         // A login page answers 200 too: say so instead of reading zero events.
         if !body.to_ascii_uppercase().contains("BEGIN:VCALENDAR") {
-            anyhow::bail!("flux ICS invalide : la réponse n'est pas un calendrier");
+            anyhow::bail!(tr(
+                "invalid ICS feed: the response is not a calendar",
+                "flux ICS invalide : la réponse n'est pas un calendrier",
+            ));
         }
         Ok(Fetched {
             etag: reply.etag,
@@ -256,7 +274,7 @@ impl SourceFetcher for IcsFeed {
 
 /// One conditional GET of a public feed (ICS, RSS).
 pub(super) struct Feed<'a> {
-    /// Start of every error message: « flux ICS ».
+    /// Names the feed in every error message: « flux ICS ».
     pub label: &'static str,
     pub url: &'a str,
     pub allow_private: bool,
@@ -281,8 +299,12 @@ impl Feed<'_> {
     /// `sources.last_error` or the API.
     pub async fn download(&self) -> Result<Option<Reply>> {
         let label = self.label;
-        let url = reqwest::Url::parse(&fetch_url(self.url))
-            .map_err(|_| anyhow::anyhow!("adresse du {label} invalide"))?;
+        let url = reqwest::Url::parse(&fetch_url(self.url)).map_err(|_| {
+            anyhow::anyhow!(tr!(
+                "invalid address of the {label}",
+                "adresse du {label} invalide"
+            ))
+        })?;
         let client = client(
             &url,
             self.allow_private,
@@ -299,7 +321,10 @@ impl Feed<'_> {
         // A GET without a body can always be cloned.
         let first = match request.try_clone() {
             Some(r) => r.send().await,
-            None => anyhow::bail!("{label} : requête impossible"),
+            None => anyhow::bail!(tr!(
+                "{label}: request failed",
+                "{label} : requête impossible"
+            )),
         };
         let transient = match &first {
             Ok(resp) => resp.status().is_server_error(),
@@ -311,13 +336,22 @@ impl Feed<'_> {
         } else {
             first
         };
-        let resp = sent.map_err(|e| anyhow::anyhow!("{label} injoignable : {}", describe(&e)))?;
+        let resp = sent.map_err(|e| {
+            anyhow::anyhow!(tr!(
+                "{label} unreachable: {}",
+                "{label} injoignable : {}",
+                describe(&e)
+            ))
+        })?;
         let status = resp.status();
         if status == StatusCode::NOT_MODIFIED {
             return Ok(None);
         }
         if !status.is_success() {
-            anyhow::bail!("le {label} a répondu {status}");
+            anyhow::bail!(tr!(
+                "the {label} responded {status}",
+                "le {label} a répondu {status}"
+            ));
         }
         let header = |name| {
             resp.headers()
@@ -352,9 +386,9 @@ pub(super) fn client(
     if !allow_private {
         builder = builder.dns_resolver(std::sync::Arc::new(PublicOnlyResolver));
     }
-    builder
-        .build()
-        .map_err(|e| anyhow::anyhow!("client HTTP : {}", e.without_url()))
+    builder.build().map_err(|e| {
+        anyhow::Error::msg(tr!("HTTP client: {}", "client HTTP : {}", e.without_url()))
+    })
 }
 
 /// The body, refused as soon as it passes `max` bytes (after decompression).
@@ -363,16 +397,29 @@ pub(super) async fn read_bounded(
     max: usize,
     label: &str,
 ) -> Result<Vec<u8>> {
-    let too_big = || anyhow::anyhow!("{label} trop volumineux (max {} Mo)", max / 1_000_000);
+    let too_big = || {
+        anyhow::anyhow!(tr!(
+            "{label} too large (max {} MB)",
+            "{label} trop volumineux (max {} Mo)",
+            max / 1_000_000
+        ))
+    };
     if resp.content_length().is_some_and(|n| n > max as u64) {
         return Err(too_big());
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(|e| {
         if e.is_timeout() {
-            anyhow::anyhow!("{label} injoignable : délai dépassé")
+            anyhow::anyhow!(tr!(
+                "{label} unreachable: request timed out",
+                "{label} injoignable : délai dépassé"
+            ))
         } else {
-            anyhow::anyhow!("lecture du {label} : {}", e.without_url())
+            let err = e.without_url();
+            anyhow::anyhow!(tr!(
+                "cannot read {label}: {err}",
+                "lecture du {label} : {err}"
+            ))
         }
     })? {
         bytes.extend_from_slice(&chunk);
@@ -581,7 +628,7 @@ mod tests {
 
         let (base, seen) = fake::server(vec![busy]);
         let error = fetch(&base).await.unwrap_err().to_string();
-        assert!(error.contains("a répondu 503"), "{error}");
+        assert!(error.contains("responded 503"), "{error}");
         assert_eq!(seen.lock().unwrap().len(), 2);
 
         let (base, seen) = fake::server(vec![fake::http("404 Not Found", "")]);

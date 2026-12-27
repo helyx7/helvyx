@@ -4,6 +4,7 @@
 use anyhow::{Result, bail};
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
+use helvyx_core::lang::tr;
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{StatusCode, Url};
 use serde::Deserialize;
@@ -94,8 +95,12 @@ impl Forge {
     /// `kind` is `github` or `gitlab`.
     pub fn from_config(kind: &str, config: &str, tz: Tz, allow_private: bool) -> Result<Self> {
         // The error of serde could quote the token.
-        let cfg: ForgeCfg = serde_json::from_str(config)
-            .map_err(|_| anyhow::anyhow!("configuration de la source illisible"))?;
+        let cfg: ForgeCfg = serde_json::from_str(config).map_err(|_| {
+            anyhow::anyhow!(tr(
+                "unreadable source configuration",
+                "configuration de la source illisible"
+            ))
+        })?;
         let (kind, label, lists, header, value) = match kind {
             "github" => {
                 let value = format!("Bearer {}", cfg.password);
@@ -103,13 +108,24 @@ impl Forge {
             }
             _ => ("gitlab", "GitLab", GITLAB, "private-token", cfg.password),
         };
-        let base =
-            Url::parse(&cfg.url).map_err(|_| anyhow::anyhow!("adresse du {label} invalide"))?;
+        let base = Url::parse(&cfg.url).map_err(|_| {
+            anyhow::anyhow!(tr!(
+                "invalid address of {label}",
+                "adresse du {label} invalide"
+            ))
+        })?;
         if base.scheme() != "https" && !is_loopback_http(&base) {
-            bail!("adresse invalide : https:// est obligatoire pour envoyer un jeton");
+            bail!(tr(
+                "invalid address: https:// is required to send a token",
+                "adresse invalide : https:// est obligatoire pour envoyer un jeton",
+            ));
         }
-        let mut token = HeaderValue::from_str(&value)
-            .map_err(|_| anyhow::anyhow!("configuration de la source illisible"))?;
+        let mut token = HeaderValue::from_str(&value).map_err(|_| {
+            anyhow::anyhow!(tr(
+                "unreadable source configuration",
+                "configuration de la source illisible"
+            ))
+        })?;
         token.set_sensitive(true);
         let mut headers = HeaderMap::new();
         headers.insert(header, token);
@@ -137,23 +153,37 @@ impl Forge {
         size: &mut usize,
     ) -> Result<(Vec<Entry>, Option<String>)> {
         let label = self.label;
-        let url = self
-            .base
-            .join(address)
-            .map_err(|_| anyhow::anyhow!("réponse du serveur {label} illisible"))?;
+        let url = self.base.join(address).map_err(|_| {
+            anyhow::anyhow!(tr!(
+                "unreadable {label} server response",
+                "réponse du serveur {label} illisible"
+            ))
+        })?;
         // The token goes with each request: a next page elsewhere is never asked for.
         if url.origin() != self.base.origin() {
-            bail!("{label} : adresse vers un autre site refusée");
+            bail!(tr!(
+                "{label}: redirect to another site refused",
+                "{label} : adresse vers un autre site refusée"
+            ));
         }
         let resp = http
             .get(url)
             .headers(self.headers.clone())
             .send()
             .await
-            .map_err(|e| anyhow::anyhow!("{label} injoignable : {}", describe(&e)))?;
+            .map_err(|e| {
+                let detail = describe(&e);
+                anyhow::anyhow!(tr!(
+                    "{label} unreachable: {detail}",
+                    "{label} injoignable : {detail}"
+                ))
+            })?;
         let status = resp.status();
         if status.is_redirection() {
-            bail!("{label} : redirection refusée");
+            bail!(tr!(
+                "{label}: redirect refused",
+                "{label} : redirection refusée"
+            ));
         }
         // GitHub says 403 when too many requests were made, which is not a refused token.
         let exhausted = resp
@@ -161,19 +191,34 @@ impl Forge {
             .get("x-ratelimit-remaining")
             .is_some_and(|left| left == "0");
         if status == StatusCode::FORBIDDEN && exhausted {
-            bail!("{label} a répondu {}", StatusCode::TOO_MANY_REQUESTS);
+            bail!(tr!(
+                "{label} responded {}",
+                "{label} a répondu {}",
+                StatusCode::TOO_MANY_REQUESTS
+            ));
         }
         if status != StatusCode::OK {
-            bail!("{label} a répondu {status}");
+            bail!(tr!(
+                "{label} responded {status}",
+                "{label} a répondu {status}"
+            ));
         }
         let next = next_page(resp.headers());
         let bytes = read_bounded(resp, MAX_BYTES, label).await?;
         *size += bytes.len();
         if *size > MAX_BYTES {
-            bail!("{label} trop volumineux (max {} Mo)", MAX_BYTES / 1_000_000);
+            bail!(tr!(
+                "{label} too large (max {} MB)",
+                "{label} trop volumineux (max {} Mo)",
+                MAX_BYTES / 1_000_000
+            ));
         }
-        let entries = serde_json::from_slice(&bytes)
-            .map_err(|_| anyhow::anyhow!("réponse du serveur {label} illisible"))?;
+        let entries = serde_json::from_slice(&bytes).map_err(|_| {
+            anyhow::anyhow!(tr!(
+                "unreadable {label} server response",
+                "réponse du serveur {label} illisible"
+            ))
+        })?;
         Ok((entries, next))
     }
 
@@ -201,7 +246,14 @@ impl Forge {
                     Ok(read) => read,
                     Err(e) if first => return Err(e),
                     Err(e) => {
-                        tracing::warn!("{} : lecture incomplète : {e}", self.label);
+                        tracing::warn!(
+                            "{}",
+                            tr!(
+                                "{}: incomplete reading: {e}",
+                                "{} : lecture incomplète : {e}",
+                                self.label
+                            )
+                        );
                         let why = helvyx_core::syncerr::explain(self.kind, &e.to_string());
                         let busy = why.code == "http_busy";
                         failure.get_or_insert(why);
@@ -222,16 +274,10 @@ impl Forge {
             }
         }
         let notice = match failure {
-            Some(why) => Some(format!(
-                "Lecture incomplète. {} {}",
-                why.message, why.action
-            )),
+            Some(why) => Some(tr!("Incomplete reading. {} {}", "Lecture incomplète. {} {}", why.message, why.action)),
             None => cut.then(|| {
-                format!(
-                    "Lecture incomplète : Helvyx lit au plus {} entrées ouvertes de chaque liste {}.",
-                    MAX_PAGES * PER_PAGE,
-                    self.label
-                )
+                let max = MAX_PAGES * PER_PAGE;
+                tr!("Incomplete reading: Helvyx reads at most {max} open entries of each {} list.", "Lecture incomplète : Helvyx lit au plus {max} entrées ouvertes de chaque liste {}.", self.label)
             }),
         };
         Ok(Fetched {
@@ -561,7 +607,7 @@ mod tests {
                     page(1, 100, "open", Some("/issues?page=2")),
                     fake::http("429 Too Many Requests", ""),
                 ],
-                "attendre",
+                "wait",
                 100,
                 2,
             ),
@@ -570,7 +616,7 @@ mod tests {
                     page(1, 100, "open", Some(&elsewhere)),
                     page(201, 1, "closed", None),
                 ],
-                "autre site",
+                "another site",
                 101,
                 2,
             ),
@@ -581,14 +627,14 @@ mod tests {
                     fake::http("200 OK", &full),
                     page(201, 1, "closed", None),
                 ],
-                "30 Mo",
+                "30 MB",
                 1,
                 3,
             ),
             // A server that always gives a next page: ten of them, then the closed entries.
             (
                 vec![page(1, 1, "open", Some("/issues?page=2"))],
-                "1000 entrées",
+                "1000 open entries",
                 11,
                 11,
             ),
@@ -597,7 +643,7 @@ mod tests {
             let fetched = forge("github", &base).fetch().await.unwrap();
             let notice = fetched.notice.unwrap();
             assert!(
-                notice.starts_with("Lecture incomplète") && notice.contains(words),
+                notice.starts_with("Incomplete reading") && notice.contains(words),
                 "{notice}"
             );
             assert!(!fetched.complete && !notice.contains("test-jeton"));
@@ -628,7 +674,7 @@ mod tests {
                 .await
                 .err()
                 .unwrap();
-            assert!(error.to_string().contains("autre site"), "{address}");
+            assert!(error.to_string().contains("another site"), "{address}");
         }
         let mut headers = HeaderMap::new();
         assert_eq!(next_page(&headers), None);
@@ -651,9 +697,9 @@ mod tests {
         let limited = fake::http("403 Forbidden\r\nx-ratelimit-remaining: 0", "");
         for kind in ["github", "gitlab"] {
             for (reply, code, words) in [
-                (fake::http("401 Unauthorized", ""), "http_auth", "jeton"),
-                (fake::http("403 Forbidden", ""), "http_auth", "jeton"),
-                (limited.clone(), "http_busy", "attendre"),
+                (fake::http("401 Unauthorized", ""), "http_auth", "token"),
+                (fake::http("403 Forbidden", ""), "http_auth", "token"),
+                (limited.clone(), "http_busy", "wait"),
                 (moved.clone(), "redirect", ""),
                 (fake::http("200 OK", "<html>"), "bad_answer", ""),
                 (fake::http("200 OK", r#"{"message":"x"}"#), "bad_answer", ""),

@@ -332,7 +332,7 @@ async fn the_reminder_and_the_digest_use_the_same_instant() {
     assert_eq!(digest(utc(1, 11, 6, 0)).await, None);
     assert_eq!(
         digest(utc(1, 12, 6, 0)).await.as_deref(),
-        Some("Agenda :\n• 02:00 Call")
+        Some("Calendar:\n• 02:00 Call")
     );
 }
 

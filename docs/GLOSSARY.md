@@ -208,7 +208,7 @@ est fixée par l'[ADR-016](decisions/DECISIONS.md#adr-016--échéance--la-source
 
 ## En anglais
 
-La page existe en français et en anglais (Réglages › Apparence › Langue). Le texte français est la clé de
+La page est en anglais tant que l’appareil n’a pas choisi le français (Réglages › Général › Langue, ou page de connexion). Le texte français est la clé de
 `crates/server/assets/js/i18n.js`. Un mot de ce glossaire a une seule traduction :
 
 | Français | English | | Français | English |
@@ -226,5 +226,9 @@ La page existe en français et en anglais (Réglages › Apparence › Langue). 
 | Commence le | Starts | | Répétition | Repeat |
 
 « Remind me » n'est jamais « Snooze » et « Reschedule » n'est jamais « Postpone » : le rappel et l'échéance
-restent deux choses. Ce que le serveur écrit (erreurs, état du hub, notifications) reste en français, comme la
-saisie de l'ajout rapide (« lundi 14h »).
+restent deux choses.
+
+Ce que le serveur et la ligne de commande écrivent (erreurs, état du hub, notifications, `doctor`) est en
+anglais, ou en français avec `lang = "fr"` ([SERVER.md](exploitation/SERVER.md#langue)). Les deux textes sont côte à côte dans le code :
+`tr("Overdue", "En retard")` (`crates/core/src/lang.rs`). L'ajout rapide lit toujours les deux langues
+(« demain 14h », « tomorrow 2pm »).

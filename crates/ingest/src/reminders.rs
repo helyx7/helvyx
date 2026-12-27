@@ -10,6 +10,7 @@ use chrono::{DateTime, Datelike, Duration, NaiveTime, Timelike, Utc};
 use chrono_tz::Tz;
 use helvyx_core::config::{KindSettings, parse_hhmm};
 use helvyx_core::ics::{all_day_end, whole_days_end};
+use helvyx_core::lang::{plural, tr};
 use helvyx_core::notifications::{
     self as store, ACTION_COMPLETE, ACTION_IGNORE, ACTION_REMIND_AGAIN, ACTION_SNOOZE_HOUR,
     ACTION_SNOOZE_TOMORROW, ActionTarget,
@@ -326,27 +327,31 @@ fn reminder_text(
     let hour = if all_day {
         String::new()
     } else {
-        due_local.format(" à %H:%M").to_string()
+        due_local.format(tr(" at %H:%M", " à %H:%M")).to_string()
     };
-    let date = due_local.format("%d.%m");
+    let date = due_local.format(tr("%-d %b", "%d.%m"));
     match days {
         0 => (
-            format!("Aujourd'hui : {title}"),
-            format!("Échéance aujourd'hui{hour}."),
+            tr!("Today: {title}", "Aujourd'hui : {title}"),
+            tr!("Due today{hour}.", "Échéance aujourd'hui{hour}."),
             4,
             "alarm_clock",
         ),
         1 => (
-            format!("Demain : {title}"),
-            format!("Échéance demain ({date}){hour}."),
+            tr!("Tomorrow: {title}", "Demain : {title}"),
+            tr!(
+                "Due tomorrow ({date}){hour}.",
+                "Échéance demain ({date}){hour}."
+            ),
             4,
             "hourglass_flowing_sand",
         ),
         n => (
-            format!("Dans {n} jours : {title}"),
-            format!(
+            tr!("In {n} days: {title}", "Dans {n} jours : {title}"),
+            tr!(
+                "Due on {} {date}{hour}.",
                 "Échéance le {} {date}{hour}.",
-                weekday_fr(due_local.weekday())
+                weekday_name(due_local.weekday())
             ),
             3,
             "date",
@@ -354,25 +359,28 @@ fn reminder_text(
     }
 }
 
-/// "45 min", "3 h", "2 jours".
+/// "45 min", "3 h", "2 days" (or "2 jours" in French).
 fn duration_words(minutes: i64) -> String {
     match minutes {
-        m if m >= 2 * 24 * 60 => format!("{} jours", m / (24 * 60)),
+        m if m >= 2 * 24 * 60 => {
+            let days = m / (24 * 60);
+            tr!("{days} days", "{days} jours")
+        }
         m if m >= 2 * 60 => format!("{} h", m / 60),
         m => format!("{m} min"),
     }
 }
 
-fn weekday_fr(d: chrono::Weekday) -> &'static str {
+fn weekday_name(d: chrono::Weekday) -> &'static str {
     use chrono::Weekday::*;
     match d {
-        Mon => "lundi",
-        Tue => "mardi",
-        Wed => "mercredi",
-        Thu => "jeudi",
-        Fri => "vendredi",
-        Sat => "samedi",
-        Sun => "dimanche",
+        Mon => tr("Monday", "lundi"),
+        Tue => tr("Tuesday", "mardi"),
+        Wed => tr("Wednesday", "mercredi"),
+        Thu => tr("Thursday", "jeudi"),
+        Fri => tr("Friday", "vendredi"),
+        Sat => tr("Saturday", "samedi"),
+        Sun => tr("Sunday", "dimanche"),
     }
 }
 
@@ -438,13 +446,13 @@ pub async fn enqueue_due_reminders_at(
 
     for (task_id, item_id, title, due_at, remind_at, description, due_all_day) in snoozed {
         let format = if due_all_day != 0 {
-            "%d.%m"
+            tr("%-d %b", "%d.%m")
         } else {
-            "%d.%m %H:%M"
+            tr("%-d %b %H:%M", "%d.%m %H:%M")
         };
         let due_text = due_at
             .map(|due| due.with_timezone(&tz).format(format).to_string())
-            .unwrap_or_else(|| "sans échéance".into());
+            .unwrap_or_else(|| tr("no due date", "sans échéance").into());
         let result = sqlx::query(
             "INSERT INTO notifications
              (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status)
@@ -453,9 +461,9 @@ pub async fn enqueue_due_reminders_at(
         )
         .bind(item_id)
         .bind(task_id)
-        .bind(format!("Rappel : {title}"))
+        .bind(tr!("Reminder: {title}", "Rappel : {title}"))
         .bind(with_description(
-            format!("Tu as demandé ce rappel. Échéance : {due_text}."),
+            tr!("You asked for this reminder. Due: {due_text}.", "Tu as demandé ce rappel. Échéance : {due_text}."),
             description.as_deref(),
         ))
         .bind(task_link(base_url, task_id))
@@ -493,6 +501,11 @@ pub async fn enqueue_due_reminders_at(
         let click = task_link(base_url, task_id);
 
         if due_utc < now {
+            let when = due_local.format(if due_all_day != 0 {
+                tr("%-d %b", "%d.%m")
+            } else {
+                tr("%-d %b at %H:%M", "%d.%m à %H:%M")
+            });
             let result = sqlx::query(
                 "INSERT INTO notifications
                  (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status)
@@ -501,16 +514,9 @@ pub async fn enqueue_due_reminders_at(
             )
             .bind(item_id)
             .bind(task_id)
-            .bind(format!("En retard : {title}"))
+            .bind(tr!("Overdue: {title}", "En retard : {title}"))
             .bind(with_description(
-                format!(
-                    "Échéance dépassée depuis le {}.\nTermine, garde en retard ou reporte cette tâche.",
-                    due_local.format(if due_all_day != 0 {
-                        "%d.%m"
-                    } else {
-                        "%d.%m à %H:%M"
-                    })
-                ),
+                tr!("Overdue since {when}.\nMark it done, keep it overdue or reschedule it.", "Échéance dépassée depuis le {when}.\nTermine, garde en retard ou reporte cette tâche."),
                 description.as_deref(),
             ))
             .bind(&click)
@@ -545,7 +551,7 @@ pub async fn enqueue_due_reminders_at(
             .bind(task_id)
             .bind(format!("{} · {}", due_local.format("%H:%M"), public_text(&title, 200)))
             .bind(with_description(
-                format!("À rendre dans {left}."),
+                tr!("Due in {left}.", "À rendre dans {left}."),
                 description.as_deref(),
             ))
             .bind(&click)
@@ -612,14 +618,21 @@ pub async fn skip_new_task_reminders(
         let result = sqlx::query(
             "INSERT INTO notifications
              (item_id, task_id, kind, title, channel, priority, status, error, dedupe_key)
-             VALUES ($1, $2, $3, 'Échéance déjà passée à la première synchro', 'ntfy', 3, 'skipped',
-                     'non envoyé : créée par la synchro après l’échéance', $4)
+             VALUES ($1, $2, $3, $5, 'ntfy', 3, 'skipped', $6, $4)
                  ON CONFLICT DO NOTHING",
         )
         .bind(item_id)
         .bind(task_id)
         .bind(kind)
         .bind(key)
+        .bind(tr(
+            "Due date already past at the first sync",
+            "Échéance déjà passée à la première synchro",
+        ))
+        .bind(tr(
+            "not sent: created by the sync after the due date",
+            "non envoyé : créée par la synchro après l’échéance",
+        ))
         .execute(pool)
         .await;
         created += unless_deleted(result)?;
@@ -682,7 +695,11 @@ pub async fn enqueue_health_alerts(
              VALUES ('health', $1, $2, 'ntfy', 4, 'warning', $3, $4, 'pending')
                  ON CONFLICT DO NOTHING",
         )
-        .bind(format!("Helvyx : {}", public_text(&problem.title, 200)))
+        .bind(tr!(
+            "Helvyx: {}",
+            "Helvyx : {}",
+            public_text(&problem.title, 200)
+        ))
         .bind(format!(
             "{}\n{}",
             public_text(&problem.detail, 300),
@@ -727,8 +744,7 @@ pub async fn skip_missed_all_day_reminder(
     let result = sqlx::query(
         "INSERT INTO notifications
          (item_id, event_id, kind, title, channel, priority, status, error, dedupe_key)
-         VALUES ($1, $2, 'event', 'Rappel de 07:00 manqué', 'ntfy', 4, 'skipped',
-                 'non envoyé : événement créé par la synchro après 07:00', $3)
+         VALUES ($1, $2, 'event', $4, 'ntfy', 4, 'skipped', $5, $3)
                  ON CONFLICT DO NOTHING",
     )
     .bind(item_id)
@@ -736,6 +752,11 @@ pub async fn skip_missed_all_day_reminder(
     .bind(format!(
         "event:{event_id}:{}:{ALL_DAY_KEY}",
         start.to_rfc3339()
+    ))
+    .bind(tr("Missed the 07:00 reminder", "Rappel de 07:00 manqué"))
+    .bind(tr(
+        "not sent: event created by the sync after 07:00",
+        "non envoyé : événement créé par la synchro après 07:00",
     ))
     .execute(pool)
     .await;
@@ -831,10 +852,6 @@ pub struct Digest {
     pub overdue: usize,
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n > 1 { many } else { one })
-}
-
 /// Build today's digest (local day in the notifier timezone), or `None` when
 /// there is nothing to say.
 pub async fn build_digest(
@@ -912,14 +929,14 @@ pub async fn build_digest(
             }
             let until = until.with_timezone(&tz);
             let when = match (at < from, all_day) {
-                (false, true) => "journée".to_string(),
+                (false, true) => tr("all day", "journée").to_string(),
                 (false, false) => at.with_timezone(&tz).format("%H:%M").to_string(),
                 // The end of whole days is exclusive: the last day is the one before.
                 (true, true) => {
                     let last = until.date_naive() - Duration::days(1);
-                    format!("jusqu'à {}", weekday_fr(last.weekday()))
+                    tr!("until {}", "jusqu'à {}", weekday_name(last.weekday()))
                 }
-                (true, false) => format!("jusqu'à {}", until.format("%H:%M")),
+                (true, false) => tr!("until {}", "jusqu'à {}", until.format("%H:%M")),
             };
             events.push((title.clone(), at, when, location.clone()));
         }
@@ -931,9 +948,10 @@ pub async fn build_digest(
         return Ok(None);
     }
 
+    let more = |count: usize| tr!("… and {count} more", "… et {count} autre(s)");
     let mut lines = Vec::new();
     if !due_today.is_empty() {
-        lines.push("À rendre aujourd'hui :".to_string());
+        lines.push(tr("Due today:", "À rendre aujourd'hui :").to_string());
         for (title, due, all_day) in due_today.iter().take(6) {
             if *all_day != 0 {
                 lines.push(format!("• {title}"));
@@ -943,20 +961,20 @@ pub async fn build_digest(
             }
         }
         if due_today.len() > 6 {
-            lines.push(format!("… et {} autre(s)", due_today.len() - 6));
+            lines.push(more(due_today.len() - 6));
         }
     }
     if !overdue.is_empty() {
-        lines.push("En retard :".to_string());
+        lines.push(tr("Overdue:", "En retard :").to_string());
         for (title,) in overdue.iter().take(3) {
             lines.push(format!("• {title}"));
         }
         if overdue.len() > 3 {
-            lines.push(format!("… et {} autre(s)", overdue.len() - 3));
+            lines.push(more(overdue.len() - 3));
         }
     }
     if !events.is_empty() {
-        lines.push("Agenda :".to_string());
+        lines.push(tr("Calendar:", "Agenda :").to_string());
         for (title, _, when, location) in events.iter().take(6) {
             match location.as_deref().filter(|l| !l.trim().is_empty()) {
                 Some(l) => lines.push(format!("• {when} {title} ({l})")),
@@ -964,22 +982,34 @@ pub async fn build_digest(
             }
         }
         if events.len() > 6 {
-            lines.push(format!("… et {} autre(s)", events.len() - 6));
+            lines.push(more(events.len() - 6));
         }
     }
 
     let mut parts = Vec::new();
     if !due_today.is_empty() {
-        parts.push(plural(due_today.len(), "échéance", "échéances"));
+        parts.push(plural(
+            due_today.len() as i64,
+            "due today",
+            "due today",
+            "échéance",
+            "échéances",
+        ));
     }
     if !overdue.is_empty() {
-        parts.push(format!("{} en retard", overdue.len()));
+        parts.push(tr!("{} overdue", "{} en retard", overdue.len()));
     }
     if !events.is_empty() {
-        parts.push(plural(events.len(), "événement", "événements"));
+        parts.push(plural(
+            events.len() as i64,
+            "event",
+            "events",
+            "événement",
+            "événements",
+        ));
     }
     Ok(Some(Digest {
-        title: format!("Ta journée : {}", parts.join(", ")),
+        title: tr!("Your day: {}", "Ta journée : {}", parts.join(", ")),
         body: lines.join("\n"),
         priority: if overdue.is_empty() { 3 } else { 4 },
         overdue: overdue.len(),
@@ -1087,10 +1117,12 @@ async fn notice_for_row(
                 .await?;
         if active.is_some() {
             let task = ActionTarget::Task(task_id);
+            let done_label = tr("Done", "Terminer");
+            let tomorrow_label = tr("Tomorrow 8:00", "Demain 8h");
             for (label, action) in [
-                ("Terminer", ACTION_COMPLETE),
+                (done_label, ACTION_COMPLETE),
                 ("+1 h", ACTION_SNOOZE_HOUR),
-                ("Demain 8h", ACTION_SNOOZE_TOMORROW),
+                (tomorrow_label, ACTION_SNOOZE_TOMORROW),
             ] {
                 http.push((label, store::create_token(pool, &task, action).await?));
             }
@@ -1099,7 +1131,7 @@ async fn notice_for_row(
     }
     if !task_buttons {
         notice = notice.action(Action::View {
-            label: "Ouvrir".into(),
+            label: tr("Open", "Ouvrir").into(),
             url: click,
             clear: true,
         });
@@ -1110,9 +1142,11 @@ async fn notice_for_row(
             buttons,
         ) {
             let event = ActionTarget::Event(event_id, start);
+            let remind_label = tr("Remind in 10 min", "Rappeler 10 min");
+            let ignore_label = tr("Ignore", "Ignorer");
             for (label, action) in [
-                ("Rappeler 10 min", ACTION_REMIND_AGAIN),
-                ("Ignorer", ACTION_IGNORE),
+                (remind_label, ACTION_REMIND_AGAIN),
+                (ignore_label, ACTION_IGNORE),
             ] {
                 http.push((label, store::create_token(pool, &event, action).await?));
             }
@@ -1159,10 +1193,14 @@ pub async fn dispatch_notifications(
     let now = Utc::now();
     // An event reminder that missed its event (e.g. held by quiet hours) is dropped, never late.
     sqlx::query(
-        "UPDATE notifications SET status = 'skipped', error = 'trop tard : événement déjà commencé'
+        "UPDATE notifications SET status = 'skipped', error = $2
          WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= $1",
     )
     .bind(now)
+    .bind(tr(
+        "too late: the event has already started",
+        "trop tard : événement déjà commencé",
+    ))
     .execute(pool)
     .await?;
     // A switch turned off also empties the queue, except what the user asked for by hand:
@@ -1266,11 +1304,12 @@ pub async fn dispatch_notifications(
 /// another channel (desktop) delivered.
 fn partial_failure(ntfy_configured: bool, delivery: &Delivery) -> Option<anyhow::Error> {
     (ntfy_configured && delivery.ntfy_failed()).then(|| {
-        anyhow::anyhow!(
-            "envoi partiel (reçu : {}) : {}",
-            delivery.channels.join(","),
-            delivery.errors.join(", ")
-        )
+        let channels = delivery.channels.join(",");
+        let errors = delivery.errors.join(", ");
+        anyhow::anyhow!(tr!(
+            "partial delivery (received: {channels}): {errors}",
+            "envoi partiel (reçu : {channels}) : {errors}"
+        ))
     })
 }
 
@@ -1327,8 +1366,11 @@ pub async fn send_now(
 pub fn test_notice(base_url: &str) -> Notice {
     let base = base_url.trim_end_matches('/');
     Notice::new(
-        "Helvyx : notification de test",
-        "Si tu lis ceci, les notifications fonctionnent. Touche pour ouvrir Helvyx.",
+        tr("Helvyx: test notification", "Helvyx : notification de test"),
+        tr(
+            "If you can read this, notifications work. Tap to open Helvyx.",
+            "Si tu lis ceci, les notifications fonctionnent. Touche pour ouvrir Helvyx.",
+        ),
     )
     .priority(3)
     .tag("white_check_mark")
@@ -1504,9 +1546,9 @@ pub async fn enqueue_event_reminders_at(
             let local = occ.with_timezone(&tz);
             let days = (local.date_naive() - now.with_timezone(&tz).date_naive()).num_days();
             let day = match days {
-                ..=0 => "Aujourd'hui".to_string(),
-                1 => "Demain".to_string(),
-                n => format!("Dans {n} jours"),
+                ..=0 => tr("Today", "Aujourd'hui").to_string(),
+                1 => tr("Tomorrow", "Demain").to_string(),
+                n => tr!("In {n} days", "Dans {n} jours"),
             };
             let when = match (all_day, days) {
                 (true, _) => day,
@@ -1810,7 +1852,7 @@ mod tests {
             .iter()
             .map(|a| a["label"].as_str().unwrap())
             .collect();
-        assert_eq!(labels, ["Terminer", "+1 h", "Demain 8h"]);
+        assert_eq!(labels, ["Done", "+1 h", "Tomorrow 8:00"]);
         assert!(actions.iter().all(|a| a["action"] == "http"));
         assert_eq!(
             actions[0]["url"],
@@ -1857,12 +1899,7 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen[0].1["priority"], 5);
         assert_eq!(seen[0].1["tags"][0], "rotating_light");
-        assert!(
-            seen[0].1["title"]
-                .as_str()
-                .unwrap()
-                .starts_with("En retard")
-        );
+        assert!(seen[0].1["title"].as_str().unwrap().starts_with("Overdue"));
     }
 
     async fn new_sync_task(
@@ -1909,10 +1946,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(
-            (created, left().await),
-            (1, vec!["En retard : Gardée".into()])
-        );
+        assert_eq!((created, left().await), (1, vec!["Overdue: Gardée".into()]));
 
         // The same for « Me rappeler », then for events.
         sqlx::raw_sql(
@@ -1932,7 +1966,10 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!((created, left().await), (1, vec!["Rappel : Gardée".into()]));
+        assert_eq!(
+            (created, left().await),
+            (1, vec!["Reminder: Gardée".into()])
+        );
         let created = helvyx_core::testdb::save_during(
             &pool,
             "DELETE FROM events WHERE title = 'Effacé'",
@@ -1976,7 +2013,7 @@ mod tests {
         );
         // A deadline tomorrow is still announced (control).
         assert_eq!(
-            new_sync_task(&pool, &notifier, "Demain", at(11, 23, 59), now).await,
+            new_sync_task(&pool, &notifier, "Tomorrow", at(11, 23, 59), now).await,
             0
         );
         assert_eq!(
@@ -2068,7 +2105,7 @@ mod tests {
         );
         assert_eq!(
             seen.lock().unwrap()[0].1["title"],
-            "Helvyx : Source en erreur : source:Moodle"
+            "Helvyx: Source en erreur : source:Moodle"
         );
         // Not again the same day.
         assert_eq!(alert(t0 + Duration::hours(4), &error).await, 0);
@@ -2561,7 +2598,7 @@ mod tests {
             .iter()
             .map(|a| a["label"].as_str().unwrap())
             .collect();
-        assert_eq!(labels, ["Ouvrir", "Rappeler 10 min", "Ignorer"]);
+        assert_eq!(labels, ["Open", "Remind in 10 min", "Ignore"]);
         assert!(!push.to_string().contains("meet.example.test"));
 
         let body: Value = serde_json::from_str(actions[1]["body"].as_str().unwrap()).unwrap();
@@ -2646,7 +2683,7 @@ mod tests {
             errors: vec!["ntfy : connexion impossible".into()],
         };
         let err = partial_failure(true, &partial).unwrap().to_string();
-        assert!(err.contains("envoi partiel"));
+        assert!(err.contains("partial delivery"));
         assert!(err.contains("ntfy : connexion impossible"));
         // ntfy disabled or not configured: the desktop alone is enough.
         assert!(partial_failure(false, &partial).is_none());
@@ -2713,10 +2750,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(
-            digest.title,
-            "Ta journée : 1 échéance, 1 en retard, 1 événement"
-        );
+        assert_eq!(digest.title, "Your day: 1 due today, 1 overdue, 1 event");
         assert!(digest.body.contains("• 16:00 Rendre TP"));
         assert!(digest.body.contains("• Vieux devoir"));
         assert!(digest.body.contains("• 09:00 Cours (B12)"));
@@ -2787,8 +2821,8 @@ mod tests {
             .await
             .unwrap()
             .expect("a day with a repeated event has a digest");
-        assert_eq!(digest.title, "Ta journée : 2 événements");
-        assert_eq!(digest.body, "Agenda :\n• journée Ménage\n• 10:00 Cours");
+        assert_eq!(digest.title, "Your day: 2 events");
+        assert_eq!(digest.body, "Calendar:\n• all day Ménage\n• 10:00 Cours");
     }
 
     #[tokio::test]
@@ -2869,7 +2903,7 @@ mod tests {
             v["message"]
                 .as_str()
                 .unwrap()
-                .contains("Tu as demandé ce rappel")
+                .contains("You asked for this reminder")
         );
     }
 
@@ -3190,27 +3224,19 @@ mod tests {
             let row = rows.iter().find(|(t, _, _)| t == title);
             row.unwrap_or_else(|| panic!("{title}: {rows:?}")).1.clone()
         };
-        let late = "\nTermine, garde en retard ou reporte cette tâche.";
+        let late = "\nMark it done, keep it overdue or reschedule it.";
         for (title, text, hour) in [
-            ("Aujourd'hui : # 10", "Échéance aujourd'hui", " à 23:59"),
-            ("Demain : # 11", "Échéance demain (11.12)", " à 23:59"),
+            ("Today: # 10", "Due today", " at 23:59"),
+            ("Tomorrow: # 11", "Due tomorrow (11 Dec)", " at 23:59"),
+            ("In 3 days: # 13", "Due on Sunday 13 Dec", " at 23:59"),
             (
-                "Dans 3 jours : # 13",
-                "Échéance le dimanche 13.12",
-                " à 23:59",
-            ),
-            (
-                "Rappel : # 20",
-                "Tu as demandé ce rappel. Échéance : 20.12",
+                "Reminder: # 20",
+                "You asked for this reminder. Due: 20 Dec",
                 " 23:59",
             ),
-            (
-                "En retard : # 9",
-                "Échéance dépassée depuis le 09.12",
-                " à 23:59",
-            ),
+            ("Overdue: # 9", "Overdue since 9 Dec", " at 23:59"),
         ] {
-            let end = if title.starts_with("En retard") {
+            let end = if title.starts_with("Overdue") {
                 late
             } else {
                 ""
@@ -3290,19 +3316,19 @@ mod tests {
         }
         for (day, lines) in [
             (15, None),
-            (16, Some("• journée Voyage")),
-            (17, Some("• jusqu'à mercredi Voyage")),
-            (18, Some("• jusqu'à mercredi Voyage")),
+            (16, Some("• all day Voyage")),
+            (17, Some("• until Wednesday Voyage")),
+            (18, Some("• until Wednesday Voyage")),
             (19, None),
             (20, Some("• 22:00 Nuit")),
-            (21, Some("• jusqu'à 09:00 Nuit")),
+            (21, Some("• until 09:00 Nuit")),
             (22, Some("• 20:00 Soirée")),
             (23, None),
-            (24, Some("• journée Stage")),
-            (25, Some("• jusqu'à mercredi Stage")),
+            (24, Some("• all day Stage")),
+            (25, Some("• until Wednesday Stage")),
             (26, None),
             (28, Some("• 22:00 Garde")),
-            (29, Some("• jusqu'à 09:00 Garde")),
+            (29, Some("• until 09:00 Garde")),
             (30, None),
         ] {
             let digest = build_digest(&pool, tz, &KindSettings::default(), at(day, 7))
@@ -3310,7 +3336,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 digest.map(|d| d.body),
-                lines.map(|l| format!("Agenda :\n{l}")),
+                lines.map(|l| format!("Calendar:\n{l}")),
                 "{day} March"
             );
         }
@@ -3340,11 +3366,11 @@ mod tests {
         assert!(
             digest
                 .body
-                .starts_with("Agenda :\n• 10:00 Examen\n• jusqu'à 09:00 Long 0\n"),
+                .starts_with("Calendar:\n• 10:00 Examen\n• until 09:00 Long 0\n"),
             "{}",
             digest.body
         );
-        assert!(digest.body.ends_with("… et 1 autre(s)"), "{}", digest.body);
+        assert!(digest.body.ends_with("… and 1 more"), "{}", digest.body);
     }
 
     /// #155: the phone gets the text of the description, not its Markdown.

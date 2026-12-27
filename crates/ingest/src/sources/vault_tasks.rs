@@ -15,6 +15,7 @@
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
+use helvyx_core::lang::tr;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
@@ -66,7 +67,9 @@ pub fn items(
     now: DateTime<Utc>,
     category: Option<&str>,
 ) -> Vec<IncomingItem> {
-    let origin = format!("Depuis la note « {rel} ».");
+    let origin = tr!("From the note “{rel}”.", "Depuis la note « {rel} ».");
+    // What 0.3.3.1 stored: French, whatever the language is now.
+    let origin_before = format!("Depuis la note « {rel} ».");
     extract(rel, note, tz, now)
         .into_iter()
         .map(|mut d| {
@@ -75,8 +78,8 @@ pub fn items(
             item.all_day = d.all_day;
             item.done = d.done;
             d.vault.before.1 = match d.vault.before.1.as_str() {
-                "" => origin.clone(),
-                details => format!("{details}\n\n{origin}"),
+                "" => origin_before.clone(),
+                details => format!("{details}\n\n{origin_before}"),
             };
             d.details.push(origin.clone());
             item.body_md = Some(d.details.join("\n\n"));
@@ -157,7 +160,7 @@ fn extract(rel: &str, note: &Note, tz: Tz, now: DateTime<Utc>) -> Vec<Deadline> 
             continue;
         };
         if let Some(at) = parent {
-            let above = format!("Sous-tâche de « {} »", out[at].title);
+            let above = tr!("Subtask of “{}”", "Sous-tâche de « {} »", out[at].title);
             d.details.insert(0, above);
         }
         if d.due.is_some() {
@@ -181,7 +184,7 @@ fn finish_details(d: &Deadline) -> Vec<String> {
         out.push(d.details.join("\n"));
     }
     if !d.section.is_empty() {
-        out.push(format!("Section : {}", d.section));
+        out.push(tr!("Section: {}", "Section : {}", d.section));
     }
     out
 }
@@ -274,8 +277,15 @@ fn table_row(line: &str, header: &[String], tz: Tz) -> Option<Deadline> {
         .filter(|(_, cell)| !cell.is_empty())
         .map(|(at, cell)| {
             let name = header.get(at).map(|h| plain(h)).filter(|h| !h.is_empty());
-            let name = name.unwrap_or(if at == 2 { "Où" } else { "Détail" }.into());
-            format!("{name} : {cell}")
+            let name = name.unwrap_or(
+                if at == 2 {
+                    tr("Where", "Où")
+                } else {
+                    tr("Detail", "Détail")
+                }
+                .into(),
+            );
+            tr!("{name}: {cell}", "{name} : {cell}")
         })
         .collect();
     // Up to 0.3.3.1 every bar split a cell, even `\|`: the key must not change.
@@ -333,16 +343,24 @@ fn deadline(key: String, title: String, mark: Mark, found: Fields, tz: Tz) -> Op
         Some((day, None)) => Some(end_of_day(day, tz)?),
         None => None,
     };
-    let day = |when: When| when.0.format("%d.%m.%Y");
+    let day = |when: When| when.0.format(tr("%-d %b %Y", "%d.%m.%Y"));
     let mut details = Vec::new();
-    details.extend(found.scheduled.map(|w| format!("Prévue le {}", day(w))));
-    details.extend(found.start.map(|w| format!("À commencer le {}", day(w))));
+    details.extend(
+        found
+            .scheduled
+            .map(|w| tr!("Planned {}", "Prévue le {}", day(w))),
+    );
+    details.extend(
+        found
+            .start
+            .map(|w| tr!("Starts {}", "À commencer le {}", day(w))),
+    );
     details.extend(
         found
             .repeat
-            .map(|r| format!("Se répète dans Obsidian : {r}")),
+            .map(|r| tr!("Repeats in Obsidian: {r}", "Se répète dans Obsidian : {r}")),
     );
-    details.extend(found.project.map(|p| format!("Projet : {p}")));
+    details.extend(found.project.map(|p| tr!("Project: {p}", "Projet : {p}")));
     details.extend(
         found
             .other
@@ -354,13 +372,17 @@ fn deadline(key: String, title: String, mark: Mark, found: Fields, tz: Tz) -> Op
                     "completion" | "cancelled" | "created" | "id" | "dependson" | "oncompletion"
                 )
             })
-            .map(|(k, v)| format!("{k} : {v}")),
+            .map(|(k, v)| tr!("{k}: {v}", "{k} : {v}")),
     );
     // The title shows the alias: the link itself is kept here.
     let links = super::obsidian_parse::links(&found.text);
     if !links.is_empty() {
         let links: Vec<String> = links.iter().map(|l| format!("[[{l}]]")).collect();
-        details.push(format!("Notes liées : {}", links.join(", ")));
+        details.push(tr!(
+            "Linked notes: {}",
+            "Notes liées : {}",
+            links.join(", ")
+        ));
     }
     let mut labels = found.tags;
     match mark {
@@ -670,8 +692,8 @@ mod tests {
         assert_eq!(
             mpd.details,
             [
-                "Où : [Moodle](https://moodle.example/x)",
-                "Section : Home › ⏰ Échéances"
+                "Où: [Moodle](https://moodle.example/x)",
+                "Section: Home › ⏰ Échéances"
             ]
         );
         let oral = &found[1];
@@ -786,7 +808,7 @@ mod tests {
         );
         assert_eq!(
             found[0].details,
-            ["Salle : [[Plan\\|B12]]\nProf : A.", "Section : Échéances"]
+            ["Salle: [[Plan\\|B12]]\nProf: A.", "Section: Échéances"]
         );
     }
 
@@ -804,7 +826,7 @@ mod tests {
         assert_eq!(
             item.body_md.as_deref(),
             Some(
-                "Prévue le 14.12.2026\nÀ commencer le 10.12.2026\nSe répète dans Obsidian : every week\nsalle : B12\nNotes liées : [[Plan]]\n- [ ] Relire\n- [x] Page 1\nUne remarque\n\nSection : Projet › À faire\n\nDepuis la note « Cours/Home.md »."
+                "Planned 14 Dec 2026\nStarts 10 Dec 2026\nRepeats in Obsidian: every week\nsalle: B12\nLinked notes: [[Plan]]\n- [ ] Relire\n- [x] Page 1\nUne remarque\n\nSection: Projet › À faire\n\nFrom the note “Cours/Home.md”."
             )
         );
         let vault = item.vault.as_ref().unwrap();
@@ -824,7 +846,7 @@ mod tests {
         );
         let titles: Vec<_> = found.iter().map(|d| d.title.as_str()).collect();
         assert_eq!(titles, ["Dossier", "Plan", "Autre"]);
-        assert_eq!(found[1].details, ["Sous-tâche de « Dossier »"]);
+        assert_eq!(found[1].details, ["Subtask of “Dossier”"]);
         assert!(found[0].details[0].contains("Photos"));
         assert!(found[2].details.is_empty());
     }
@@ -852,7 +874,7 @@ mod tests {
             item.body_md
                 .as_deref()
                 .unwrap()
-                .contains("Projet : Projet A")
+                .contains("Project: Projet A")
         );
         assert_eq!(
             lines("a.md", "---\ndue: 2026-12-16\n---\n# Mon exposé")[0].title,

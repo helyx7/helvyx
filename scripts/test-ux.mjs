@@ -39,7 +39,7 @@ const psql = (db, query) => (PG
 psql("postgres", `CREATE DATABASE ${DB}`);
 let refused = /\b401\b/; // answers a part asks for on purpose are not page errors
 const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data"),
-  HELVYX_DATABASE_URL: `${PG || "postgres://postgres:test@127.0.0.1:55432"}/${DB}` };
+  HELVYX_LANG: "fr", HELVYX_DATABASE_URL: `${PG || "postgres://postgres:test@127.0.0.1:55432"}/${DB}` };
 mkdirSync(join(tmp, "notes"), { recursive: true });
 mkdirSync(OUT, { recursive: true });
 writeFileSync(env.HELVYX_CONFIG, `[server]\nbind = "127.0.0.1"\nport = ${PORT}\n[sources]\nallow_private_ics = true\n`);
@@ -176,7 +176,7 @@ try {
   for (const domain of ["Network", "Runtime", "Log"]) await send(`${domain}.enable`);
   await size(1280, 800);
   await go(`${BASE}/`);
-  await evaluate(`fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
+  await evaluate(`localStorage.setItem("helvyx-lang", "fr"); fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
   const only = process.env.UX_ONLY; // one part; nothing set runs everything
   const picked = (name, all) => (process.env[name] ? process.env[name].split(",") : all);
   for (const [w, h] of only && only !== "base" ? [] : WIDTHS.filter(([w]) => picked("UX_WIDTHS", [String(w)]).includes(String(w)))) {
@@ -366,7 +366,7 @@ try {
     await mouse("forward"); await mark();
   });
   }
-  const login = () => evaluate(`fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
+  const login = () => evaluate(`localStorage.setItem("helvyx-lang", "fr"); fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
   const height = (w) => (w < 768 ? (w === 320 ? 640 : 844) : w === 768 ? 1024 : w >= 1920 ? Math.round(w * 9 / 16) : 900);
 
   // ---------- look: contrast, touch targets, overflow, cut text, in both themes ----------
@@ -494,7 +494,7 @@ try {
   if (!only || only === "shell") {
     // Texts of the page whose English is different: seen as they are in English mode, they were missed.
     const source = ["i18n", "i18n-notes", "i18n-stats"].map((name) => readFileSync(join(ROOT, `crates/server/assets/js/${name}.js`), "utf8")).join("");
-    const FRENCH = Object.entries(new Function("readPref", `${source} return EN;`)()).filter(([fr, en]) => fr.trim() !== en.trim()).map(([fr]) => fr.trim());
+    const FRENCH = Object.entries(new Function("readPref", `${source} return EN;`)()).filter(([fr, en]) => fr.trim() !== en.trim() && fr !== "Études").map(([fr]) => fr.trim()); // « Études » is a category in the data above
     const widths = picked("UX_WIDTHS", ["320", "360", "390", "768", "820", "1024", "1199", "1200", "1280", "1440", "1799", "1800", "1920", "2399", "2400", "2560", "3840"]).map(Number);
     for (const theme of picked("UX_THEMES", ["noir"])) for (const lang of picked("UX_LANGS", ["fr", "en"])) {
       await size(1280, 900); await go(`${BASE}/`); await login();
@@ -550,20 +550,29 @@ try {
     if (!process.env.UX_PAGES || process.env.UX_PAGES.includes("details")) {
       const press = async (name, text) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, code: name === " " ? "Space" : name, windowsVirtualKeyCode: { " ": 32, Tab: 9 }[name], ...(text && type === "keyDown" ? { text } : {}) }); await sleep(400); };
       await step("shell-calendar-chip", async () => {
-        await size(1280, 900); await go(`${BASE}/`); await login(); await evaluate(`localStorage.removeItem("helvyx-lang")`); await go(`${BASE}/?view=calendar`);
+        await size(1280, 900); await go(`${BASE}/`); await login(); await evaluate(`localStorage.setItem("helvyx-lang", "fr")`); await go(`${BASE}/?view=calendar`);
         const chip = () => evaluate(`(() => { const box = document.activeElement, label = box.closest(".calendar-filter"); if (!label) return null; const dot = getComputedStyle(label.querySelector(".dot")); return { key: box.value, on: box.checked, check: getComputedStyle(label.querySelector("svg")).visibility, filled: dot.backgroundColor !== "rgba(0, 0, 0, 0)", ring: dot.boxShadow !== "none", outline: getComputedStyle(label).outlineStyle }; })()`);
         await evaluate(`[...document.querySelectorAll(".agenda-toolbar button")].at(-1).focus()`); await press("Tab");
         const on = await chip(); await press(" ", " "); const off = await chip(); await shot("chip-off-1280"); await press(" ", " "); const again = await chip();
         record("shell-calendar-chip", { ok: on?.on && on.check === "visible" && on.filled && on.outline === "solid" && off?.key === on.key && !off.on && off.check === "hidden" && !off.filled && off.ring && again?.on && again.key === on.key, on, off, again });
       });
+      // English until the device chooses; the switch is the first row of Settings and stands on the sign-in page too.
       await step("shell-language", async () => {
-        const state = () => evaluate(`({ lang: document.documentElement.lang, title: document.querySelector(".page-head h1, #pageView h1").textContent})`);
-        const choose = async (value) => { await evaluate(`HelvyxUI.showSettingsSection("appearance")`); await evaluate(`document.querySelector('[name="lang"][value="${value}"]').click()`); await sleep(400); await until(loaded); await sleep(400); return state(); };
-        await go(`${BASE}/?view=settings`);
-        const first = await state(), en = await choose("en"), fr = await choose("fr");
-        await evaluate(`localStorage.setItem("helvyx-lang", "xx")`); await go(`${BASE}/?view=settings`); const odd = await state(); await evaluate(`localStorage.removeItem("helvyx-lang")`);
-        const french = (s) => s.lang === "fr" && s.title === "Réglages";
-        record("shell-language", { ok: french(first) && en.lang === "en" && en.title === "Settings" && french(fr) && french(odd), first, en, fr, odd });
+        const state = () => evaluate(`({ lang: document.documentElement.lang, title: document.querySelector("#pageView h1, .login-panel h1").textContent, pressed: [...document.querySelectorAll('[data-lang][aria-pressed="true"]')].map((b) => b.dataset.lang).join(), manifest: document.querySelector('link[rel="manifest"]').getAttribute("href") })`);
+        const choose = async (value) => { await evaluate(`document.querySelector('button[data-lang="${value}"]').click()`); await sleep(400); await until(loaded); await sleep(400); return state(); };
+        const settings = async (stored) => { await evaluate(`localStorage.${stored ? `setItem("helvyx-lang", "${stored}")` : 'removeItem("helvyx-lang")'}`); await go(`${BASE}/?view=settings`); return state(); };
+        const first = await settings(), row = await evaluate(`Boolean(document.querySelector('.settings-row')?.querySelector("[data-lang]"))`);
+        const fr = await choose("fr"), en = await choose("en"), odd = await settings("xx");
+        await evaluate(`localStorage.removeItem("helvyx-lang"); fetch("/api/logout", { method: "POST" }).then(() => 0)`);
+        await send("Page.navigate", { url: `${BASE}/` }); await until('document.querySelector("#loginForm")');
+        const signIn = await state(); await evaluate(`document.querySelector('button[data-lang="fr"]').click()`); await sleep(800); await until('document.querySelector("#loginForm")'); const signInFr = await state();
+        const before = refused; refused = /\b40[01]\b/; // the wrong password is refused on purpose
+        await evaluate(`(() => { const f = document.querySelector("#loginForm"); f.username.value = "ux"; f.password.value = "not-the-password"; f.requestSubmit(); })()`); await sleep(900);
+        const wrong = await evaluate(`document.querySelector(".login-panel").innerText.includes("Nom d’utilisateur ou mot de passe incorrect.")`);
+        refused = before;
+        await login();
+        const is = (s, id, title) => s.lang === id && s.pressed === id && (!title || s.title === title) && s.manifest.endsWith("lang=fr") === (id === "fr");
+        record("shell-language", { ok: row && wrong && is(first, "en", "Settings") && is(fr, "fr", "Réglages") && is(en, "en", "Settings") && is(odd, "en", "Settings") && is(signIn, "en") && is(signInFr, "fr"), row, wrong, first, fr, en, odd, signIn, signInFr });
       });
       await step("shell-reading", async () => {
         const text = "Une phrase assez longue pour remplir toute la largeur que la page veut bien lui laisser, et un peu plus encore. ".repeat(6);
@@ -579,7 +588,7 @@ try {
         record("shell-reading", { ok: !faults.length, faults });
       });
     }
-    await evaluate(`localStorage.removeItem("helvyx-lang")`);
+    await evaluate(`localStorage.setItem("helvyx-lang", "fr")`);
   }
 
   // ---------- sources: find calendars, test before adding, replace a link, days of a note ----------
@@ -790,7 +799,7 @@ try {
         if (width >= 768 && (!task.line || task.time !== (width >= 1200))) faults.push(`month ${at}: ${JSON.stringify(task)}`);
         await shot(`conflict-month-${at}`);
       }
-      await evaluate(`["helvyx-lang", "helvyx-theme", "helvyx-agenda-mode"].forEach((key) => localStorage.removeItem(key))`);
+      await evaluate(`["helvyx-theme", "helvyx-agenda-mode"].forEach((key) => localStorage.removeItem(key)); localStorage.setItem("helvyx-lang", "fr")`);
       await desk();
       sql("DELETE FROM events WHERE uid LIKE 'x_'; DELETE FROM tasks WHERE title = 'Rendre la maquette'");
       record("agenda-conflicts", { ok: !faults.length, count: faults.length, faults: faults.slice(0, 12) });
@@ -1091,7 +1100,7 @@ try {
       });
     }
     }
-    await evaluate(`localStorage.removeItem("helvyx-agenda-mode"); localStorage.removeItem("helvyx-lang")`);
+    await evaluate(`localStorage.removeItem("helvyx-agenda-mode"); localStorage.setItem("helvyx-lang", "fr")`);
   }
 
   // ---------- event form: an end earlier than the start is the next day ----------
@@ -1289,7 +1298,7 @@ try {
       let id;
       const act = (name, run) => step(`${at}-${name}`, async () => { await shut(); record(`${at}-${name}`, { ok: Boolean(await run()) }); });
       await size(width, height(width));
-      await go(`${BASE}/`); await login(); await evaluate("localStorage.clear()");
+      await go(`${BASE}/`); await login(); await evaluate(`localStorage.clear(); localStorage.setItem("helvyx-lang", "fr")`);
       await act("add", async () => {
         await go(`${BASE}/?view=tasks`);
         await evaluate("HelvyxUI.openTaskComposer()");

@@ -283,7 +283,7 @@
         rerenderChecklist();
         const count = removing.size;
         const label = count === 1 ? t("« {0} »", [item.text]) : plural(count, "élément");
-        toast(t("{0} supprimé{1}.", [label, count > 1 ? "s" : ""]), { key: `checklist-${task.id}`, label: t("Annuler"), run: undoRemovals, commit: commitRemovals });
+        toast(t("{0} supprimé{1}.", [label, count > 1 ? "s" : ""]), { key: `checklist-${task.id}`, label: t("Annuler|undo"), run: undoRemovals, commit: commitRemovals });
       }));
       list.querySelectorAll("[data-check-move]").forEach((button) => button.addEventListener("click", () => {
         const ids = [...list.querySelectorAll("[data-check-id]")].map((li) => Number(li.dataset.checkId));
@@ -329,7 +329,7 @@
         try {
           await api(`/api/tasks/${task.id}`, { method: "DELETE" });
           sheet.close();
-          toast(t("Mis à la corbeille."), { label: t("Annuler"), run: () => restoreTrashItem("task", task.id) });
+          toast(t("Mis à la corbeille."), { label: t("Annuler|undo"), run: () => restoreTrashItem("task", task.id) });
           refresh({ quiet: true });
           loadTrashCount();
         } catch (failure) {

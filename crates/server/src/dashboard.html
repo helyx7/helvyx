@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0e0c0c">
-<meta name="description" content="Helvyx — ton espace de travail personnel.">
+<meta name="description" content="Helvyx — your personal workspace.">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="color-scheme" content="dark light">
 <script>
@@ -14,7 +14,13 @@
     const light = saved === "blanc" || saved === "light" || (saved === "auto" && matchMedia("(prefers-color-scheme: light)").matches);
     document.documentElement.dataset.theme = light ? "blanc" : "noir";
     document.querySelector('meta[name="theme-color"]').content = light ? "#f5f2f0" : "#0e0c0c";
-    try { if (localStorage.getItem("helvyx-lang") === "en") document.documentElement.lang = "en"; } catch { /* French */ }
+    try {
+      if (localStorage.getItem("helvyx-lang") === "fr") {
+        document.documentElement.lang = "fr";
+        document.querySelector('meta[name="description"]').content = "Helvyx — ton espace de travail personnel.";
+        document.querySelector('link[rel="manifest"]').href = "/manifest.webmanifest?lang=fr";
+      }
+    } catch { /* English */ }
   })();
 </script>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">

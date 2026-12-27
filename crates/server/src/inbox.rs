@@ -8,6 +8,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::IntoResponse;
 use helvyx_core::inbox::INBOX_WHERE;
+use helvyx_core::lang::tr;
 use helvyx_core::models::Item;
 use helvyx_core::stamp::Stamp;
 use serde::Deserialize;
@@ -96,15 +97,31 @@ pub async fn action(
     Json(body): Json<ActionBody>,
 ) -> Result<Json<Value>, AppError> {
     if body.ids.is_empty() {
-        return Err(AppError::bad("choisis au moins un élément"));
+        return Err(AppError::bad(tr(
+            "choose at least one item",
+            "choisis au moins un élément",
+        )));
     }
     if body.ids.len() > 500 {
-        return Err(AppError::bad("500 éléments au maximum à la fois"));
+        return Err(AppError::bad(tr(
+            "at most 500 items at a time",
+            "500 éléments au maximum à la fois",
+        )));
     }
     let due = match (body.action.as_str(), body.due_date.as_deref()) {
-        ("plan", None) => return Err(AppError::bad("choisis un jour pour planifier")),
+        ("plan", None) => {
+            return Err(AppError::bad(tr(
+                "choose a day to schedule",
+                "choisis un jour pour planifier",
+            )));
+        }
         ("plan", Some(d)) => resolve_due(None, Some(d), state.notifier.timezone())?,
-        (_, Some(_)) => return Err(AppError::bad("la date ne sert qu'à planifier")),
+        (_, Some(_)) => {
+            return Err(AppError::bad(tr(
+                "the date is only used for scheduling",
+                "la date ne sert qu'à planifier",
+            )));
+        }
         _ => None,
     };
     // One transaction for the whole batch: all of it applies, or none of it.
@@ -162,9 +179,10 @@ pub async fn action(
                 None => 0,
             },
             _ => {
-                return Err(AppError::bad(
+                return Err(AppError::bad(tr(
+                    "invalid action (read, task, plan, archive, trash, restore)",
                     "action invalide (read, task, plan, archive, trash, restore)",
-                ));
+                )));
             }
         };
         count += changed;

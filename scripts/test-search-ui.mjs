@@ -42,7 +42,7 @@ const XSS = "<img src=x onerror=window.__xss=1>";
 try {
   psql(`CREATE DATABASE ${DB}`);
   const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data"),
-    HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
+    HELVYX_LANG: "fr", HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
   writeFileSync(env.HELVYX_CONFIG, `[server]\nbind = "127.0.0.1"\nport = ${port}\n`);
   execFileSync(BIN, ["user", "add", "ux", "--password-stdin"], { env, input: "ux-check-password\n", stdio: ["pipe", "ignore", "inherit"] });
   server = spawn(BIN, ["serve", "--port", String(port)], { env, stdio: "ignore" });
@@ -99,7 +99,7 @@ try {
       if (!made.body) return real(url, options); // a slow request: dropped in between, it fails as in the browser
       return new Response(JSON.stringify(made.body), { status: made.status || 200, headers: { "Content-Type": "application/json" } });
     };` });
-  await js(`fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(credentials)} }).then((r) => r.status)`);
+  await js(`localStorage.setItem("helvyx-lang", "fr"); fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(credentials)} }).then((r) => r.status)`);
   await send("Page.navigate", { url: BASE });
   if (!await until(() => js(`!!window.HelvyxUI && !!document.querySelector("[data-view]")`))) throw new Error("the app did not start");
   await sleep(500);

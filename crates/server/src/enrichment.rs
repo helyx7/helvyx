@@ -7,6 +7,7 @@
 //! minute pour suivre les notes sans redémarrer le serveur.
 
 use helvyx_core::config::Config;
+use helvyx_core::lang::tr;
 use helvyx_ingest::sources::obsidian_parse;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -446,9 +447,14 @@ impl Library {
             let same_file = note.file_key == key || note.stem_key == stem;
             if !note.excerpt.is_empty() {
                 if same_file {
-                    parts.push(format!("Note Obsidian : {}", note.excerpt));
+                    parts.push(tr!("Obsidian note: {}", "Note Obsidian : {}", note.excerpt));
                 } else {
-                    parts.push(format!("Note liée « {} » : {}", note.title, note.excerpt));
+                    parts.push(tr!(
+                        "Linked note “{}”: {}",
+                        "Note liée « {} » : {}",
+                        note.title,
+                        note.excerpt
+                    ));
                 }
             }
             related.push(RelatedNote {
@@ -460,13 +466,21 @@ impl Library {
 
         if let Some(file) = school.as_ref() {
             if parts.is_empty() {
-                parts.push(format!("Fichier du dossier école : {}.", file.rel_path));
+                parts.push(tr!(
+                    "School folder file: {}.",
+                    "Fichier du dossier école : {}.",
+                    file.rel_path
+                ));
             } else {
-                parts.push(format!("Aussi dans le dossier école : {}.", file.rel_path));
+                parts.push(tr!(
+                    "Also in the school folder: {}.",
+                    "Aussi dans le dossier école : {}.",
+                    file.rel_path
+                ));
             }
             related.push(RelatedNote {
                 title: file.name.clone(),
-                excerpt: format!("Dossier école · {}", file.rel_path),
+                excerpt: tr!("School folder · {}", "Dossier école · {}", file.rel_path),
                 kind: "fichier",
             });
         }
@@ -949,7 +963,7 @@ mod tests {
         let library = Library::load(Some(&tree.0), Some(&tree.0));
         let enrichment = library.document("Projet - Instructions.pdf", Some("application/pdf"));
         let description = enrichment.description.expect("description");
-        assert!(description.contains("école"), "{description}");
+        assert!(description.contains("school folder"), "{description}");
         assert!(description.contains("162/project/doc"), "{description}");
         assert_eq!(enrichment.module.as_deref(), Some("162"));
     }

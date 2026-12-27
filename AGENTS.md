@@ -63,7 +63,8 @@ cargo run -p helvyx-cli -- serve --port 8799
 4. **Tout ce qui vient d'Internet est non fiable** : délai maximal, taille bornée, aucune exécution.
 5. **L'API reste derrière l'authentification.** Les seules routes publiques sont celles du routeur
    `public` (`crates/server/src/lib.rs`). Ne jamais exposer le port 8787 sur Internet.
-6. **Erreurs utilisateur en français** ; erreurs internes journalisées et renvoyées sans détail
+6. **Tout texte du serveur et de la CLI en deux langues** : `tr("English", "Français")` ou `tr!(…)`
+   (`crates/core/src/lang.rs` ; un test refuse le français seul) ; erreurs internes journalisées et renvoyées sans détail
    (`AppError::internal`). Code et identifiants en anglais.
 7. **Le skill de design** `.claude/skills/impeccable/` reste local : ne pas le committer.
 8. **`gh`** doit être connecté au compte `helyx7`.

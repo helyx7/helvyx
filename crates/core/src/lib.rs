@@ -5,6 +5,7 @@ pub mod db;
 pub mod health;
 pub mod ics;
 pub mod inbox;
+pub mod lang;
 pub mod mask;
 pub mod models;
 pub mod notifications;
@@ -29,5 +30,5 @@ pub fn app_version() -> &'static str {
     VERSION_FILE.trim()
 }
 
-/// Version baked at build time (`git describe`, or « inconnue »): shown in À propos and État du hub.
+/// Version baked at build time (`git describe`, or « unknown »): shown in À propos and État du hub.
 pub const BUILD_VERSION: &str = env!("HELVYX_BUILD_VERSION");

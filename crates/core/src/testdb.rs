@@ -20,7 +20,7 @@ pub async fn url() -> String {
     );
     let mut admin = PgConnection::connect(&format!("{server}/postgres"))
         .await
-        .expect("PostgreSQL de test absent : lance scripts/test-db.sh start");
+        .expect("no test PostgreSQL: run scripts/test-db.sh start");
     static SWEPT: OnceCell<()> = OnceCell::const_new();
     SWEPT.get_or_init(|| sweep(&mut admin)).await;
     // A process id comes back after a while: an old database may have this name.

@@ -35,6 +35,7 @@ services:
       HELVYX_DATABASE_URL: postgres://helvyx:${POSTGRES_PASSWORD:?à remplir dans deploy/.env}@postgres:5432/helvyx
       HELVYX_BASE_URL: ${HELVYX_BASE_URL:-http://127.0.0.1:8787}
       HELVYX_SECURE_COOKIES: ${HELVYX_SECURE_COOKIES:-0}
+      HELVYX_LANG: ${HELVYX_LANG:-}
     volumes:
       - helvyx-data:/data
       # A folder to import, read only (then local_roots in config.toml, see the guide):

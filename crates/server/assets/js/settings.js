@@ -124,7 +124,6 @@
         <fieldset class="theme-choice"><legend class="settings-label">${t("Thème")}</legend>${THEMES.map(([id, label]) => `<label><input type="radio" name="theme" value="${id}" ${id === themePref() ? "checked" : ""}>${id === "auto"
           ? `<span class="theme-halves" aria-hidden="true"><span class="theme-sample" data-theme="noir">${new Date().getDate()}</span><span class="theme-sample" data-theme="blanc"><i></i></span></span>`
           : `<span class="theme-sample" data-theme="${id}" aria-hidden="true">${new Date().getDate()}<i></i></span>`}<span class="theme-name">${label}</span></label>`).join("")}</fieldset>
-        ${settingsRow(t("Langue"), t("Les messages du serveur et l’ajout rapide restent en français."), pickOne("lang", t("Langue"), LANGS, lang()), { attrs: "data-wide" })}
         ${settingsRow(t("Page de départ"), t("La page qui s’ouvre quand tu lances Helvyx."), pickOne("startView", t("Page de départ"), START_VIEWS, start), { attrs: "data-wide" })}
         ${settingsRow(t("Réduire les animations"), t("Supprime les glissements et fondus. Déjà actif si ton appareil le demande."), `<label class="switch"><input id="reduceMotion" type="checkbox" ${readPref("reduce-motion", "0") === "1" ? "checked" : ""}><span class="visually-hidden">${t("Réduire les animations")}</span></label>`)}
         <p class="save-status" id="appearanceSaveStatus" role="status" aria-live="polite"></p>
@@ -135,8 +134,6 @@
     const block = document.getElementById("appearanceBlock");
     if (!block) return;
     block.addEventListener("change", (event) => {
-      // Labels are read once, when the page loads: a new language loads it again.
-      if (event.target.name === "lang") { writePref("lang", event.target.value); location.assign("/?view=settings"); return; }
       if (event.target.name === "theme") { writePref("theme", event.target.value); rollTheme(); }
       else if (event.target.name === "startView") writePref("start", event.target.value);
       else if (event.target.id === "reduceMotion") { writePref("reduce-motion", event.target.checked ? "1" : "0"); applyDisplayPrefs(); }
@@ -265,7 +262,7 @@
     const failedNotices = (notices || []).filter((notice) => notice.status === "failed").length;
     // Menu summaries: [text, is it a problem].
     const summaries = {
-      general: [config.timezone],
+      general: [`${LANGS.find(([id]) => id === lang())[1]} · ${config.timezone}`],
       notifications: failedNotices ? [plural(failedNotices, "envoi en échec", "envois en échec"), true]
         : [!notifyStatus?.ntfy_configured ? t("ntfy non configuré") : notifyStatus.ntfy_enabled === false ? t("ntfy en pause") : t("ntfy actif")],
       sync: sourceErrors ? [plural(sourceErrors, "source en erreur", "sources en erreur"), true] : [plural(sources.length, "source")],
@@ -277,6 +274,7 @@
     };
     const panes = {
       general: settingsGroup("", [
+        settingsRow(t("Langue"), t("Sur cet appareil. Les messages du serveur ont leur propre réglage."), languageSwitch(), { attrs: "data-wide" }),
         settingsRow(t("Fuseau horaire"), `${t("Utilisé pour le résumé quotidien et les heures calmes. Se change dans")} <code>config.toml</code>.`, `<span class="settings-value">${esc(config.timezone)}</span>`),
         settingsRow(t("Adresse du hub"), t("L’adresse utilisée dans les liens des notifications."), `<span class="settings-value">${esc(config.base_url || location.origin)}</span>`),
       ].join("")),

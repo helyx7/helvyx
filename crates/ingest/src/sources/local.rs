@@ -7,6 +7,7 @@
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use chrono_tz::Tz;
+use helvyx_core::lang::tr;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -82,7 +83,10 @@ impl SourceFetcher for LocalFolder {
             let size = entry.metadata().map_or(0, |m| m.len());
             if size > MAX_FILE_MB << 20 {
                 let mb = size.div_ceil(1 << 20);
-                skipped.push(format!("{rel} ({mb} Mo, {MAX_FILE_MB} Mo au plus)"));
+                skipped.push(tr!(
+                    "{rel} ({mb} MB, {MAX_FILE_MB} MB at most)",
+                    "{rel} ({mb} Mo, {MAX_FILE_MB} Mo au plus)"
+                ));
                 keep.push(rel);
                 continue;
             }
@@ -97,7 +101,7 @@ impl SourceFetcher for LocalFolder {
                 Ok(b) => Arc::new(b),
                 Err(e) => {
                     tracing::warn!("skip {}: {e}", path.display());
-                    skipped.push(format!("{rel} (illisible)"));
+                    skipped.push(tr!("{rel} (unreadable)", "{rel} (illisible)"));
                     keep.push(rel);
                     continue;
                 }
@@ -241,7 +245,7 @@ mod tests {
         );
         assert_eq!(
             doc("b.md").summary.as_deref(),
-            Some("Propriétés illisibles, ligne 2")
+            Some("Unreadable properties, line 2")
         );
         assert_eq!(doc("a.txt").raw, None);
     }

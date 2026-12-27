@@ -1,3 +1,4 @@
+use crate::lang::tr;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc};
 use chrono_tz::Tz;
 
@@ -103,7 +104,9 @@ impl Raw {
             uid: self
                 .uid
                 .unwrap_or_else(|| format!("helvyx-{}", start.timestamp())),
-            title: self.summary.unwrap_or_else(|| "(sans titre)".into()),
+            title: self
+                .summary
+                .unwrap_or_else(|| tr("(untitled)", "(sans titre)").into()),
             description: self.description,
             location: self.location,
             start,

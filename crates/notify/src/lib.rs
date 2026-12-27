@@ -2,6 +2,7 @@ use anyhow::Result;
 use chrono::{DateTime, NaiveTime, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use helvyx_core::config::{Config, NotificationSettings, NotificationsConfig, parse_hhmm};
+use helvyx_core::lang::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, RwLock};
@@ -258,7 +259,7 @@ impl Notifier {
                 Ok(()) => out.channels.push("desktop"),
                 Err(e) => {
                     tracing::warn!("desktop notification failed: {e}");
-                    out.errors.push(format!("bureau : {e}"));
+                    out.errors.push(tr!("desktop: {e}", "bureau : {e}"));
                 }
             }
         }
@@ -268,7 +269,7 @@ impl Notifier {
                 Ok(()) => out.channels.push("ntfy"),
                 Err(e) => {
                     tracing::warn!("ntfy notification failed: {e}");
-                    out.errors.push(format!("ntfy : {e}"));
+                    out.errors.push(tr!("ntfy: {e}", "ntfy : {e}"));
                 }
             }
         }
@@ -276,12 +277,16 @@ impl Notifier {
             return Ok(out);
         }
         if !attempted {
-            anyhow::bail!("aucun canal de notification n'est configuré");
+            anyhow::bail!(tr(
+                "no notification channel is configured",
+                "aucun canal de notification n'est configuré",
+            ));
         }
-        anyhow::bail!(
+        anyhow::bail!(tr!(
+            "all notification channels failed: {}",
             "échec de tous les canaux de notification : {}",
             out.errors.join(", ")
-        )
+        ))
     }
 
     async fn desktop(&self, n: &Notice) -> Result<()> {
@@ -327,11 +332,17 @@ impl Notifier {
         let status = resp.status();
         if !status.is_success() {
             let hint = match status.as_u16() {
-                401 | 403 => " (jeton ntfy refusé ou manquant)",
-                429 => " (limite de débit ntfy)",
+                401 | 403 => tr(
+                    " (ntfy token refused or missing)",
+                    " (jeton ntfy refusé ou manquant)",
+                ),
+                429 => tr(" (ntfy rate limit)", " (limite de débit ntfy)"),
                 _ => "",
             };
-            anyhow::bail!("le serveur ntfy a répondu {status}{hint}");
+            anyhow::bail!(tr!(
+                "the ntfy server responded {status}{hint}",
+                "le serveur ntfy a répondu {status}{hint}"
+            ));
         }
         Ok(())
     }
@@ -340,11 +351,11 @@ impl Notifier {
 /// Short, secret-free description of a network error (no URL, no headers).
 fn describe_reqwest(e: &reqwest::Error) -> String {
     if e.is_timeout() {
-        "délai dépassé".into()
+        tr("request timed out", "délai dépassé").into()
     } else if e.is_connect() {
-        "connexion impossible".into()
+        tr("connection failed", "connexion impossible").into()
     } else {
-        "erreur réseau".into()
+        tr("network error", "erreur réseau").into()
     }
 }
 
@@ -578,7 +589,7 @@ mod tests {
             .tag("rotating_light")
             .click("https://h.test/?task=3")
             .action(Action::View {
-                label: "Ouvrir".into(),
+                label: "Open".into(),
                 url: "https://h.test/?task=3".into(),
                 clear: true,
             });
@@ -588,7 +599,7 @@ mod tests {
         assert_eq!(p["priority"], 5);
         assert_eq!(p["tags"][0], "rotating_light");
         assert_eq!(p["actions"][0]["action"], "view");
-        assert_eq!(p["actions"][0]["label"], "Ouvrir");
+        assert_eq!(p["actions"][0]["label"], "Open");
     }
 
     #[test]
@@ -615,7 +626,7 @@ mod tests {
             .priority(5)
             .click("https://helvyx.example.test/?task=1")
             .action(Action::Http {
-                label: "Terminer".into(),
+                label: "Done".into(),
                 url: "https://helvyx.example.test/api/notifications/action".into(),
                 body: r#"{"token":"abc"}"#.into(),
                 clear: true,
@@ -647,7 +658,7 @@ mod tests {
             .to_string();
         server.join().unwrap();
         assert!(err.contains("403"));
-        assert!(err.contains("jeton"));
+        assert!(err.contains("token"));
         assert!(!err.contains("tk_secret"));
     }
 

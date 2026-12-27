@@ -10,6 +10,7 @@ use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use helvyx_core::config::{MAX_REMINDERS, sorted_leads};
 use helvyx_core::ics::{all_day_end, whole_days_end};
+use helvyx_core::lang::tr;
 use helvyx_core::models::Event;
 use helvyx_core::notifications::{ACTION_IGNORE, ACTION_REMIND_AGAIN};
 use helvyx_core::recurrence::{RRule, is_excluded, parse_exdates, series_tz, to_utc};
@@ -255,7 +256,7 @@ fn parse_bound(
     NaiveDate::parse_from_str(raw, "%Y-%m-%d")
         .ok()
         .and_then(|d| to_utc(tz, d.and_time(NaiveTime::MIN)))
-        .ok_or_else(|| AppError::bad("date de filtre invalide"))
+        .ok_or_else(|| AppError::bad(tr("invalid filter date", "date de filtre invalide")))
 }
 
 /// Attach the matching Obsidian note and school module.
@@ -342,10 +343,16 @@ pub async fn list(
     let from = parse_bound(q.from.as_deref(), Utc::now() - Duration::days(30), tz)?;
     let to = parse_bound(q.to.as_deref(), Utc::now() + Duration::days(120), tz)?;
     if to <= from {
-        return Err(AppError::bad("la fin de la période doit suivre son début"));
+        return Err(AppError::bad(tr(
+            "period end must be after its start",
+            "la fin de la période doit suivre son début",
+        )));
     }
     if to - from > Duration::days(800) {
-        return Err(AppError::bad("période trop longue (800 jours max)"));
+        return Err(AppError::bad(tr(
+            "period too long (800 days max)",
+            "période trop longue (800 jours max)",
+        )));
     }
     // The page gets only its period; the events just outside it are read to find the overlaps at both ends.
     let (before, after) = (from - CONFLICT_MARGIN, to + CONFLICT_MARGIN);
@@ -534,8 +541,13 @@ pub async fn link_document(
     Path(id): Path<i64>,
     body: Result<Json<LinkDocument>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, AppError> {
-    let Json(req) =
-        body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let Json(req) = body.map_err(|e| {
+        let detail = e.body_text();
+        AppError::bad(tr!(
+            "invalid request: {detail}",
+            "requête invalide : {detail}"
+        ))
+    })?;
     if !exists(&state.pool, id).await? || !document_exists(&state.pool, req.document_id).await? {
         return Err(AppError::not_found());
     }
@@ -587,10 +599,13 @@ fn parse_when(raw: &str, tz: Tz) -> Result<(DateTime<Utc>, bool), AppError> {
         return Ok((d, false));
     }
     let d = NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").map_err(|_| {
-        AppError::bad("date invalide : ISO avec fuseau, ou AAAA-MM-JJ pour une journée entière")
+        AppError::bad(tr(
+            "invalid date: ISO with timezone, or YYYY-MM-DD for an all-day event",
+            "date invalide : ISO avec fuseau, ou AAAA-MM-JJ pour une journée entière",
+        ))
     })?;
-    let at =
-        to_utc(tz, d.and_time(NaiveTime::MIN)).ok_or_else(|| AppError::bad("date invalide"))?;
+    let at = to_utc(tz, d.and_time(NaiveTime::MIN))
+        .ok_or_else(|| AppError::bad(tr("invalid date", "date invalide")))?;
     Ok((at, true))
 }
 
@@ -606,7 +621,8 @@ fn resolve_span(start: &str, end: Option<&str>, all_day: bool, tz: Tz) -> Result
         Some(raw) => {
             let (e, e_is_date) = parse_when(raw, tz)?;
             Some(if all_day && e_is_date {
-                all_day_end(e, 1, tz).ok_or_else(|| AppError::bad("date invalide"))?
+                all_day_end(e, 1, tz)
+                    .ok_or_else(|| AppError::bad(tr("invalid date", "date invalide")))?
             } else {
                 e
             })
@@ -615,10 +631,16 @@ fn resolve_span(start: &str, end: Option<&str>, all_day: bool, tz: Tz) -> Result
         None => None,
     };
     if e.is_some_and(|e| e < s) {
-        return Err(AppError::bad("la fin doit être après le début"));
+        return Err(AppError::bad(tr(
+            "end must be after start",
+            "la fin doit être après le début",
+        )));
     }
     if e.is_some_and(|e| e - s > Duration::days(366)) {
-        return Err(AppError::bad("un événement dure au plus un an"));
+        return Err(AppError::bad(tr(
+            "an event lasts at most one year",
+            "un événement dure au plus un an",
+        )));
     }
     Ok((s, e, all_day))
 }
@@ -626,9 +648,10 @@ fn resolve_span(start: &str, end: Option<&str>, all_day: bool, tz: Tz) -> Result
 fn clean_title(raw: &str) -> Result<String, AppError> {
     let t = raw.trim();
     if t.is_empty() || t.chars().count() > 240 {
-        return Err(AppError::bad(
+        return Err(AppError::bad(tr(
+            "title must be 1 to 240 characters",
             "le titre doit contenir de 1 à 240 caractères",
-        ));
+        )));
     }
     Ok(t.to_string())
 }
@@ -638,7 +661,8 @@ fn clean_text(raw: Option<String>, max: usize, what: &str) -> Result<Option<Stri
         return Ok(None);
     };
     if v.chars().count() > max {
-        return Err(AppError::bad(format!(
+        return Err(AppError::bad(tr!(
+            "{what} too long ({max} characters max)",
             "{what} trop long ({max} caractères max)"
         )));
     }
@@ -654,14 +678,20 @@ fn clean_color(raw: Option<String>) -> Result<Option<String>, AppError> {
     };
     let ok = c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit());
     if !ok {
-        return Err(AppError::bad("couleur invalide (format #rrggbb)"));
+        return Err(AppError::bad(tr(
+            "invalid color (#rrggbb format)",
+            "couleur invalide (format #rrggbb)",
+        )));
     }
     Ok(Some(c))
 }
 
 fn clean_reminder(m: Option<i64>) -> Result<Option<i64>, AppError> {
     if m.is_some_and(|m| !(0..=10_080).contains(&m)) {
-        return Err(AppError::bad("rappel entre 0 minute et 7 jours avant"));
+        return Err(AppError::bad(tr(
+            "reminder must be between 0 minutes and 7 days before",
+            "rappel entre 0 minute et 7 jours avant",
+        )));
     }
     Ok(m)
 }
@@ -671,7 +701,10 @@ fn clean_reminders(raw: Option<Vec<i64>>) -> Result<Option<Vec<i64>>, AppError> 
         return Ok(None);
     };
     if list.len() > MAX_REMINDERS {
-        return Err(AppError::bad(format!("{MAX_REMINDERS} rappels au maximum")));
+        return Err(AppError::bad(tr!(
+            "at most {MAX_REMINDERS} reminders",
+            "{MAX_REMINDERS} rappels au maximum"
+        )));
     }
     for m in &list {
         clean_reminder(Some(*m))?;
@@ -681,7 +714,7 @@ fn clean_reminders(raw: Option<Vec<i64>>) -> Result<Option<Vec<i64>>, AppError> 
 
 /// A link the page may open: http or https and a host, nothing else (`javascript:` would run in the page).
 fn clean_url(raw: Option<String>) -> Result<Option<String>, AppError> {
-    let Some(url) = clean_text(raw, 2_000, "lien")? else {
+    let Some(url) = clean_text(raw, 2_000, tr("link", "lien"))? else {
         return Ok(None);
     };
     let rest = url
@@ -691,9 +724,10 @@ fn clean_url(raw: Option<String>) -> Result<Option<String>, AppError> {
     if !rest.is_some_and(|r| r.starts_with(|c: char| c.is_alphanumeric() || c == '['))
         || url.contains(|c: char| c.is_whitespace() || c.is_control())
     {
-        return Err(AppError::bad(
+        return Err(AppError::bad(tr(
+            "invalid link: it must start with https:// or http://",
             "lien invalide : il doit commencer par https:// ou http://",
-        ));
+        )));
     }
     Ok(Some(url))
 }
@@ -746,8 +780,13 @@ pub async fn create(
     State(state): State<AppState>,
     body: Result<Json<EventCreate>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<EventView>), AppError> {
-    let Json(req) =
-        body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let Json(req) = body.map_err(|e| {
+        let detail = e.body_text();
+        AppError::bad(tr!(
+            "invalid request: {detail}",
+            "requête invalide : {detail}"
+        ))
+    })?;
     let tz = state.notifier.timezone();
     let title = clean_title(&req.title)?;
     let (start, end, all_day) =
@@ -793,9 +832,10 @@ pub async fn create(
         .await?
         .rows_affected();
     if known != (req.note_ids.len() + req.document_ids.len()) as u64 {
-        return Err(AppError::bad(
+        return Err(AppError::bad(tr(
+            "a linked note or document no longer exists: nothing was saved",
             "une note ou un document à lier n'existe plus : rien n'est enregistré",
-        ));
+        )));
     }
     tx.commit().await?;
     let _ = state.tx.send("refresh".into());
@@ -863,13 +903,19 @@ pub async fn update(
     Path(id): Path<i64>,
     body: Result<Json<EventPatch>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<EventView>, AppError> {
-    let Json(p) =
-        body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let Json(p) = body.map_err(|e| {
+        let detail = e.body_text();
+        AppError::bad(tr!(
+            "invalid request: {detail}",
+            "requête invalide : {detail}"
+        ))
+    })?;
     let current = fetch(&state.pool, id).await?;
     if current.manual == 0 && p.touches_synced_fields() {
-        return Err(AppError::bad(
+        return Err(AppError::bad(tr(
+            "synced event: only hide, note, reminder, and color can be edited",
             "événement synchronisé : seuls masquer, note, rappel et couleur sont modifiables",
-        ));
+        )));
     }
     let tz = state.notifier.timezone();
 
@@ -1001,13 +1047,19 @@ pub(crate) async fn push_button(
             if !again.await? {
                 return Err(AppError::not_found());
             }
-            Ok(format!("Rappel dans 10 min : {title}"))
+            Ok(tr!(
+                "Reminder in 10 min: {title}",
+                "Rappel dans 10 min : {title}"
+            ))
         }
         ACTION_IGNORE => {
             helvyx_ingest::reminders::ignore_event_occurrence(pool, id, occurrence).await?;
-            Ok(format!("Plus de rappel cette fois : {title}"))
+            Ok(tr!(
+                "No more reminders for this one: {title}",
+                "Plus de rappel cette fois : {title}"
+            ))
         }
-        _ => Err(AppError::bad("action inconnue")),
+        _ => Err(AppError::bad(tr("unknown action", "action inconnue"))),
     }
 }
 
@@ -1076,11 +1128,19 @@ pub async fn decide(
     Path(id): Path<i64>,
     body: Result<Json<Decide>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, AppError> {
-    let Json(req) =
-        body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let Json(req) = body.map_err(|e| {
+        let detail = e.body_text();
+        AppError::bad(tr!(
+            "invalid request: {detail}",
+            "requête invalide : {detail}"
+        ))
+    })?;
     let event = fetch(&state.pool, id).await?;
     if event.trashed_at.is_some() {
-        return Err(AppError::bad("cet événement est dans la corbeille"));
+        return Err(AppError::bad(tr(
+            "this event is in the trash",
+            "cet événement est dans la corbeille",
+        )));
     }
     let pool = &state.pool;
     let out = match req.action.as_str() {
@@ -1143,7 +1203,12 @@ pub async fn decide(
             }
             json!({ "ok": true })
         }
-        _ => return Err(AppError::bad("décision invalide (task, archive, trash)")),
+        _ => {
+            return Err(AppError::bad(tr(
+                "invalid decision (task, archive, trash)",
+                "décision invalide (task, archive, trash)",
+            )));
+        }
     };
     let _ = state.tx.send("refresh".into());
     Ok(Json(out))
@@ -1163,10 +1228,18 @@ pub async fn decide_all(
     State(state): State<AppState>,
     body: Result<Json<DecideAll>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>, AppError> {
-    let Json(req) =
-        body.map_err(|e| AppError::bad(format!("requête invalide : {}", e.body_text())))?;
+    let Json(req) = body.map_err(|e| {
+        let detail = e.body_text();
+        AppError::bad(tr!(
+            "invalid request: {detail}",
+            "requête invalide : {detail}"
+        ))
+    })?;
     if req.action != "archive" {
-        return Err(AppError::bad("action groupée invalide (archive)"));
+        return Err(AppError::bad(tr(
+            "invalid bulk action (archive)",
+            "action groupée invalide (archive)",
+        )));
     }
     let days = past_days(&state, req.days).await?;
     let ids: Vec<i64> = inbox_rows(&state.pool, days)

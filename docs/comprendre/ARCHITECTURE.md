@@ -154,7 +154,7 @@ Authentifiées (cookie) :
 | `GET|PUT /api/settings` | préférences |
 | `GET /api/stream` | SSE `refresh` |
 
-Toutes les réponses d'erreur sont `{ "error": "message en français" }`.
+Toutes les réponses d'erreur sont `{ "error": "message" }`, en anglais ou en français selon le réglage `lang`.
 
 ## Notifications
 

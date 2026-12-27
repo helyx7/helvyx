@@ -376,7 +376,7 @@
       await api(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(body) });
       await refresh({ quiet: true });
       toast(t("« {0} » : {1}.", [task.title, formatDate(due, task.due_all_day ? { weekday: "long", dateOnly: true } : { weekday: "long" })]), {
-        label: t("Annuler"),
+        label: t("Annuler|undo"),
         run: async () => {
           try {
             await api(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(previous) });
@@ -634,7 +634,7 @@
     else hidePendingRows();
     toast(label, {
       key: `task-${action}`,
-      label: t("Annuler"),
+      label: t("Annuler|undo"),
       run: (viaKeyboard = false) => {
         // Past the delay another window may have sent it, even if this page's timer is late (the computer slept).
         if (state.pendingAction?.id !== id || Date.now() >= state.pendingAction.entry.until) {
