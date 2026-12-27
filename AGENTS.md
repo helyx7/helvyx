@@ -58,8 +58,7 @@ cargo run -p helvyx-cli -- serve --port 8799
 
 1. **Aucun secret ni donnée personnelle** dans Git, le chat ou un fichier non ignoré.
 2. **Migrations en ajout seul** : créer `crates/core/migrations-pg/000N_*.sql`. Ne jamais modifier un
-   fichier existant, même un commentaire : sqlx vérifie les sommes de contrôle. `crates/core/migrations/`
-   (ancien schéma SQLite) ne change plus.
+   fichier existant, même un commentaire : sqlx vérifie les sommes de contrôle.
 3. **Une source ne touche jamais SQL** : elle produit des `IncomingItem`, seul `Engine` écrit en base.
 4. **Tout ce qui vient d'Internet est non fiable** : délai maximal, taille bornée, aucune exécution.
 5. **L'API reste derrière l'authentification.** Les seules routes publiques sont celles du routeur

@@ -82,53 +82,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn migration_archives_old_unsorted_items_and_keeps_recent_ones() {
-        // Run the schema up to 0018, then add rows as they were before triage.
-        let mut migrator = sqlx::migrate!("./migrations");
-        let before: Vec<_> = migrator
-            .migrations
-            .iter()
-            .filter(|m| m.version < 19)
-            .cloned()
-            .collect();
-        migrator.migrations = before.into();
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        migrator.run(&pool).await.unwrap();
-        for (id, kind, days_old) in [(1, "event", 30), (2, "event", 1), (3, "document", 30)] {
-            sqlx::query(
-                "INSERT INTO items (id, external_id, kind, title, status, fetched_at)
-                 VALUES (?, ?, ?, 'x', 'new',
-                         strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?))",
-            )
-            .bind(id)
-            .bind(format!("e{id}"))
-            .bind(kind)
-            .bind(format!("-{days_old} days"))
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        let statuses: Vec<(i64, String)> =
-            sqlx::query_as("SELECT id, status FROM items ORDER BY id")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        assert_eq!(
-            statuses,
-            vec![
-                (1, "archived".into()), // old unsorted item: history
-                (2, "new".into()),      // recent: still to sort
-                (3, "new".into()),      // documents never leave their own view
-            ]
-        );
-    }
-
-    #[tokio::test]
     async fn counts_skip_documents_notes_and_sorted_items() {
         let pool = pool().await;
         for (id, kind, status) in [

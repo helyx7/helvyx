@@ -50,7 +50,7 @@ async fn requests_have_a_time_limit_and_setup_has_none() {
     assert_eq!(show(&state.pool, "application_name").await, "helvyx");
     assert_eq!(show(&state.pool, "statement_timeout").await, "8s");
 
-    // What the migrations and the SQLite import run on.
+    // What the migrations run on.
     let setup = db::open(&state.cfg).await.unwrap();
     assert_eq!(show(&setup, "application_name").await, "helvyx");
     assert_eq!(show(&setup, "statement_timeout").await, "0");

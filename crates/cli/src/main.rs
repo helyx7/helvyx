@@ -33,11 +33,6 @@ enum Cmd {
         #[command(subcommand)]
         cmd: UserCmd,
     },
-    /// Move data into the PostgreSQL database.
-    Db {
-        #[command(subcommand)]
-        cmd: DbCmd,
-    },
     /// Manage ingestion sources.
     Source {
         #[command(subcommand)]
@@ -119,18 +114,6 @@ enum UserCmd {
 }
 
 #[derive(Subcommand)]
-enum DbCmd {
-    /// Copy an old SQLite `helvyx.db` into the empty PostgreSQL database.
-    /// Without --apply: does the copy, checks it, and cancels it.
-    ImportSqlite {
-        file: std::path::PathBuf,
-        /// Keep the copy.
-        #[arg(long)]
-        apply: bool,
-    },
-}
-
-#[derive(Subcommand)]
 enum SourceCmd {
     AddLocal {
         name: String,
@@ -166,7 +149,6 @@ async fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Serve { bind, port } => serve(bind, port).await,
         Cmd::User { cmd } => user(cmd).await,
-        Cmd::Db { cmd } => database(cmd).await,
         Cmd::Source { cmd } => source(cmd).await,
         Cmd::Sync { source, quiet } => sync(source, quiet).await,
         Cmd::Doctor { json } => doctor(json).await,
@@ -270,31 +252,6 @@ fn read_password_line(mut input: impl std::io::BufRead) -> Result<String> {
     let mut line = String::new();
     input.read_line(&mut line)?;
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
-}
-
-async fn database(cmd: DbCmd) -> Result<()> {
-    let DbCmd::ImportSqlite { file, apply } = cmd;
-    let cfg = Config::load()?;
-    let pool = db::open(&cfg).await?;
-    let report =
-        helvyx_core::sqlite_import::import(&file, &pool, db::time_zone(&cfg).name(), apply).await?;
-    println!("{:<22} {:>8} {:>8}", "table", "SQLite", "copiées");
-    for t in &report {
-        println!(
-            "{:<22} {:>8} {:>8}  ✓ identique",
-            t.table, t.source, t.copied
-        );
-    }
-    let rows: usize = report.iter().map(|t| t.copied).sum();
-    if apply {
-        println!("\n✓ {rows} lignes importées. Le fichier SQLite n'a pas été modifié : garde-le.");
-    } else {
-        println!(
-            "\nEssai : {rows} lignes copiées et vérifiées, puis annulées. Rien n'est enregistré."
-        );
-        println!("→ arrête le hub, puis relance avec --apply");
-    }
-    Ok(())
 }
 
 /// A new password, from stdin or typed twice. Never from an argument: every user of the

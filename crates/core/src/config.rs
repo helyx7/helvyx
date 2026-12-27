@@ -119,7 +119,7 @@ pub struct DatabaseConfig {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub url: String,
     /// SQLite file of the versions before PostgreSQL; defaults to <data_dir>/helvyx.db.
-    /// Only read, to find data that was not imported yet.
+    /// Only read, to refuse starting empty beside data that was not imported yet.
     pub path: Option<PathBuf>,
 }
 

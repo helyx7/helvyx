@@ -96,8 +96,7 @@ accents, début de mot ou racine française ; colonne `search` calculée par Pos
 PostgreSQL, index GiST (ADR-022).
 
 Migrations : `crates/core/migrations-pg/*.sql`, appliquées par sqlx au démarrage. Ne jamais modifier une
-migration déjà livrée. `crates/core/migrations/` est l'ancien schéma SQLite : il ne change plus et sert à
-`helvyx db import-sqlite`.
+migration déjà livrée.
 
 ## Règles métier
 

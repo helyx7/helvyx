@@ -1679,7 +1679,6 @@ mod tests {
     use chrono::TimeZone;
     use helvyx_core::config::NotificationsConfig;
     use serde_json::Value;
-    use sqlx::sqlite::SqlitePoolOptions;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
@@ -1761,92 +1760,6 @@ mod tests {
         assert!(reminder_due(0, &leads));
         assert!(!reminder_due(5, &leads));
         assert!(!reminder_due(-2, &leads));
-    }
-
-    #[tokio::test]
-    async fn migration_0008_prevents_a_second_overdue_push_after_upgrade() {
-        use sqlx::migrate::Migrator;
-        let file = std::env::temp_dir().join(format!("helvyx-0008-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&file);
-        let old = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect(&format!("sqlite:{}?mode=rwc", file.display()))
-            .await
-            .unwrap();
-        let full = sqlx::migrate!("../core/migrations");
-        let before = Migrator {
-            migrations: std::borrow::Cow::Owned(
-                full.migrations
-                    .iter()
-                    .filter(|m| m.version < 8)
-                    .cloned()
-                    .collect(),
-            ),
-            ..Migrator::DEFAULT
-        };
-        before.run(&old).await.unwrap();
-
-        // Overdue tasks pushed with the old (date-only) key, in the formats the
-        // API ("Z") and the engine ("+00:00", other offsets) store.
-        let due_z = (Utc::now() - Duration::hours(3))
-            .format("%Y-%m-%dT%H:%M:%SZ")
-            .to_string();
-        let due_plus = (Utc::now() - Duration::hours(5)).to_rfc3339();
-        let due_off = (Utc::now() - Duration::hours(2))
-            .with_timezone(&chrono_tz::Europe::Zurich)
-            .to_rfc3339();
-        for (id, due) in [(1, &due_z), (2, &due_plus), (3, &due_off)] {
-            sqlx::query(
-                "INSERT INTO tasks (id, title, due_at, status) VALUES ($1, 'T', $2, 'open')",
-            )
-            .bind(id)
-            .bind(due)
-            .execute(&old)
-            .await
-            .unwrap();
-            let utc = DateTime::parse_from_rfc3339(due)
-                .unwrap()
-                .with_timezone(&Utc);
-            sqlx::query("INSERT INTO notifications (task_id, kind, title, status, dedupe_key) VALUES ($1, 'overdue', 'x', 'sent', $2)")
-                .bind(id)
-                .bind(format!("task:{id}:{}:overdue", utc.date_naive()))
-                .execute(&old)
-                .await
-                .unwrap();
-        }
-        // Overdue but never pushed (server was off): must still get its push.
-        sqlx::query(
-            "INSERT INTO tasks (id, title, due_at, status) VALUES (4, 'Jamais', $1, 'open')",
-        )
-        .bind((Utc::now() - Duration::hours(1)).to_rfc3339())
-        .execute(&old)
-        .await
-        .unwrap();
-
-        full.run(&old).await.unwrap();
-        old.close().await;
-        // The keys must still match once the user has moved to PostgreSQL.
-        let pool = PgPool::connect(&helvyx_core::testdb::url().await)
-            .await
-            .unwrap();
-        helvyx_core::sqlite_import::import(&file, &pool, "Europe/Zurich", true)
-            .await
-            .unwrap();
-        let _ = std::fs::remove_file(&file);
-        let mut cfg = NotificationsConfig::default();
-        cfg.quiet_start.clear();
-        cfg.quiet_end.clear();
-        let notifier = Notifier::with_timezone(cfg, "Europe/Zurich");
-        assert_eq!(
-            enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap(),
-            1
-        );
-        let (task,): (i64,) =
-            sqlx::query_as("SELECT task_id FROM notifications WHERE status = 'pending'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(task, 4);
     }
 
     #[test]

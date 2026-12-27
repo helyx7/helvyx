@@ -101,7 +101,7 @@ pub async fn save_twice_during<T>(
     .expect("the job never waited for the user, or never ended")
 }
 
-/// Migration 0008 and the SQLite import replace the same bad values the same way, and keep the good ones.
+/// Migration 0008 replaces bad values with safe defaults and keeps the good ones.
 #[cfg(test)]
 pub async fn assert_0008_cleaned(pool: &PgPool) {
     let tasks: Vec<(String, String, i64)> =
