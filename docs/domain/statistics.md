@@ -58,8 +58,8 @@ Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/core/s
 - Les événements **archivés comptent** : Helvyx archive seul un événement passé après `past_event_days` ([trash.md](trash.md#délais)).
 - Une occurrence garde son heure locale de fin, comme dans l'Agenda : de 22 h à 6 h, il y a 9 heures la nuit d'octobre où l'on recule l'heure, 7 en mars.
 - `unread_series` compte les séries dont la répétition ne se lit pas en entier (règle inconnue, dates ajoutées une à
-  une). Leur première date compte ; la page dit qu'il manque des heures.
-- La page montre huit lignes par liste, puis la somme des autres.
+  une). Ce qui se lit compte : la première date, et les suivantes si la règle est connue. La page dit qu'il manque des heures.
+- La page montre jusqu'à neuf lignes par liste. À partir de dix, elle montre les huit premières, puis la somme des autres.
 
 ## Les sources
 

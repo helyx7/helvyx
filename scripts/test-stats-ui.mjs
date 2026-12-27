@@ -128,7 +128,11 @@ try {
   psql(`\\c ${DB}\nDELETE FROM tasks;\n${DATA}`);
   let week;
   for (const [period, label, bars] of [["7d", "7 jours", 7], ["30d", "30 jours", 30], ["12w", "12 semaines", 12]]) {
+    // The old figures leave as one strip and the mark slides; then nothing of the movement is left.
+    const other = (await js(`localStorage.getItem("helvyx-stats-period")`) || "30d") !== period;
     await js(`document.querySelector('[data-period="${period}"]').click()`);
+    if (other) check(`${period}: the change of period moves`, await until(() => js(`Boolean(document.querySelector(".stats-periods > .whoosh-indicator") && document.querySelector(".whoosh-stage > .whoosh-ghost"))`), 2000));
+    if (!await until(() => js(`!document.querySelector(".whoosh-stage, .whoosh-indicator")`), 3000)) throw new Error("the movement did not end");
     if (!await until(async () => (await texts('[data-period][aria-pressed="true"]'))[0] === label)) throw new Error(`${period} was not shown`);
     const api = await get(`/api/stats?period=${period}`);
     const p = api.punctuality, c = api.coming;

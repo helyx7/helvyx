@@ -99,8 +99,13 @@ function motion() {
     const text = uncomment(read(`css/${name}`));
     for (const found of text.matchAll(/--(?:dur|ease)-[\w-]*/g)) faults.push(`${name}:${line(text, found.index)}: old token ${found[0]}`);
   }
-  const ownedJs = ["core.js", "shell.js", "navigation.js", "settings.js", "tasks.js", "task-sheet.js", "notifications.js", "palette.js"];
-  for (const name of ownedJs) {
+  // A duration or curve that is defined nowhere: the browser drops the whole transition without a word.
+  const sheets = readdirSync(join(assets, "css")).filter((name) => name.endsWith(".css")).map((name) => [name, uncomment(read(`css/${name}`))]);
+  const known = new Set(sheets.flatMap(([, text]) => [...text.matchAll(/(--[te]-[\w-]+)\s*:/g)].map((found) => found[1])));
+  for (const [name, text] of sheets) for (const found of text.matchAll(/var\((--[te]-[\w-]+)\)/g)) {
+    if (!known.has(found[1])) faults.push(`${name}:${line(text, found.index)}: ${found[1]} is not defined`);
+  }
+  for (const name of readdirSync(join(assets, "js")).filter((name) => name.endsWith(".js") && name !== "motion.js")) {
     const path = join(assets, "js", name);
     if (!existsSync(path)) continue;
     const text = read(`js/${name}`);

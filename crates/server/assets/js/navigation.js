@@ -171,7 +171,7 @@
 
   // Renders a page without touching history.
   async function showView(view, scroll = 0) {
-    commitPendingAction();
+    endPendingUndo();
     if (view === "notes" || view === "documents") notesUI.filter = view;
     if (root.dataset.currentView) animateViewSwitch(root.dataset.currentView, view);
     state.view = view;
@@ -202,7 +202,8 @@
 
   // quiet: background refresh (timer, SSE, after an action). No skeleton, scroll kept,
   // and skipped entirely while the user is typing or has a form open.
-  async function refresh({ quiet = false } = {}) {
+  // background: nobody waits for it, so it lets a running movement end before it draws (superseded, in motion.js).
+  async function refresh({ quiet = false, background = false } = {}) {
     if (quiet && !LIVE_VIEWS.includes(state.view)) return;
     if (quiet && userIsEditing()) {
       state.refreshPending = true; // run once the user is done (see flushPendingRefresh)
@@ -218,6 +219,7 @@
       : null;
     const focusKey = quiet ? focusSignature(document.activeElement) : null;
     state.quietRefresh = quiet;
+    state.backgroundRefresh = background;
     const loaders = {
       today: viewToday,
       tasks: viewTasks,

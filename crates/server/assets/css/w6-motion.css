@@ -253,9 +253,9 @@ dialog { overscroll-behavior: contain; }
 .whoosh-stage { position: relative; overflow: clip; contain: layout style; min-width: 0; background: var(--page); }
 .whoosh-ghost { position: absolute; inset: 0 0 auto 0; width: 100%; max-height: 100dvh; overflow: clip; pointer-events: none; user-select: none; margin: 0; z-index: 1; }
 .whoosh-title { display: inline-block; overflow: clip; }
-.agenda-views { position: relative; isolation: isolate; }
-.agenda-views > button { position: relative; z-index: 1; }
-.agenda-views > button[aria-pressed="true"].is-sliding-bg { background: transparent; }
+:is(.agenda-views, .stats-periods) { position: relative; isolation: isolate; }
+:is(.agenda-views, .stats-periods) > button { position: relative; z-index: 1; }
+:is(.agenda-views, .stats-periods) > button[aria-pressed="true"].is-sliding-bg { background: transparent; }
 .whoosh-indicator { position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none; background: var(--ink); transform-origin: left center; }
 
 /* Charts draw once when Statistiques opens. */

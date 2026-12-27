@@ -22,6 +22,7 @@
 .is-dense .ink-bar i { width: 72%; }
 /* A date can be wider than its bar: it never widens the column. The last one ends with the chart. */
 .is-lead.is-done .ink-day { grid-template-columns: minmax(0, 1fr); }
+.is-lead.is-done .is-today .ink-bar { box-shadow: 0 2px 0 var(--ink); } /* the bold date already says it */
 .is-dense .ink-day:last-child .ink-name { justify-self: end; }
 
 /* ---------- The days to come ---------- */

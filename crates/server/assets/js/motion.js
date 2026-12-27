@@ -27,6 +27,7 @@
   let viewEnterObserver = null;
   function animateViewSwitch(from, to) {
     const page = document.getElementById("pageView");
+    if (from !== to) chartsSeen = false;
     viewEnterObserver?.disconnect();
     page.classList.remove(...VIEW_ENTER);
     if (prefersReduced()) return;
@@ -136,10 +137,43 @@
     return raw.endsWith("ms") ? value : value * 1000;
   };
 
-  // 7. Whoosh: Agenda day/period strip (next/prev/today) and layout morph (Month/Week/Day/List).
-  // Reusable for Statistics period switches and Today date changes.
+  // Drawing a page takes longer than a frame, and a movement that runs meanwhile would stop. So the page that the user asked
+  // for is drawn in two frames, and one that comes from the background waits for the end of the movements.
+  const nextPaint = () => new Promise((done) => {
+    const limit = setTimeout(done, 100); // a hidden tab paints nothing
+    requestAnimationFrame(() => setTimeout(() => { clearTimeout(limit); done(); }));
+  });
+  const drawsInSteps = () => !prefersReduced() && !document.hidden && (!state.quietRefresh || Boolean(nextWhoosh));
+  async function motionIdle() {
+    const short = document.getAnimations().filter((anim) => anim.playState === "running" && Number(anim.effect?.getComputedTiming().endTime) <= 500);
+    await Promise.race([Promise.allSettled(short.map((anim) => anim.finished)), new Promise((done) => setTimeout(done, 500))]);
+  }
+  // Asked by a page between reading its data and drawing it: does a newer refresh own the page?
+  async function superseded(seq) {
+    if (seq === state.refreshSeq && state.backgroundRefresh) await motionIdle();
+    return seq !== state.refreshSeq;
+  }
+  // `shell` holds an empty box, `content` gives what goes in it. False when another page took the place in between.
+  async function drawInSteps(page, shell, selector, content) {
+    clearTimeout(skeletonTimer); // the page is here: a late skeleton must not replace it
+    const steps = drawsInSteps();
+    cancelWhoosh();
+    page.innerHTML = shell;
+    const box = page.querySelector(selector);
+    const enter = steps ? leaveWhoosh(box) : null;
+    if (steps) await nextPaint();
+    if (!box.isConnected) return false;
+    box.innerHTML = content();
+    enter?.();
+    return true;
+  }
+
+  // 7. Whoosh: another day or period (Agenda, Statistiques) goes by as one strip, another layout of the Agenda fades while the
+  // days travel to their new place. The old content leaves with the first frame, the new one comes with the second.
   const AGENDA_MODES = ["day", "week", "month", "list"];
-  let agendaSlide = null; // { kind: "day"|"layout", step, until, snap }
+  const WHOOSH_BOX = ":is(.agenda, .stats-content):not(.whoosh-ghost)";
+  const WHOOSH_CHOICE = "#pageView :is(.agenda-views, .stats-periods)";
+  let nextWhoosh = null; // { kind: "day"|"layout", step, until, snap }: what the last click asked for
   let whooshAnims = [];
   let whooshCleanup = null;
   let chartsSeen = false; // the charts of this visit of Statistiques are drawn already
@@ -151,177 +185,96 @@
     whooshCleanup = null;
   }
 
-  function snapshotAgenda() {
-    const page = document.getElementById("pageView");
-    const agenda = page?.querySelector(".agenda:not(.whoosh-ghost)");
-    if (!agenda) return null;
-    const rect = agenda.getBoundingClientRect();
-    const ghost = agenda.cloneNode(true);
-    ghost.removeAttribute("id");
+  // Where the chosen button of a segmented choice is: the mark slides from the old place to the new one.
+  function chosenTab(group) {
+    const button = group?.querySelector('[aria-pressed="true"]');
+    if (!button) return null;
+    const [from, box] = [group.getBoundingClientRect(), button.getBoundingClientRect()];
+    return { button, left: box.left - from.left, top: box.top - from.top, width: button.offsetWidth, height: button.offsetHeight, radius: getComputedStyle(button).borderRadius };
+  }
+  const agendaDays = (box) => [...box.querySelectorAll(".agenda-day")].map((el) => [el.classList.contains("is-today") ? "today" : el.id, el]);
+
+  function snapshotWhoosh() {
+    // Between the two frames the new box is still empty: the old content is what the user sees.
+    const box = document.querySelector(`#pageView ${WHOOSH_BOX}:not(:empty)`) || document.querySelector("#pageView .whoosh-ghost");
+    if (!box) return null;
+    const rect = box.getBoundingClientRect();
+    const ghost = box.cloneNode(true);
     ghost.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
     ghost.setAttribute("aria-hidden", "true");
     ghost.inert = true;
     ghost.classList.add("whoosh-ghost");
-    const shared = new Map();
-    const collect = (selector, keyOf) => {
-      agenda.querySelectorAll(selector).forEach((el) => {
-        const key = keyOf(el);
-        if (key && !shared.has(key)) shared.set(key, el.getBoundingClientRect());
-      });
-    };
-    collect(".agenda-day.is-today", () => "today");
-    collect(".agenda-day[id]", (el) => el.id);
-    const views = page.querySelector(".agenda-views");
-    const activeTab = views?.querySelector('[aria-pressed="true"]');
-    const tabRect = activeTab && views ? {
-      left: activeTab.getBoundingClientRect().left - views.getBoundingClientRect().left,
-      top: activeTab.getBoundingClientRect().top - views.getBoundingClientRect().top,
-      width: activeTab.offsetWidth,
-      height: activeTab.offsetHeight,
-    } : null;
-    return { ghost, height: Math.ceil(rect.height), width: Math.ceil(rect.width), shared, tabRect };
+    return { ghost, height: Math.ceil(rect.height), width: Math.ceil(rect.width), days: new Map(agendaDays(box).map(([key, el]) => [key, el.getBoundingClientRect()])), tab: chosenTab(document.querySelector(WHOOSH_CHOICE)) };
   }
 
-  function playWhoosh(agenda, { kind, step, snap }) {
-    cancelWhoosh();
-    if (prefersReduced() || !agenda) return;
+  // First frame: the old content, the title and the mark start. Returns what the second frame does once the box is filled.
+  function leaveWhoosh(box) {
+    const asked = nextWhoosh;
+    nextWhoosh = null;
     const duration = cssMs("--t-whoosh");
+    if (!asked?.snap || performance.now() > asked.until || !duration) return null;
+    const { kind, step, snap } = asked;
     const outMs = cssMs("--t-page-out");
-    const moveEase = cssToken("--e-move") || "cubic-bezier(.65, 0, .35, 1)";
-    const inEase = cssToken("--e-in") || "cubic-bezier(.22, 1, .36, 1)";
-    const outEase = cssToken("--e-out") || "cubic-bezier(.4, 0, 1, 1)";
-    if (!duration) return;
-
-    const parent = agenda.parentElement;
-    if (!parent) return;
+    const [moveEase, inEase, outEase] = ["--e-move", "--e-in", "--e-out"].map(cssToken);
+    const dir = step > 0 ? 1 : -1;
+    const travel = Math.min(240, Math.round(snap.width * 0.25));
+    const tab = chosenTab(document.querySelector(WHOOSH_CHOICE)); // read before anything changes
     const stage = document.createElement("div");
     stage.className = "whoosh-stage";
-    const newHeight = Math.ceil(agenda.getBoundingClientRect().height);
-    const keepHeight = Math.max(snap?.height || 0, newHeight);
-    if (keepHeight) stage.style.minHeight = `${keepHeight}px`;
-    parent.insertBefore(stage, agenda);
-    stage.appendChild(agenda);
-    if (snap?.ghost) stage.appendChild(snap.ghost);
+    stage.style.minHeight = `${snap.height}px`;
+    box.replaceWith(stage);
+    stage.append(box, snap.ghost);
 
-    const anims = [];
-    let slideIndicator = null;
-    let activeBtn = null;
-    if (kind === "day") {
-      const dir = step > 0 ? 1 : -1;
-      const travel = Math.min(240, Math.round((snap?.width || agenda.getBoundingClientRect().width || 600) * 0.25));
-      if (snap?.ghost) {
-        anims.push(snap.ghost.animate(
-          [{ transform: "translateX(0)", opacity: 1 }, { transform: `translateX(${-dir * travel}px)`, opacity: 0 }],
-          { duration, easing: moveEase, fill: "forwards" },
-        ));
-      }
-      anims.push(agenda.animate(
-        [{ transform: `translateX(${dir * travel}px)`, opacity: 0 }, { transform: "translateX(0)", opacity: 1 }],
-        { duration, easing: moveEase, fill: "none" },
-      ));
-      const title = document.querySelector("#pageView .agenda-title");
-      if (title) {
-        anims.push(title.animate(
-          [{ transform: `translateX(${dir * 12}px)`, opacity: 0 }, { transform: "translateX(0)", opacity: 1 }],
-          { duration, easing: moveEase, fill: "none" },
-        ));
-      }
-    } else {
-      // Layout change: old ghost fades out in 120 ms, new content fades in after it (320 ms total);
-      // shared elements (today, matching days, matching events) travel from old rect to new rect.
-      if (snap?.ghost) {
-        anims.push(snap.ghost.animate(
-          [{ opacity: 1 }, { opacity: 0 }],
-          { duration: outMs, easing: outEase, fill: "forwards" },
-        ));
-      }
-      anims.push(agenda.animate(
-        [{ opacity: 0 }, { opacity: 1 }],
-        { duration: Math.max(0, duration - outMs), delay: outMs, easing: inEase, fill: "backwards" },
-      ));
-      if (snap?.shared?.size) {
-        const move = (selector, keyOf) => {
-          agenda.querySelectorAll(selector).forEach((el) => {
-            const oldRect = snap.shared.get(keyOf(el));
-            if (!oldRect) return;
-            const now = el.getBoundingClientRect();
-            const dx = oldRect.left - now.left;
-            const dy = oldRect.top - now.top;
-            if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-            anims.push(el.animate(
-              [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }],
-              { duration, easing: moveEase, fill: "none" },
-            ));
-          });
-        };
-        move(".agenda-day.is-today", () => "today");
-        move(".agenda-day[id]", (el) => el.id);
-      }
-      const views = document.querySelector("#pageView .agenda-views");
-      activeBtn = views?.querySelector('[aria-pressed="true"]');
-      if (views && activeBtn && snap?.tabRect) {
-        const viewsRect = views.getBoundingClientRect();
-        const nowRect = activeBtn.getBoundingClientRect();
-        const toLeft = nowRect.left - viewsRect.left;
-        const toTop = nowRect.top - viewsRect.top;
-        const toWidth = activeBtn.offsetWidth;
-        const toHeight = activeBtn.offsetHeight;
-        slideIndicator = document.createElement("span");
-        slideIndicator.className = "whoosh-indicator";
-        slideIndicator.setAttribute("aria-hidden", "true");
-        slideIndicator.style.width = `${toWidth}px`;
-        slideIndicator.style.height = `${toHeight}px`;
-        slideIndicator.style.transform = `translate(${toLeft}px, ${toTop}px)`;
-        slideIndicator.style.borderRadius = getComputedStyle(activeBtn).borderRadius;
-        activeBtn.classList.add("is-sliding-bg");
-        views.prepend(slideIndicator);
-        const sx = snap.tabRect.width / Math.max(1, toWidth);
-        anims.push(slideIndicator.animate(
-          [
-            { transform: `translate(${snap.tabRect.left}px, ${snap.tabRect.top}px) scaleX(${sx})` },
-            { transform: `translate(${toLeft}px, ${toTop}px) scaleX(1)` },
-          ],
-          { duration, easing: moveEase, fill: "forwards" },
-        ));
-      }
+    const leaving = kind === "day"
+      ? snap.ghost.animate([{ transform: "translateX(0)", opacity: 1 }, { transform: `translateX(${-dir * travel}px)`, opacity: 0 }], { duration, easing: moveEase, fill: "forwards" })
+      : snap.ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: outMs, easing: outEase, fill: "forwards" });
+    const anims = whooshAnims = [leaving];
+    const title = kind === "day" && document.querySelector("#pageView :is(.agenda-title, .page-head:has(.stats-periods) .page-subtitle)");
+    if (title) anims.push(title.animate([{ transform: `translateX(${dir * 12}px)`, opacity: 0 }, { transform: "translateX(0)", opacity: 1 }], { duration, easing: moveEase }));
+    let mark = null;
+    if (tab && snap.tab && (Math.abs(tab.left - snap.tab.left) >= 1 || Math.abs(tab.top - snap.tab.top) >= 1)) {
+      mark = document.createElement("span");
+      mark.className = "whoosh-indicator";
+      mark.setAttribute("aria-hidden", "true");
+      Object.assign(mark.style, { width: `${tab.width}px`, height: `${tab.height}px`, borderRadius: tab.radius });
+      tab.button.classList.add("is-sliding-bg");
+      tab.button.parentElement.append(mark);
+      anims.push(mark.animate([
+        { transform: `translate(${snap.tab.left}px, ${snap.tab.top}px) scaleX(${snap.tab.width / Math.max(1, tab.width)})` },
+        { transform: `translate(${tab.left}px, ${tab.top}px) scaleX(1)` },
+      ], { duration, easing: moveEase, fill: "forwards" }));
     }
-
-    const cleanup = () => {
-      snap?.ghost?.remove();
-      slideIndicator?.remove();
-      activeBtn?.classList.remove("is-sliding-bg");
-      if (stage.isConnected && agenda.parentElement === stage) {
-        stage.parentElement.insertBefore(agenda, stage);
-        stage.remove();
-      }
-      whooshAnims = [];
-      whooshCleanup = null;
+    const cleanup = whooshCleanup = () => {
+      snap.ghost.remove();
+      mark?.remove();
+      tab?.button.classList.remove("is-sliding-bg");
+      if (stage.isConnected) stage.replaceWith(box);
     };
-    whooshAnims = anims;
-    whooshCleanup = cleanup;
-    Promise.allSettled(anims.map((anim) => anim.finished)).then(() => {
-      if (whooshCleanup === cleanup) cleanup();
-    });
+
+    return () => {
+      if (whooshCleanup !== cleanup) return;
+      if (kind === "day") {
+        const entering = box.animate([{ transform: `translateX(${dir * travel}px)`, opacity: 0 }, { transform: "translateX(0)", opacity: 1 }], { duration, easing: moveEase });
+        entering.currentTime = leaving.currentTime; // one strip: both halves are at the same place of the way
+        anims.push(entering);
+      } else {
+        const moved = agendaDays(box).map(([key, el]) => [el, snap.days.get(key), el.getBoundingClientRect()]);
+        anims.push(box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: Math.max(0, duration - outMs), delay: outMs, easing: inEase, fill: "backwards" }));
+        moved.forEach(([el, old, now]) => {
+          if (!old || (Math.abs(old.left - now.left) < 1 && Math.abs(old.top - now.top) < 1)) return;
+          anims.push(el.animate([{ transform: `translate(${old.left - now.left}px, ${old.top - now.top}px)` }, { transform: "none" }], { duration, easing: moveEase }));
+        });
+      }
+      Promise.allSettled(anims.map((anim) => anim.finished)).then(() => { if (whooshCleanup === cleanup) cancelWhoosh(); });
+    };
   }
 
-  const pageMotion = new MutationObserver(() => {
-    const page = document.getElementById("pageView");
-    if (state.view !== "stats") chartsSeen = false;
-    else if (!chartsSeen && page.querySelector(".stats-grid")) {
-      chartsSeen = true;
-      if (!state.quietRefresh && !prefersReduced()) page.querySelectorAll(".ink-days, .hm-grid, .cat-bar, .meter").forEach((chart) => chart.classList.add("is-drawing"));
-    }
-    const agenda = agendaSlide && page.querySelector(".agenda");
-    if (!agenda) return;
-    const pending = agendaSlide;
-    agendaSlide = null;
-    if (performance.now() < pending.until) playWhoosh(agenda, pending);
-  });
-  // The page container is drawn again at each login.
-  new MutationObserver(() => {
-    const page = document.getElementById("pageView");
-    if (page) pageMotion.observe(page, { childList: true });
-  }).observe(root, { childList: true });
+  // The charts draw themselves once for each visit of Statistiques.
+  function drawCharts(page) {
+    if (chartsSeen || prefersReduced()) return;
+    chartsSeen = true;
+    page.querySelectorAll(".ink-days, .meter").forEach((chart) => chart.classList.add("is-drawing"));
+  }
 
   /* 1. Press: every button, tab, row and tick gives way at pointer down, Enter or Space. */
 const PRESS_TARGET = 'button, summary, [role="button"], [role="tab"], [role="option"], .segmented label, .pick-chip, .agenda-toggle, .link-chip';
@@ -492,8 +445,8 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
   document.addEventListener("click", (event) => {
     const box = (event.target.closest("button, a, summary, label, [role=button]") || event.target).getBoundingClientRect();
     caller = box.width ? { x: box.left + box.width / 2, y: box.top + box.height / 2, at: performance.now() } : null;
-    const snap = state.view === "calendar" && event.target.closest(".agenda-nav, .agenda-views, .agenda-back") ? snapshotAgenda() : null;
-    beforeClick = { pending: state.pendingAction, day: agendaDay().getTime(), mode: state.agendaMode, snap };
+    const snap = !prefersReduced() && event.target.closest(".agenda-nav, .agenda-views, .agenda-back, .stats-periods") ? snapshotWhoosh() : null;
+    beforeClick = { pending: state.pendingAction, day: agendaDay().getTime(), mode: state.agendaMode, period: statPeriod(), snap };
   }, { capture: true, passive: true });
   document.addEventListener("click", (event) => {
     if (prefersReduced()) return;
@@ -501,14 +454,15 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
     if (pending && pending !== beforeClick.pending) {
       if (taskRows(pending.id).length) moveRows(pending, "is-leaving");
       else if (hideRowsAfterLeave) { hideRowsAfterLeave = false; hidePendingRows(); }
-    } else if (!pending && beforeClick.pending && event.target.closest(".toast-action")) moveRows(beforeClick.pending, "is-returning");
+    } else if (!pending && beforeClick.pending && event.target.closest(".toast-action")) beforeClick.pending.entries.forEach((entry) => moveRows(entry, "is-returning"));
     event.target.closest("[data-agenda-tick]")?.classList.add("is-ticked");
     const modeChanged = state.agendaMode !== beforeClick.mode;
     const dayStep = agendaDay().getTime() - beforeClick.day;
     const step = modeChanged ? AGENDA_MODES.indexOf(state.agendaMode) - AGENDA_MODES.indexOf(beforeClick.mode) : dayStep;
-    if (step && state.view === "calendar") {
-      agendaSlide = { kind: modeChanged ? "layout" : "day", step, until: performance.now() + 800, snap: beforeClick.snap };
-    }
+    const order = STAT_PERIODS.map(([key]) => key);
+    const periodStep = order.indexOf(statPeriod()) - order.indexOf(beforeClick.period);
+    if (step && state.view === "calendar") nextWhoosh = { kind: modeChanged ? "layout" : "day", step, until: performance.now() + 800, snap: beforeClick.snap };
+    else if (periodStep && state.view === "stats") nextWhoosh = { kind: "day", step: periodStep, until: performance.now() + 800, snap: beforeClick.snap };
   }, { passive: true });
 
   // 5. Centered panel (rules.md, section 9): one modal rectangle at a time, focus returned on close, no prototype patching.

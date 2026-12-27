@@ -1140,12 +1140,12 @@ try {
         await edit(trip.id); seen.trip = await hint();
         await set({ location: "Gare" }); await save();
         seen.tripKept = (await stored(`Trajet ${width}`))?.span;
-        // The error is on screen, wherever the form was scrolled.
+        // The words of the error are on screen, wherever the form was scrolled.
         await edit(trip.id);
         await set({ title: "" });
         await evaluate(`document.querySelectorAll("#eventDialog, #eventDialog *").forEach((el) => { el.scrollTop = 0; })`);
         await save();
-        seen.error = await evaluate(`(() => { const box = document.querySelector("#eventDialog #editorError"); const r = box.getBoundingClientRect(); const top = document.elementFromPoint(r.left + 5, r.top + r.height / 2); return box.textContent + (box.contains(top) ? " (on screen)" : " (hidden)"); })()`);
+        seen.error = await evaluate(`(() => { const box = document.querySelector("#eventDialog #editorError"); const words = document.createRange(); words.selectNodeContents(box); const r = words.getBoundingClientRect(); const top = document.elementFromPoint(r.left + 5, r.top + r.height / 2); return box.textContent + (box.contains(top) ? " (on screen)" : " (hidden)"); })()`);
         await evaluate(`(() => { const d = document.querySelector("#eventDialog"); delete d.querySelector("form").dataset.dirty; d.close(); })()`);
         const expected = { says: "Finit le lendemain, dimanche 11 août.", created: "8/10 22:00 - 8/11 02:00", opened: "Finit le lendemain, dimanche 11 août.", kept: "8/10 22:00 - 8/11 02:00", sameDay: "", shortened: "8/10 22:00 - 8/10 23:30", lengthened: "8/10 22:00 - 8/11 01:00", trip: "Finit le jeudi 22 août.", tripKept: "8/20 09:00 - 8/22 17:00", error: "Donne un titre à l’événement. (on screen)" };
         record(`event-form-${width}`, { ok: Object.keys(expected).every((name) => seen[name] === expected[name]), wrong: Object.keys(expected).filter((name) => seen[name] !== expected[name]).map((name) => [name, seen[name], expected[name]]) });

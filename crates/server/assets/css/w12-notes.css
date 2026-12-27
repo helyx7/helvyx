@@ -27,7 +27,7 @@
 .notes-bar-item { display: contents; }
 .notes-bar .note-status { flex: 1 1 120px; min-width: 0; margin: 0; font: 13px/18px var(--font); overflow: visible; overflow-wrap: anywhere; white-space: normal; }
 .panel-toggle { flex: none; gap: var(--space-1); }
-.panel-toggle svg { width: 18px; height: 18px; transition: transform var(--t-touch) var(--e-in); }
+.panel-toggle svg { width: 18px; height: 18px; transition: transform var(--t-press-out) var(--e-in); }
 #noteDetailsToggle { margin-inline-start: auto; }
 .notes-layout[data-list="closed"] #notesListToggle svg, .notes-layout[data-details="closed"] #noteDetailsToggle svg { transform: rotate(180deg); }
 .notes-body { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
@@ -80,6 +80,7 @@
   .notes-layout[data-kind="note"] { --bar: 88px; } .notes-bar .note-status { order: 1; flex-basis: 100%; }
   .notes-main, .notes-details { grid-area: 1 / 1; }
   .notes-details { justify-self: end; width: min(360px, 100%); background: var(--raised); }
+  .notes-layout.has-active[data-details="open"] .notes-body::before { content: ""; z-index: 1; grid-area: 1 / 1; align-self: stretch; background: var(--veil); }
 }
 
 /* ---------- Desktop: three panels ---------- */
@@ -90,20 +91,25 @@
   .notes-layout:is([data-kind="note"], [data-kind="markdown"], [data-kind="word"]) > .notes-center { max-width: 1120px; }
   .notes-details-title { display: none; }
 }
+/* The browser's own PDF toolbar needs about 520 px. */
+@media (min-width: 1200px) and (max-width: 1359px) {
+  .notes-layout[data-kind="pdf"][data-list="open"] { grid-template-columns: 300px minmax(0, 1fr); column-gap: 24px; }
+  .notes-layout.has-active[data-kind="pdf"][data-details="open"] .notes-body { grid-template-columns: minmax(0, 1fr) 280px; column-gap: 24px; }
+}
 @media (min-width: 1800px) {
   .notes-layout { grid-template-columns: 420px minmax(0, 1fr); column-gap: 40px; }
   .notes-layout.has-active[data-details="open"] .notes-body { grid-template-columns: minmax(0, 1fr) 380px; column-gap: 40px; }
 }
 
 /* A panel arrives with transform and opacity. One that lies over the text also leaves with them. */
-.notes-details { translate: none; transition: opacity var(--t-in) var(--e-in), translate var(--t-in) var(--e-in); }
-.notes-list { transition: opacity var(--t-in) var(--e-in), translate var(--t-in) var(--e-in); }
-.notes-filter-panel { transition: opacity var(--t-in) var(--e-in), translate var(--t-in) var(--e-in); }
+.notes-details { translate: none; transition: opacity var(--t-panel-in) var(--e-in), translate var(--t-panel-in) var(--e-in); }
+.notes-list { transition: opacity var(--t-panel-in) var(--e-in), translate var(--t-panel-in) var(--e-in); }
+.notes-filter-panel { transition: opacity var(--t-panel-in) var(--e-in), translate var(--t-panel-in) var(--e-in); }
 @starting-style { .is-rolling .notes-details { opacity: 0; translate: var(--from); } }
 @media (min-width: 768px) { @starting-style { .is-rolling > .notes-list { opacity: 0; translate: -24px 0; } } }
 @starting-style { .notes-filter-panel { opacity: 0; translate: 0 -8px; } }
 @media (max-width: 1199px) {
-  .notes-details { transition: opacity var(--t-out) var(--e-out), translate var(--t-out) var(--e-out), display var(--t-out) allow-discrete; }
-  .notes-layout.has-active[data-details="open"] .notes-details { transition-duration: var(--t-in); }
+  .notes-details { transition: opacity var(--t-panel-out) var(--e-out), translate var(--t-panel-out) var(--e-out), display var(--t-panel-out) allow-discrete; }
+  .notes-layout.has-active[data-details="open"] .notes-details { transition-duration: var(--t-panel-in); }
   .notes-layout[data-details="closed"] .notes-details { opacity: 0; translate: var(--from); }
 }

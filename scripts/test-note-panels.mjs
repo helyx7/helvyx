@@ -262,6 +262,7 @@ try {
     const place = await js(`(() => { const box = document.getElementById("noteDetails").getBoundingClientRect(); return [document.getElementById("noteMain").offsetWidth, Math.round(innerWidth - box.right), Math.round(innerHeight - box.bottom), Math.round(box.width)]; })()`);
     check(`${width} px: the details come from the ${where}, the text keeps its width`, place[0] === text && (where === "bottom" ? place[2] === 0 && place[3] === width : place[1] >= 0 && place[1] < 60 && place[3] <= 360), place);
     await key("Tab");
+    check(`${width} px: the text behind the details is dimmed`, await js(`(() => { const [box, pseudo] = innerWidth < 768 ? ["#knowledgeView", "::after"] : [".notes-body", "::before"]; const veil = getComputedStyle(document.querySelector(box), pseudo); return parseFloat(veil.height) > 200 && !/, 0\\)$|transparent/.test(veil.backgroundColor); })()`));
     check(`${width} px: Tab goes into the details`, await js(`document.getElementById("noteDetails").contains(document.activeElement)`));
     const hit = await js(`[...document.querySelectorAll("#noteDetails :is(input, select, button)")].filter((box) => { const at = box.getBoundingClientRect(); const top = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2); return at.bottom < innerHeight && !box.contains(top); }).map((box) => box.id).join()`);
     check(`${width} px: nothing lies over the details`, hit === "", hit);

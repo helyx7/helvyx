@@ -290,7 +290,7 @@
       recentTasks(),
       optionalApi("/api/events/past"),
     ]);
-    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
+    if (await superseded(seq)) return; // a newer refresh owns the page
     state.events = events;
     setPastEvents(pastEvents);
     state.allTasks = tasks;
@@ -333,20 +333,21 @@
       </div>
       ${caps.write ? `<button class="btn new-task-action" type="button" onclick="HelvyxUI.openEventDialog()">${icons.add}<span>${t("Nouvel événement")}</span></button>` : ""}`;
     // Phone: this week starts at today, the days before are one tap away.
-    const past = PHONE.matches ? days.filter((day) => day.getTime() < today && days.at(-1).getTime() >= today) : [];
-    const pastDays = past.map(dayHtml).join("");
-    const body = `${pastDays ? `<details class="past-days"><summary>${t("Jours passés")}</summary><div class="grid gap-2 pt-2">${pastDays}</div></details>` : ""}${days.slice(past.length).map(dayHtml).join("")}`;
+    const weekGrid = () => {
+      const past = PHONE.matches ? days.filter((day) => day.getTime() < today && days.at(-1).getTime() >= today) : [];
+      const pastDays = past.map(dayHtml).join("");
+      return `${pastDays ? `<details class="past-days"><summary>${t("Jours passés")}</summary><div class="grid gap-2 pt-2">${pastDays}</div></details>` : ""}${days.slice(past.length).map(dayHtml).join("")}`;
+    };
     const chips = `<nav class="agenda-chips mb-3 grid grid-cols-[repeat(7,minmax(44px,1fr))] gap-1 overflow-x-auto tablet:hidden" aria-label="${t("Jours de la semaine")}">${days.map((day, index) => {
       const isToday = day.getTime() === today;
       const name = dateText(day, { weekday: "short" }).replace(".", "");
-      return `<button type="button" class="agenda-chip grid min-h-11 min-w-0 focus-visible:-outline-offset-3 justify-items-center gap-0.5 rounded-ctl border-0 bg-card px-0.5 py-2 text-ink2" aria-label="${esc(capitalize(name))} ${day.getDate()}" onclick="const day = document.getElementById('agenda-day-${day.getDay() || 7}'); day?.closest('details')?.setAttribute('open', ''); day?.scrollIntoView({ block: 'start', behavior: document.documentElement.classList.contains('reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })"><span class="type-meta">${esc(name)}</span><strong class="font-display text-[18px]/6 font-medium ${isToday ? "rounded-small bg-fill px-2 text-fill-ink" : "text-ink"}">${day.getDate()}</strong></button>`;
+      return `<button type="button" class="agenda-chip grid min-h-11 min-w-0 focus-visible:-outline-offset-3 justify-items-center gap-0.5 rounded-ctl border-0 bg-card px-0.5 py-2 text-ink2" aria-label="${esc(capitalize(name))} ${day.getDate()}" data-chip="agenda-day-${day.getDay() || 7}"><span class="type-meta">${esc(name)}</span><strong class="font-display text-[18px]/6 font-medium ${isToday ? "rounded-small bg-fill px-2 text-fill-ink" : "text-ink"}">${day.getDate()}</strong></button>`;
     }).join("")}</nav>`;
     const weekInRange = events.filter((event) => inWeek(occStart(event)));
     const allCalendarsHidden = hiddenCalendars().size > 0 && weekInRange.length > 0 && !visibleEvents(weekInRange).length && !weekTasks.length;
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     const [before, now, after] = inDay ? [t("Jour précédent"), t("Aujourd’hui"), t("Jour suivant")] : inMonth ? [t("Mois précédent"), t("Ce mois"), t("Mois suivant")] : [t("Semaine précédente"), t("Cette semaine"), t("Semaine suivante")];
-    const shown = inMonth ? monthGrid(days, chosen, weekEvents, weekTasks) : inDay ? dayGrid(chosen, weekEvents, weekTasks, linkedItems) : body;
-    page.innerHTML = `${pageHeader(t("Agenda"), "", actions)}
+    const shell = `${pageHeader(t("Agenda"), "", actions)}
       <div class="agenda-bars"><div class="agenda-toolbar flex flex-wrap items-center gap-x-5 gap-y-2">
         ${inDay && state.agendaFrom ? `<button class="btn agenda-back" type="button" onclick="HelvyxUI.backToMonth()">${icons.chevronLeft}<span>${t("Retour au mois")}</span></button>` : ""}
         <div class="agenda-nav flex items-center gap-2">
@@ -359,7 +360,20 @@
       </div>
       ${calendarFilterBar(calendars)}</div>
       ${inMonth || inDay ? "" : chips}
-      <div class="agenda agenda-${mode} ${mode === "week" ? "grid gap-2 tablet:grid-cols-[repeat(4,minmax(0,1fr))] wide:grid-cols-[repeat(7,minmax(0,1fr))]" : mode === "list" ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,380px),1fr))] items-start gap-4" : ""}">${allCalendarsHidden ? `<section class="panel">${emptyHtml(t("Tous les agendas sont masqués"), t("Affiche un agenda depuis le filtre ci-dessus pour voir ses événements."), t("Tout afficher"), () => showAllCalendars())}</section>` : shown || `<section class="panel">${emptyHtml(t("Rien de prévu cette semaine"), t("Les calendriers Moodle et Outlook apparaissent après leur synchronisation."), t("Ajouter une tâche"), () => openTaskComposer())}</section>`}</div>`;
+      <div class="agenda agenda-${mode} ${mode === "week" ? "grid gap-2 tablet:grid-cols-[repeat(4,minmax(0,1fr))] wide:grid-cols-[repeat(7,minmax(0,1fr))]" : mode === "list" ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,380px),1fr))] items-start gap-4" : ""}"></div>`;
+    const content = () => {
+      const shown = inMonth ? monthGrid(days, chosen, weekEvents, weekTasks) : inDay ? dayGrid(chosen, weekEvents, weekTasks, linkedItems) : weekGrid();
+      return allCalendarsHidden ? `<section class="panel">${emptyHtml(t("Tous les agendas sont masqués"), t("Affiche un agenda depuis le filtre ci-dessus pour voir ses événements."), t("Tout afficher"), () => showAllCalendars())}</section>` : shown || `<section class="panel">${emptyHtml(t("Rien de prévu cette semaine"), t("Les calendriers Moodle et Outlook apparaissent après leur synchronisation."), t("Ajouter une tâche"), () => openTaskComposer())}</section>`;
+    };
+    const hours = () => page.querySelector(`[data-hours="${isoDate(chosen)}"] ul`);
+    const aside = hours()?.scrollLeft; // read before the old hours leave
+    if (!await drawInSteps(page, shell, ".agenda", content)) return;
+    if (aside && hours()) hours().scrollLeft = aside;
+    page.querySelectorAll("[data-chip]").forEach((chip) => chip.addEventListener("click", () => {
+      const day = document.getElementById(chip.dataset.chip);
+      day?.closest("details")?.setAttribute("open", "");
+      day?.scrollIntoView({ block: "start", behavior: prefersReduced() ? "auto" : "smooth" });
+    }));
     hydrateMarkdown(page);
     rememberOpen(page, ".past-days", "pastDaysOpen");
     if (state.focusEvent) {

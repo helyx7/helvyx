@@ -51,33 +51,37 @@
   const icon = (body) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
   const icons = {
     helvyx: '<svg viewBox="0 0 40 40" aria-hidden="true"><path fill="var(--ink)" d="M0 0h40v40H0z"/><path fill="var(--leaf)" d="M6 7h12v1.500h-2.500V19h9V8.500H22V7h12v1.500h-2.500v23H34V33H22v-1.500h2.500V20.500h-9v11H18V33H6v-1.500h2.500v-23H6z"/><circle cx="20" cy="19.700" r="4" fill="var(--sun)"/></svg>',
-    today: icon('<rect x="3.5" y="4.5" width="17" height="16" rx="2.5"/><path d="M7.5 2.8v3.4M16.5 2.8v3.4M3.8 9h16.4M8 13h3M8 16.5h6"/>'),
-    tasks: icon('<path d="m4 6.5 1.7 1.7L8.5 5M11 6.5h9M4 13l1.7 1.7 2.8-3.2M11 13h9M4 19l1.7 1.7 2.8-3.2M11 19h9"/>'),
-    calendar: icon('<rect x="3.5" y="4.5" width="17" height="16" rx="2.5"/><path d="M7.5 2.8v3.4M16.5 2.8v3.4M3.8 9h16.4M8 12.5h2M14 12.5h2M8 16h2"/>'),
-    inbox: icon('<path d="M4.2 5.5h15.6v13H4.2z"/><path d="M4.5 13h4l1.2 2h4.6l1.2-2h4"/>'),
-    documents: icon('<path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.8v4h4M9 12h6M9 15.5h6"/>'),
-    notes: icon('<path d="M5 4h14v16H5zM8 8h8M8 11.5h8M8 15h5"/><path d="m15.2 18.5 4.1-4.1"/>'),
-    settings: icon('<path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19.4 13.5 1.1.8-1.4 2.4-1.3-.5a7.5 7.5 0 0 1-1.7 1l-.2 1.4h-2.8l-.2-1.4a7.5 7.5 0 0 1-1.7-1l-1.3.5-1.4-2.4 1.1-.8a7 7 0 0 1 0-2l-1.1-.8 1.4-2.4 1.3.5a7.5 7.5 0 0 1 1.7-1l.2-1.4h2.8l.2 1.4a7.5 7.5 0 0 1 1.7 1l1.3-.5 1.4 2.4-1.1.8a7 7 0 0 1 0 2Z" transform="translate(-1.7 -1.5)"/>'),
-    stats: icon('<path d="M4 20V4.5M4 20h16"/><path d="M8.5 16v-4M12.5 16V8M16.5 16v-6"/>'),
-    more: icon('<circle cx="5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.2" fill="currentColor" stroke="none"/>'),
+    today: icon('<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M8 3.5v3M16 3.5v3M3.5 9.5h17"/><circle cx="12" cy="15" r="2" fill="currentColor" stroke="none"/>'),
+    tasks: icon('<path d="m4 6.5 1.7 1.7 2.8-3M11.5 6.5H20M4 12l1.7 1.7 2.8-3M11.5 12H20M4 17.5l1.7 1.7 2.8-3M11.5 17.5H20"/>'),
+    calendar: icon('<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M8 3.5v3M16 3.5v3M3.5 9.5h17M8 13h2M14 13h2M8 16.5h2M14 16.5h2"/>'),
+    inbox: icon('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 13h4.2l1.6 2.5h5.4l1.6-2.5h4.2"/>'),
+    documents: icon('<path d="M6.5 3.5h7l4.5 4.5v10.5a2 2 0 0 1-2 2h-9.5a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z"/><path d="M13 3.5v4.5h5M8.5 12h7M8.5 15.5h5"/>'),
+    notes: icon('<path d="M12.5 4.5H6a2 2 0 0 0-2 2V18a2 2 0 0 0 2 2h11.5a2 2 0 0 0 2-2v-6.5"/><path d="M17.3 3.9a1.85 1.85 0 0 1 2.6 2.6l-7.9 7.9-3.4.8.8-3.4Z"/>'),
+    settings: icon('<circle cx="12" cy="12" r="2.6"/><path d="M9.95 6.04L10.28 3.17L13.72 3.17L14.05 6.04L16.13 7.25L18.79 6.1L20.51 9.07L18.18 10.8L18.18 13.2L20.51 14.93L18.79 17.9L16.13 16.75L14.05 17.96L13.72 20.83L10.28 20.83L9.95 17.96L7.87 16.75L5.21 17.9L3.49 14.93L5.82 13.2L5.82 10.8L3.49 9.07L5.21 6.1L7.87 7.25Z"/>'),
+    stats: icon('<path d="M4 4v14a2 2 0 0 0 2 2h14"/><path d="M9 16.5v-4M13.5 16.5v-9M18 16.5v-7"/>'),
+    more: icon('<circle cx="5" cy="12" r="1.35" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.35" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.35" fill="currentColor" stroke="none"/>'),
     add: icon('<path d="M12 5v14M5 12h14"/>'),
-    sync: icon('<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.2 9a6.5 6.5 0 0 1 10.9-2L20 9M4 15l2.9 2a6.5 6.5 0 0 0 10.9-2"/>'),
-    check: icon('<path d="m5 12.5 4.3 4L19 7"/>'),
-    search: icon('<circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/>'),
+    sync: icon('<path d="M19.2 10.5A7.2 7.2 0 0 0 6.8 7L4.8 9M4.8 4.8V9H9M4.8 13.5A7.2 7.2 0 0 0 17.2 17L19.2 15M19.2 19.2V15H15"/>'),
+    check: icon('<path d="m4.5 12.5 5 5 10-11"/>'),
+    search: icon('<circle cx="10.75" cy="10.75" r="6.25"/><path d="m15.3 15.3 4.7 4.7"/>'),
     close: icon('<path d="m6 6 12 12M18 6 6 18"/>'),
     chevronUp: icon('<path d="m6 15 6-6 6 6"/>'),
     chevronDown: icon('<path d="m6 9 6 6 6-6"/>'),
     chevronLeft: icon('<path d="m15 6-6 6 6 6"/>'),
     chevronRight: icon('<path d="m9 6 6 6-6 6"/>'),
-    pin: icon('<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.2"/>'),
-    pushpin: icon('<path d="M9 4h6l-1 6 3 3v2H7v-2l3-3z"/><path d="M12 15v5"/>'),
-    bell: icon('<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.8H5z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>'),
-    bellOff: icon('<path d="M8 7.2A5.5 5.5 0 0 1 17.5 11v4.2M17 18.3H5l1.5-1.8V11c0-.6.1-1.2.3-1.8"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0M4 4l16 16"/>'),
-    clock: icon('<circle cx="12" cy="12" r="8.2"/><path d="M12 7.5V12l3 2"/>'),
-    alert: icon('<path d="M12 4 21 19.5H3z"/><path d="M12 10v4.2"/><circle cx="12" cy="17" r="1" fill="currentColor" stroke="none"/>'),
-    trash: icon('<path d="M4.5 6.5h15M9.5 6.5V4.8h5v1.7M6.5 6.5l.9 13h9.2l.9-13M10 10.5v6M14 10.5v6"/>'),
-    logout: icon('<path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/><path d="M16 8l4 4-4 4"/><path d="M20 12H9"/>'),
-    moon: icon('<path d="M19.5 14.6A7.8 7.8 0 0 1 9.4 4.5a7.8 7.8 0 1 0 10.1 10.1Z"/>'),
+    pin: icon('<path d="M12 20.5s-6.5-5.2-6.5-10.2a6.5 6.5 0 0 1 13 0c0 5-6.5 10.2-6.5 10.2Z"/><circle cx="12" cy="10.2" r="2.2"/>'),
+    pushpin: icon('<path d="M9 4h6M10 4v5.5L7.5 12v2h9v-2L14 9.5V4M12 14v6.5"/>'),
+    bell: icon('<path d="M6.5 10a5.5 5.5 0 0 1 11 0v4.2l1.8 2.3H4.7l1.8-2.3Z"/><path d="M9.8 19a2.2 2.2 0 0 0 4.4 0"/>'),
+    bellOff: icon('<path d="M17.5 14V10a5.5 5.5 0 0 0-8.6-4.5M6.5 10.2v4L4.7 16.5h11.8"/><path d="M9.8 19a2.2 2.2 0 0 0 4.4 0M4.5 4.5l15 15"/>'),
+    clock: icon('<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3.2 2"/>'),
+    alert: icon('<path d="M10.4 4.8 3.6 17a1.8 1.8 0 0 0 1.6 2.7h13.6a1.8 1.8 0 0 0 1.6-2.7L13.6 4.8a1.8 1.8 0 0 0-3.2 0Z"/><path d="M12 9.2v3.4"/><circle cx="12" cy="16.1" r="1.15" fill="currentColor" stroke="none"/>'),
+    trash: icon('<path d="M4.5 6.5h15M9.5 6.5V5a1.5 1.5 0 0 1 1.5-1.5h2A1.5 1.5 0 0 1 14.5 5v1.5M6.5 6.5l.8 12a2 2 0 0 0 2 1.8h5.4a2 2 0 0 0 2-1.8l.8-12M10 10.5v5.5M14 10.5v5.5"/>'),
+    logout: icon('<path d="M9.5 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3.5M15.5 8l4 4-4 4M19.5 12H9.5"/>'),
+    moon: icon('<path d="M19.5 14.4A7.6 7.6 0 0 1 9.6 4.5a7.8 7.8 0 1 0 9.9 9.9Z"/>'),
+    sun: icon('<circle cx="12" cy="12" r="3.8"/><path d="M12 3.8v1.9M12 18.3v1.9M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3.8 12h1.9M18.3 12h1.9M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
+    globe: icon('<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4a11 11 0 0 1 0 16M12 4a11 11 0 0 0 0 16"/>'),
+    palette: icon('<path d="M12 4a8 8 0 1 0 0 16c1.2 0 1.8-.9 1.8-1.8 0-.5-.2-.9-.5-1.3-.3-.3-.4-.7-.4-1.2 0-.9.8-1.7 1.8-1.7H17a3 3 0 0 0 3-3A7.5 7.5 0 0 0 12 4Z"/><circle cx="8" cy="12.4" r="1.2" fill="currentColor" stroke="none"/><circle cx="10" cy="8.4" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.8" cy="8.6" r="1.2" fill="currentColor" stroke="none"/>'),
+    filter: icon('<path d="M4 5.5h16l-6.2 7.2v5.3l-3.6 2v-7.3Z"/>'),
   };
 
   const esc = (value) =>
@@ -165,11 +169,17 @@
   let pendingUndo = null;
   let toastState = null; // { action, remaining, startedAt, timer, countTimer, paused, viaKeyboard }
   let toastElBound = false;
-  function commitPendingUndo() {
+  function commitPendingUndo(options) {
     const pending = pendingUndo;
     if (!pending) return;
     pendingUndo = null;
-    pending.commit?.();
+    pending.commit?.(options);
+  }
+  // Sends what the bar still holds and closes it: from here "Annuler" could not keep its promise.
+  function endPendingUndo(options) {
+    if (!pendingUndo?.commit) return;
+    commitPendingUndo(options);
+    hideToastNode(document.getElementById("helvyxToast"));
   }
   const toastOpen = (node) => Boolean(node.showPopover) && node.matches(":popover-open");
   function clearToastTimers() {
@@ -177,12 +187,14 @@
     clearInterval(toastState?.countTimer);
     state.toastTimer = null;
   }
+  // The only clock of an undo: the action behind the bar has none of its own, it is told the time that is left.
   function updateToastCountdown(node) {
     if (!toastState?.action) return;
+    const { action, pending, paused, remaining, startedAt } = toastState;
+    const left = Math.max(0, paused ? remaining : remaining - (performance.now() - startedAt));
+    if (action.hold?.(left, paused) === false) return expireToast(node, action, pending);
     const num = node.querySelector(".toast-count-num");
-    if (!num) return;
-    const left = Math.max(0, Math.ceil((toastState.paused ? toastState.remaining : toastState.remaining - (performance.now() - toastState.startedAt)) / 1000));
-    num.textContent = `${left} s`;
+    if (num) num.textContent = `${Math.ceil(left / 1000)} s`;
   }
   function hideToastNode(node, { commit = false } = {}) {
     clearToastTimers();
@@ -337,6 +349,8 @@
       toastState.countTimer = setInterval(() => updateToastCountdown(node), 250);
     }
     scheduleToastTimer(node);
+    // A bar that replaces another one under the pointer gets no pointerenter.
+    if (action && matchMedia("(hover: hover)").matches && node.matches(":hover")) setToastPaused(node, true);
   }
   document.addEventListener("keydown", (event) => {
     if (!toastState?.action || event.shiftKey || event.altKey) return;
@@ -348,17 +362,18 @@
     toastState.viaKeyboard = true;
     btn.click();
   });
-  // Leaving the page must not drop a removal that is still inside its undo window; hidden tab pauses countdown.
+  // A hidden page may never come back: what waits for the bar is sent, and the bar closes. An undo that works on what is
+  // already saved (the trash) stays, and its time stands still.
   document.addEventListener("visibilitychange", () => {
     const node = document.getElementById("helvyxToast");
     if (document.hidden) {
+      endPendingUndo({ keepalive: true });
       if (node) setToastPaused(node, true);
-      commitPendingUndo();
     } else if (node && !node.matches(":hover") && !node.contains(document.activeElement)) {
       setToastPaused(node, false);
     }
   });
-  window.addEventListener("pagehide", commitPendingUndo);
+  window.addEventListener("pagehide", () => endPendingUndo({ keepalive: true }));
 
   // The small engraved drawing of an empty page: one per screen. It follows the theme.
   function vignette(kind, size = { W: 96, H: 64 }) {
