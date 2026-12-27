@@ -1,11 +1,7 @@
-/* Statistiques (one band of figures, one lead chart, smaller ones around it) and the engraved vignettes. Tokens: almanach.css. */
-
-/* ---------- Engraved vignettes: HelvyxEngrave.vignette(), one per empty page, never beside the large engraving ---------- */
-.engrave-vignette { display: block; flex: none; max-width: 100%; color: var(--ink); shape-rendering: auto; }
-@media (forced-colors: active) { .engrave-vignette { color: CanvasText; } }
+/* Statistiques (one band of figures, one lead chart, smaller ones around it). Tokens: base.css. */
 
 /* ---------- The band of key figures ---------- */
-.stats-band { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: var(--space-7); border-bottom: 1px solid var(--ink); }
+.stats-band { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: var(--space-7); border-bottom: 1px solid var(--rule); }
 .band-part { display: contents; }
 .band-cell { display: grid; align-content: start; min-width: 0; padding: var(--space-3) var(--space-3) var(--space-3) 0; border-top: 1px solid var(--line); }
 .band-part:first-child > .band-cell:nth-child(-n + 2) { border-top: 0; }

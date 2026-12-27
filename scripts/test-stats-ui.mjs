@@ -114,7 +114,7 @@ try {
   await open("stats", "#statPunctuality");
   same("empty: 30 days unless chosen", await texts('[data-period][aria-pressed="true"]'), ["30 jours"]);
   same("empty: no figure and no chart", await js(`document.querySelectorAll("[data-figure], [data-chart]").length`), 0);
-  same("empty: one action, one drawing", await js(`[document.querySelectorAll("#pageView .empty-action").length, document.querySelectorAll("#pageView .engrave-vignette").length]`), [1, 1]);
+  same("empty: one action, one drawing", await js(`[document.querySelectorAll("#pageView .empty-action").length, document.querySelectorAll("#pageView .art").length]`), [1, 1]);
   await shot("empty");
 
   // ---------- Too little ----------

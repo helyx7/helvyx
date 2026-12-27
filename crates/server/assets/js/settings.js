@@ -5,7 +5,7 @@
     ["agenda", t("Agenda et tâches")], ["appearance", t("Apparence")], ["account", t("Compte")], ["status", t("État du hub")],
     ["about", t("À propos")],
   ];
-  const SETTINGS_ICONS = { general: "settings", notifications: "bell", sync: "sync", agenda: "calendar", appearance: "moon", account: "logout", status: "stats", about: "helvyx" };
+  const SETTINGS_ICONS = { general: "settings", notifications: "bell", sync: "sync", agenda: "calendar", appearance: "moon", account: "logout", status: "stats", about: "documents" };
 
   // Cleanup delays (/api/defaults, #54): [key, label, help, max]. Every field saves when it changes.
   const CLEANUP_FIELDS = [
@@ -18,41 +18,6 @@
 
   // Per-device display options (kept in this browser, like the task view mode).
   const START_VIEWS = [["today", t("Aujourd’hui")], ["tasks", t("Tâches")], ["calendar", t("Agenda")], ["inbox", t("Boîte de réception")]];
-
-  const LIGHT = window.matchMedia("(prefers-color-scheme: light)");
-  const THEMES = [["noir", t("Noir")], ["blanc", t("Blanc")], ["auto", t("Automatique")]];
-  // Older versions saved "dark" or "light"; anything unknown is Noir.
-  function themePref() {
-    const saved = { dark: "noir", light: "blanc" }[readPref("theme", "noir")] || readPref("theme", "noir");
-    return THEMES.some(([id]) => id === saved) ? saved : "noir";
-  }
-  function applyTheme() {
-    const pref = themePref();
-    document.documentElement.dataset.theme = pref === "auto" ? (LIGHT.matches ? "blanc" : "noir") : pref;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
-    paintEngraving();
-  }
-  // The user picked a theme: soft opacity fade over --t-theme. Without view transitions or with reduced motion the change is instant.
-  function rollTheme() {
-    if (prefersReduced() || !document.startViewTransition) applyTheme();
-    else {
-      const transition = document.startViewTransition(applyTheme);
-      transition.ready?.catch(() => {});
-      transition.finished?.catch(() => {});
-    }
-  }
-  LIGHT.addEventListener("change", applyTheme);
-
-  // One engraved picture per page: decoration, drawn again when the ink changes.
-  function paintEngraving() {
-    const now = new Date();
-    document.querySelectorAll("[data-engraving]").forEach((box) => {
-      box.innerHTML = window.HelvyxEngrave ? window.HelvyxEngrave.engrave({
-        date: now, hour: now.getHours() + now.getMinutes() / 60, H: PHONE.matches ? (innerHeight <= 800 ? 104 : 124) : 148, sky: box.dataset.engraving || "sun",
-        mode: getComputedStyle(document.documentElement).getPropertyValue("--en").trim(),
-      }) : "";
-    });
-  }
 
   function applyDisplayPrefs() {
     applyTheme();
@@ -121,9 +86,7 @@
     const start = readPref("start", "today");
     return `<p class="settings-intro">${t("Ces choix valent pour cet appareil. Chaque réglage s’enregistre dès que tu le modifies.")}</p>
       <div class="settings-block settings-group" id="appearanceBlock">
-        <fieldset class="theme-choice"><legend class="settings-label">${t("Thème")}</legend>${THEMES.map(([id, label]) => `<label><input type="radio" name="theme" value="${id}" ${id === themePref() ? "checked" : ""}>${id === "auto"
-          ? `<span class="theme-halves" aria-hidden="true"><span class="theme-sample" data-theme="noir">${new Date().getDate()}</span><span class="theme-sample" data-theme="blanc"><i></i></span></span>`
-          : `<span class="theme-sample" data-theme="${id}" aria-hidden="true">${new Date().getDate()}<i></i></span>`}<span class="theme-name">${label}</span></label>`).join("")}</fieldset>
+        ${lookPicker("settings")}
         ${settingsRow(t("Page de départ"), t("La page qui s’ouvre quand tu lances Helvyx."), pickOne("startView", t("Page de départ"), START_VIEWS, start), { attrs: "data-wide" })}
         ${settingsRow(t("Réduire les animations"), t("Supprime les glissements et fondus. Déjà actif si ton appareil le demande."), `<label class="switch"><input id="reduceMotion" type="checkbox" ${readPref("reduce-motion", "0") === "1" ? "checked" : ""}><span class="visually-hidden">${t("Réduire les animations")}</span></label>`)}
         <p class="save-status" id="appearanceSaveStatus" role="status" aria-live="polite"></p>
@@ -134,8 +97,7 @@
     const block = document.getElementById("appearanceBlock");
     if (!block) return;
     block.addEventListener("change", (event) => {
-      if (event.target.name === "theme") { writePref("theme", event.target.value); rollTheme(); }
-      else if (event.target.name === "startView") writePref("start", event.target.value);
+      if (event.target.name === "startView") writePref("start", event.target.value);
       else if (event.target.id === "reduceMotion") { writePref("reduce-motion", event.target.checked ? "1" : "0"); applyDisplayPrefs(); }
       else return;
       saveLine("appearanceSaveStatus", t("Enregistré."));
@@ -274,7 +236,7 @@
     };
     const panes = {
       general: settingsGroup("", [
-        settingsRow(t("Langue"), t("Sur cet appareil. Les messages du serveur ont leur propre réglage."), languageSwitch(), { attrs: "data-wide" }),
+        settingsRow(t("Langue"), t("Sur cet appareil. Les messages du serveur suivent {0}, en haut de {1}, lu au démarrage d’Helvyx.", [`<code>lang = "${lang()}"</code>`, "<code>config.toml</code>"]), languageSwitch(), { attrs: "data-wide" }),
         settingsRow(t("Fuseau horaire"), `${t("Utilisé pour le résumé quotidien et les heures calmes. Se change dans")} <code>config.toml</code>.`, `<span class="settings-value">${esc(config.timezone)}</span>`),
         settingsRow(t("Adresse du hub"), t("L’adresse utilisée dans les liens des notifications."), `<span class="settings-value">${esc(config.base_url || location.origin)}</span>`),
       ].join("")),

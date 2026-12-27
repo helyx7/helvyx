@@ -24,6 +24,7 @@ pub const APP_JS: &str = concat!(
     include_str!("../assets/js/notes.js"),
     include_str!("../assets/js/knowledge.js"),
     include_str!("../assets/js/stats.js"),
+    include_str!("../assets/js/look.js"),
     include_str!("../assets/js/settings.js"),
     include_str!("../assets/js/notifications.js"),
     include_str!("../assets/js/startup.js"),

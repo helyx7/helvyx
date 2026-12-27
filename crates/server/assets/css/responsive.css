@@ -1,16 +1,16 @@
-/* The four screens and the hybrid shape (DESIGN.md, sections 4 and 5). Loaded after almanach.css, in the same layer.
+/* The four screens and the hybrid shape (DESIGN.md, sections 4 and 5). Loaded after base.css, in the same layer.
    Phone up to 767, tablet 768–1199, desktop 1200–1799, cockpit from 1800. A wider screen shows more panes, never longer lines. */
 
 /* ---------- Shape ----------
    Square: the header lines, the rules, rows, tables, charts, the index, the side sheet. They carry the structure.
    Soft: what you press (--r-small) and what is laid on the page (--r-ctl, --r-card). */
 .btn, input:not([type="checkbox"], [type="radio"]), select, textarea, .due-shortcuts button, .snooze-row button, .doc-sheet-tab, .palette-list li[role="option"], .preview-chip { border-radius: var(--r-small); }
-.segmented, .note-tabs, .note-body-input, .reschedule-form, .toast, .offline-banner, .move-menu-list, .task-card, .theme-choice label, .provider-card, .doc-code, .doc-code-colored pre, .doc-note { border-radius: var(--r-ctl); }
+.segmented, .note-tabs, .note-body-input, .reschedule-form, .toast, .offline-banner, .move-menu-list, .task-card, .provider-card, .doc-code, .doc-code-colored pre, .doc-note { border-radius: var(--r-ctl); }
 dialog:not(.sheet), .palette-panel, .pane { border-radius: var(--r-card); }
 .td form input, .sheet-title, .note-title-input { border-radius: 0; }
 :is(.segmented, .note-tabs) > * { border-radius: 0; }
-:is(.segmented, .note-tabs) > :first-child { border-start-start-radius: 11px; border-end-start-radius: 11px; } :is(.segmented, .note-tabs) > :last-child { border-start-end-radius: 11px; border-end-end-radius: 11px; }
-.theme-sample { border-radius: 11px 11px 0 0; } .theme-halves > .theme-sample { border-radius: 11px 0 0; } .theme-halves > .theme-sample + .theme-sample { border-radius: 0 11px 0 0; } .move-menu-list { overflow: clip; }
+:is(.segmented, .note-tabs) > :first-child { border-start-start-radius: calc(var(--r-ctl) - 1px); border-end-start-radius: calc(var(--r-ctl) - 1px); } :is(.segmented, .note-tabs) > :last-child { border-start-end-radius: calc(var(--r-ctl) - 1px); border-end-end-radius: calc(var(--r-ctl) - 1px); }
+.move-menu-list { overflow: clip; }
 
 /* A pane: the one soft block of a page, beside the ruled list it belongs to. */
 .pane { min-width: 0; padding: 20px 24px 24px; border: 1px solid var(--line); background: var(--card); }
@@ -18,7 +18,7 @@ dialog:not(.sheet), .palette-panel, .pane { border-radius: var(--r-card); }
 .pane h2 { margin: 0; font: var(--h2); overflow-wrap: anywhere; text-wrap: balance; }
 .pane .doc-rendered, .pane .prose { max-width: 65ch; overflow-wrap: anywhere; }
 .pane.is-new > * { transition: opacity var(--t-panel-in) var(--e-in), translate var(--t-panel-in) var(--e-in); @starting-style { opacity: 0; translate: 0 6px; } }
-.pane-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 20px; margin: 16px 0; border-top: 1px solid var(--ink); }
+.pane-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 20px; margin: 16px 0; border-top: 1px solid var(--rule); }
 .pane-facts > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .pane-facts dt { color: var(--ink2); font: 14px/20px var(--font); } .pane-facts dd { margin: 0; overflow-wrap: anywhere; } .pane-facts .origin-chip { font: inherit; }
 .pane-checks { margin: 16px 0; padding: 0; list-style: none; } .pane-checks li { display: grid; grid-template-columns: 24px minmax(0, 1fr); padding: var(--space-2) 0; border-bottom: 1px solid var(--line); } .pane-checks li::before { content: ""; width: 12px; height: 12px; margin-top: var(--space-2); border: 1.5px solid var(--ctl); } .pane-checks .is-done { color: var(--ink2); } .pane-checks .is-done::before { border-color: var(--ink); background: var(--ink); }
@@ -101,7 +101,7 @@ dialog:not(.sheet), .palette-panel, .pane { border-radius: var(--r-card); }
   /* The contents of a document stay in view beside its text. */
   .doc-viewer-body:has(> .doc-toc) { display: grid; grid-template-columns: minmax(0, 1fr) 240px; align-items: start; gap: 0 40px; overflow: visible; }
   .doc-viewer-body:has(> .doc-toc) > * { grid-column: 1; }
-  .doc-viewer-body > .doc-toc { position: sticky; top: calc(var(--stick) + 16px); grid-column: 2; grid-row: 1; display: grid; gap: 0; margin: 0; border-top: 1px solid var(--ink); font: 14px/20px var(--font); }
+  .doc-viewer-body > .doc-toc { position: sticky; top: calc(var(--stick) + 16px); grid-column: 2; grid-row: 1; display: grid; gap: 0; margin: 0; border-top: 1px solid var(--rule); font: 14px/20px var(--font); }
   .doc-viewer-body > .doc-toc a { padding: 8px 0; border-bottom: 1px solid var(--line); } .doc-viewer-body > .doc-toc a:is(.doc-toc-h2, .doc-toc-h3) { padding-inline-start: 12px; }
 }
 
@@ -111,7 +111,7 @@ dialog:not(.sheet), .palette-panel, .pane { border-radius: var(--r-card); }
   .tasks-side > .day-pane { margin-top: 32px; }
   .tasks-layout > .task-filters-panel { grid-column: 1; position: sticky; top: calc(var(--stick) + 16px); }
   .tasks-layout .task-toolbar, .tasks-layout .task-toolbar-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; } .tasks-layout .task-toolbar .compact-field { max-width: none; }
-  .tasks-layout .task-filters { display: grid; gap: 0; margin-top: 16px; border-top: 1px solid var(--ink); } .tasks-layout .filter-tab { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); text-align: start; } .tasks-layout .filter-tab[aria-pressed="true"] { padding-inline: var(--space-3); background: var(--hover); box-shadow: inset 3px 0 0 var(--ink); }
+  .tasks-layout .task-filters { display: grid; gap: 0; margin-top: 16px; border-top: 1px solid var(--rule); } .tasks-layout .filter-tab { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); text-align: start; } .tasks-layout .filter-tab[aria-pressed="true"] { padding-inline: var(--space-3); background: var(--hover); box-shadow: inset 3px 0 0 var(--ink); }
   .inbox-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(320px, 20%); gap: 40px; } .inbox-layout > .day-pane { padding-top: 12px; }
 
   .knowledge-shell.notes-layout { grid-template-columns: 600px minmax(0, 1fr); gap: 40px; }

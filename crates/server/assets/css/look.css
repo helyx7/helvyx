@@ -1,0 +1,32 @@
+/* What every style shares: the choice of a style (js/look.js) and the places a style may fill (.art, .digit, .hero-clock).
+   Each style draws its own small picture (.look-pic) in its file. */
+.art, .hero-clock { display: none; pointer-events: none; }
+.digit > b { font-weight: inherit; }
+.topbar #lookBtn { width: 44px; min-width: 44px; padding: 0; } .topbar #lookBtn > span { display: none; }
+@media (max-width: 767px) { .topbar #lookBtn { display: none; } }
+
+.look-menu { position: fixed; inset: auto; margin: 0; width: min(424px, calc(100vw - 16px)); max-height: calc(100dvh - 80px); overflow-y: auto; padding: var(--space-4); border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--raised); color: var(--ink); }
+.look-menu:popover-open { opacity: 1; transform: none; transition: opacity var(--t-panel-in) var(--e-in), transform var(--t-panel-in) var(--e-in); }
+@starting-style { .look-menu:popover-open { opacity: 0; transform: translateY(-8px); } }
+.looks { display: grid; gap: var(--space-4); min-width: 0; padding-block: var(--space-2); }
+.look-menu .looks { padding: 0; }
+.look-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
+.look-group legend { padding: 0 0 var(--space-2); font: 500 14px/20px var(--font); }
+.look-group[data-group="theme"] { grid-template-columns: repeat(3, auto); }
+.looks + .look-group { grid-template-columns: 1fr; margin-top: var(--space-4); }
+.settings-content .look-group { max-width: 640px; }
+.look { position: relative; display: grid; align-content: center; gap: var(--space-2); min-height: var(--tap); padding: var(--space-2); border: 1px solid var(--ctl); border-radius: var(--r-ctl); background: var(--raised); color: var(--ink); cursor: pointer; }
+.look input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+.look:hover { border-color: var(--ink); }
+.look-name { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font: 500 14px/20px var(--font); overflow-wrap: anywhere; }
+/* The mark says it without the colour: a ring, or a full dot in its ring. */
+.look-name::before { content: ""; flex: none; width: 14px; height: 14px; border: 1.5px solid currentColor; border-radius: 50%; }
+.look:has(:checked) { border-color: var(--ink); background: var(--ink); color: var(--raised); }
+.look:has(:checked) .look-name { font-weight: 600; }
+.look:has(:checked) .look-name::before { background: radial-gradient(currentColor 0 3px, transparent 3.5px); }
+.look:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.look-pic { position: relative; display: block; height: 64px; overflow: hidden; outline: 1px solid var(--ctl); }
+.look-pic::before, .look-pic::after { content: ""; position: absolute; }
+/* On a phone the names need the room: the filled card alone tells the choice. */
+@media (max-width: 480px) { .look { padding: var(--space-2) var(--space-1); text-align: center; } .look-name { justify-content: center; font-size: 13px; line-height: 16px; overflow-wrap: normal; } .look-name::before { display: none; } }
+@media (forced-colors: active) { .look:has(:checked) { outline: 2px solid Highlight; } }

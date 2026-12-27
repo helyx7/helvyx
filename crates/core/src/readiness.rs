@@ -89,7 +89,7 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
                 None
             } else {
                 Some(tr(
-                    "see docs/exploitation/SERVER.md, “Déplacer les jetons”",
+                    "see how to move the tokens in docs/exploitation/SERVER.md",
                     "voir docs/exploitation/SERVER.md, « Déplacer les jetons »",
                 ))
             },
@@ -1100,7 +1100,7 @@ const OFFSITE_LOGS: &str = "journalctl -u helvyx-offsite -n 40 --no-pager";
 /// copy is set up but has not run, not that it was never configured.
 fn offsite_check_from(status: Option<&serde_json::Value>, env_file_present: bool) -> Check {
     let setup = tr(
-        "sudo nano /etc/helvyx/restic.env (see docs/exploitation/SERVER.md, “Sauvegarde hors site”)",
+        "sudo nano /etc/helvyx/restic.env (see the off-site backup part of docs/exploitation/SERVER.md)",
         "sudo nano /etc/helvyx/restic.env (voir docs/exploitation/SERVER.md, « Sauvegarde hors site »)",
     );
     let label = tr("Off-site backup", "Copie hors site");

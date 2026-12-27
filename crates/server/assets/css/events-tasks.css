@@ -1,4 +1,4 @@
-/* Tasks in the Agenda, the shared creation panel and the reminder chips. Tokens: almanach.css. */
+/* Tasks in the Agenda, the shared creation panel and the reminder chips. Tokens: base.css. */
 
 /* A task: dashed outline, no fill, a circle to tick. Late adds red, and always the words. */
 .agenda-task { display: grid; grid-template-columns: 44px minmax(0, 1fr); min-width: 0; border: 1px dashed var(--ctl); border-radius: var(--r-event); color: var(--ink); }
@@ -118,7 +118,7 @@
   #cleanupBlock,
   .settings-pane > .settings-group:has(> .settings-group) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 0 var(--space-8); }
   .settings-pane > :is(.settings-back, .settings-title, .settings-intro, .notify-status, .health-state, .health-problems, #sourcesPanel, #cleanupBlock, .settings-group:only-of-type, .settings-group:has(> .settings-group)),
-  .settings-group > :is(.settings-group-title, .settings-intro, .theme-choice, .save-status, .activity-list, .settings-actions, .rollmenu) { grid-column: 1 / -1; }
+  .settings-group > :is(.settings-group-title, .settings-intro, .looks, .save-status, .activity-list, .settings-actions, .rollmenu) { grid-column: 1 / -1; }
 }
 .settings-control:has([data-days]) { gap: 12px; }
 
@@ -136,7 +136,7 @@
 /* A search field and what it finds. */
 .pick-search { display: grid; gap: 4px; }
 .pick-search input { min-height: var(--tap); }
-.pick-list { max-height: 264px; overflow-y: auto; border: 1px solid var(--ink); background: var(--up); }
+.pick-list { max-height: 264px; overflow-y: auto; border: 1px solid var(--rule); background: var(--up); }
 .pick-list > div { display: flex; align-items: center; gap: var(--space-3); min-height: var(--tap); padding: 8px 12px; border-inline-start: 3px solid transparent; font: 14px/20px var(--font); cursor: pointer; }
 .pick-list > div > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pick-list svg { flex: none; width: 16px; height: 16px; }

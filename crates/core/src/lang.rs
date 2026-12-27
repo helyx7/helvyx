@@ -230,13 +230,7 @@ mod tests {
         const WORDS: &str = " le la les un une des du de au aux et est pas pour dans sur avec sans \
             aucun aucune ou par en ce cette ces invalide invalides illisible introuvable injoignable \
             impossible refus requis inconnu inconnue manquant manquante erreur dossier fichier \
-            jeton adresse tâche synchro hier demain lundi jour jours mois semaine vide oui non ";
-        // “…” in an English text quotes a name, such as a part of the French documentation.
-        let parts: Vec<&str> = text
-            .split('“')
-            .map(|t| t.rsplit('”').next().unwrap())
-            .collect();
-        let text = parts.join("“”");
+            hors sauvegarde venir jeton adresse tâche synchro hier demain lundi jour jours mois semaine vide oui non ";
         text.contains(" : ")
             || text.contains(" ; ")
             || text.chars().any(|c| "àâçéèêëîïôùûœÀÉÈÊ«»".contains(c))

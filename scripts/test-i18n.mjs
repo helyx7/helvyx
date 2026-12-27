@@ -84,6 +84,20 @@ for (const [name, expected] of [
   const seen = documents("fr").docTitle(name);
   if (seen !== expected) faults.push(`docTitle(${JSON.stringify(name)}): ${JSON.stringify(seen)} instead of ${JSON.stringify(expected)}`);
 }
+// One day is singular, in both languages, and no English text keeps the space that French puts before « : ; ! ? ».
+const regular = (saved) => new Function("readPref", `${text["i18n.js"]}\n${text["core.js"].match(/  function plural\([\s\S]*?\n  \}/)[0]}
+  const statNumber = String, p = { active_days: { value: 1 }, days: { value: Array(30) } };
+  return ((figure, label, value, unit) => value + " " + unit)(${text["stats.js"].match(/statCell\(("active_days", .*)\)\}$/m)[1]});`)(() => saved);
+if (regular("fr") !== "1 jour sur 30" || regular("en") !== "1 day of 30") faults.push(`active days: ${regular("fr")} in French, ${regular("en")} in English`);
+for (const value of Object.values(EN)) if (/[\p{L}\p{N}}”)] [:;!?](?=\s|$)/u.test(value)) faults.push(`i18n.js: French space in the English ${JSON.stringify(value)}`);
+for (const [name, source] of page) for (const [found] of source.matchAll(/[`"] ?[:;!?] \$\{.*/g)) faults.push(`${name}: a sentence made outside t(): ${found.slice(0, 60)}`);
+// The categories offered: those of the hub, the starters only in a hub without any. A note without a title, in the language of the page.
+const shown = (saved, names) => new Function("readPref", "state", `${text["i18n.js"]}\n${text["core.js"].match(/  const STARTER_CATEGORIES[\s\S]*?\n  \}/)[0]}
+  ${text["core.js"].match(/  const noteTitle = .*/)?.[0] ?? "const noteTitle = String;"}
+  return [allCategories("Old").join(), noteTitle("Sans titre"), noteTitle("Plan")].join(" | ");`)(() => saved, { categories: names.map((name) => ({ name })) });
+for (const [saved, names, expected] of [["fr", ["School", "Work"], "Old,School,Work | Sans titre | Plan"], ["en", ["École"], "Old,École | Untitled | Plan"], ["en", [], "Old,Work,Personal,Studies,Project,Health,Admin | Untitled | Plan"]]) {
+  if (shown(saved, names) !== expected) faults.push(`categories and note title, ${saved}: ${shown(saved, names)} instead of ${expected}`);
+}
 if (wanted.size < 900 || plurals.length < 30) faults.push(`only ${wanted.size} texts and ${plurals.length} plurals found: the search is broken`);
 if (faults.length) { console.error(faults.join("\n")); process.exit(1); }
 console.log(`test-i18n: ${wanted.size} texts, all in English`);

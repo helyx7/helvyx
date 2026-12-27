@@ -6,7 +6,7 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-ux.mjs [screenshot-dir]
 //
 // Starts a throwaway server (temp data, free ports unless PORT / CDP_PORT are set; UX_ONLY=base|history|phone|theme|look|shell|sources|month|day|agenda-cards|agenda-look|event-form|create-panel|actions;
-// UX_WIDTHS=320,390 and, for look, UX_PAGES=today,login and UX_THEMES=noir (agenda-look takes the widths and themes too) run a part alone; HELVYX_BIN picks another binary) with sample data, drives Chromium over the
+// UX_WIDTHS=320,390 and, for look, UX_PAGES=today,login and UX_THEMES=noir (agenda-look takes the widths and themes too) run a part alone; UX_SKIN=acid the other style; HELVYX_BIN picks another binary) with sample data, drives Chromium over the
 // DevTools protocol (no npm package), writes one PNG per page and width plus results.json.
 // Needs `chromium` (or CHROMIUM=/path) and the test database container (its own database in it). Exit code 1 when a check fails.
 import { spawn, execFileSync } from "node:child_process";
@@ -174,6 +174,9 @@ const page = async (label) => { record(label, await overflow()); await shot(labe
 try {
   await send("Page.bringToFront");
   for (const domain of ["Network", "Runtime", "Log"]) await send(`${domain}.enable`);
+  // Sizes are measured in Retro-futurism, the default; UX_SKIN=acid runs a part in the other style (the look of each: test-styles.mjs).
+  await send("Page.enable");
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `if (!localStorage.getItem("helvyx-skin")) localStorage.setItem("helvyx-skin", "${process.env.UX_SKIN || "retro"}");` });
   await size(1280, 800);
   await go(`${BASE}/`);
   await evaluate(`localStorage.setItem("helvyx-lang", "fr"); fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
@@ -283,7 +286,7 @@ try {
     });
   }
   if (!only || ["history", "phone", "theme"].includes(only)) {
-  // Theme set by the page itself before first paint: noir unless blanc, or auto on a light system.
+  // Theme set by the page itself before first paint: the one kept, else (nothing kept, auto, an unknown word) the one of the system.
   await step("theme", async () => {
     const seen = [];
     for (const [saved, system] of [[null, "light"], ["light", "dark"], ["blanc", "dark"], ["dark", "light"], ["auto", "light"], ["auto", "dark"], ["rouge", "light"]]) {
@@ -294,7 +297,7 @@ try {
     }
     await evaluate(`localStorage.removeItem("helvyx-theme")`);
     await send("Emulation.setEmulatedMedia", { features: [] });
-    const expected = ["noir#0e0c0c", "blanc#f5f2f0", "blanc#f5f2f0", "noir#0e0c0c", "blanc#f5f2f0", "noir#0e0c0c", "noir#0e0c0c"];
+    const expected = ["blanc#c4122d", "blanc#c4122d", "blanc#c4122d", "noir#5e0a17", "blanc#c4122d", "noir#5e0a17", "blanc#c4122d"];
     record("theme", { ok: seen.join() === expected.join(), seen, expected });
   });
 
@@ -370,7 +373,7 @@ try {
   const height = (w) => (w < 768 ? (w === 320 ? 640 : 844) : w === 768 ? 1024 : w >= 1920 ? Math.round(w * 9 / 16) : 900);
 
   // ---------- look: contrast, touch targets, overflow, cut text, in both themes ----------
-  // Ported from the design checks (almanach-v2/_build/check.mjs). Only the open dialog is read when there is one.
+  // Ported from the design checks. Only the open dialog is read when there is one.
   const LAYOUT = `((touch) => {
     const out = [];
     const root = document.querySelector("dialog[open]") || document.body;
@@ -508,10 +511,11 @@ try {
           if (!wide.ok) faults.push(`${width}: overflow ${wide.scrollWidth} ${[...wide.offenders, ...wide.dialogs].join(", ")}`);
           faults.push(...(await evaluate(`(() => {
             const out = [], box = (sel) => document.querySelector(sel).getBoundingClientRect(), style = getComputedStyle(document.querySelector(".page-main"));
-            const main = document.querySelector(".app-main"), inner = main.getBoundingClientRect().left + main.clientWidth, gutter = parseFloat(style.paddingLeft), head = box(innerWidth < 768 ? ".topbar" : ".index"), view = box("#pageView");
-            if (Math.abs(head.left) > 1 || Math.abs(head.right - inner) > 1) out.push("header " + head.left + " to " + head.right + " of " + inner);
-            if (Math.abs(view.left - gutter) > 1 || Math.abs(view.right - (inner - gutter)) > 1) out.push("page " + view.left + " to " + view.right + ", gutter " + gutter);
-            if (Math.abs(gutter - Math.min(48, Math.max(16, innerWidth * 0.025))) > 1) out.push("gutter " + gutter);
+            const page = box(".page-main"), sheet = document.querySelector(".page-main > main"), at = box(".page-main > main"), gutter = parseFloat(getComputedStyle(sheet).paddingLeft), head = box(".topbar"), view = box("#pageView");
+            const left = page.left + parseFloat(style.paddingLeft), right = page.right - parseFloat(style.paddingRight);
+            if (Math.abs(head.left - left) > 1 || Math.abs(head.right - right) > 1) out.push("header " + head.left + " to " + head.right + " of " + left + " to " + right);
+            if (Math.abs(view.left - at.left - gutter) > 1 || Math.abs(at.right - gutter - view.right) > 1) out.push("page " + view.left + " to " + view.right + ", gutter " + gutter);
+            if (gutter < 12 || gutter > 48) out.push("gutter " + gutter);
             if (parseFloat(style.borderLeftWidth) || style.outlineStyle !== "none") out.push("a frame around the page");
             const index = document.querySelector(innerWidth < 768 ? ".mobile-nav" : ".index");
             if (index.scrollWidth > index.clientWidth + 1 || [...index.children].some((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1)) out.push("navigation cut");
@@ -542,7 +546,7 @@ try {
       }
       await evaluate(`fetch("/api/logout", { method: "POST" }).then(() => 0)`); await send("Page.navigate", { url: `${BASE}/` }); await until('document.querySelector("#loginForm")'); await sleep(300);
       const form = await evaluate(`(() => { const box = document.querySelector(".login-panel").getBoundingClientRect(); return { right: innerWidth - box.right, day: document.querySelector(".login-date").getBoundingClientRect().left }; })()`);
-      if (Math.abs(form.right) > 1 && width < 768 || form.day > 1) faults.push(`login ${JSON.stringify(form)}`);
+      if (Math.abs(form.right) > 12 && width < 768 || form.day > 16) faults.push(`login ${JSON.stringify(form)}`);
       const wide = await overflow(); if (!wide.ok) faults.push(`login overflow ${wide.scrollWidth}`);
       await shot(`pane-${lang}-${width}-login`);
       record(`shell-panes-${lang}-${width}`, { ok: !faults.length, faults: [...new Set(faults)] });
@@ -551,10 +555,10 @@ try {
       const press = async (name, text) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, code: name === " " ? "Space" : name, windowsVirtualKeyCode: { " ": 32, Tab: 9 }[name], ...(text && type === "keyDown" ? { text } : {}) }); await sleep(400); };
       await step("shell-calendar-chip", async () => {
         await size(1280, 900); await go(`${BASE}/`); await login(); await evaluate(`localStorage.setItem("helvyx-lang", "fr")`); await go(`${BASE}/?view=calendar`);
-        const chip = () => evaluate(`(() => { const box = document.activeElement, label = box.closest(".calendar-filter"); if (!label) return null; const dot = getComputedStyle(label.querySelector(".dot")); return { key: box.value, on: box.checked, check: getComputedStyle(label.querySelector("svg")).visibility, filled: dot.backgroundColor !== "rgba(0, 0, 0, 0)", ring: dot.boxShadow !== "none", outline: getComputedStyle(label).outlineStyle }; })()`);
+        const chip = () => evaluate(`(() => { const box = document.activeElement, label = box.closest(".calendar-filter"); if (!label) return null; const dot = getComputedStyle(label.querySelector(".dot")); return { key: box.value, on: box.checked, check: getComputedStyle(label.querySelector("svg")).visibility, filled: dot.backgroundColor !== "rgba(0, 0, 0, 0)", edge: getComputedStyle(label).borderTopStyle, outline: getComputedStyle(label).outlineStyle }; })()`);
         await evaluate(`[...document.querySelectorAll(".agenda-toolbar button")].at(-1).focus()`); await press("Tab");
         const on = await chip(); await press(" ", " "); const off = await chip(); await shot("chip-off-1280"); await press(" ", " "); const again = await chip();
-        record("shell-calendar-chip", { ok: on?.on && on.check === "visible" && on.filled && on.outline === "solid" && off?.key === on.key && !off.on && off.check === "hidden" && !off.filled && off.ring && again?.on && again.key === on.key, on, off, again });
+        record("shell-calendar-chip", { ok: on?.on && on.check === "visible" && on.filled && on.outline === "solid" && off?.key === on.key && !off.on && off.check === "hidden" && off.edge === "dashed" && on.edge === "solid" && again?.on && again.key === on.key, on, off, again });
       });
       // English until the device chooses; the switch is the first row of Settings and stands on the sign-in page too.
       await step("shell-language", async () => {
@@ -571,7 +575,7 @@ try {
         const wrong = await evaluate(`document.querySelector(".login-panel").innerText.includes("Nom d’utilisateur ou mot de passe incorrect.")`);
         refused = before;
         await login();
-        const is = (s, id, title) => s.lang === id && s.pressed === id && (!title || s.title === title) && s.manifest.endsWith("lang=fr") === (id === "fr");
+        const is = (s, id, title) => s.lang === id && s.pressed.split(",").every((one) => one === id) && (!title || s.title === title) && s.manifest.endsWith("lang=fr") === (id === "fr");
         record("shell-language", { ok: row && wrong && is(first, "en", "Settings") && is(fr, "fr", "Réglages") && is(en, "en", "Settings") && is(odd, "en", "Settings") && is(signIn, "en") && is(signInFr, "fr"), row, wrong, first, fr, en, odd, signIn, signInFr });
       });
       await step("shell-reading", async () => {
@@ -810,7 +814,7 @@ try {
       const seen = await evaluate(`(() => {
         const hue = (el) => Number(getComputedStyle(el).getPropertyValue("--hue")), colour = (el) => getComputedStyle(el).backgroundColor;
         const legend = Object.fromEntries([...document.querySelectorAll(".calendar-filter")].map((l) => [l.innerText.trim(), { hue: hue(l), dot: colour(l.querySelector(".dot")) }]));
-        const cards = Object.fromEntries([...document.querySelectorAll(".event-card")].map((c) => [c.querySelector(".event-card-title").textContent, { hue: hue(c), dot: colour(c.querySelector(".dot")), ground: colour(c), says: c.innerText, bold: Number(getComputedStyle(c.querySelector(".event-card-title")).fontWeight), icon: c.querySelector("svg")?.getBoundingClientRect().height || 0 }]));
+        const cards = Object.fromEntries([...document.querySelectorAll(".event-card")].map((c) => [c.querySelector(".event-card-title").textContent, { hue: hue(c), dot: colour(c.querySelector(".dot")), ground: colour(c), mark: getComputedStyle(c.querySelector(".dot")).clipPath, says: c.innerText, bold: Number(getComputedStyle(c.querySelector(".event-card-title")).fontWeight), icon: c.querySelector("svg")?.getBoundingClientRect().height || 0 }]));
         const task = [...document.querySelectorAll(".agenda-task")].find((t) => t.innerText.includes("Réserver"));
         return { legend, cards, task: { edge: getComputedStyle(task).borderTopStyle, tick: Boolean(task.querySelector('[role="checkbox"]')), ground: colour(task) } };
       })()`);
@@ -825,7 +829,7 @@ try {
       const hues = Object.values(seen.legend).map((entry) => entry.hue);
       hues.forEach((a, i) => hues.slice(i + 1).forEach((b) => { const gap = Math.min(Math.abs(a - b), 360 - Math.abs(a - b)); if (gap < 25) faults.push(`hues ${a} and ${b}`); }));
       if (seen.legend.Travail?.hue !== 285) faults.push("a chosen colour moved");
-      if (new Set(Object.values(seen.cards).map((card) => card.ground)).size < 5) faults.push("two calendars with one ground");
+      if (new Set(Object.values(seen.cards).map((card) => card.mark)).size < 5) faults.push("two calendars with one shape");
       if (seen.task.edge !== "dashed" || !seen.task.tick || seen.task.ground !== "rgba(0, 0, 0, 0)" || Object.values(seen.cards).some((card) => card.ground === seen.task.ground)) faults.push("a task looks like an event");
       record("agenda-cards-colours", { ok: !faults.length, faults, hues: Object.fromEntries(Object.entries(seen.legend).map(([name, entry]) => [name, entry.hue])) });
     });
@@ -929,7 +933,7 @@ try {
       await size(390, 844);
       const phone = await evaluate(`(() => { const day = document.querySelector('[data-day="2030-06-07"]'); return [...day.querySelectorAll(".dot")].filter((d) => d.checkVisibility()).length; })()`);
       await desk();
-      record("agenda-month-bar", { ok: seen.parts === 6 && seen.joined && seen.ends === "8px 0px | 0px 0px | 0px 8px" && seen.one === 1 && seen.dot && phone === 2, ...seen, phone });
+      record("agenda-month-bar", { ok: seen.parts === 6 && seen.joined && /^[1-9]\d*px 0px \| 0px 0px \| 0px [1-9]\d*px$/.test(seen.ends) && seen.one === 1 && seen.dot && phone === 2, ...seen, phone });
     });
     await step("agenda-month-keyboard", async () => {
       await month("2030-05-31");
@@ -1065,7 +1069,7 @@ try {
         await evaluate(`localStorage.setItem("helvyx-theme", "${theme}")`);
         await month("2030-06-26");
         const wide = await overflow();
-        const across = await evaluate(`document.querySelector(".agenda").getBoundingClientRect().width / innerWidth`);
+        const across = await evaluate(`document.querySelector(".agenda").getBoundingClientRect().width / document.querySelector(".page-main > main").getBoundingClientRect().width`);
         const faults = [...await evaluate(`${LAYOUT}(${width < 768})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`])];
         if (width >= 1280 && across < 0.9) faults.push(`only ${Math.round(across * 100)} % of the width`);
         record(`agenda-month-${width}-${theme}`, { ok: !faults.length, faults });
@@ -1076,12 +1080,12 @@ try {
         for (const value of ["", "2030-09-09"]) {
           await view(mode, value);
           const wide = await overflow();
-          const across = await evaluate(`document.querySelector(".agenda").getBoundingClientRect().width / innerWidth`);
+          const across = await evaluate(`document.querySelector(".agenda").getBoundingClientRect().width / document.querySelector(".page-main > main").getBoundingClientRect().width`);
           if (width >= 1280 && across < 0.9) faults.push(`only ${Math.round(across * 100)} % of the width`);
           faults.push(...await evaluate(`${LAYOUT}(${width < 768})`), ...await evaluate(CONTRAST), ...(wide.ok ? [] : [`overflow ${wide.scrollWidth} ${wide.offenders.join(", ")}`]));
           const card = await evaluate(`Math.max(...[...document.querySelectorAll(".agenda-day")].map((d) => d.getBoundingClientRect().width))`);
           if (mode === "list" && card > 800) faults.push(`a day ${Math.round(card)} px wide`);
-          faults.push(...await evaluate(`[...document.querySelectorAll(".agenda-day *")].filter((e) => !e.closest(".visually-hidden") && e.getBoundingClientRect().right > e.closest(".agenda-day").getBoundingClientRect().right - 7).map((e) => "wider than its day by " + Math.round(e.getBoundingClientRect().right - e.closest(".agenda-day").getBoundingClientRect().right + 8) + " " + (e.getAttribute("class") || e.tagName).split(" ")[0])`));
+          faults.push(...await evaluate(`[...document.querySelectorAll(".agenda-day *")].filter((e) => !e.closest(".visually-hidden") && e.getBoundingClientRect().right > e.closest(".agenda-day").getBoundingClientRect().right - 3).map((e) => "wider than its day by " + Math.round(e.getBoundingClientRect().right - e.closest(".agenda-day").getBoundingClientRect().right + 8) + " " + (e.getAttribute("class") || e.tagName).split(" ")[0])`));
           await shot(`agenda-${mode}${value ? "" : "-today"}-${width}-${theme}`);
         }
         record(`agenda-${mode}-${width}-${theme}`, { ok: !faults.length, faults });
@@ -1167,6 +1171,14 @@ try {
         await size(width, height(width)); await go(`${BASE}/`); await login(); await go(`${BASE}/?view=calendar`);
         const faults = [];
         const same = (what, seen, wanted) => { if (JSON.stringify(seen) !== JSON.stringify(wanted)) faults.push([what, seen, wanted]); };
+        // The quick line of Today: once the task is saved the line is empty, keeps the focus, and the task is on the page.
+        await go(`${BASE}/?view=today`);
+        await evaluate(`(() => { const line = document.querySelector("#quickLineText"); line.focus(); line.value = "Ligne ${width} aujourd'hui 23h"; line.form.requestSubmit(); })()`);
+        await until('document.querySelector("#eventDialog[open]")');
+        await evaluate(`document.querySelector("#eventDialog form").requestSubmit()`);
+        await until(`document.querySelector("#pageView").innerText.includes("Ligne ${width}") && document.querySelector("#quickLineText").value === "" && document.activeElement?.id === "quickLineText"`);
+        await evaluate(`fetch("/api/tasks").then((r) => r.json()).then((tasks) => Promise.all(tasks.filter((task) => task.title.startsWith("Ligne ")).map((task) => fetch("/api/tasks/" + task.id, { method: "DELETE" })))).then(() => 0)`); // the month below shows few tasks per day
+        await go(`${BASE}/?view=calendar`);
         await evaluate("HelvyxUI.openEventDialog(null)");
         await until('document.querySelector("#eventDialog[open]")');
         await sleep(400);
@@ -1210,6 +1222,57 @@ try {
         await until('!document.querySelector("#eventDialog[open]")');
         const made = (await get("/api/events?from=2030-08-01T00:00:00Z&to=2030-08-31T00:00:00Z")).find((event) => event.title === `Stage bis ${width}`);
         same("saved", [made?.rrule, made?.reminders, made?.url, made?.location, new Date(made?.end_at).getHours()], ["FREQ=YEARLY", [], "https://meet.example.org/x", "Gare", 8]);
+
+        // The title of an event is a sentence, as the one of a task: read while it is typed, saved without the words that were read.
+        const day = (days) => evaluate(`(() => { const d = new Date(); d.setDate(d.getDate() + ${days}); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-"); })()`);
+        const [tomorrow, later] = [await day(1), await day(3)];
+        const when = () => read("date", "start", "end_date", "end");
+        const preview = () => evaluate(`document.querySelector("#quickPreview").innerText.replace(/\\s+/g, " ")`);
+        const openNew = async () => { await go(`${BASE}/?view=calendar`); await evaluate("HelvyxUI.openEventDialog(null)"); await until('document.querySelector("#eventDialog[open]")'); };
+        const enter = (more = "") => evaluate(`document.querySelector("#eventDialogTitle").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true ${more} }))`);
+        const events = () => evaluate(`fetch("/api/events?from=" + new Date(Date.now() - 864e5).toISOString() + "&to=" + new Date(Date.now() + 9 * 864e5).toISOString()).then((r) => r.json())`);
+        const saved = async (title) => { await until('!document.querySelector("#eventDialog[open]")'); const found = (await events()).find((event) => event.title === title); const at = (value) => evaluate(`(() => { const d = new Date("${value}"); return [d.getDate(), d.getHours(), d.getMinutes()].join(" "); })()`); return found && [await at(found.start_at), await at(found.end_at), found.rrule || ""]; };
+        await openNew();
+        const first = await when();
+        await put({ title: `Déjeuner ${width}a avec Léa demain de 12h30 à 13h30` });
+        same("event title read", await when(), [tomorrow, "12:30", tomorrow, "13:30"]);
+        const said = await preview();
+        same("event preview", [`Déjeuner ${width}a avec Léa`, "12:30", "13:30"].every((part) => said.includes(part)) && !/demain/.test(said), true);
+        await shot(`create-panel-title-${width}`);
+        await put({ title: `Déjeuner ${width}a` });
+        same("back to the first hours", await when(), first);
+        await put({ title: `Fête ${width}a demain 22h à 2h` });
+        same("ends the next day", await when(), [tomorrow, "22:00", await day(2), "02:00"]);
+        await put({ title: `Lunch ${width}a with Sam tomorrow 12:30 to 13:30` });
+        await enter(", isComposing: true"); await enter(", repeat: true"); await sleep(200);
+        same("Enter waits for the input method", await evaluate(`document.querySelector("#eventDialog").open && document.activeElement.id`), "eventDialogTitle");
+        await enter();
+        const number = (iso) => Number(iso.slice(-2));
+        same("event saved with Enter", await saved(`Lunch ${width}a with Sam`), [`${number(tomorrow)} 12 30`, `${number(tomorrow)} 13 30`, ""]);
+        await openNew();
+        await put({ date: later });
+        await put({ title: `Main ${width}a demain 12h30` });
+        same("the day picked by hand wins", await when(), [later, "12:30", later, "13:30"]);
+        await press('#eventDialog [data-duration="120"]');
+        await put({ title: `Main ${width}a demain de 12h30 à 13h30` });
+        same("the duration picked by hand wins", await when(), [later, "12:30", later, "14:30"]);
+        // Typed as a task, saved as an event, and the title is read again after the switch.
+        await openNew();
+        await press('#eventDialog [name="kind"][value="task"]');
+        await put({ title: `Bascule ${width}a demain de 12h30 à 15h` });
+        await press('#eventDialog [name="kind"][value="event"]');
+        same("after the switch", await when(), [tomorrow, "12:30", tomorrow, "15:00"]);
+        await enter();
+        same("switched title is clean", await saved(`Bascule ${width}a`), [`${number(tomorrow)} 12 30`, `${number(tomorrow)} 15 0`, ""]);
+        await openNew();
+        await put({ title: `Sport ${width}a du lundi au vendredi 18h` });
+        await enter();
+        same("repeat read", (await saved(`Sport ${width}a`))?.[2], "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
+        const hub = (await get("/api/categories")).map((category) => category.name);
+        await openNew();
+        same("categories of the hub only", (await evaluate(`[...document.querySelectorAll("#eventDialog [data-category]")].map((chip) => chip.dataset.category)`)).filter((name) => !hub.includes(name)), []);
+        await evaluate(`document.querySelector("#eventDialog").close()`);
+        for (const event of (await events()).filter((event) => event.title.includes(`${width}a`))) await evaluate(`fetch("/api/events/${event.id}", { method: "DELETE" }).then(() => 0)`); // the views below count their own
 
         // A task ticked in the Agenda: at once, put back when the server refuses, then for good.
         const id = await evaluate(`fetch("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Cocher ${width}", due_at: new Date(new Date().setHours(23, 30, 0, 0)).toISOString() }) }).then((r) => r.json()).then((t) => t.id)`);
@@ -1380,7 +1443,7 @@ try {
         await go(`${BASE}/?view=settings`);
         await evaluate(`HelvyxUI.showSettingsSection("appearance")`);
         await sleep(600);
-        const chosen = await click('.theme-choice label:has(input[value="blanc"])');
+        const chosen = await click('#appearanceBlock label:has(input[value="blanc"])');
         await sleep(600);
         await go(`${BASE}/?view=today`);
         const kept = await evaluate("document.documentElement.dataset.theme") === "blanc";

@@ -424,7 +424,7 @@
     return task.status === filter;
   }
 
-  const ROWS_PER_FRAME = 8; // one screen of rows
+  const ROWS_PER_FRAME = 8; // the first frame takes half: the styles of a row are new to it
   let listDrawing = 0;
   // In steps, for a page that has just been opened: some rows for each frame. A later drawing takes over.
   async function renderTaskList(steps = false) {
@@ -440,7 +440,7 @@
         dismissed: [t("Aucune tâche retirée"), t("Retirer une tâche la masque seulement dans Helvyx ; la source reste intacte."), t("Ouvrir la Corbeille"), () => navigate("trash")],
       }[state.taskFilter] || [t("Ta liste est vide"), t("Ajoute une tâche, ou transforme un événement du calendrier en action concrète."), t("Créer une tâche"), () => openTaskComposer()];
       target.replaceChildren(emptyState(title, hint, label, action));
-      target.firstElementChild.insertAdjacentHTML("afterbegin", vignette("check"));
+      target.firstElementChild.insertAdjacentHTML("afterbegin", EMPTY_ART);
       paintInspector();
       return;
     }
@@ -454,9 +454,9 @@
       const rows = ordered.filter((task) => groupOf(task) === key);
       return rows.map((task, index) => ({ key, task, head: index ? "" : `<h2 id="group-${key}">${label} <span>${rows.length}</span></h2>` }));
     });
-    const size = steps ? ROWS_PER_FRAME : lines.length;
     target.innerHTML = "";
-    for (let from = 0; from < lines.length; from += size) {
+    for (let from = 0, size = 0; from < lines.length; from += size) {
+      size = !steps ? lines.length : from ? ROWS_PER_FRAME : ROWS_PER_FRAME / 2;
       if (from) await nextPaint();
       if (drawing !== listDrawing || !target.isConnected) return;
       const html = new Map();

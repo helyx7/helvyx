@@ -4,14 +4,32 @@
 // are never cached — stale grades, dates or documents would be worse than an
 // error. Bump CACHE when the shell changes, with PWA_CACHE_VERSION in dashboard.js (a test compares them).
 
-const CACHE = 'helvyx-shell-v40';
+const CACHE = 'helvyx-shell-v42';
 const SHELL = [
   '/',
   '/app.css',
   '/app.js',
-  '/engrave.js',
-  '/fonts/playfair.woff2',
-  '/fonts/franklin.woff2',
+  '/fonts/gugi.woff2',
+  '/fonts/figtree.woff2',
+  '/fonts/syne.woff2',
+  '/fonts/archivo.woff2',
+  '/fonts/martianmono.woff2',
+  '/art/retro-hero-noir.svg',
+  '/art/retro-hero-blanc.svg',
+  '/art/retro-small-noir.svg',
+  '/art/retro-small-blanc.svg',
+  '/art/chrome-h.webp',
+  '/art/chrome-star.webp',
+  '/art/chrome-0.webp',
+  '/art/chrome-1.webp',
+  '/art/chrome-2.webp',
+  '/art/chrome-3.webp',
+  '/art/chrome-4.webp',
+  '/art/chrome-5.webp',
+  '/art/chrome-6.webp',
+  '/art/chrome-7.webp',
+  '/art/chrome-8.webp',
+  '/art/chrome-9.webp',
   '/manifest.webmanifest',
   '/icon-192.png',
   '/icon-512.png',
@@ -52,7 +70,7 @@ self.addEventListener('fetch', (event) => {
 
   // Shell code is network first, so a deploy reaches an installed app without a cache-name bump.
   // Only ok responses are cached; a 5xx or an offline network falls back to the last good copy.
-  if (url.pathname === '/app.js' || url.pathname === '/app.css' || url.pathname === '/engrave.js') {
+  if (url.pathname === '/app.js' || url.pathname === '/app.css') {
     event.respondWith(
       fetch(request)
         .then((response) => {

@@ -135,10 +135,31 @@ try {
   })()`);
   check("1440 px: one search field and one filter button stand above the rows", above === "noteSearch,noteFiltersToggle", above);
   check("the filter panel is closed at first, and says so", !await seen("#noteFilters") && await js(`document.getElementById("noteFiltersToggle").getAttribute("aria-expanded") === "false"`));
-  check("the page opened on the notes: that filter is counted and labelled", await js(`document.getElementById("noteFiltersToggle").textContent.trim()`) === "Filtres 1" && await seen('[data-clear="filter"]'));
+  await lists("opened from the menu: notes and documents together, no filter", "Alpha,Bravo,Charlie,Guide,Table");
+  await js(`HelvyxUI.navigate("documents")`); await lists("Documents keeps its filter", "Guide,Table");
+  await press('.index [data-view="notes"]'); await lists("the menu shows both again", "Alpha,Bravo,Charlie,Guide,Table");
+  await js(`HelvyxUI.navigate("more")`); await until(() => seen("#moreDialog[open]")); await press('#moreDialog [data-view="notes"]');
+  await lists("Notes under « Plus » keeps its filter", "Alpha,Bravo,Charlie");
+  check("that filter is counted and labelled", await js(`document.getElementById("noteFiltersToggle").textContent.trim()`) === "Filtres 1" && await seen('[data-clear="filter"]'));
   await press('[data-clear="filter"]');
   await lists("the label takes its filter away", "Alpha,Bravo,Charlie,Guide,Table");
   check("no filter: no number, no label", await js(`document.getElementById("noteFiltersToggle").textContent.trim()`) === "Filtres" && !await seen("#noteActiveFilters"));
+
+  // The number of notes in the title follows at once.
+  const count = () => js(`document.querySelector(".page-subtitle").textContent`);
+  const three = await count();
+  await press("#noteNew");
+  check("a new note is counted at once", await until(async () => await count() === "4 notes · 2 documents", 2000), [three, await count()]);
+  await press("#noteDelete"); await until(() => seen("dialog[open] .btn-danger")); await press("dialog[open] .btn-danger");
+  check("a deleted note is no longer counted", await until(async () => await count() === "3 notes · 2 documents", 2000), await count());
+
+  // A filter that leaves nothing says so and can be taken away there.
+  await js(`(() => { const box = document.getElementById("noteSearch"); box.value = "introuvable"; box.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  check("nothing found: the list offers to take the filters away", await until(() => js(`/^Rien ne correspond/.test(document.querySelector("#noteList .empty-state")?.textContent) && Boolean(document.querySelector("#noteList .empty-action"))`), 2000), await js(`document.getElementById("noteList").textContent`));
+  check("a search does not change the number of notes", await count() === "3 notes · 2 documents", await count());
+  await js(`document.querySelector("#noteList .empty-action")?.click()`);
+  await lists("taken away: everything is back", "Alpha,Bravo,Charlie,Guide,Table");
+  check("the search field is empty too", await js(`document.getElementById("noteSearch").value`) === "");
 
   // Every filter, by the keyboard alone.
   await js(`document.getElementById("noteSearch").focus()`);
@@ -275,7 +296,7 @@ try {
     await sleep(200);
     await press("#noteDetailsToggle");
     await sleep(300);
-    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: 40, y: Math.round(height * (where === "bottom" ? 0.15 : 0.9)), button: "left", clickCount: 1 });
+    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: where === "bottom" ? 40 : 240, y: Math.round(height * (where === "bottom" ? 0.15 : 0.9)), button: "left", clickCount: 1 });
     check(`${width} px: a click beside them closes them`, await until(async () => !await seen("#noteDetails")));
     check(`${width} px: the choice made on a wide screen is untouched`, await js(`localStorage.getItem("helvyx-notes-details")`) === "open");
     // Another page while they are open: no error (checked at the end), and one step back returns here.
@@ -296,7 +317,6 @@ try {
   // ---------- Documents ----------
   await size(1440, 900);
   await load();
-  await js(`document.querySelector('[data-clear="filter"]').click()`);
   await openDoc("Guide");
   const doc = await js(`[...document.querySelectorAll(".doc-viewer-actions .btn")].map((button) => button.textContent.trim()).join() + "|" + [...document.querySelectorAll("#noteDetails dt")].map((term) => term.textContent).join() + "|" + document.querySelectorAll("#noteDetails .doc-contents a").length + "|" + !!document.querySelector("#noteDetails [data-doc-task]")`);
   check("a document: open and download in the middle; facts, contents and task in the details", /^Ouvrir le fichier,Télécharger\|Type,Taille,Date.*\|4\|true$/.test(doc), doc);

@@ -50,5 +50,18 @@ for (const line of [`x${" pour le".repeat(26)} x`, `x${" avant d'ici pour le".re
   const took = performance.now() - start;
   if (took >= 100) wrong.push(`slow (${took.toFixed(0)} ms): ${JSON.stringify(line.slice(0, 30))}…`);
 }
+// The title of an event: the same reader, with the hour of the end. A level or a tag has no field there: the words stay.
+for (const [text, title, date, time, end, hasDay] of [
+  ["Lunch with Sam tomorrow 12:30 to 13:30", "Lunch with Sam", 15, "12:30", "13:30", true],
+  ["Déjeuner avec Léa demain de 12h30 à 13h30", "Déjeuner avec Léa", 15, "12:30", "13:30", true],
+  ["Party Friday 22:00-2:00", "Party", 18, "22:00", "02:00", true],
+  ["Dentist 15:00", "Dentist", 14, "15:00", undefined, false],
+  ["Holiday tomorrow", "Holiday", 15, "", undefined, true],
+  ["Visit #lab !2 urgent", "Visit #lab !2 urgent", null, "", undefined, false],
+]) {
+  const read = parse(text, new Date(MONDAY), true);
+  const got = JSON.stringify([read.title, read.due?.getDate() ?? null, read.hasTime ? `${two(read.due.getHours())}:${two(read.due.getMinutes())}` : "", read.end, read.hasDay ?? false]);
+  if (got !== JSON.stringify([title, date, time, end, hasDay])) wrong.push(`event: ${text}\n    got ${got}`);
+}
 console.log(wrong.length ? `${wrong.length} of ${cases.length} wrong\n  ${wrong.join("\n  ")}` : `test-quick-add: ok (${cases.length} cases)`);
 process.exit(wrong.length ? 1 : 0);

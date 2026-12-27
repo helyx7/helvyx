@@ -15,6 +15,7 @@
         ${action("sync", t("Synchroniser"), "sync")}
         ${action("shutdown", t("Clore la journée"), "check")}
       </div></section>
+      <section class="more-section"><h3 class="more-section-title">${t("Style et thème")}</h3>${lookMenu("more")}</section>
       <div class="more-foot"><button class="logout-button" type="button" data-more-logout>${t("Se déconnecter")}</button>${versionPill()}</div>`;
     // Fresh badge and dot copies start hidden: fill them from the last known values.
     setBadge("trash", state.counts.trash);
@@ -25,7 +26,7 @@
       if (!button || !dialog.contains(button)) return;
       if (button.matches("[data-more-close]")) return dialog.close();
       if (button.matches("[data-more-logout]")) { dialog.close(); return logout(); }
-      const next = button.dataset.view ? () => navigate(button.dataset.view) : run[button.dataset.moreAction];
+      const next = button.dataset.view ? () => navigate(button.dataset.view, { filter: button.dataset.view }) : run[button.dataset.moreAction];
       if (!next) return;
       dialog.close();
       next();
@@ -48,7 +49,7 @@
     if (!page) return toast(failure.message);
     if (failure.offline) {
       page.innerHTML = `<section class="offline-inline">
-        <div class="offline-mark" aria-hidden="true">${icons.helvyx}</div>
+        <div class="brand-mark" aria-hidden="true"></div>
         <h1>${t("Connexion interrompue")}</h1>
         <p>${t("Le serveur Helvyx n’est plus joignable. Tes données restent sur l’hôte et ne sont pas remplacées par des copies périmées.")}</p>
         <p class="offline-note">${t("Si tu passes par Tailscale ou un VPN, vérifie qu’il est connecté sur cet appareil.")} ${t("Vérifie que l’ordinateur qui héberge Helvyx est allumé.")}</p>

@@ -86,7 +86,7 @@
     return [
       ...take("tasks", () => (state.allTasks || []).filter((task) => task.status !== "dismissed" && matches(task.title, task.category, ...taskTags(task)))
         .sort((a, b) => Number(a.status === "done") - Number(b.status === "done")).map((task) => ({ kind: "task", id: task.id, title: task.title, due_at: task.due_at }))),
-      ...take("notes", () => notesUI.notes.filter((note) => matches(note.title, note.category, ...noteTags(note))).map((note) => ({ kind: "note", id: note.id, title: note.title }))),
+      ...take("notes", () => notesUI.notes.filter((note) => matches(noteTitle(note.title), note.category, ...noteTags(note))).map((note) => ({ kind: "note", id: note.id, title: note.title }))),
       ...take("notes", () => state.documents.filter((doc) => matches(doc.title, docTitle(doc.title), docCategory(doc))).map((doc) => ({ kind: "document", id: doc.id, title: doc.title }))),
       ...take("events", () => paletteEvents(state.events.filter((event) => matches(event.title, event.category, event.location))).map((event) => ({ kind: "event", id: event.id, title: event.title, start_at: occStart(event), all_day: event.all_day }))),
       ...take("inbox", () => inbox.items.filter((item) => matches(item.title, item.category)).map((item) => ({ kind: "inbox", id: item.id, title: item.title }))),
@@ -94,7 +94,7 @@
   }
 
   function hitItem(hit, query) {
-    const record = { kind: hit.kind === "document" ? "doc" : hit.kind, id: hit.id, label: hit.title || t("Sans titre") };
+    const record = { kind: hit.kind === "document" ? "doc" : hit.kind, id: hit.id, label: hit.kind === "note" ? noteTitle(hit.title) : hit.title || t("Sans titre") };
     const extra = { snippet: passageOf(hit.snippet, query) };
     if (hit.kind === "task") {
       const task = (state.allTasks || []).find((entry) => entry.id === hit.id) || { ...hit, due_all_day: true }; // the search gives neither the status nor if there is an hour

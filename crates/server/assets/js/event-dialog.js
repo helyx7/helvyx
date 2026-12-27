@@ -89,7 +89,7 @@
     return id ? openEditor({ id }) : openEditor();
   }
 
-  // `kind` is the type shown first when creating; `seed` fills a new task (title, due_at, category, item_id, decide_event).
+  // `kind` is the type shown first when creating; `seed` fills a new task (title, due_at, category, item_id, decide_event); `saved` runs once it is created.
   async function openEditor({ id = null, kind = "event", seed = {} } = {}) {
     let event = id ? (state.events || []).find((entry) => Number(entry.id) === Number(id)) : null;
     if (id) {
@@ -131,9 +131,12 @@
       body: `
         ${typeSwitch}
         ${editable ? "" : `<p class="field-hint">${t("Synchronisé ({0}) : la source reste la référence. Tu peux le masquer, l’annoter, choisir des rappels et une couleur.", [esc(event.category || "calendrier")])}</p>`}
-        ${creating ? `<section class="sheet-section" data-only="task">
+        ${creating ? `<section class="sheet-section">
           <div class="quick-preview" id="quickPreview"></div>
-          <p class="field-hint">${t("Écris librement dans le titre : « demain », « lundi 14h »,")} <strong>!1</strong> ${t("très importante,")} <strong>#${t("mot")}</strong> ${t("pour une étiquette.")}</p>
+          <p class="field-hint" data-only="event">${t("Écris librement dans le titre : « demain », « lundi de 14h à 16h ».")}</p>
+          <p class="field-hint" data-only="task">${t("Écris librement dans le titre : « demain », « lundi 14h »,")} <strong>!1</strong> ${t("très importante,")} <strong>#${t("mot")}</strong> ${t("pour une étiquette.")}</p>
+        </section>
+        <section class="sheet-section" data-only="task">
           <div class="form-grid">
             ${field(t("Échéance"), `<input name="due_date" type="date" value="${dateInputValue(seed.due_at)}">`)}
             ${field(t("Heure (facultative)"), `<input name="due_time" type="time" value="${timeInputValue(seed.due_at)}">`)}
@@ -156,6 +159,7 @@
           <div class="due-shortcuts" aria-label="${t("Durée")}" data-hours>${[[30, "30 min"], [60, "1 h"], [90, "1 h 30"], [120, "2 h"]].map(([minutes, label]) => `<button type="button" data-duration="${minutes}">${label}</button>`).join("")}</div>
           <fieldset class="form-field pick-field"><legend>${t("Répétition")}</legend><div class="pick-chips">
             ${[...EVENT_REPEAT, ...(event?.rrule && !EVENT_REPEAT.some(([value]) => value === event.rrule) ? [[event.rrule, t("Personnalisée")]] : [])].map(([value, label]) => `<label class="pick-chip"><input class="visually-hidden" type="radio" name="rrule" value="${esc(value)}" ${(event?.rrule || "") === value ? "checked" : ""}><span>${label}</span></label>`).join("")}
+            ${creating ? `<label class="pick-chip" data-other-repeat hidden><input class="visually-hidden" type="radio" name="rrule" value="other"><span>${t("Personnalisée")}</span></label>` : ""}
           </div></fieldset>`
           : `<p class="event-summary">${icons.clock}${esc(relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, new Date()))}${event.location ? ` · ${icons.pin}${esc(event.location)}` : ""}</p>`}
         </section>
@@ -207,6 +211,15 @@
     const span = editable ? bindEventSpan(form, sharedWords) : null;
     const links = event ? void bindEventLinks(dialog, event) : seed.decide_event ? { notes: [], docs: [] } : bindNewLinks(dialog);
     const task = creating ? bindTaskFields(form, seed) : null;
+    const timed = creating ? bindEventTitle(form, span) : null;
+    // Enter in the title saves. While an input method composes, Enter belongs to it; held down since the quick line, it is not a second one.
+    if (creating) form.addEventListener("keydown", (key) => {
+      if (key.key !== "Enter" || key.target !== form.elements.title || key.ctrlKey || key.metaKey) return;
+      key.stopPropagation();
+      if (key.isComposing || key.keyCode === 229) return;
+      key.preventDefault();
+      if (!key.repeat) form.requestSubmit();
+    }, true);
     form.addEventListener("input", () => { form.dataset.dirty = "1"; });
     form.addEventListener("keydown", (key) => {
       if (key.key === "Enter" && (key.ctrlKey || key.metaKey)) { key.preventDefault(); form.requestSubmit(); }
@@ -220,11 +233,13 @@
       form.elements.title.placeholder = kind === "task" ? t("Ex. rapport lundi 14h !2 #stage") : t("Ex. Révision avec Léa");
       form.querySelector("[data-submit-label]").textContent = kind === "task" ? t("Ajouter la tâche") : t("Ajouter l’événement");
       task.update();
+      timed.update();
     };
     if (creating) showKind();
     form.querySelectorAll('[name="kind"]').forEach((radio) => radio.addEventListener("change", () => {
       errorBox.textContent = "";
-      if (radio.value === "task") { if (span.touched()) task.setDue(span.get()); } else if (form.elements.due_date.value) span.set(form.elements.due_date.value, form.elements.due_time.value);
+      // Only what was picked by hand crosses over: each type reads the rest in the title.
+      if (radio.value === "task") { if (span.byHand()) task.setDue(span.get()); } else if (task.byHand() && form.elements.due_date.value) span.set(form.elements.due_date.value, form.elements.due_time.value);
       kind = radio.value;
       showKind();
     }));
@@ -237,6 +252,7 @@
         await api(path, options);
         delete form.dataset.dirty;
         dialog.close();
+        seed.saved?.();
         toast(message);
         refresh({ quiet: true });
       } catch (failure) {
@@ -268,7 +284,7 @@
         const body = task.body(links);
         if (!body.title) { errorBox.textContent = t("Écris le nom de la tâche (la date seule ne suffit pas)."); return; }
         const day = body.due_date ? formatDate(`${body.due_date}T12:00`, { weekday: "long", dateOnly: true }) : body.due_at ? formatDate(body.due_at, { weekday: "long" }) : "";
-        const message = t("Tâche ajoutée{0}.", [day ? ` : ${day}` : ""]);
+        const message = day ? t("Tâche ajoutée : {0}.", [day]) : t("Tâche ajoutée.");
         if (!seed.decide_event) return send("/api/tasks", { method: "POST", body: JSON.stringify(body) }, message);
         return decideWithTask(seed.decide_event, body, errorBox, () => { delete form.dataset.dirty; dialog.close(); toast(message); refresh({ quiet: true }); });
       }
@@ -278,7 +294,7 @@
         color: String(new FormData(form).get("color") || "") || null,
       };
       if (!editable) return send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(own) }, t("Événement enregistré."));
-      const title = text("title");
+      const title = creating ? timed.update().title : text("title");
       if (!title) { errorBox.textContent = t("Donne un titre à l’événement."); return; }
       if (text("url") && !webLink(text("url"))) { errorBox.textContent = t("Le lien doit commencer par https:// ou http://."); return; }
       const when = span.body();
@@ -318,7 +334,9 @@
     const overnight = () => (!allDay.checked && end.value && end.value < (start.value || "09:00") ? 1 : 0);
     let follows = gap() === overnight();
     let first = date.value;
-    let touched = false;
+    const initial = { date: date.value, start: start.value };
+    const picked = new Set(); // by hand: "day", "start", "end", "whole"
+    let length = null; // minutes, once a duration is picked
     const paint = () => {
       if (date.value && follows) last.value = shift(date.value, overnight());
       last.min = date.value;
@@ -334,20 +352,22 @@
       if (date.value) first = date.value;
       paint();
     };
-    const changed = () => { touched = true; form.dataset.dirty = "1"; };
-    date.addEventListener("input", () => { touched = true; moved(); });
-    last.addEventListener("input", () => { touched = true; follows = !last.value; paint(); });
-    for (const field of [start, end]) field.addEventListener("input", () => { touched = true; paint(); });
-    allDay.addEventListener("change", () => {
-      touched = true;
+    date.addEventListener("input", () => { picked.add("day"); moved(); });
+    last.addEventListener("input", () => { picked.add("end"); follows = !last.value; paint(); });
+    start.addEventListener("input", () => { picked.add("start"); paint(); });
+    end.addEventListener("input", () => { picked.add("end"); paint(); });
+    const wholeChanged = () => {
       box.toggleAttribute("data-all-day", allDay.checked);
       box.dataset.shared = sharedWords(allDay.checked);
       box.dispatchEvent(new Event("reminders-repaint"));
       paint();
-    });
+    };
+    const setWhole = (whole) => { if (allDay.checked !== whole) { allDay.checked = whole; wholeChanged(); } };
+    allDay.addEventListener("change", () => { picked.add("whole"); wholeChanged(); });
     form.querySelectorAll('[data-due-target="event"] button').forEach((button) => button.addEventListener("click", () => {
       date.value = button.dataset.date;
-      changed();
+      picked.add("day");
+      form.dataset.dirty = "1";
       moved();
     }));
     const lasting = (minutes) => {
@@ -358,22 +378,36 @@
       follows = true;
     };
     form.querySelectorAll("[data-duration]").forEach((button) => button.addEventListener("click", () => {
-      lasting(Number(button.dataset.duration));
-      changed();
+      length = Number(button.dataset.duration);
+      picked.delete("end");
+      lasting(length);
+      form.dataset.dirty = "1";
       paint();
     }));
     paint();
     return {
-      touched: () => touched,
-      get: () => ({ date: date.value, time: allDay.checked ? "" : start.value }),
+      byHand: () => ["day", "start", "whole"].some((name) => picked.has(name)),
+      get: () => ({ date: date.value, time: allDay.checked ? "" : start.value, end: allDay.checked || last.value !== date.value ? "" : end.value }),
       // From the task: a date without an hour is a whole day. The same start keeps the end chosen before.
       set: (day, time) => {
-        const whole = !time;
-        if (date.value === day && allDay.checked === whole && (whole || start.value === time)) return;
+        for (const name of ["day", "whole", ...(time ? ["start"] : [])]) picked.add(name);
         date.value = day;
-        if (time && start.value !== time) { start.value = time; lasting(60); }
-        if (allDay.checked !== whole) { allDay.checked = whole; allDay.dispatchEvent(new Event("change")); }
-        touched = true;
+        if (time && start.value !== time) { start.value = time; lasting(length || 60); }
+        setWhole(!time);
+        moved();
+      },
+      // What the title says, for all that was not picked by hand; back to the first values once the title says nothing.
+      read: (said) => {
+        const time = said.due && said.hasTime ? timeInputValue(said.due) : "";
+        // An hour alone keeps the day shown in the calendar; today, a past hour is tomorrow's, as for a task.
+        if (!picked.has("day")) date.value = said.due && (said.hasDay || initial.date === isoDate(new Date())) ? isoDate(said.due) : initial.date;
+        if (!picked.size && !length) setWhole(Boolean(said.due) && !time);
+        else if (!picked.has("whole") && time) setWhole(false);
+        if (!picked.has("start")) start.value = time || initial.start;
+        if (!picked.has("end")) {
+          if (said.end && start.value === time && !length) { end.value = said.end; follows = true; }
+          else if (!picked.has("start")) lasting(length || 60);
+        }
         moved();
       },
       body: () => {
@@ -417,6 +451,7 @@
     }));
     return {
       update,
+      byHand: () => touched.has("due"),
       setDue: (when) => { touched.add("due"); date.value = when.date; time.value = when.time; },
       body: ({ notes, docs }) => {
         const parsed = update();
@@ -435,6 +470,47 @@
         };
       },
     };
+  }
+
+  // The event side of the same title: day, hours and repeat. What the user picks by hand wins over it.
+  function bindEventTitle(form, span) {
+    const { title } = form.elements;
+    const preview = form.querySelector("#quickPreview");
+    const other = form.querySelector("[data-other-repeat]");
+    const repeats = [...form.querySelectorAll('[name="rrule"]')];
+    let repeatPicked = false;
+    let said = null;
+    const shown = () => form.closest("dialog").dataset.kind === "event";
+    const paint = () => {
+      if (!said || !shown()) return;
+      const { date, time, end } = span.get();
+      const chips = quickPreview({ ...said, due: date ? new Date(`${date}T${time || "12:00"}`) : null, hasTime: Boolean(time), until: end && timeLabel(`${date}T${end}`), recurrence: repeatPicked ? null : said.recurrence }, null);
+      preview.innerHTML = `${title.value.trim() ? chips : ""}${said.impossible ? `<span class="form-error">${t("« {0} » n’existe pas. Choisis la date plus bas.", [esc(said.impossible)])}</span>` : ""}`;
+    };
+    const update = () => {
+      said = parseQuickTask(title.value, new Date(), true);
+      if (!shown()) return said;
+      span.read(said);
+      if (!repeatPicked) {
+        const rule = said.recurrence ? eventRule(said.recurrence, said.due) : "";
+        const known = repeats.find((radio) => radio.value === rule && !other.contains(radio));
+        other.hidden = Boolean(known);
+        if (!known) other.control.value = rule;
+        (known || other.control).checked = true;
+      }
+      paint();
+      return said;
+    };
+    title.addEventListener("input", update);
+    repeats.forEach((radio) => radio.addEventListener("change", () => { repeatPicked = true; }));
+    for (const type of ["input", "change", "click"]) form.addEventListener(type, paint); // after a pick by hand
+    return { update };
+  }
+
+  // The rule of a repeat read in the title: "FREQ=WEEKLY" when it falls on the first day, else with its days.
+  function eventRule({ freq, interval, weekdays = [] }, first) {
+    const days = weekdays.length === 1 && weekdays[0] === (first.getDay() || 7) ? [] : weekdays;
+    return [`FREQ=${freq.toUpperCase()}`, interval > 1 ? `INTERVAL=${interval}` : "", days.length ? `BYDAY=${days.map((day) => ["MO", "TU", "WE", "TH", "FR", "SA", "SU"][day - 1]).join()}` : ""].filter(Boolean).join(";");
   }
 
   // Through the event's decide route (creates the linked task), then the other fields of the panel.
@@ -528,8 +604,8 @@
     });
     Promise.all([api("/api/notes?sort=updated"), api("/api/documents")]).then(([notes, docs]) => {
       // `title` stays exact: a task writes it as a [[link]]. `label` is what the panel shows.
-      const named = (type, entries, clean, kind) => entries.map((entry) => ({ type, id: Number(entry.id), title: entry.title || t("Sans titre"), label: clean(entry.title) || t("Sans titre"), kind: kind(entry) }));
-      all = [...named("notes", (notes.notes || []).filter((note) => !note.event_id), (title) => title, () => t("Note")), ...named("docs", docs, docTitle, docKindLabel)];
+      const named = (type, entries, clean, kind) => entries.map((entry) => ({ type, id: Number(entry.id), title: entry.title || t("Sans titre"), label: clean(entry.title), kind: kind(entry) }));
+      all = [...named("notes", (notes.notes || []).filter((note) => !note.event_id), noteTitle, () => t("Note")), ...named("docs", docs, (title) => docTitle(title) || t("Sans titre"), docKindLabel)];
       if (!all.length) box.textContent = "";
       else if (!list.hidden) open();
     }).catch(() => { box.textContent = t("Les notes et documents n’ont pas pu être chargés."); });
@@ -566,7 +642,7 @@
       const linked = detail.linked_documents || [];
       const free = docs.filter((doc) => !linked.some((other) => other.id === doc.id));
       box.innerHTML = `<h3 class="panel-title">${t("Documents &amp; Notes liés")}</h3>
-        <div class="link-chips">${detail.linked_notes.map((note) => linkChip("note", note.id, note.title)).join("")}${linked.map((doc) => {
+        <div class="link-chips">${detail.linked_notes.map((note) => linkChip("note", note.id, noteTitle(note.title))).join("")}${linked.map((doc) => {
           const file = doc.filename || doc.title;
           const name = docTitle(file);
           return `<span class="link-chip">${icons.documents}<span role="link" tabindex="0" data-chip="doc:${Number(doc.id)}" title="${esc(file)}">${esc(name)}</span><button type="button" data-detach="${Number(doc.id)}" aria-label="${t("Détacher « {0} »", [esc(name)])}" title="${t("Détacher")}">${icons.close}</button></span>`;

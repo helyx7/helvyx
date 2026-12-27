@@ -77,7 +77,7 @@
       const dot = tight || crowded ? "" : '<span class="dot"></span>'; // the edge already has the colour
       const clamp = roomy ? (height >= 110 ? "line-clamp-3 wrap-anywhere" : "line-clamp-2 wrap-anywhere") : "truncate";
       const title = `<span class="day-event-title min-w-0 ${clamp} ${low ? "type-small" : "type-title leading-5"} group-hover:underline ${past || event.hidden ? "text-ink2" : "font-semibold"}">${esc(event.title)}</span>`;
-      return `<li class="absolute px-0.5 py-px" style="${place(block)}"><button type="button" class="day-event cal-rail group flex size-full min-w-0 overflow-hidden rounded-event ps-3 pe-2 text-start text-ink ${past || event.hidden ? "tint-past" : "tint"} ${height < 56 ? "py-0.5" : "py-1"} ${low ? "items-center gap-2" : "flex-col items-stretch gap-0"} ${event.hidden ? "border border-dashed border-ink2" : "border-0"} ${event.conflict ? "is-conflict" : ""} ${crowded ? "focus-visible:-outline-offset-3" : ""}" style="--hue:${eventHue(event)}" title="${esc(label)}" aria-label="${esc(label)}" data-event-id="${Number(event.id)}" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
+      return `<li class="absolute px-0.5 py-px" style="${place(block)}"><button type="button" class="day-event cal-rail group flex size-full min-w-0 overflow-hidden rounded-event ps-3 pe-2 text-start text-ink ${past || event.hidden ? "tint-past" : "tint"} ${height < 56 ? "py-0.5" : "py-1"} ${low ? "items-center gap-2" : "flex-col items-stretch gap-0"} ${event.hidden ? "border border-dashed border-ink2" : "border-0"} ${event.conflict ? "is-conflict" : ""} ${crowded ? "focus-visible:-outline-offset-3" : ""}" ${calendarMark(eventHue(event))} title="${esc(label)}" aria-label="${esc(label)}" data-event-id="${Number(event.id)}" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
         ${low ? `${dot}${title}${time}` : `<span class="flex min-w-0 items-center gap-2">${dot}${calHtml}${time}</span>${title}${word ? `<span class="min-w-0 overflow-hidden">${conflictMark()}</span>` : ""}${event.location && height >= 104 ? `<span class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap type-meta text-ink2">${esc(event.location)}</span>` : ""}`}
       </button></li>`;
     }).join("");
@@ -88,7 +88,7 @@
     const side = part(t("Toute la journée"), whole.map(card)) + part(t("À rendre ce jour"), dues.map((task) => agendaTask(task))) + part(t("Ensuite"), next.map(card));
     // The line is drawn before the blocks, so under them: it never crosses a title.
     const nowAt = y(minutes(now) * HOUR / 60);
-    return `<div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 ${side ? "tablet:grid-cols-[minmax(0,1fr)_300px] wide:grid-cols-[minmax(0,1fr)_360px]" : ""}">
+    return `<div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 ${side ? "tablet:grid-cols-[minmax(0,1fr)_var(--day-side,300px)] wide:grid-cols-[minmax(0,1fr)_360px]" : ""}">
       <div class="rounded-card bg-card p-4 max-tablet:px-2">
         ${timed.length || side ? "" : `<p class="m-0 mb-3 type-small text-ink2">${t("Rien de prévu.")}</p>`}
         <section class="relative" data-hours="${isoDate(day)}" data-from="${first}" style="height:${(last - first) * HOUR}px" aria-label="${t("Heure par heure")}">

@@ -154,7 +154,8 @@
 
   // A page change asked by the user (or the app): it adds one history entry, except for the first page
   // after the login (and a redirect of it), which replaces the current one.
-  function navigate(view, { replace = !root.dataset.currentView } = {}) {
+  // `filter`: what Notes & Docs shows at first ("notes" from the phone's « Plus », which has an entry for each).
+  function navigate(view, { replace = !root.dataset.currentView, filter } = {}) {
     if (view === "more") return openMoreMenu();
     if (replace || view !== state.view) {
       // Layers of the page being left lose their entry; a dialog that stays open gets one on the new page.
@@ -164,15 +165,15 @@
     }
     // With problems pending, Réglages opens on État du hub (the dot's target); Back shows the menu.
     if (view === "settings") state.settingsSection = state.healthProblems ? "status" : null;
-    const shown = showView(view);
+    const shown = showView(view, 0, filter);
     settleHistory();
     return shown;
   }
 
   // Renders a page without touching history.
-  async function showView(view, scroll = 0) {
+  async function showView(view, scroll = 0, filter = view === "documents" ? "documents" : "all") {
     endPendingUndo();
-    if (view === "notes" || view === "documents") notesUI.filter = view;
+    if (view === "notes" || view === "documents") notesUI.filter = filter;
     if (root.dataset.currentView) animateViewSwitch(root.dataset.currentView, view);
     state.view = view;
     root.dataset.currentView = view;
@@ -204,7 +205,7 @@
   // and skipped entirely while the user is typing or has a form open.
   // background: nobody waits for it, so it lets a running movement end before it draws (superseded, in motion.js).
   async function refresh({ quiet = false, background = false } = {}) {
-    if (quiet && !LIVE_VIEWS.includes(state.view)) return;
+    if (quiet && !LIVE_VIEWS.includes(state.view) && state.view !== "stats") return;
     if (quiet && userIsEditing()) {
       state.refreshPending = true; // run once the user is done (see flushPendingRefresh)
       return;

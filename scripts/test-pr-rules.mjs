@@ -93,7 +93,7 @@ function motion() {
       }
     }
   }
-  for (const name of ["almanach.css", "responsive.css", "events-tasks.css", "w6-motion.css"]) {
+  for (const name of ["base.css", "responsive.css", "events-tasks.css", "w6-motion.css"]) {
     const path = join(assets, "css", name);
     if (!existsSync(path)) continue;
     const text = uncomment(read(`css/${name}`));
