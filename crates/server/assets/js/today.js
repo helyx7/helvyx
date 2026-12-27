@@ -92,7 +92,7 @@
     const thursday = addDays(mondayOf(now), 3);
     const yearDay = (date) => Math.round((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(date.getFullYear(), 0, 0)) / 86400000);
 
-    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
+    if (await superseded(seq)) return; // a newer refresh owns the page
     const col = "grid min-w-0 content-start gap-6 max-tablet:contents";
     const foot = "mt-2 flex flex-wrap items-center gap-x-3 gap-y-1";
     const rubric = (id, title, side = "", red = false) => `<header class="panel-header ${red ? "border-0 border-b-3 border-double border-rub" : ""}"><h2 class="panel-title ${red ? "text-rub" : ""}" id="${id}">${title}</h2>${side !== "" ? `<span class="panel-count">${side}</span>` : ""}</header>`;

@@ -44,15 +44,12 @@
       reach = Math.max(group.length > 1 ? reach : 0, block.end);
     }
     if (group.length) close();
-    // Too many side by side to read: each keeps 88 px and the blocks scroll sideways, the hours stay. A refresh keeps the place.
+    // Too many side by side to read: each keeps 88 px and the blocks scroll sideways, the hours stay. A refresh keeps the place (viewAgenda).
     const crowded = Math.max(0, ...timed.map((block) => block.columns)) > (PHONE.matches ? 2 : 4);
     const place = ({ at, end, column, columns }) => {
       const width = crowded ? `max(${100 / columns}%, 88px)` : `${100 / columns}%`;
       return `top:${y(at)}px;height:${end - at}px;left:calc(${column} * ${width});width:${width}`;
     };
-    const list = () => document.querySelector(`[data-hours="${isoDate(day)}"] ul`);
-    const scrolled = list()?.scrollLeft;
-    if (scrolled) requestAnimationFrame(() => { if (list()) list().scrollLeft = scrolled; });
     // 7 h to 21 h, and further when something is earlier or later.
     const first = Math.min(7, ...timed.map((block) => Math.floor(block.at / HOUR)), ...(isToday ? [now.getHours()] : []));
     const last = Math.max(21, ...timed.map((block) => Math.ceil(block.end / HOUR)), ...(isToday ? [now.getHours() + 1] : []));

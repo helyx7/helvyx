@@ -26,14 +26,15 @@
     const stats = await api(`/api/stats?period=${statPeriod()}`);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     const dates = t("Du {0} au {1}", [stats.from, stats.to].map((day) => statDate(day, { day: "numeric", month: "long" })));
-    const periods = `<div class="segmented" role="group" aria-label="${t("Période")}">${STAT_PERIODS.map(([key, label]) => `<button type="button" data-period="${key}" aria-pressed="${key === stats.period}">${label}</button>`).join("")}</div>`;
-    page.innerHTML = `${pageHeader(t("Statistiques"), dates, periods)}
-      <div class="stats-grid stats-questions">
+    const periods = `<div class="segmented stats-periods" role="group" aria-label="${t("Période")}">${STAT_PERIODS.map(([key, label]) => `<button type="button" data-period="${key}" aria-pressed="${key === stats.period}">${label}</button>`).join("")}</div>`;
+    const drawn = await drawInSteps(page, `${pageHeader(t("Statistiques"), dates, periods)}<div class="stats-content"></div>`, ".stats-content", () => `<div class="stats-grid stats-questions">
         ${statPunctuality(stats)}
         ${statComing(stats.coming)}
         ${statTime(stats)}
       </div>
-      ${statSources(stats.sources)}`;
+      ${statSources(stats.sources)}`);
+    if (!drawn) return;
+    drawCharts(page);
     page.querySelectorAll("[data-period]").forEach((button) => button.addEventListener("click", async () => {
       writePref("stats-period", button.dataset.period);
       await refresh();
@@ -76,13 +77,16 @@
       const sum = (key) => part.reduce((total, day) => total + day[key], 0);
       bars.push({ from: part[0].day, to: part.at(-1).day, on_time: sum("on_time"), late: sum("late"), no_due: sum("no_due") });
     }
-    const step = Math.ceil(Math.max(4, ...bars.map(doneTotal)) / 4);
-    const share = (count) => `${(count / (step * 4)) * 100}%`;
+    // Two to four whole steps, the last one just above the highest bar.
+    const most = Math.max(2, ...bars.map(doneTotal));
+    const step = Math.ceil(most / 4);
+    const ticks = [...Array(Math.ceil(most / step) + 1).keys()].map((n) => n * step);
+    const share = (count) => `${(count / ticks.at(-1)) * 100}%`;
     const every = bars.length > 12 ? 7 : 1; // 30 days: one date a week
     const heading = size > 1 ? t("Tâches terminées par semaine") : t("Tâches terminées par jour");
     return `<h3 class="stats-subtitle" id="doneHeading">${heading}</h3>
       <div class="ink-days is-lead is-done ${every > 1 ? "is-dense" : ""}" data-chart="days" role="group" aria-labelledby="doneHeading">
-        <div class="lead-axis" aria-hidden="true">${[0, 1, 2, 3, 4].map((n) => `<span style="bottom:${share(n * step)}">${n * step}</span>`).join("")}</div>
+        <div class="lead-axis" aria-hidden="true">${ticks.map((n) => `<span style="bottom:${share(n)}">${n}</span>`).join("")}</div>
         ${bars.map((bar, i) => {
           const back = bars.length - 1 - i;
           const when = size > 1 ? t("Du {0} au {1}", [statDate(bar.from), statDate(bar.to)]) : capitalize(statDate(bar.from, { weekday: "long", day: "numeric", month: "long" }));
@@ -103,11 +107,11 @@
     const [due, hours] = [most("due"), most("hours")];
     const cell = (share, text) => `<td><span class="stats-cell"><span>${text}</span>${statMeter(share)}</span></td>`;
     return statSection("statComing", title, `<dl class="stats-facts">
-        ${statCell("overdue", t("En retard"), statNumber(coming.overdue.value), "", t("en ce moment"), coming.overdue.value ? "is-late" : "")}
-        ${statCell("open", t("À faire"), statNumber(coming.open.value), "", t("en ce moment, retards compris"))}
+        ${statCell("overdue", t("En retard"), statNumber(coming.overdue.value), "", t("en ce moment, même avec un rappel reporté"), coming.overdue.value ? "is-late" : "")}
+        ${statCell("open", t("À faire"), statNumber(coming.open.value), "", t("en ce moment, tous les retards compris"))}
       </dl>
       <table class="stats-days" data-chart="coming">
-        <caption>${t("Les 7 prochains jours")}</caption>
+        <caption>${t("Les 7 prochains jours, aujourd’hui compris")}</caption>
         <thead><tr><th scope="col">${t("Jour")}</th><th scope="col">${t("Échéances")}</th><th scope="col">${t("Heures prévues")}</th></tr></thead>
         <tbody>${days.map((day, i) => `<tr><th scope="row">${i ? capitalize(statDate(day.day, { weekday: "short", day: "numeric" })) : t("Aujourd’hui")}</th>${cell(day.due / due, statNumber(day.due))}${cell(day.hours / hours, statHours(day.hours))}</tr>`).join("")}</tbody>
         <tfoot><tr><th scope="row">${t("En tout")}</th><td data-figure="due">${statNumber(coming.due.value)}</td><td data-figure="hours">${statHours(coming.hours.value)}</td></tr></tfoot>

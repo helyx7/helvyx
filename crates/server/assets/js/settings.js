@@ -472,7 +472,7 @@
         const totals = result.totals || {};
         toast(t("{0} source{1} : {2} nouveau{3}, {4} mis à jour{5}.", [result.sources, result.sources === 1 ? "" : "s", totals.new || 0, totals.new === 1 ? "" : "x", totals.updated || 0, totals.errors ? t(", {0} en erreur", [totals.errors]) : ""]));
       }
-      await refresh({ quiet: true });
+      await refresh({ quiet: true, background: true });
     } catch (failure) {
       if (failure.status === 409) return toast(t("Une synchronisation tourne déjà. Helvyx actualisera les données à la fin."));
       clearCooldown();

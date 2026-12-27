@@ -294,8 +294,7 @@
         list.scrollLeft += Math.min(0, box.left - room.left) || Math.max(0, box.right - room.right);
       });
       document.addEventListener("close", flushPendingRefresh, true); // <dialog> close does not bubble
-      // Never lose a decision that is still inside its "Annuler" window.
-      window.addEventListener("pagehide", () => { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); releaseNoteDrafts(); });
+      window.addEventListener("pagehide", () => { flushNoteSave({ keepalive: true }); releaseNoteDrafts(); });
       // A page the browser keeps for Back holds its stream open. After six of them no request leaves for a minute.
       window.addEventListener("pagehide", () => state.stream?.close());
       window.addEventListener("pageshow", (event) => {
@@ -305,7 +304,7 @@
         freshenNotes();
       });
       document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "hidden") { commitPendingAction({ keepalive: true }); flushNoteSave({ keepalive: true }); state.stream?.close(); }
+        if (document.visibilityState === "hidden") { flushNoteSave({ keepalive: true }); state.stream?.close(); }
         else if (state.user) {
           sendStoredDecisions();
           // What changed while hidden was not announced to this tab.
@@ -332,7 +331,7 @@
     state.timer = setInterval(() => {
       if (document.visibilityState === "visible") {
         if (state.serverOnline) {
-          refresh({ quiet: true });
+          refresh({ quiet: true, background: true });
         } else {
           retryConnection();
         }
@@ -352,7 +351,7 @@
     stream.addEventListener("error", () => setServerOnline(false));
     stream.addEventListener("open", () => setTimeout(() => { if (state.stream === stream) state.reopenWait = 0; }, 10000), { once: true });
     state.stream.addEventListener("refresh", () => {
-      refresh({ quiet: true });
+      refresh({ quiet: true, background: true });
       freshenNotes();
     });
   }

@@ -51,7 +51,7 @@
     const days = Math.round((startOfLocalDay(due) - startOfLocalDay(now)) / 86400000);
     // An all-day task is due on its day, so it is only overdue from the next day on.
     if (task.due_all_day ? days < 0 : due.getTime() < now.getTime()) return dueLabel(task, fallbackOptions);
-    const time = task.due_all_day ? "" : ` ${due.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })}`;
+    const time = task.due_all_day ? "" : ` ${dateText(due, { hour: "2-digit", minute: "2-digit" })}`;
     if (days === 0 && !task.due_all_day) {
       const minutes = Math.round((due - now) / 60000);
       if (minutes < 60) return t("dans {0} min", [Math.max(1, minutes)]);
@@ -194,7 +194,7 @@
       state.categories ? Promise.resolve(state.categories) : api("/api/categories"),
       cockpitEvents(),
     ]);
-    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
+    if (await superseded(seq)) return; // a newer refresh owns the page
     state.categories = categories;
     state.allTasks = tasks;
     const caps = taskCaps(tasks);
@@ -213,6 +213,8 @@
       </div>`;
     setTaskBadge(tasks);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
+    clearTimeout(skeletonTimer); // the page is here: a late skeleton must not replace it
+    const steps = drawsInSteps();
     page.innerHTML = `${pageHeader(t("Tâches"), "", actions)}
       <div class="${mode === "list" ? "tasks-layout" : ""}">
       <section class="panel task-filters-panel">
@@ -247,9 +249,20 @@
       state.taskPick = Number(row.dataset.taskId);
       paintInspector(true);
     }, true);
-    renderTaskCollection();
+    if (steps) {
+      const list = document.getElementById("taskList") || document.getElementById("taskBoard");
+      list.setAttribute("aria-busy", "true");
+      list.style.minHeight = "100dvh"; // the end of the page stays out of view while the rows arrive
+      await nextPaint();
+      if (!list.isConnected) return;
+      if (list.id === "taskList") await renderTaskList(true);
+      else renderTaskBoard();
+      if (!list.isConnected) return;
+      list.removeAttribute("aria-busy");
+      list.style.minHeight = "";
+    } else renderTaskCollection();
     // Phone: the filters scroll sideways, so bring the selected one back into view after a redraw.
-    const filters = page.querySelector(".task-filters");
+    const filters = PHONE.matches ? page.querySelector(".task-filters") : null; // reading a size makes the browser lay the page out
     const selected = filters?.querySelector('[aria-pressed="true"]');
     if (selected) filters.scrollLeft = Math.max(0, selected.getBoundingClientRect().right - filters.getBoundingClientRect().right);
     if (state.focusTask) {
@@ -411,7 +424,11 @@
     return task.status === filter;
   }
 
-  function renderTaskList() {
+  const ROWS_PER_FRAME = 8; // one screen of rows
+  let listDrawing = 0;
+  // In steps, for a page that has just been opened: some rows for each frame. A later drawing takes over.
+  async function renderTaskList(steps = false) {
+    const drawing = ++listDrawing;
     const target = document.getElementById("taskList");
     if (!target) return;
     const tasks = (state.allTasks || []).filter((task) => taskMatchesFilter(task, state.taskFilter) && taskPassesFilters(task));
@@ -433,12 +450,28 @@
       || String(a.due_at || "9999").localeCompare(String(b.due_at || "9999")));
     const groupOf = (task) => (task.status === "late" ? "late" : taskBucket(task) || "dismissed");
     const groups = [["overdue", t("À décider")], ["late", t("Gardées en retard")], ["today", t("Aujourd’hui")], ["week", t("Cette semaine")], ["later", t("Plus tard")], ["done", t("Terminées")], ["dismissed", t("Retirées")]];
-    target.innerHTML = groups.map(([key, label]) => {
+    const lines = groups.flatMap(([key, label]) => {
       const rows = ordered.filter((task) => groupOf(task) === key);
-      return rows.length ? `<section class="task-group" data-group="${key}" aria-labelledby="group-${key}"><h2 id="group-${key}">${label} <span>${rows.length}</span></h2>${rows.map((task) => taskRow(task)).join("")}</section>` : "";
-    }).join("");
-    hydrateMarkdown(target);
-    hidePendingRows();
+      return rows.map((task, index) => ({ key, task, head: index ? "" : `<h2 id="group-${key}">${label} <span>${rows.length}</span></h2>` }));
+    });
+    const size = steps ? ROWS_PER_FRAME : lines.length;
+    target.innerHTML = "";
+    for (let from = 0; from < lines.length; from += size) {
+      if (from) await nextPaint();
+      if (drawing !== listDrawing || !target.isConnected) return;
+      const html = new Map();
+      lines.slice(from, from + size).forEach(({ key, task, head }) => html.set(key, (html.get(key) || "") + head + taskRow(task)));
+      html.forEach((rows, key) => {
+        const group = target.querySelector(`[data-group="${key}"]`);
+        if (group) group.insertAdjacentHTML("beforeend", rows);
+        else target.insertAdjacentHTML("beforeend", `<section class="task-group" data-group="${key}" aria-labelledby="group-${key}">${rows}</section>`);
+      });
+      hydrateMarkdown(target);
+      hideWaitingRows();
+    }
+    // The task beside the list has a frame of its own: refresh() paints it when the page is drawn.
+    if (steps) await nextPaint();
+    else paintInspector();
   }
 
   // The task beside the list: the chosen one, or the first one still shown.
@@ -499,46 +532,72 @@
   const UNDOABLE = ["complete", "keep_overdue", "dismiss"];
 
   function hidePendingRows() {
+    hideWaitingRows();
+    paintInspector();
+  }
+  function hideWaitingRows() {
     const waiting = new Set(storedDecisions().map((entry) => entry.id));
-    if (state.pendingAction) waiting.add(state.pendingAction.id);
+    state.pendingAction?.entries.forEach((entry) => waiting.add(entry.id));
     document.querySelectorAll("#pageView [data-task-id]").forEach((row) => {
       row.hidden = waiting.has(Number(row.dataset.taskId));
       row.classList.remove("is-completing");
       row.querySelector(".task-mark")?.classList.remove("is-popping");
     });
-    paintInspector();
   }
 
-  // Sends a delayed action now (navigation, a second action, the app going to background).
-  function commitPendingAction({ keepalive = false } = {}) {
+  // Sends the waiting tasks now. The undo bar calls it (its `commit`): when its time ends, when another message takes its
+  // place, or when the page is left.
+  async function commitPendingAction({ keepalive = false } = {}) {
     const pending = state.pendingAction;
-    if (!pending) return null;
-    clearTimeout(pending.timer);
+    if (!pending) return;
     state.pendingAction = null;
-    // From here "Annuler" is over: any start may send it again (sendStoredDecisions).
-    storeDecision({ ...pending.entry, until: 0 });
+    // The computer slept past the delay: another window may have sent them, so the server is asked first.
+    if (Date.now() >= pending.until + UNDO_MARGIN) { sendStoredDecisions(); return; }
+    // From here "Annuler" is over: any start may send them again (sendStoredDecisions).
+    storePending(pending, 0);
     const request = { method: "POST", body: JSON.stringify({ action: pending.action }) };
     if (keepalive) {
-      // The page may die before the reply: the decision stays stored until the server has it.
-      fetch(`/api/tasks/${pending.id}/action`, { ...request, credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" } })
-        .then((response) => { if (response.ok) forgetDecision(pending.id); })
-        .catch(() => {});
-      return null;
-    }
-    return api(`/api/tasks/${pending.id}/action`, request)
-      .then(() => {
-        forgetDecision(pending.id);
-        return refresh({ quiet: true });
-      })
-      .catch((failure) => {
-        if (canRetry(failure) && storedDecisions().some((entry) => entry.id === pending.id)) {
-          toast(t("Serveur injoignable : ton action est gardée sur cet appareil et partira dès son retour."));
-          return;
-        }
-        forgetDecision(pending.id);
-        hidePendingRows();
-        toast(t("L’action n’a pas pu être enregistrée : {0}", [failure.message]));
+      // The page may die before the reply: a decision stays stored until the server has it.
+      pending.entries.forEach(({ id }) => {
+        fetch(`/api/tasks/${id}/action`, { ...request, credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" } })
+          .then((response) => { if (response.ok) forgetDecision(id); })
+          .catch(() => {});
       });
+      return;
+    }
+    let sent = false;
+    let kept = false;
+    let refused = null;
+    await Promise.all(pending.entries.map(async ({ id }) => {
+      try {
+        await api(`/api/tasks/${id}/action`, request);
+        sent = true;
+      } catch (failure) {
+        if (canRetry(failure) && storedDecisions().some((entry) => entry.id === id)) { kept = true; return; }
+        refused = failure;
+      }
+      forgetDecision(id);
+    }));
+    if (refused) {
+      hidePendingRows();
+      toast(t("L’action n’a pas pu être enregistrée : {0}", [refused.message]));
+    } else if (kept) toast(t("Serveur injoignable : ton action est gardée sur cet appareil et partira dès son retour."));
+    if (sent) refresh({ quiet: true, background: true });
+  }
+
+  // The bar tells the time it has left; the stored decision follows, so another window waits as long as the bar offers
+  // "Annuler". While the bar stands still the end is moved again every second: if this page dies, the decision still goes.
+  const UNDO_MARGIN = 500; // the bar always ends before its decision
+  function holdPendingAction(left, paused) {
+    const pending = state.pendingAction;
+    if (!pending || Date.now() >= pending.until) return false;
+    const until = Date.now() + left + UNDO_MARGIN + (paused ? 3000 : 0);
+    if (Math.abs(until - pending.until) >= 1000) storePending(pending, until);
+    return true;
+  }
+  function storePending(pending, until) {
+    pending.until = until;
+    pending.entries.forEach((entry) => storeDecision({ ...entry, until }));
   }
 
   // Decisions the server has not confirmed yet, kept on this device from the click on:
@@ -599,7 +658,7 @@
       if (Number.isFinite(next)) state.decisionTimer = setTimeout(releaseDecisions, Math.min(Math.max(next - Date.now(), 0), UNDO_DELAY) + 1000);
     } finally {
       state.sendingDecisions = false;
-      if (sent) refresh({ quiet: true });
+      if (sent) refresh({ quiet: true, background: true });
     }
   }
 
@@ -611,20 +670,29 @@
   // The delay of a page that died (crash, battery) is over: its decision may go. A cancelled one is no longer stored, and
   // one whose own delay still runs waits for the next turn: another window may still cancel it.
   function releaseDecisions() {
-    writeDecisions(storedDecisions().map((entry) => (entry.id === state.pendingAction?.id || !delayOver(entry) ? entry : { ...entry, until: 0 })));
+    writeDecisions(storedDecisions().map((entry) => (state.pendingAction?.entries.some((held) => held.id === entry.id) || !delayOver(entry) ? entry : { ...entry, until: 0 })));
     sendStoredDecisions();
   }
 
-  // Today and Tâches: hide the row, wait UNDO_DELAY, then send. "Annuler" in the toast cancels.
+  const TASKS_MESSAGES = {
+    complete: (count) => t("{0} tâches terminées", [count]),
+    keep_overdue: (count) => t("{0} tâches gardées dans « En retard »", [count]),
+    dismiss: (count) => t("{0} tâches retirées de Helvyx", [count]),
+  };
+
+  // Today and Tâches: hide the row, wait for the undo bar to end, then send. "Annuler" in the bar cancels. The same action
+  // on another task joins the first one: one bar, one time, and "Annuler" brings them all back.
   function deferTaskAction(id, action) {
+    const held = state.pendingAction?.action === action ? state.pendingAction.entries : [];
     // The row stays in view for a moment: a double click must not send the action at once and lose « Annuler ».
-    if (state.pendingAction?.id === id && state.pendingAction.action === action) return;
-    commitPendingAction();
+    if (held.some((entry) => entry.id === id)) return;
+    if (!held.length) commitPendingUndo(); // another kind of action was waiting: it goes now
     const task = state.taskIndex.get(id);
-    const label = action === "complete" && task?.title ? t("Terminée : {0}", [task.title]) : TASK_MESSAGES[action];
-    const entry = { id, action, until: Date.now() + UNDO_DELAY, before: task ? taskStamp(task) : null };
-    storeDecision(entry);
-    state.pendingAction = { id, action, entry, timer: setTimeout(() => commitPendingAction(), UNDO_DELAY) };
+    const entries = [...held, { id, action, before: task ? taskStamp(task) : null }];
+    state.pendingAction = { id, action, entries, until: 0 }; // `id`: the last one, whose row moves
+    storePending(state.pendingAction, Date.now() + UNDO_DELAY + UNDO_MARGIN);
+    const label = entries.length > 1 ? TASKS_MESSAGES[action](entries.length)
+      : action === "complete" && task?.title ? t("Terminée : {0}", [task.title]) : TASK_MESSAGES[action];
     const rows = action === "complete" ? document.querySelectorAll(`#pageView .task-row[data-task-id="${id}"]`) : [];
     rows.forEach((row) => {
       row.classList.add("is-completing");
@@ -635,22 +703,23 @@
     toast(label, {
       key: `task-${action}`,
       label: t("Annuler|undo"),
+      commit: commitPendingAction,
+      hold: holdPendingAction,
       run: (viaKeyboard = false) => {
-        // Past the delay another window may have sent it, even if this page's timer is late (the computer slept).
-        if (state.pendingAction?.id !== id || Date.now() >= state.pendingAction.entry.until) {
+        const pending = state.pendingAction;
+        state.pendingAction = null;
+        // The computer slept past the delay: another window may have sent it. It is asked once the message was read.
+        if (!pending || Date.now() >= pending.until) {
           toast(t("Trop tard : l’action est déjà envoyée."));
+          setTimeout(sendStoredDecisions, 2400);
           return;
         }
-        clearTimeout(state.pendingAction.timer);
-        state.pendingAction = null;
-        forgetDecision(id);
+        pending.entries.forEach((entry) => forgetDecision(entry.id));
         hidePendingRows();
-        const returned = document.querySelector(`#pageView .task-row[data-task-id="${id}"]`);
-        if (returned) {
-          returned.classList.add("is-focused");
-          if (viaKeyboard) returned.querySelector("button, .task-title")?.focus({ preventScroll: true });
-          setTimeout(() => returned.classList.remove("is-focused"), 1000);
-        }
+        const returned = pending.entries.map((entry) => document.querySelector(`#pageView .task-row[data-task-id="${entry.id}"]`)).filter(Boolean);
+        returned.forEach((row) => row.classList.add("is-focused"));
+        if (viaKeyboard) returned[0]?.querySelector("button, .task-title")?.focus({ preventScroll: true });
+        setTimeout(() => returned.forEach((row) => row.classList.remove("is-focused")), 1000);
         toast(t("Action annulée. Rien n’a changé."));
       },
     });

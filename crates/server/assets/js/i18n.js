@@ -6,7 +6,13 @@
   const LANGS = [["en", "English"], ["fr", "Français"]];
   const lang = () => (readPref("lang", "en") === "fr" ? "fr" : "en"); // stored as helvyx-lang
   const locale = () => (lang() === "en" ? "en-GB" : "fr-CH");
-  const dateText = (date, options) => new Intl.DateTimeFormat(locale(), options).format(date);
+  // Building a formatter costs far more than using it, and a month shows hundreds of dates: one for each set of options.
+  const dateFormats = new Map();
+  const dateText = (date, options) => {
+    const key = locale() + JSON.stringify(options);
+    if (!dateFormats.has(key)) dateFormats.set(key, new Intl.DateTimeFormat(locale(), options));
+    return dateFormats.get(key).format(date);
+  };
 
   // The switch, for every place that offers it: this HTML is all a page needs, core.js listens for its buttons.
   function languageSwitch() {
@@ -354,6 +360,9 @@
     "terminée": "done",
     "Échéance {0}": "Due {0}",
     "Terminée : {0}": "Done: {0}",
+    "{0} tâches terminées": "{0} tasks done",
+    "{0} tâches gardées dans « En retard »": "{0} tasks kept overdue",
+    "{0} tâches retirées de Helvyx": "{0} tasks removed from Helvyx",
     "Tâche{0} : {1}{2}": "Task{0}: {1}{2}",
     ", échéance {0}": ", due {0}",
     ", à décider": ", to decide",

@@ -5,7 +5,7 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-leave.mjs
 //
 // Throwaway server and browser profile, data created through the API. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks
-// another binary. UX_ONLY=leave|offline|windows runs one part, so they can run side by side.
+// another binary. UX_ONLY=leave|offline|windows|undo|hidden|batch runs one part, so they can run side by side.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -34,7 +34,7 @@ const stopServer = () => new Promise((done) => { server.once("exit", done); serv
 const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--remote-debugging-port=${cdp}`, "--no-first-run", "--disable-gpu", `--user-data-dir=${join(tmp, "chrome")}`, "about:blank"], { stdio: "ignore", detached: true });
 const stop = (code) => { try { process.kill(-chrome.pid, "SIGKILL"); } catch { /* gone */ } server?.kill("SIGKILL"); setTimeout(() => { try { psql(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`); } catch { /* container already stopped */ } rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); process.exit(code); }, 500); };
 process.on("SIGTERM", () => stop(2));
-setTimeout(() => { console.log("FAIL timeout"); stop(2); }, 170000).unref();
+setTimeout(() => { console.log("FAIL timeout"); stop(2); }, 280000).unref();
 
 const failed = [];
 const check = (name, ok, seen = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ` ${JSON.stringify(seen)}`}`); if (!ok) failed.push(name); };
@@ -74,6 +74,7 @@ try {
   const mark = (id) => `document.querySelector('#pageView .task-row[data-task-id="${id}"]:not([hidden]) button.task-mark')`;
   const ready = async (page, id) => { if (!await until(async () => { await page.js(`window.HelvyxUI?.navigate("tasks")`); await sleep(250); return page.js(`!!${mark(id)}`); })) throw new Error(`task ${id} is not on the page`); };
   const tick = async (page, id) => { await ready(page, id); await page.js(`${mark(id)}.click()`); await sleep(50); };
+  const tickAlso = async (page, id) => { await page.js(`${mark(id)}.click()`); await sleep(50); }; // on the same page: changing page sends what waits
   const stored = (page) => page.js(`localStorage.getItem("helvyx-unsent-action")`);
   const undo = (page) => page.js(`document.querySelector("#helvyxToast .toast-action").click()`);
 
@@ -188,27 +189,121 @@ try {
   }
 
   if (!only || only === "windows") {
-    // The other window waits for the end of an older decision: a newer one keeps its whole delay.
+    // Two ticks share one bar: the other window, which saw the older one first, waits as long as the bar does.
     const [older, newer] = [await add("two windows, older"), await add("two windows, newer")];
     await tick(page, older);
     const from = Date.now();
     const window2 = await open(`${BASE}/?view=today`, page);
     await sleep(3500 - (Date.now() - from));
-    await tick(page, newer);
-    await sleep(3600);
-    const sent = await status(newer);
+    await tickAlso(page, newer);
+    await sleep(6500); // the first delay of the older one, and the second that the other window adds, are over
+    const sent = [await status(older), await status(newer)];
     await undo(page);
     const said = await page.js(`document.getElementById("helvyxToast").textContent`);
     await sleep(3000);
-    check("two windows: Annuler tells the truth", sent === "open" && said.includes("Rien n’a changé") && await status(newer) === "open" && await status(older) === "done", [sent, said, await status(newer), await status(older)]);
+    check("two windows: Annuler tells the truth", sent.join() === "open,open" && said.includes("Rien n’a changé") && await status(newer) === "open" && await status(older) === "open", [sent, said, await status(newer), await status(older)]);
 
     // The delay is over by the clock (the computer slept): the other window may have sent it, so nothing is promised.
     const slept = await add("two windows, slept");
     await tick(page, slept);
     await page.js(`(() => { const real = Date.now; Date.now = () => real() + 60000; })()`);
-    await undo(page);
-    const told = await page.js(`document.getElementById("helvyxToast").textContent`);
+    const told = await page.js(`(() => { document.querySelector("#helvyxToast .toast-action").click(); return document.getElementById("helvyxToast").textContent; })()`);
     check("delay over by the clock: Annuler does not promise", told.includes("Trop tard") && await until(async () => await status(slept) === "done", 10000), [told, await status(slept)]);
+  }
+  // The bar as the user sees it: its words, and whether it still offers « Annuler ».
+  const bar = () => page.js(`(() => { const node = document.getElementById("helvyxToast"); const shown = node.classList.contains("is-visible"); return { shown, offers: shown && !!node.querySelector(".toast-action"), text: shown ? node.querySelector(".toast-msg")?.textContent || "" : "" }; })()`);
+  const pointer = async (over) => {
+    const at = await page.js(`(() => { const box = document.getElementById("helvyxToast").getBoundingClientRect(); return [box.left + 60, box.top + box.height / 2]; })()`);
+    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: over ? at[0] : 5, y: over ? at[1] : 5 });
+  };
+  const hide = (hidden) => page.js(`(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => ${hidden} }); Object.defineProperty(document, "visibilityState", { configurable: true, get: () => ${hidden} ? "hidden" : "visible" }); document.dispatchEvent(new Event("visibilitychange")); })()`);
+
+  if (!only || only === "undo") {
+    // One clock: the pointer on the bar holds the decision too, in this window and in another one.
+    const held = await add("held under the pointer");
+    await tick(page, held);
+    await sleep(400);
+    await pointer(true);
+    const witness = await open(`${BASE}/?view=today`, page);
+    await sleep(11500);
+    const [offered, waiting] = [await bar(), await status(held)];
+    await undo(page);
+    const said = (await bar()).text;
+    await sleep(1500);
+    check("pointer on the bar: Annuler works after 11 s", offered.offers && waiting === "open" && said.includes("Rien n’a changé") && await status(held) === "open", [offered, waiting, said, await status(held)]);
+    await witness.close();
+    await pointer(false);
+
+    const released = await add("released by the pointer");
+    await tick(page, released);
+    await sleep(400);
+    await pointer(true);
+    await sleep(9500);
+    const during = await status(released);
+    await pointer(false);
+    check("pointer gone: the time goes on, then the action leaves", during === "open" && await until(async () => await status(released) === "done", 9500) && !(await bar()).offers, [during, await status(released), await bar()]);
+
+    // The bar and the action end together.
+    const together = await add("ends with the bar");
+    await tick(page, together);
+    await until(async () => !(await bar()).offers, 12000);
+    check("the bar closes: the action is sent", await until(async () => await status(together) === "done", 1500), await status(together));
+
+    // Another page sends the action at once: nothing is offered that cannot be done.
+    const left = await add("page changed");
+    await tick(page, left);
+    await page.js(`window.HelvyxUI.navigate("today")`);
+    check("another page: sent, and Annuler is gone", await until(async () => await status(left) === "done", 3000) && !(await bar()).offers, [await status(left), await bar()]);
+  }
+
+  if (!only || only === "hidden") {
+    const away = await add("hidden tab");
+    await tick(page, away);
+    await hide(true);
+    check("hidden tab: the action is sent at once", await until(async () => await status(away) === "done", 3000), await status(away));
+    await hide(false);
+    check("back on the tab: no Annuler for what is sent", !(await bar()).offers, await bar());
+
+    // A removal in a checklist waits for the bar as well.
+    const listed = await add("with a checklist");
+    const withList = await api(`/api/tasks/${listed}/checklist`, "POST", { text: "first line" });
+    const lines = async () => (await api(`/api/tasks/${listed}`)).checklist.length;
+    await ready(page, listed);
+    await page.js(`window.HelvyxUI.openTaskDetail(${listed})`);
+    await until(() => page.js(`!!document.querySelector("[data-check-remove]")`));
+    await page.js(`document.querySelector("[data-check-remove]").click()`);
+    await sleep(100);
+    const open1 = await bar();
+    await hide(true);
+    const gone = await until(async () => await lines() === 0, 3000);
+    await hide(false);
+    check("hidden tab: a removed line is sent, without Annuler", Boolean(withList) && open1.offers && gone && !(await bar()).offers, [open1, await lines(), await bar()]);
+    await page.js(`document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close())`);
+  }
+
+  if (!only || only === "batch") {
+    const [first, second] = [await add("batch one"), await add("batch two")];
+    await tick(page, first);
+    await sleep(1000);
+    await tickAlso(page, second);
+    await sleep(300);
+    const both = await bar();
+    check("two tasks finished: the bar counts them", both.text.startsWith("2 tâches terminées"), both);
+    await sleep(1500);
+    await undo(page);
+    await sleep(1500);
+    check("Annuler brings both back", await status(first) === "open" && await status(second) === "open" && await stored(page) === null && await page.js(`!!${mark(first)} && !!${mark(second)}`), [await status(first), await status(second), await stored(page)]);
+    await tick(page, first);
+    await tickAlso(page, second);
+    check("without Annuler both are sent", await until(async () => await status(first) === "done" && await status(second) === "done", 11000), [await status(first), await status(second)]);
+    // Another kind of action takes the place of the first, which is sent.
+    const [third, fourth] = [await add("kind one"), await add("kind two")];
+    await tick(page, third);
+    await page.js(`window.HelvyxUI.taskAction(${fourth}, "dismiss", null, "list")`);
+    const sentNow = await until(async () => await status(third) === "done", 3000);
+    await undo(page);
+    await sleep(800);
+    check("another kind: the first is sent, Annuler is for the second", sentNow && await status(fourth) === "open", [await status(third), await status(fourth)]);
   }
 } catch (failure) {
   console.log(failure);

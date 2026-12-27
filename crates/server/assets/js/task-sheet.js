@@ -246,7 +246,7 @@
         return false;
       }
     };
-    // Removal is deferred: the row hides at once, DELETE is sent when the 5 s undo window ends (or on another toast or page leave).
+    // Removal is deferred: the row hides at once, DELETE is sent when the undo bar closes (or on another toast or page leave).
     const rerenderChecklist = () => {
       if (!sheet.isConnected) return;
       const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
@@ -254,12 +254,12 @@
       bindChecklist();
     };
     const undoRemovals = () => { removing.clear(); rerenderChecklist(); status.textContent = t("Rétabli."); };
-    const commitRemovals = async () => {
+    const commitRemovals = async ({ keepalive = false } = {}) => {
       const ids = [...removing.keys()];
       if (!ids.length) return;
       for (const id of ids) {
         try {
-          Object.assign(task, await api(`/api/tasks/${task.id}/checklist/${id}`, { method: "DELETE" }));
+          Object.assign(task, await api(`/api/tasks/${task.id}/checklist/${id}`, { method: "DELETE", keepalive }));
         } catch (failure) {
           toast(failure.message);
         }
