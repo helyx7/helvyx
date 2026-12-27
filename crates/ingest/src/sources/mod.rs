@@ -4,12 +4,13 @@
 //!   1. create `sources/<kind>.rs` implementing [`SourceFetcher`],
 //!   2. declare it below with `mod <kind>;`,
 //!   3. add its match arm in [`fetcher`],
-//!   4. add one line to [`KINDS`].
+//!   4. add one line to [`kinds`].
 //!
 //! See `docs/guides/ADDING-A-SOURCE.md` for the full walkthrough.
 
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
+use helvyx_core::lang::{plural, tr};
 use helvyx_core::{config::Config, models::Source};
 
 pub mod caldav;
@@ -128,11 +129,19 @@ impl Fetched {
         let names = self.skipped.iter().take(SHOWN).cloned().collect::<Vec<_>>();
         let more = match count.saturating_sub(SHOWN) {
             0 => String::new(),
-            n => format!(" et {n} autre(s)"),
+            n => tr!(" and {n} more", " et {n} autre(s)"),
         };
         (count > 0).then(|| {
-            format!(
-                "{count} fichier(s) non importé(s) : {}{more}",
+            tr!(
+                "{}: {}{more}",
+                "{} : {}{more}",
+                plural(
+                    count as i64,
+                    "file not imported",
+                    "files not imported",
+                    "fichier(s) non importé(s)",
+                    "fichier(s) non importé(s)"
+                ),
                 names.join(", ")
             )
         })
@@ -155,25 +164,66 @@ pub trait SourceFetcher: Send + Sync {
 }
 
 /// Supported kinds, shown by `helvyx source kinds`.
-pub const KINDS: &[(&str, &str)] = &[
-    ("local", "Dossier local (Markdown, PDF, images…)"),
-    ("ics", "Flux iCalendar (Moodle, Outlook, tout agenda)"),
-    ("rss", "Flux RSS, Atom ou JSON Feed (blog, actualités)"),
-    ("caldav", "Agenda CalDAV (Nextcloud, Fastmail, DavMail…)"),
-    ("webdav", "Dossier WebDAV (Markdown, texte, PDF)"),
-    (
-        "github",
-        "Tickets et pull requests GitHub qui te sont assignés (lecture seule)",
-    ),
-    (
-        "gitlab",
-        "Tickets et merge requests GitLab qui te sont assignés (lecture seule)",
-    ),
-    (
-        "graph",
-        "Microsoft Graph (Outlook, Teams, SharePoint) — à venir",
-    ),
-];
+pub fn kinds() -> [(&'static str, &'static str); 8] {
+    [
+        (
+            "local",
+            tr(
+                "Local folder (Markdown, PDF, images…)",
+                "Dossier local (Markdown, PDF, images…)",
+            ),
+        ),
+        (
+            "ics",
+            tr(
+                "iCalendar feed (Moodle, Outlook, any calendar)",
+                "Flux iCalendar (Moodle, Outlook, tout agenda)",
+            ),
+        ),
+        (
+            "rss",
+            tr(
+                "RSS, Atom or JSON Feed (blog, news)",
+                "Flux RSS, Atom ou JSON Feed (blog, actualités)",
+            ),
+        ),
+        (
+            "caldav",
+            tr(
+                "CalDAV calendar (Nextcloud, Fastmail, DavMail…)",
+                "Agenda CalDAV (Nextcloud, Fastmail, DavMail…)",
+            ),
+        ),
+        (
+            "webdav",
+            tr(
+                "WebDAV folder (Markdown, text, PDF)",
+                "Dossier WebDAV (Markdown, texte, PDF)",
+            ),
+        ),
+        (
+            "github",
+            tr(
+                "GitHub issues and pull requests assigned to you (read-only)",
+                "Tickets et pull requests GitHub qui te sont assignés (lecture seule)",
+            ),
+        ),
+        (
+            "gitlab",
+            tr(
+                "GitLab issues and merge requests assigned to you (read-only)",
+                "Tickets et merge requests GitLab qui te sont assignés (lecture seule)",
+            ),
+        ),
+        (
+            "graph",
+            tr(
+                "Microsoft Graph (Outlook, Teams, SharePoint) — not available yet",
+                "Microsoft Graph (Outlook, Teams, SharePoint) — à venir",
+            ),
+        ),
+    ]
+}
 
 /// Build a fetcher from the row stored in `sources`.
 ///

@@ -409,7 +409,7 @@
   // ---------- Categories and surface patterns ----------
   const STARTER_CATEGORIES = ["Travail", "Perso", "Études", "Projet", "Santé", "Admin"];
   function allCategories(current = "") {
-    return [...new Set([current, ...(state.categories || []).map((category) => category.name), ...STARTER_CATEGORIES].filter(Boolean))];
+    return [...new Set([current, ...(state.categories || []).map((category) => category.name), ...STARTER_CATEGORIES.map((name) => t(name))].filter(Boolean))];
   }
   async function loadCategories() {
     if (!state.categories) state.categories = await api("/api/categories").catch(() => null);
@@ -417,8 +417,8 @@
   // Value of [data-pattern]: the category wins when it says something, else the kind of thing.
   function categoryPattern(kind, category) {
     const name = String(category || "").toLowerCase();
-    if (/perso|santé|famille/.test(name)) return "personal";
-    if (/étude|etude|cours|école|ecole|study|module/.test(name)) return "study";
+    if (/perso|santé|famille|health|family/.test(name)) return "personal";
+    if (/étude|etude|cours|école|ecole|stud(y|ies)|school|module/.test(name)) return "study";
     if (/travail|work|projet|boulot|admin/.test(name)) return "work";
     return ["meeting", "note", "doc", "feed"].includes(kind) ? kind : "doc";
   }
@@ -508,6 +508,8 @@
   const linkChip = (type, id, label) => `<button type="button" class="link-chip" data-chip="${type}:${Number(id)}">${icons[{ note: "notes", doc: "documents", event: "calendar" }[type]]}<span>${esc(label)}</span></button>`;
 
   document.addEventListener("click", (event) => {
+    const language = event.target.closest?.("[data-lang]:is(button)");
+    if (language) return changeLanguage(language.dataset.lang);
     const copy = event.target.closest?.(".code-copy-btn");
     if (copy) return copyCode(copy);
     const link = event.target.closest?.(".doc-wikilink[data-wikilink]");

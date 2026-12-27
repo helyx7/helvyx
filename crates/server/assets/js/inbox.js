@@ -30,7 +30,7 @@
       ids.forEach((id) => inbox.selected.delete(id));
       inbox.active = inboxWide() ? next ?? null : null;
       document.querySelector("dialog.inbox-sheet")?.close();
-      const undo = meta.undo ? { label: t("Annuler"), run: async () => {
+      const undo = meta.undo ? { label: t("Annuler|undo"), run: async () => {
         try { await api("/api/inbox/action", { method: "POST", body: JSON.stringify({ ids, action: "restore" }) }); await refresh(); } catch (failure) { toast(failure.message); }
       } } : null;
       toast(ids.length > 1 ? `${meta.done.replace(/\.$/, "")} (${ids.length}).` : meta.done, undo);

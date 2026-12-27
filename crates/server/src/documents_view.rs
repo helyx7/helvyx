@@ -7,6 +7,7 @@
 //! that the page writes with `textContent`. Nothing here runs scripts or
 //! fetches anything.
 
+use helvyx_core::lang::tr;
 use std::collections::HashSet;
 use std::io::{Cursor, Read};
 use std::sync::{Arc, OnceLock};
@@ -40,7 +41,12 @@ const MAX_ZIP_ENTRIES: usize = 5_000;
 /// Renders running at once. Each may hold tens of MB while parsing.
 pub const MAX_CONCURRENT_RENDERS: usize = 2;
 /// Shown when a file is too big to preview safely.
-pub const TOO_LARGE_NOTE: &str = "Fichier trop gros pour l’aperçu, télécharge-le.";
+pub fn too_large_note() -> &'static str {
+    tr(
+        "This file is too big for the preview: download it.",
+        "Fichier trop gros pour l’aperçu, télécharge-le.",
+    )
+}
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
 pub struct SheetView {
@@ -400,17 +406,17 @@ fn callout_style(kind: &str) -> (&'static str, String) {
     let (family, title) = match kind {
         "note" => ("note", "Note"),
         "info" => ("info", "Info"),
-        "tip" | "hint" => ("tip", "Astuce"),
-        "success" | "check" | "done" => ("success", "Succès"),
+        "tip" | "hint" => ("tip", tr("Tip", "Astuce")),
+        "success" | "check" | "done" => ("success", tr("Success", "Succès")),
         "question" | "help" | "faq" => ("question", "Question"),
-        "warning" | "caution" | "attention" => ("warning", "Attention"),
-        "failure" | "fail" | "missing" => ("failure", "Échec"),
+        "warning" | "caution" | "attention" => ("warning", tr("Warning", "Attention")),
+        "failure" | "fail" | "missing" => ("failure", tr("Failure", "Échec")),
         "danger" | "error" => ("danger", "Danger"),
         "bug" => ("bug", "Bug"),
-        "example" => ("example", "Exemple"),
-        "quote" | "cite" => ("quote", "Citation"),
-        "abstract" | "summary" | "tldr" => ("abstract", "Résumé"),
-        "todo" => ("todo", "À faire"),
+        "example" => ("example", tr("Example", "Exemple")),
+        "quote" | "cite" => ("quote", tr("Quote", "Citation")),
+        "abstract" | "summary" | "tldr" => ("abstract", tr("Summary", "Résumé")),
+        "todo" => ("todo", tr("To do", "À faire")),
         _ => {
             let mut chars = kind.chars();
             let title = chars
@@ -777,7 +783,7 @@ pub fn csv_table(bytes: &[u8]) -> Result<SheetView, String> {
     let mut truncated = false;
     let mut cells_left = MAX_SHEET_CELLS;
     for record in reader.records() {
-        let record = record.map_err(|e| format!("CSV illisible : {e}"))?;
+        let record = record.map_err(|e| tr!("Unreadable CSV: {e}", "CSV illisible : {e}"))?;
         if rows.len() >= MAX_SHEET_ROWS || cells_left == 0 {
             truncated = true;
             break;
@@ -802,7 +808,7 @@ pub fn csv_table(bytes: &[u8]) -> Result<SheetView, String> {
 pub fn xlsx_tables(bytes: &[u8]) -> Result<Vec<SheetView>, String> {
     check_zip_budget(bytes)?;
     let mut workbook = calamine::open_workbook_auto_from_rs(Cursor::new(bytes))
-        .map_err(|e| format!("Classeur illisible : {e}"))?;
+        .map_err(|e| tr!("Unreadable workbook: {e}", "Classeur illisible : {e}"))?;
     let names: Vec<String> = workbook.sheet_names().to_vec();
     let mut sheets = Vec::new();
     let mut cells_left = MAX_SHEET_CELLS;
@@ -817,7 +823,7 @@ pub fn xlsx_tables(bytes: &[u8]) -> Result<Vec<SheetView>, String> {
         }
         let range = workbook
             .worksheet_range(&name)
-            .map_err(|e| format!("Feuille illisible : {e}"))?;
+            .map_err(|e| tr!("Unreadable sheet: {e}", "Feuille illisible : {e}"))?;
         let mut rows = Vec::new();
         let mut truncated = false;
         for row in range.rows() {
@@ -854,16 +860,16 @@ pub fn check_zip_budget(bytes: &[u8]) -> Result<(), String> {
         return Ok(());
     };
     if archive.len() > MAX_ZIP_ENTRIES {
-        return Err(TOO_LARGE_NOTE.into());
+        return Err(too_large_note().into());
     }
     let mut total: u64 = 0;
     for index in 0..archive.len() {
         let entry = archive
             .by_index_raw(index)
-            .map_err(|e| format!("Document illisible : {e}"))?;
+            .map_err(|e| tr!("Unreadable document: {e}", "Document illisible : {e}"))?;
         total = total.saturating_add(entry.size());
         if total > MAX_ZIP_UNCOMPRESSED {
-            return Err(TOO_LARGE_NOTE.into());
+            return Err(too_large_note().into());
         }
     }
     Ok(())
@@ -872,18 +878,31 @@ pub fn check_zip_budget(bytes: &[u8]) -> Result<(), String> {
 /// Turn a .docx into sanitized HTML: headings, paragraphs, lists and tables.
 pub fn docx_html(bytes: &[u8]) -> Result<String, String> {
     check_zip_budget(bytes)?;
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
-        .map_err(|e| format!("Document Word illisible : {e}"))?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| {
+        tr!(
+            "Unreadable Word document: {e}",
+            "Document Word illisible : {e}"
+        )
+    })?;
     let mut xml = String::new();
     {
-        let mut entry = archive
-            .by_name("word/document.xml")
-            .map_err(|_| "Document Word sans contenu texte.".to_string())?;
+        let mut entry = archive.by_name("word/document.xml").map_err(|_| {
+            tr(
+                "This Word document has no text.",
+                "Document Word sans contenu texte.",
+            )
+            .to_string()
+        })?;
         entry
             .by_ref()
             .take(MAX_RENDER_BYTES as u64)
             .read_to_string(&mut xml)
-            .map_err(|e| format!("Document Word illisible : {e}"))?;
+            .map_err(|e| {
+                tr!(
+                    "Unreadable Word document: {e}",
+                    "Document Word illisible : {e}"
+                )
+            })?;
     }
     let html = docx_xml_to_html(&xml)?;
     Ok(sanitize_html(&html))
@@ -912,7 +931,12 @@ fn docx_xml_to_html(xml: &str) -> Result<String, String> {
 
     loop {
         match reader.read_event() {
-            Err(e) => return Err(format!("Document Word illisible : {e}")),
+            Err(e) => {
+                return Err(tr!(
+                    "Unreadable Word document: {e}",
+                    "Document Word illisible : {e}"
+                ));
+            }
             Ok(XmlEvent::Eof) => break,
             Ok(XmlEvent::Start(e)) | Ok(XmlEvent::Empty(e)) => match e.local_name().as_ref() {
                 "p" => {
@@ -945,8 +969,12 @@ fn docx_xml_to_html(xml: &str) -> Result<String, String> {
             Ok(XmlEvent::Text(t)) => {
                 if in_text {
                     let raw = t.into_inner();
-                    let text = quick_xml::escape::unescape(&raw)
-                        .map_err(|e| format!("Document Word illisible : {e}"))?;
+                    let text = quick_xml::escape::unescape(&raw).map_err(|e| {
+                        tr!(
+                            "Unreadable Word document: {e}",
+                            "Document Word illisible : {e}"
+                        )
+                    })?;
                     para_text.push_str(&text);
                 }
             }
@@ -1558,9 +1586,9 @@ mod tests {
             "crafted bomb should be small: {}",
             bomb.len()
         );
-        assert_eq!(check_zip_budget(&bomb).unwrap_err(), TOO_LARGE_NOTE);
-        assert_eq!(docx_html(&bomb).unwrap_err(), TOO_LARGE_NOTE);
-        assert_eq!(xlsx_tables(&bomb).unwrap_err(), TOO_LARGE_NOTE);
+        assert_eq!(check_zip_budget(&bomb).unwrap_err(), too_large_note());
+        assert_eq!(docx_html(&bomb).unwrap_err(), too_large_note());
+        assert_eq!(xlsx_tables(&bomb).unwrap_err(), too_large_note());
     }
 
     #[test]
@@ -1572,8 +1600,8 @@ mod tests {
             zip::ZipArchive::new(Cursor::new(&prefixed)).is_ok(),
             "test premise: archive opens"
         );
-        assert_eq!(check_zip_budget(&prefixed).unwrap_err(), TOO_LARGE_NOTE);
-        assert_eq!(xlsx_tables(&prefixed).unwrap_err(), TOO_LARGE_NOTE);
+        assert_eq!(check_zip_budget(&prefixed).unwrap_err(), too_large_note());
+        assert_eq!(xlsx_tables(&prefixed).unwrap_err(), too_large_note());
     }
 
     #[test]
@@ -1712,7 +1740,7 @@ mod tests {
         );
         let html = render_markdown("> [!tip]\n> Un conseil\n", None);
         assert!(
-            html.contains("data-callout=\"tip\"><div class=\"callout-title\">Astuce</div>"),
+            html.contains("data-callout=\"tip\"><div class=\"callout-title\">Tip</div>"),
             "{html}"
         );
         let html = render_markdown("> [!warning]- Attention\n> Caché\n", None);

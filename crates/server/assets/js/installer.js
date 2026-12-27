@@ -7,7 +7,7 @@
   const PROVIDERS = [
     { id: "outlook", tab: "agendas", name: "Outlook / Microsoft 365", hint: t("Agenda pro ou perso"), methods: [
       method(t("Lien ICS"), "ics", "high", [t("Ouvre Outlook sur le web."), t("Paramètres → Calendrier → Calendriers partagés → « Publier un calendrier »."), t("Choisis « Tous les détails », publie, puis copie le lien ICS."), secretLink], "https://outlook.office365.com/…/calendar.ics"),
-      method("DavMail (CalDAV)", "caldav", "self", [t("Utile quand la publication ICS est bloquée par ton organisation."), t("Installe DavMail sur la machine de Helvyx et mets allow_private_ics = true dans config.toml. Sur une autre machine, il lui faut une adresse HTTPS."), t("Colle l’adresse CalDAV du calendrier, ton identifiant et ton mot de passe.")], "http://127.0.0.1:1080/users/toi@exemple.net/calendar/"),
+      method("DavMail (CalDAV)", "caldav", "self", [t("Utile quand la publication ICS est bloquée par ton organisation."), t("Installe DavMail sur la machine de Helvyx et mets allow_private_ics = true dans config.toml. Sur une autre machine, il lui faut une adresse HTTPS."), t("Colle l’adresse CalDAV du calendrier, ton identifiant et ton mot de passe.")], "http://127.0.0.1:1080/users/you@example.net/calendar/"),
     ] },
     { id: "google", tab: "agendas", name: "Google Calendar", hint: t("Adresse secrète iCal"), methods: [
       method(t("Lien ICS"), "ics", "high", [t("Ouvre Google Agenda sur ordinateur."), t("Paramètres → clique sur ton agenda → « Intégrer l’agenda »."), t("Copie « Adresse secrète au format iCal »."), secretLink], "https://calendar.google.com/calendar/ical/…/basic.ics"),
@@ -20,23 +20,23 @@
       method(t("Lien ICS"), "ics", "high", [t("Ouvre Proton Calendar sur le web."), t("Paramètres → Calendriers → ton calendrier → « Partager avec n’importe qui via un lien »."), t("Choisis « Tous les détails », puis copie le lien."), secretLink], "https://calendar.proton.me/api/calendar/v1/url/…"),
     ] },
     { id: "moodle", tab: "agendas", name: "Moodle", hint: t("Échéances de formation"), methods: [
-      method(t("Lien ICS"), "ics", "high", [t("Dans Moodle, ouvre le Calendrier."), t("« Exporter le calendrier » → choisis les événements et la période."), t("« Obtenir l’URL du calendrier », puis copie le lien."), secretLink], "https://moodle.exemple.org/calendar/export_execute.php?…"),
-      method(t("Flux RSS"), "rss", "fallback", [t("Ouvre le forum ou les annonces du cours."), t("Copie l’adresse du flux RSS (s’il est activé par ton établissement)."), t("Tu reçois les annonces, pas les échéances.")], "https://moodle.exemple.org/rss/file.php/…"),
+      method(t("Lien ICS"), "ics", "high", [t("Dans Moodle, ouvre le Calendrier."), t("« Exporter le calendrier » → choisis les événements et la période."), t("« Obtenir l’URL du calendrier », puis copie le lien."), secretLink], "https://moodle.example.org/calendar/export_execute.php?…"),
+      method(t("Flux RSS"), "rss", "fallback", [t("Ouvre le forum ou les annonces du cours."), t("Copie l’adresse du flux RSS (s’il est activé par ton établissement)."), t("Tu reçois les annonces, pas les échéances.")], "https://moodle.example.org/rss/file.php/…"),
     ] },
     { id: "davmail", tab: "agendas", name: "DavMail", hint: t("Passerelle Exchange"), methods: [
-      method("CalDAV", "caldav", "self", [t("Lance DavMail avec accès à ton compte Exchange ou Office 365."), t("Sur la machine de Helvyx : mets allow_private_ics = true dans config.toml. Sur une autre machine : publie-le en HTTPS."), t("Colle l’adresse du calendrier et tes identifiants.")], "http://127.0.0.1:1080/users/toi@exemple.net/calendar/"),
+      method("CalDAV", "caldav", "self", [t("Lance DavMail avec accès à ton compte Exchange ou Office 365."), t("Sur la machine de Helvyx : mets allow_private_ics = true dans config.toml. Sur une autre machine : publie-le en HTTPS."), t("Colle l’adresse du calendrier et tes identifiants.")], "http://127.0.0.1:1080/users/you@example.net/calendar/"),
     ] },
     { id: "nextcloud-cal", tab: "agendas", name: t("Nextcloud (agenda)"), hint: "CalDAV", methods: [
-      method("CalDAV", "caldav", "high", [t("Dans Nextcloud : Paramètres → Sécurité → crée un mot de passe d’application."), t("Dans Agenda, ouvre le menu du calendrier → « Copier le lien privé »."), t("Colle l’adresse, ton identifiant et le mot de passe d’application.")], "https://cloud.exemple.net/remote.php/dav/calendars/toi/personal/"),
+      method("CalDAV", "caldav", "high", [t("Dans Nextcloud : Paramètres → Sécurité → crée un mot de passe d’application."), t("Dans Agenda, ouvre le menu du calendrier → « Copier le lien privé »."), t("Colle l’adresse, ton identifiant et le mot de passe d’application.")], "https://cloud.example.net/remote.php/dav/calendars/you/personal/"),
     ] },
     { id: "fastmail", tab: "agendas", name: "Fastmail", hint: "CalDAV", methods: [
-      method("CalDAV", "caldav", "high", [t("Dans Fastmail : Paramètres → Confidentialité → Mots de passe d’application → « Générer »."), t("L’identifiant est ton adresse Fastmail complète."), t("L’adresse se termine par le nom du calendrier.")], "https://caldav.fastmail.com/dav/calendars/user/toi@exemple.net/…/"),
+      method("CalDAV", "caldav", "high", [t("Dans Fastmail : Paramètres → Confidentialité → Mots de passe d’application → « Générer »."), t("L’identifiant est ton adresse Fastmail complète."), t("L’adresse se termine par le nom du calendrier.")], "https://caldav.fastmail.com/dav/calendars/user/you@example.net/…/"),
     ] },
     { id: "radicale", tab: "agendas", name: "Radicale", hint: "CalDAV", methods: [
-      method("CalDAV", "caldav", "self", [t("Ouvre ton Radicale dans un navigateur : la page liste tes calendriers."), t("Clique sur le calendrier et copie l’adresse affichée dans la page, pas celle du navigateur."), t("Saisis ton utilisateur et ton mot de passe Radicale.")], "https://radicale.exemple.net/toi/agenda/"),
+      method("CalDAV", "caldav", "self", [t("Ouvre ton Radicale dans un navigateur : la page liste tes calendriers."), t("Clique sur le calendrier et copie l’adresse affichée dans la page, pas celle du navigateur."), t("Saisis ton utilisateur et ton mot de passe Radicale.")], "https://radicale.example.net/you/calendar/"),
     ] },
     { id: "caldav", tab: "agendas", name: t("Autre serveur CalDAV"), hint: "CalDAV", methods: [
-      method("CalDAV", "caldav", "self", [t("Cherche l’adresse du calendrier dans l’aide du serveur ou sur sa page web."), t("Colle l’adresse, ton identifiant et ton mot de passe."), t("Teste : une erreur 404 veut dire que ce n’est pas l’adresse d’un calendrier.")], "https://dav.exemple.net/calendriers/toi/perso/"),
+      method("CalDAV", "caldav", "self", [t("Cherche l’adresse du calendrier dans l’aide du serveur ou sur sa page web."), t("Colle l’adresse, ton identifiant et ton mot de passe."), t("Teste : une erreur 404 veut dire que ce n’est pas l’adresse d’un calendrier.")], "https://dav.example.net/calendars/you/home/"),
     ] },
     { id: "gmail", tab: "mail", name: "Gmail", hint: t("Dates reçues par mail"), methods: [
       method(t("Agenda Google (ICS)"), "ics", "high", [t("Gmail ajoute les réservations et invitations à Google Agenda (réglage « Événements provenant de Gmail »)."), t("Dans Google Agenda : Paramètres → ton agenda → « Intégrer l’agenda »."), t("Copie « Adresse secrète au format iCal »."), secretLink], "https://calendar.google.com/calendar/ical/…/basic.ics"),
@@ -48,16 +48,16 @@
     { id: "obsidian", tab: "fichiers", name: "Obsidian", hint: t("Ton coffre de notes"), methods: [
       method(t("Dossier local"), "local", "high", [t("Mets ton coffre sur la machine qui héberge Helvyx."), t("Autorise son dossier parent dans config.toml : [sources] local_roots."), t("Choisis le dossier ci-dessous.")]),
       method("Syncthing", "local", "self", [t("Installe Syncthing sur ton appareil et sur le serveur."), t("Partage le coffre vers un dossier autorisé du serveur (local_roots)."), t("Choisis ce dossier ci-dessous : les notes suivent toutes seules.")]),
-      method("WebDAV", "webdav", "fallback", [t("Si ton coffre est sur un cloud WebDAV, crée un mot de passe d’application."), t("Colle l’adresse du dossier du coffre."), t("Helvyx lit au plus 40 fichiers .md, .txt ou .pdf (4 Mo chacun).")], "https://cloud.exemple.net/remote.php/dav/files/toi/Coffre/"),
+      method("WebDAV", "webdav", "fallback", [t("Si ton coffre est sur un cloud WebDAV, crée un mot de passe d’application."), t("Colle l’adresse du dossier du coffre."), t("Helvyx lit au plus 40 fichiers .md, .txt ou .pdf (4 Mo chacun).")], "https://cloud.example.net/remote.php/dav/files/you/Vault/"),
     ] },
     { id: "nextcloud", tab: "fichiers", name: "Nextcloud / WebDAV", hint: t("Fichiers en ligne"), methods: [
-      method("WebDAV", "webdav", "high", [t("Crée un mot de passe d’application (Paramètres → Sécurité)."), t("Copie l’adresse WebDAV du dossier à lire."), t("Helvyx lit au plus 40 fichiers .md, .txt ou .pdf (4 Mo chacun).")], "https://cloud.exemple.net/remote.php/dav/files/toi/Documents/"),
+      method("WebDAV", "webdav", "high", [t("Crée un mot de passe d’application (Paramètres → Sécurité)."), t("Copie l’adresse WebDAV du dossier à lire."), t("Helvyx lit au plus 40 fichiers .md, .txt ou .pdf (4 Mo chacun).")], "https://cloud.example.net/remote.php/dav/files/you/Documents/"),
     ] },
     { id: "local", tab: "fichiers", name: t("Dossier local"), hint: t("Sur le serveur"), methods: [
       method(t("Dossier"), "local", "high", [t("Autorise le dossier dans config.toml : [sources] local_roots."), t("Redémarre Helvyx si tu viens de modifier la configuration."), t("Choisis le dossier ci-dessous.")]),
     ] },
     { id: "rss", tab: "flux", name: t("Flux RSS / Atom"), hint: t("Actus, blogs, annonces"), methods: [
-      method(t("Adresse du flux"), "rss", "high", [t("Sur le site, cherche le lien « RSS » ou « Atom »."), t("Copie l’adresse du flux (elle finit souvent par .xml, /feed ou /rss)."), t("Colle-la ci-dessous et teste.")], "https://exemple.org/feed.xml"),
+      method(t("Adresse du flux"), "rss", "high", [t("Sur le site, cherche le lien « RSS » ou « Atom »."), t("Copie l’adresse du flux (elle finit souvent par .xml, /feed ou /rss)."), t("Colle-la ci-dessous et teste.")], "https://example.org/feed.xml"),
     ] },
     { id: "github", tab: "flux", name: "GitHub", hint: t("Tickets et demandes qui te sont assignés"), methods: [
       method(t("Jeton d’accès"), "github", "high", [t("Sur GitHub : Settings → Developer settings → Personal access tokens → Fine-grained tokens."), t("Choisis tes dépôts, puis donne l’accès « Read-only » à Issues et Pull requests, rien d’autre."), t("Copie le jeton. Helvyx lit seulement, et ne le réaffiche jamais.")]),

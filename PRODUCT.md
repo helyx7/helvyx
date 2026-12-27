@@ -46,7 +46,7 @@ Success means the owner never misses a deadline because it was hidden in another
 
 - Views: Aujourd'hui (Today), Tâches, Calendrier, Boîte de réception, Documents, Notes, Réglages.
 - Task lifecycle states: open, late (kept), done, dismissed. Reschedule needs a date and time.
-- All UI text and user-facing errors are in French. Code identifiers are in English.
+- UI text is written in French with an English version. Server and command line texts are in English, or in French with `lang = "fr"`. Code identifiers are in English.
 - The API stays behind a session login, except `/`, `/healthz`, `/api/login` and the token ICS feed.
 - Assets are embedded in the binary. No external fonts, CDNs or npm runtime dependencies.
 - Not yet built: Microsoft Graph ingestion, Obsidian export, native APK, SvelteKit PWA (`web/` is reserved for it).

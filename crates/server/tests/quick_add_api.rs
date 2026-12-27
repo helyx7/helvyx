@@ -111,7 +111,7 @@ async fn quick_add_requires_login_and_creates_task_or_event() {
     let body = json_of(odd).await;
     assert_eq!(body["task"]["title"], "Dossier 31 février 14h");
     assert_eq!(body["task"]["due_at"], Value::Null);
-    assert_eq!(body["warning"], "« 31 février » n’existe pas");
+    assert_eq!(body["warning"], "“31 février” does not exist");
 
     let empty = send(&app, Some(&cookie), json!({"text": "   demain"})).await;
     assert_eq!(empty.status(), StatusCode::BAD_REQUEST);

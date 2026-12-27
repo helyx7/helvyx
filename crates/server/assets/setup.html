@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,9 +12,10 @@
     const light = saved === "blanc" || saved === "light" || (saved === "auto" && matchMedia("(prefers-color-scheme: light)").matches);
     document.documentElement.dataset.theme = light ? "blanc" : "noir";
     document.querySelector('meta[name="theme-color"]').content = light ? "#f5f2f0" : "#0e0c0c";
+    try { if (localStorage.getItem("helvyx-lang") === "fr") document.documentElement.lang = "fr"; } catch { /* English */ }
   })();
 </script>
-<title>Créer un compte · Helvyx</title>
+<title>Create an account · Helvyx</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
 <style>
@@ -26,43 +27,83 @@
 <main class="login-shell">
 <div class="login-panel">
   <div class="brand"><img src="/favicon.svg" alt="" width="32" height="32"><span class="brand-name">Helvyx</span></div>
-  <h1>Créer un compte</h1>
-  <p>Premier lancement : choisis l'identifiant et le mot de passe de ton installation.</p>
+  <h1 data-t>Create an account</h1>
+  <p data-t>First launch: choose the username and password of your installation.</p>
   <form id="setup" novalidate>
-    <label class="login-field">Identifiant
+    <label class="login-field"><span data-t>Username</span>
       <input id="username" name="username" autocomplete="username" autocapitalize="none"
            spellcheck="false" required maxlength="64" aria-describedby="username-hint">
     </label>
-    <span class="hint" id="username-hint">Sans espace, 64 caractères au plus.</span>
+    <span class="hint" id="username-hint" data-t>No spaces, 64 characters at most.</span>
 
-    <label class="login-field">Mot de passe
+    <label class="login-field"><span data-t>Password</span>
       <input id="password" name="password" type="password" autocomplete="new-password"
            required minlength="10" aria-describedby="password-hint">
     </label>
-    <span class="hint" id="password-hint">10 caractères au moins.</span>
+    <span class="hint" id="password-hint" data-t>At least 10 characters.</span>
 
-    <label class="login-field">Confirmer le mot de passe
+    <label class="login-field"><span data-t>Confirm the password</span>
       <input id="confirm" name="confirm" type="password" autocomplete="new-password" required minlength="10">
     </label>
 
-    <button class="btn btn-primary" type="submit">Créer un compte</button>
+    <button class="btn btn-primary" type="submit" data-t>Create an account</button>
     <p class="login-error" id="error" role="alert" aria-live="assertive"></p>
   </form>
-  <p class="hint">Ce compte sert seulement à t'identifier sur ta propre installation. Aucune donnée ne quitte ce serveur.</p>
+  <p class="hint" data-t>This account only signs you in to your own installation. No data leaves this server.</p>
+  <div class="login-field"><span data-t>Language</span>
+    <div class="pick-chips" role="group" aria-label="Language">
+      <button class="pick-chip" type="button" lang="en" data-lang="en" aria-pressed="true">English</button>
+      <button class="pick-chip" type="button" lang="fr" data-lang="fr" aria-pressed="false">Français</button>
+    </div>
+  </div>
 </div>
 </main>
 <script>
+  // This page stands alone, without app.js: its few texts have their French here.
+  const FR = {
+    'Create an account': 'Créer un compte',
+    'First launch: choose the username and password of your installation.': "Premier lancement : choisis l'identifiant et le mot de passe de ton installation.",
+    'Username': 'Identifiant',
+    'No spaces, 64 characters at most.': 'Sans espace, 64 caractères au plus.',
+    'Password': 'Mot de passe', // verify-pr: ignore
+    'At least 10 characters.': '10 caractères au moins.',
+    'Confirm the password': 'Confirmer le mot de passe', // verify-pr: ignore
+    'This account only signs you in to your own installation. No data leaves this server.': "Ce compte sert seulement à t'identifier sur ta propre installation. Aucune donnée ne quitte ce serveur.",
+    'Language': 'Langue',
+    'Enter a username.': 'Indique un identifiant.',
+    'The password must have at least 10 characters.': 'Le mot de passe doit faire au moins 10 caractères.',
+    'The two passwords are not the same.': 'Les deux mots de passe ne sont pas identiques.',
+    'The account could not be created. Try again.': 'Création impossible. Réessaie.',
+    'The server cannot be reached. Check the connection and try again.': 'Serveur injoignable. Vérifie la connexion et réessaie.',
+  };
+  const texts = [...document.querySelectorAll('[data-t]')].map((node) => [node, node.textContent]);
+  const t = (text) => document.documentElement.lang === 'fr' ? FR[text] : text;
+  function paint() {
+    for (const [node, text] of texts) node.textContent = t(text);
+    document.title = `${t('Create an account')} · Helvyx`;
+    document.querySelector('[role="group"]').setAttribute('aria-label', t('Language'));
+    for (const button of document.querySelectorAll('[data-lang]')) button.setAttribute('aria-pressed', button.dataset.lang === document.documentElement.lang);
+  }
+  document.querySelector('[role="group"]').addEventListener('click', (event) => {
+    const chosen = event.target.dataset.lang;
+    if (!chosen) return;
+    document.documentElement.lang = chosen;
+    try { localStorage.setItem('helvyx-lang', chosen); } catch { /* for this visit only */ }
+    error.textContent = '';
+    paint();
+  });
   const form = document.getElementById('setup');
   const error = document.getElementById('error');
   const button = form.querySelector('button');
+  paint();
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     error.textContent = '';
     const username = form.username.value.trim();
     const password = form.password.value;
-    if (!username) { error.textContent = 'Indique un identifiant.'; form.username.focus(); return; }
-    if ([...password].length < 10) { error.textContent = 'Le mot de passe doit faire au moins 10 caractères.'; form.password.focus(); return; }
-    if (password !== form.confirm.value) { error.textContent = 'Les deux mots de passe ne sont pas identiques.'; form.confirm.focus(); return; }
+    if (!username) { error.textContent = t('Enter a username.'); form.username.focus(); return; }
+    if ([...password].length < 10) { error.textContent = t('The password must have at least 10 characters.'); form.password.focus(); return; }
+    if (password !== form.confirm.value) { error.textContent = t('The two passwords are not the same.'); form.confirm.focus(); return; }
     button.disabled = true;
     try {
       const r = await fetch('/api/setup', {
@@ -73,9 +114,9 @@
       });
       if (r.ok || r.status === 409) { location.replace('/'); return; }
       const body = await r.json().catch(() => ({}));
-      error.textContent = body.error || 'Création impossible. Réessaie.';
+      error.textContent = body.error || t('The account could not be created. Try again.');
     } catch {
-      error.textContent = 'Serveur injoignable. Vérifie la connexion et réessaie.';
+      error.textContent = t('The server cannot be reached. Check the connection and try again.');
     }
     button.disabled = false;
   });

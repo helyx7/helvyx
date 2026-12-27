@@ -256,7 +256,7 @@
     try {
       await api(`/api/events/${id}/decide`, { method: "POST", body: JSON.stringify({ action }) });
       await refresh({ quiet: true });
-      const undo = { label: t("Annuler"), run: () => restoreEvents([id]) };
+      const undo = { label: t("Annuler|undo"), run: () => restoreEvents([id]) };
       if (action === "trash") toast(t("Mis à la corbeille."), undo);
       else toast(t("« {0} » archivé.", [title]), undo);
     } catch (failure) {
@@ -273,7 +273,7 @@
       const result = await api("/api/events/past/decide-all", { method: "POST", body: JSON.stringify({ action: "archive" }) });
       await refresh({ quiet: true });
       const count = Number(result?.count ?? ids.length);
-      toast(t("{0} archivé{1}.", [plural(count, "événement"), count > 1 ? "s" : ""]), { label: t("Annuler"), run: () => restoreEvents(ids) });
+      toast(t("{0} archivé{1}.", [plural(count, "événement"), count > 1 ? "s" : ""]), { label: t("Annuler|undo"), run: () => restoreEvents(ids) });
     } catch (failure) {
       if (button) button.disabled = false;
       toast(failure.message);

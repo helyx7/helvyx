@@ -249,7 +249,7 @@ async fn broken_office_file_gives_a_note_not_a_crash() {
     .await;
     assert_eq!(view["kind"], "docx");
     assert!(
-        view["note"].as_str().unwrap().contains("illisible"),
+        view["note"].as_str().unwrap().contains("Unreadable"),
         "{view}"
     );
 }
@@ -345,7 +345,7 @@ async fn missing_blob_is_a_note_for_the_viewer_and_404_for_the_file() {
     assert_eq!(view.status(), StatusCode::OK);
     let body = json_of(view).await;
     assert!(
-        body["note"].as_str().unwrap().contains("introuvable"),
+        body["note"].as_str().unwrap().contains("not found"),
         "{body}"
     );
     let file = send(

@@ -6,6 +6,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use chrono::NaiveDate;
 use helvyx_core::inbox::INBOX_WHERE;
+use helvyx_core::lang::tr;
 use helvyx_core::stamp::Stamp;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgExecutor, PgPool};
@@ -58,14 +59,15 @@ impl Filters {
         let from = q.from.as_deref().map(day).transpose()?;
         let to = q.to.as_deref().map(day).transpose()?;
         if from.zip(to).is_some_and(|(from, to)| to < from) {
-            return Err(AppError::bad(
+            return Err(AppError::bad(tr(
+                "period end cannot be before its start",
                 "la fin de la période ne peut pas précéder son début",
-            ));
+            )));
         }
         let source = match q.source.as_deref() {
             None => None,
             Some(raw) => {
-                let unknown = || AppError::bad("source inconnue");
+                let unknown = || AppError::bad(tr("unknown source", "source inconnue"));
                 let id: i64 = raw.parse().map_err(|_| unknown())?;
                 let known: bool =
                     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sources WHERE id = $1)")
@@ -156,7 +158,12 @@ fn day(raw: &str) -> Result<NaiveDate, AppError> {
     NaiveDate::parse_from_str(raw, "%Y-%m-%d")
         .ok()
         .filter(|d| raw.len() == 10 && d.to_string() == raw)
-        .ok_or_else(|| AppError::bad("date de filtre invalide (AAAA-MM-JJ)"))
+        .ok_or_else(|| {
+            AppError::bad(tr(
+                "invalid filter date (YYYY-MM-DD)",
+                "date de filtre invalide (AAAA-MM-JJ)",
+            ))
+        })
 }
 
 #[derive(Serialize)]
@@ -189,9 +196,10 @@ pub async fn search(
         "all" => KINDS.to_vec(),
         kind if KINDS.contains(&kind) => vec![kind],
         _ => {
-            return Err(AppError::bad(
+            return Err(AppError::bad(tr(
+                "invalid search type (all, tasks, notes, documents, events, inbox)",
                 "type de recherche invalide (all, tasks, notes, documents, events, inbox)",
-            ));
+            )));
         }
     };
     let filters = Filters::read(&q, &state.pool).await?;

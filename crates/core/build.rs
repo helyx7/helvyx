@@ -2,7 +2,7 @@
 // build misses a newly added migration.
 //
 // The running version is the git description of the build (tag, or commit when
-// there is no tag, "-dirty" when the tree has changes). Without git: "inconnue".
+// there is no tag, "-dirty" when the tree has changes). Without git: "unknown".
 use std::process::Command;
 
 fn main() {
@@ -17,6 +17,6 @@ fn main() {
         .and_then(|out| String::from_utf8(out.stdout).ok())
         .map(|text| text.trim().to_string())
         .filter(|text| !text.is_empty())
-        .unwrap_or_else(|| "inconnue".into());
+        .unwrap_or_else(|| "unknown".into());
     println!("cargo:rustc-env=HELVYX_BUILD_VERSION={version}");
 }

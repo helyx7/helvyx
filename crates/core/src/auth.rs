@@ -1,3 +1,4 @@
+use crate::lang::tr;
 use anyhow::{Result, anyhow};
 use argon2::Argon2;
 use argon2::password_hash::rand_core::OsRng;
@@ -54,24 +55,29 @@ const MIN_PASSWORD: usize = 8;
 pub fn check_username(username: &str) -> Result<()> {
     let n = username.chars().count();
     if n == 0 || n > 64 {
-        return Err(anyhow!("l'identifiant doit faire entre 1 et 64 caractères"));
+        return Err(anyhow!(tr(
+            "username must be between 1 and 64 characters",
+            "l'identifiant doit faire entre 1 et 64 caractères"
+        )));
     }
     if username
         .chars()
         .any(|c| c.is_whitespace() || c.is_control())
     {
-        return Err(anyhow!(
+        return Err(anyhow!(tr(
+            "username must not contain spaces or invisible characters",
             "l'identifiant ne doit contenir ni espace ni caractère invisible"
-        ));
+        )));
     }
     Ok(())
 }
 
 pub fn check_password(password: &str, min: usize) -> Result<()> {
     if password.chars().count() < min {
-        return Err(anyhow!(
+        return Err(anyhow!(tr!(
+            "password must be at least {min} characters",
             "le mot de passe doit faire au moins {min} caractères"
-        ));
+        )));
     }
     Ok(())
 }
@@ -101,7 +107,12 @@ pub async fn set_password(pool: &PgPool, username: &str, password: &str) -> Resu
             .bind(username)
             .fetch_optional(&mut *tx)
             .await?
-            .ok_or_else(|| anyhow!("aucun compte ne s'appelle « {username} »"))?;
+            .ok_or_else(|| {
+                anyhow!(tr!(
+                    "no account named “{username}”",
+                    "aucun compte ne s'appelle « {username} »"
+                ))
+            })?;
     let closed = sqlx::query("DELETE FROM sessions WHERE user_id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -297,7 +308,7 @@ mod tests {
         create_user(&pool, "ok", "éèàçùöüä").await.unwrap();
         // 7 accented letters: 14 bytes, 7 characters: refused.
         let err = create_user(&pool, "short", "éèàçùöü").await.unwrap_err();
-        assert!(err.to_string().contains("8 caractères"), "{err}");
+        assert!(err.to_string().contains("8 characters"), "{err}");
     }
 
     #[test]
@@ -334,7 +345,7 @@ mod tests {
         // Refused: nothing changes.
         let before = hash().await;
         let err = set_password(&pool, "ana", "short").await.unwrap_err();
-        assert!(err.to_string().contains("8 caractères"), "{err}");
+        assert!(err.to_string().contains("8 characters"), "{err}");
         assert!(set_password(&pool, "nobody", "new-password").await.is_err());
         assert_eq!(hash().await, before);
         assert!(user_for_session(&pool, &first).await.unwrap().is_some());
@@ -391,7 +402,7 @@ mod tests {
         let err = create_first_user(&pool, "admin", "123456789")
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("10 caractères"), "{err}");
+        assert!(err.to_string().contains("10 characters"), "{err}");
         assert!(
             create_first_user(&pool, "admin", "1234567890")
                 .await

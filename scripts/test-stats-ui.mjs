@@ -58,7 +58,7 @@ const DATA = `
 
 try {
   psql(`CREATE DATABASE ${DB}`);
-  const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data"), HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
+  const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data"), HELVYX_LANG: "fr", HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
   writeFileSync(env.HELVYX_CONFIG, `[server]\nbind = "127.0.0.1"\nport = ${port}\n`);
   execFileSync(BIN, ["user", "add", "ux", "--password-stdin"], { env, input: "ux-check-password\n", stdio: ["pipe", "ignore", "inherit"] });
   server = spawn(BIN, ["serve", "--port", String(port)], { env, stdio: "ignore" });
@@ -107,7 +107,7 @@ try {
   await send("Page.enable");
   await send("Runtime.enable");
   if (!await until(() => js(`location.origin === ${JSON.stringify(BASE)} && document.readyState === "complete"`))) throw new Error("the page did not load");
-  await js(`fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
+  await js(`localStorage.setItem("helvyx-lang", "fr"); fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
 
   // ---------- Nothing yet ----------
   await load();

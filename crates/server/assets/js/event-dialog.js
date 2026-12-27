@@ -133,7 +133,7 @@
         ${editable ? "" : `<p class="field-hint">${t("Synchronisé ({0}) : la source reste la référence. Tu peux le masquer, l’annoter, choisir des rappels et une couleur.", [esc(event.category || "calendrier")])}</p>`}
         ${creating ? `<section class="sheet-section" data-only="task">
           <div class="quick-preview" id="quickPreview"></div>
-          <p class="field-hint">${t("Écris librement dans le titre : « demain », « lundi 14h »,")} <strong>!1</strong> ${t("très importante,")} <strong>#mot</strong> ${t("pour une étiquette.")}</p>
+          <p class="field-hint">${t("Écris librement dans le titre : « demain », « lundi 14h »,")} <strong>!1</strong> ${t("très importante,")} <strong>#${t("mot")}</strong> ${t("pour une étiquette.")}</p>
           <div class="form-grid">
             ${field(t("Échéance"), `<input name="due_date" type="date" value="${dateInputValue(seed.due_at)}">`)}
             ${field(t("Heure (facultative)"), `<input name="due_time" type="time" value="${timeInputValue(seed.due_at)}">`)}
@@ -254,7 +254,7 @@
         await api(`/api/events/${event.id}`, { method: "DELETE" });
         delete form.dataset.dirty;
         dialog.close();
-        toast(t("Mis à la corbeille."), { label: t("Annuler"), run: () => restoreTrashItem("event", event.id) });
+        toast(t("Mis à la corbeille."), { label: t("Annuler|undo"), run: () => restoreTrashItem("event", event.id) });
         refresh({ quiet: true });
         loadTrashCount();
       } catch (failure) {

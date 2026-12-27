@@ -2,6 +2,7 @@
 //! times offered by « Me le rappeler » and « Reporter d'un jour ». No query and no HTTP.
 //! Diagram and invariants: `docs/domain/tasks.md`.
 
+use crate::lang::tr;
 use crate::models::Task;
 use crate::recurrence::to_utc;
 use crate::stamp::Stamp;
@@ -52,15 +53,33 @@ pub enum TaskAction {
 }
 
 /// Why an action is refused; the text is shown to the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskRefusal {
-    #[error("cette tâche est dans la corbeille : restaure-la d'abord")]
     Trashed,
-    #[error("cette tâche n'est plus active")]
     Inactive,
-    #[error("cette tâche n'est pas encore en retard")]
     NotOverdue,
 }
+
+impl std::fmt::Display for TaskRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Trashed => tr(
+                "this task is in the trash: restore it first",
+                "cette tâche est dans la corbeille : restaure-la d'abord",
+            ),
+            Self::Inactive => tr(
+                "this task is no longer active",
+                "cette tâche n'est plus active",
+            ),
+            Self::NotOverdue => tr(
+                "this task is not overdue yet",
+                "cette tâche n'est pas encore en retard",
+            ),
+        })
+    }
+}
+
+impl std::error::Error for TaskRefusal {}
 
 impl Task {
     pub fn state(&self) -> TaskState {
@@ -189,10 +208,10 @@ impl Snooze {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Hour => "dans 1 h",
-            Self::Evening => "ce soir 18:00",
-            Self::Tomorrow => "demain 08:00",
-            Self::Monday => "lundi 08:00",
+            Self::Hour => tr("in 1 h", "dans 1 h"),
+            Self::Evening => tr("tonight 18:00", "ce soir 18:00"),
+            Self::Tomorrow => tr("tomorrow 08:00", "demain 08:00"),
+            Self::Monday => tr("Monday 08:00", "lundi 08:00"),
         }
     }
 
@@ -230,9 +249,19 @@ impl Snooze {
 }
 
 /// Preset outside [`Snooze`]; the text is shown to the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("report invalide (1h, evening, tomorrow, monday)")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnknownSnooze;
+
+impl std::fmt::Display for UnknownSnooze {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(tr(
+            "invalid reminder time (1h, evening, tomorrow, monday)",
+            "report invalide (1h, evening, tomorrow, monday)",
+        ))
+    }
+}
+
+impl std::error::Error for UnknownSnooze {}
 
 /// Next due date for "Reporter d'un jour": one day later, keeping the time
 /// of day, and at least an hour ahead. The hour matters: the reminder key of
@@ -657,17 +686,17 @@ mod tests {
     #[test]
     fn every_snooze_preset_has_a_name_and_a_label() {
         for (raw, preset, label) in [
-            ("1h", Snooze::Hour, "dans 1 h"),
-            ("evening", Snooze::Evening, "ce soir 18:00"),
-            ("tomorrow", Snooze::Tomorrow, "demain 08:00"),
-            ("monday", Snooze::Monday, "lundi 08:00"),
+            ("1h", Snooze::Hour, "in 1 h"),
+            ("evening", Snooze::Evening, "tonight 18:00"),
+            ("tomorrow", Snooze::Tomorrow, "tomorrow 08:00"),
+            ("monday", Snooze::Monday, "Monday 08:00"),
         ] {
             assert_eq!(Snooze::parse(raw), Ok(preset));
             assert_eq!(preset.label(), label);
         }
         assert_eq!(
             Snooze::parse("2h").unwrap_err().to_string(),
-            "report invalide (1h, evening, tomorrow, monday)"
+            "invalid reminder time (1h, evening, tomorrow, monday)"
         );
     }
 

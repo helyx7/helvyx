@@ -95,5 +95,16 @@ async fn assetlinks_needs_a_package_name() {
 #[tokio::test]
 async fn manifest_declares_a_stable_id() {
     let r = get_public(Config::default(), "/manifest.webmanifest").await;
-    assert_eq!(body_json(r).await["id"], "/");
+    let english = body_json(r).await;
+    let r = get_public(Config::default(), "/manifest.webmanifest?lang=fr").await;
+    let french = body_json(r).await;
+    assert_eq!(
+        (&english["lang"], &french["lang"]),
+        (&json!("en"), &json!("fr"))
+    );
+    // One installed app, whatever the language.
+    for key in ["id", "name", "start_url", "scope", "icons"] {
+        assert_eq!(english[key], french[key], "{key}");
+    }
+    assert_eq!(english["id"], "/");
 }

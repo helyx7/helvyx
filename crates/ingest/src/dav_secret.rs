@@ -2,6 +2,7 @@
 //! (folder 700, file 600), never in `sources.config`. `scripts/backup.sh` copies the folder.
 
 use anyhow::{Context, Result};
+use helvyx_core::lang::tr;
 use helvyx_core::models::Source;
 use sqlx::PgPool;
 use std::io::Write;
@@ -19,7 +20,7 @@ pub(crate) fn store(data_dir: &Path, id: i64, password: &str) -> Result<()> {
             .recursive(true)
             .mode(0o700)
             .create(dir)
-            .context("dossier des mots de passe")?;
+            .context(tr("password folder", "dossier des mots de passe"))?;
     }
     // Written aside then renamed: a crash never leaves half a password. An old
     // temporary file would keep its own mode, so it is removed first.
@@ -30,10 +31,10 @@ pub(crate) fn store(data_dir: &Path, id: i64, password: &str) -> Result<()> {
         .create_new(true)
         .mode(0o600)
         .open(&tmp)
-        .context("fichier du mot de passe")?;
+        .context(tr("password file", "fichier du mot de passe"))?;
     file.write_all(password.as_bytes())?;
     file.sync_all()?;
-    std::fs::rename(&tmp, &path).context("fichier du mot de passe")
+    std::fs::rename(&tmp, &path).context(tr("password file", "fichier du mot de passe"))
 }
 
 pub(crate) fn remove(data_dir: &Path, id: i64) {
@@ -48,13 +49,16 @@ pub(crate) fn remove(data_dir: &Path, id: i64) {
 /// The stored settings with the password put back, for the fetcher only. A config that
 /// still holds one (source test, row not moved yet) is used as it is.
 pub(crate) fn full_config(data_dir: &Path, source: &Source) -> Result<String> {
-    let mut config: serde_json::Value =
-        serde_json::from_str(&source.config).context("configuration de la source illisible")?;
+    let mut config: serde_json::Value = serde_json::from_str(&source.config).context(tr(
+        "unreadable source configuration",
+        "configuration de la source illisible",
+    ))?;
     if config["password"].is_null() {
         let password = std::fs::read_to_string(path(data_dir, source.id)).map_err(|_| {
-            anyhow::anyhow!(
+            anyhow::anyhow!(tr(
+                "source password not found: remove the source and add it again",
                 "mot de passe de la source introuvable : supprime la source puis ajoute-la de nouveau"
-            )
+            ))
         })?;
         config["password"] = password.into();
     }
@@ -158,7 +162,7 @@ mod tests {
         // No file: a clear error, not an empty password sent to the server.
         source.id = 2;
         let error = full_config(&dir, &source).unwrap_err().to_string();
-        assert!(error.contains("introuvable"), "{error}");
+        assert!(error.contains("not found"), "{error}");
         pool.close().await;
         let _ = std::fs::remove_dir_all(&dir);
     }

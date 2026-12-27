@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 const source = process.argv[2] ? readFileSync(process.argv[2], "utf8") : execFileSync("bash", [fileURLToPath(new URL("js.sh", import.meta.url))], { encoding: "utf8" });
 const part = (pattern) => source.match(pattern)?.[0] ?? assert.fail(`not found in the page script: ${pattern}`);
 const parse = new Function(`
+  const lang = () => "fr", t = (key, vars) => key.replace(/\\{(\\d)\\}/g, (all, n) => vars[n]);
   ${part(/^  function startOfLocalDay\([\s\S]*?^  \}$/m)}
   ${part(/^  const MONTHS = [\s\S]*?(?=^  \/\/ French label for a quick-add repeat)/m)}
   return parseQuickTask;`)();

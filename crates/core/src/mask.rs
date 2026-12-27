@@ -2,6 +2,8 @@
 //! `/cal/<token>/` path, `user:pass@`, a `#fragment`): error texts and API
 //! answers only ever show the host.
 
+use crate::lang::tr;
+
 /// `webcal://` (Outlook, Apple) is plain HTTPS underneath.
 fn https_form(url: &str) -> String {
     match url.get(..9).filter(|p| p.eq_ignore_ascii_case("webcal://")) {
@@ -16,9 +18,9 @@ pub fn url_hint(url: &str) -> String {
     match url::Url::parse(&https_form(url)) {
         Ok(u) => match u.host_str() {
             Some(host) => format!("{host}/…"),
-            None => "adresse masquée".into(),
+            None => tr("hidden address", "adresse masquée").into(),
         },
-        Err(_) => "adresse masquée".into(),
+        Err(_) => tr("hidden address", "adresse masquée").into(),
     }
 }
 
@@ -60,7 +62,7 @@ mod tests {
             "moodle.ex.ch/…"
         );
         assert_eq!(url_hint("webcal://o.ex.com/x/ABC.ics"), "o.ex.com/…");
-        assert_eq!(url_hint("pas une url"), "adresse masquée");
+        assert_eq!(url_hint("pas une url"), "hidden address");
     }
 
     #[test]

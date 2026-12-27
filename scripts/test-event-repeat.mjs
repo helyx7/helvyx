@@ -54,7 +54,7 @@ const TEXTS = {
 try {
   psql(`CREATE DATABASE ${DB}`);
   const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data"),
-    HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
+    HELVYX_LANG: "fr", HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
   writeFileSync(env.HELVYX_CONFIG, `[server]\nbind = "127.0.0.1"\nport = ${port}\n`);
   execFileSync(BIN, ["user", "add", "ux", "--password-stdin"], { env, input: "ux-check-password\n", stdio: ["pipe", "ignore", "inherit"] });
   server = spawn(BIN, ["serve", "--port", String(port)], { env, stdio: "ignore" });
@@ -106,7 +106,7 @@ try {
       return Response.json(Array.isArray(body) ? body.map(mark) : mark(body));
     };` });
   if (!await until(() => js(`location.origin === "${BASE}" && document.readyState === "complete"`).catch(() => false))) throw new Error("the page did not open");
-  await js(`fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ username: "ux", password: "ux-check-password" }))} }).then((r) => r.status)`);
+  await js(`localStorage.setItem("helvyx-lang", "fr"); fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ username: "ux", password: "ux-check-password" }))} }).then((r) => r.status)`);
 
   // The text, when it is drawn and inside the screen.
   const shown = (selector) => js(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) return null; const box = node.getBoundingClientRect(); return box.width && box.left >= 0 && box.right <= innerWidth ? node.textContent.trim() : "not on the screen"; })()`);

@@ -29,6 +29,7 @@
           </label>
           <div class="login-error" id="loginError" role="alert">${esc(message)}</div>
           <button class="btn btn-primary" type="submit">${t("Ouvrir Helvyx")}</button>
+          <div class="login-field">${t("Langue")}${languageSwitch()}</div>
         </form>
       </main>`;
     paintEngraving();
@@ -56,7 +57,7 @@
           showOffline(failure.message);
           return;
         }
-        error.textContent = failure.message.includes("identifiants")
+        error.textContent = failure.status === 400
           ? t("Nom d’utilisateur ou mot de passe incorrect.")
           : failure.message;
         button.disabled = false;

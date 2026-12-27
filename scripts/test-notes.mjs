@@ -24,7 +24,7 @@ const DB = `helvyx_notes_${process.pid}`;
 const psql = (query) => execFileSync("docker", ["exec", "-i", "helvyx-pg-test", "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres"], { input: query });
 psql(`CREATE DATABASE ${DB}`);
 const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data"),
-  HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
+  HELVYX_LANG: "fr", HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
 writeFileSync(env.HELVYX_CONFIG, `[server]\nbind = "127.0.0.1"\nport = ${port}\n`);
 execFileSync(BIN, ["user", "add", "ux", "--password-stdin"], { env, input: "ux-check-password\n", stdio: ["pipe", "ignore", "inherit"] });
 
@@ -85,7 +85,7 @@ try {
   const has = (id, text) => until(async () => (await note(id))?.body_md === text, 6000);
 
   let page = await open();
-  await page.js(`fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
+  await page.js(`localStorage.setItem("helvyx-lang", "fr"); fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
   await page.send("Page.navigate", { url: BASE });
   check("the service worker is in charge", await until(() => page.js("!!navigator.serviceWorker.controller")));
 

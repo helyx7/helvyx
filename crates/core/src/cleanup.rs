@@ -3,6 +3,7 @@
 //! the defaults; values saved in the database (`settings`, key `cleanup`) win.
 
 use crate::db;
+use crate::lang::tr;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -50,17 +51,27 @@ impl CleanupSettings {
     pub fn check(key: &str, value: i64) -> Result<(), String> {
         match key {
             "trash_days" | "read_item_days" if (1..=365).contains(&value) => Ok(()),
-            "trash_days" => Err("corbeille : entre 1 et 365 jours".into()),
-            "read_item_days" => Err("archivage des éléments lus : entre 1 et 365 jours".into()),
+            "trash_days" => Err(tr(
+                "trash: between 1 and 365 days",
+                "corbeille : entre 1 et 365 jours",
+            )
+            .into()),
+            "read_item_days" => Err(tr(
+                "archiving read items: between 1 and 365 days",
+                "archivage des éléments lus : entre 1 et 365 jours",
+            )
+            .into()),
             "retired_task_days" | "done_task_days" | "past_event_days"
                 if (1..=30).contains(&value) =>
             {
                 Ok(())
             }
-            "retired_task_days" | "done_task_days" | "past_event_days" => {
-                Err("délai : entre 1 et 30 jours".into())
-            }
-            other => Err(format!("réglage inconnu : {other}")),
+            "retired_task_days" | "done_task_days" | "past_event_days" => Err(tr(
+                "delay: between 1 and 30 days",
+                "délai : entre 1 et 30 jours",
+            )
+            .into()),
+            other => Err(tr!("unknown setting: {other}", "réglage inconnu : {other}")),
         }
     }
 

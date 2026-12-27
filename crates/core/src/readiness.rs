@@ -4,6 +4,7 @@
 //! Every check is cheap, read-only and safe to run on every page load.
 
 use crate::config::Config;
+use crate::lang::{plural, tr};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::PgPool;
@@ -61,7 +62,7 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
 
     checks.push(Check::new(
         "config",
-        "Configuration",
+        tr("Configuration", "Configuration"),
         Status::Ok,
         Config::config_path().display().to_string(),
         None,
@@ -73,21 +74,24 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
         let legacy = cfg.secret_warnings();
         checks.push(Check::new(
             "secrets",
-            "Jetons hors de config.toml",
+            tr("Tokens outside config.toml", "Jetons hors de config.toml"),
             if legacy.is_empty() {
                 Status::Ok
             } else {
                 Status::Warn
             },
             if legacy.is_empty() {
-                "oui".to_string()
+                tr("yes", "oui").to_string()
             } else {
-                format!("non : {}", legacy.join(" ; "))
+                format!("{}: {}", tr("no", "non"), legacy.join(tr("; ", " ; ")))
             },
             if legacy.is_empty() {
                 None
             } else {
-                Some("voir docs/exploitation/SERVER.md, « Déplacer les jetons »")
+                Some(tr(
+                    "see docs/exploitation/SERVER.md, “Déplacer les jetons”",
+                    "voir docs/exploitation/SERVER.md, « Déplacer les jetons »",
+                ))
             },
         ));
     }
@@ -105,21 +109,33 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
     let (disk_status, disk_detail) = match free {
         Some(gb) if gb >= 10 => (
             Status::Ok,
-            format!("{gb} Go libres sur le disque des données"),
+            tr!(
+                "{gb} GB free on the data disk",
+                "{gb} Go libres sur le disque des données"
+            ),
         ),
         Some(gb) if gb >= 2 => (
             Status::Warn,
-            format!("{gb} Go libres — surveiller l'espace"),
+            tr!(
+                "{gb} GB free — watch disk space",
+                "{gb} Go libres — surveiller l'espace"
+            ),
         ),
         Some(gb) => (
             Status::Missing,
-            format!("{gb} Go libres seulement — libérer de l'espace"),
+            tr!(
+                "only {gb} GB free — free up space",
+                "{gb} Go libres seulement — libérer de l'espace"
+            ),
         ),
-        None => (Status::Warn, "espace disque inconnu".to_string()),
+        None => (
+            Status::Warn,
+            tr("disk space unknown", "espace disque inconnu").to_string(),
+        ),
     };
     checks.push(Check::new(
         "disk",
-        "Espace disque",
+        tr("Disk space", "Espace disque"),
         disk_status,
         disk_detail,
         None,
@@ -127,15 +143,16 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
 
     let items = count(pool, "SELECT count(*) FROM items").await;
     let docs = count(pool, "SELECT count(*) FROM documents").await;
+    let pg_ver = crate::db::server_version(pool)
+        .await
+        .unwrap_or_else(|| tr("unreachable", "injoignable").into());
     checks.push(Check::new(
         "database",
-        "Base de données",
+        tr("Database", "Base de données"),
         Status::Ok,
-        format!(
-            "PostgreSQL {} ({items} éléments, {docs} documents)",
-            crate::db::server_version(pool)
-                .await
-                .unwrap_or_else(|| "injoignable".into())
+        tr!(
+            "PostgreSQL {pg_ver} ({items} items, {docs} documents)",
+            "PostgreSQL {pg_ver} ({items} éléments, {docs} documents)"
         ),
         None,
     ));
@@ -144,17 +161,26 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
     if users == 0 {
         checks.push(Check::new(
             "account",
-            "Compte",
+            tr("Account", "Compte"),
             Status::Missing,
-            "aucun compte : l'interface est inaccessible",
-            Some("helvyx user add <nom>"),
+            tr(
+                "no account: the interface is inaccessible",
+                "aucun compte : l'interface est inaccessible",
+            ),
+            Some("helvyx user add <name>"),
         ));
     } else {
         checks.push(Check::new(
             "account",
-            "Compte",
+            tr("Account", "Compte"),
             Status::Ok,
-            format!("{users} compte(s) local(aux)"),
+            plural(
+                users,
+                "local account",
+                "local accounts",
+                "compte(s) local(aux)",
+                "compte(s) local(aux)",
+            ),
             None,
         ));
     }
@@ -170,15 +196,32 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
             "sources",
             "Sources",
             Status::Missing,
-            "aucune source configurée : le hub restera vide",
-            Some("Réglages → Sources → « Ajouter une source », ou helvyx source add-ics …"),
+            tr(
+                "no source configured: the hub will stay empty",
+                "aucune source configurée : le hub restera vide",
+            ),
+            Some(tr(
+                "Settings → Sources → “Add a source”, or helvyx source add-ics …",
+                "Réglages → Sources → « Ajouter une source », ou helvyx source add-ics …",
+            )),
         ));
     } else {
         checks.push(Check::new(
             "sources",
             "Sources",
             Status::Ok,
-            format!("{} source(s) : {}", sources.len(), summarize(&kinds)),
+            tr!(
+                "{}: {}",
+                "{} : {}",
+                plural(
+                    sources.len() as i64,
+                    "source",
+                    "sources",
+                    "source(s)",
+                    "source(s)"
+                ),
+                summarize(&kinds)
+            ),
             None,
         ));
     }
@@ -193,14 +236,17 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
     if !unreadable.is_empty() {
         checks.push(Check::new(
             "sources_unreadable",
-            "Éléments non importés",
+            tr("Items not imported", "Éléments non importés"),
             Status::Warn,
             unreadable
                 .iter()
-                .map(|(name, error)| format!("{name} : {error}"))
+                .map(|(name, error)| tr!("{name}: {error}", "{name} : {error}"))
                 .collect::<Vec<_>>()
-                .join(" ; "),
-            Some("Réglages → Sources : vérifie la source concernée"),
+                .join(tr("; ", " ; ")),
+            Some(tr(
+                "Settings → Sources: check the source",
+                "Réglages → Sources : vérifie la source concernée",
+            )),
         ));
     }
 
@@ -214,14 +260,13 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
     match last {
         None => checks.push(Check::new(
             "sync",
-            "Dernière synchro",
+            tr("Last sync", "Dernière synchro"),
             Status::Warn,
-            "aucune synchro terminée",
+            tr("no completed sync", "aucune synchro terminée"),
             Some("helvyx sync"),
         )),
         Some((finished, status)) => {
             let age = age_days(&finished);
-            // Stale after twice the cadence, with a 1 h floor (the cadence is minutes).
             let due_minutes = (crate::schedule::load_settings(pool, &cfg.sync)
                 .await
                 .map(|s| s.interval_minutes)
@@ -231,7 +276,7 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
             let ok = age.is_some_and(|d| d <= due_minutes as f64 / 1440.0) && status == "ok";
             checks.push(Check::new(
                 "sync",
-                "Dernière synchro",
+                tr("Last sync", "Dernière synchro"),
                 if ok { Status::Ok } else { Status::Warn },
                 format!(
                     "{} ({})",
@@ -243,10 +288,6 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
         }
     }
 
-    // HTTPS, Tailscale, WireGuard and remote access all derive from the same
-    // facts, so they cannot contradict each other. `base_url` is the source of
-    // truth: Tailscale may run on the host of a container (`tailscale serve` -> container),
-    // so the local binaries are only hints.
     let wg = on_path("wg");
     let ts_installed = on_path("tailscale");
     let ts_up = ts_installed && cmd_ok("tailscale", &["status"]);
@@ -256,32 +297,37 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
 
     let ntfy = cfg.notifications.ntfy_enabled && !cfg.notifications.ntfy_topic.is_empty();
     let token = if cfg.notifications.ntfy_token.trim().is_empty() {
-        "sans jeton"
+        tr("no token", "sans jeton")
     } else {
-        "jeton configuré"
+        tr("token configured", "jeton configuré")
     };
     checks.push(Check::new(
         "ntfy",
-        "Notifications ntfy",
+        tr("ntfy notifications", "Notifications ntfy"),
         if ntfy { Status::Ok } else { Status::Missing },
         if ntfy {
-            format!(
-                "{} — sujet configuré, {token} (tester : helvyx notify test)",
-                cfg.notifications.ntfy_url.trim_end_matches('/')
+            let url = cfg.notifications.ntfy_url.trim_end_matches('/');
+            tr!(
+                "{url} — topic configured, {token} (test: helvyx notify test)",
+                "{url} — sujet configuré, {token} (tester : helvyx notify test)"
             )
         } else {
-            "aucun sujet : pas de notification sur Android".to_string()
+            tr(
+                "no topic: no notifications on Android",
+                "aucun sujet : pas de notification sur Android",
+            )
+            .to_string()
         },
         if ntfy {
             None
         } else {
-            Some("choisir un sujet long et aléatoire dans config.toml, puis installer l'app ntfy")
+            Some(tr(
+                "choose a long random topic in config.toml, then install the ntfy app",
+                "choisir un sujet long et aléatoire dans config.toml, puis installer l'app ntfy",
+            ))
         },
     ));
 
-    // Action buttons carry single-use tokens through the ntfy server. On a
-    // public server without an access token, anyone who knows the topic can
-    // read them. Runtime settings (saved from the UI) override config.toml.
     let effective = crate::notifications::load_settings(pool, &cfg.notifications)
         .await
         .unwrap_or_else(|_| crate::config::NotificationSettings::from_config(&cfg.notifications));
@@ -293,13 +339,16 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
     ) {
         checks.push(Check::new(
             "ntfy_actions",
-            "Boutons ntfy",
+            tr("ntfy buttons", "Boutons ntfy"),
             Status::Warn,
-            "boutons « Terminer / Reporter » actifs sur ntfy.sh public sans jeton : leurs jetons passent par ce serveur public",
-            Some(
-                "garder le sujet ntfy secret (long et aléatoire) et ne jamais exposer /api/notifications/action \
-                 hors du tailnet Tailscale ; sinon ntfy_token ou ntfy_actions = false",
+            tr(
+                "the buttons of a notification are active on public ntfy.sh without a token: their tokens pass through this public server",
+                "boutons « Terminer / Reporter » actifs sur ntfy.sh public sans jeton : leurs jetons passent par ce serveur public",
             ),
+            Some(tr(
+                "keep the ntfy topic secret (long and random) and never expose /api/notifications/action outside Tailscale; otherwise set ntfy_token or ntfy_actions = false",
+                "garder le sujet ntfy secret (long et aléatoire) et ne jamais exposer /api/notifications/action hors du tailnet Tailscale ; sinon ntfy_token ou ntfy_actions = false",
+            )),
         ));
     }
 
@@ -324,30 +373,39 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
         .collect::<Vec<_>>()
         .join("/");
     let digest = if settings.digest_enabled {
-        format!("résumé à {}", settings.digest_time)
+        tr!("digest at {}", "résumé à {}", settings.digest_time)
     } else {
-        "pas de résumé quotidien".to_string()
+        tr("no daily digest", "pas de résumé quotidien").into()
     };
     checks.push(Check::new(
         "scheduler",
-        "Rappels planifiés",
+        tr("Scheduled reminders", "Rappels planifiés"),
         if failed == 0 {
             Status::Ok
         } else {
             Status::Warn
         },
         {
-            let base = format!("rappels {leads} jours, {digest}");
+            let base = tr!(
+                "reminders {leads} days, {digest}",
+                "rappels {leads} jours, {digest}"
+            );
             match (pending, failed) {
-                (0, 0) => format!("{base}, rien en attente"),
-                (p, 0) => format!("{base} — {p} en attente"),
-                (p, f) => format!("{base} — {p} en attente, {f} échec(s) cette semaine"),
+                (0, 0) => tr!("{base}, none waiting", "{base}, rien en attente"),
+                (p, 0) => tr!("{base} — {p} waiting", "{base} — {p} en attente"),
+                (p, f) => tr!(
+                    "{base} — {p} waiting, {f} failed this week",
+                    "{base} — {p} en attente, {f} échec(s) cette semaine"
+                ),
             }
         },
         if failed == 0 {
             None
         } else {
-            Some("voir : helvyx notify history")
+            Some(tr(
+                "see: helvyx notify history",
+                "voir : helvyx notify history",
+            ))
         },
     ));
 
@@ -359,7 +417,10 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
         "vps",
         "VPS",
         Status::Ok,
-        "aucun VPS nécessaire : IPv4 publique ISP, redirection UDP 51820 côté routeur. Un relais (~6 CHF/mois) seulement si le routeur refuse la redirection.",
+        tr(
+            "no VPS needed: public ISP IPv4, UDP 51820 forward on router. A relay (~6 CHF/month) only if the router refuses forwarding.",
+            "aucun VPS nécessaire : IPv4 publique ISP, redirection UDP 51820 côté routeur. Un relais (~6 CHF/mois) seulement si le routeur refuse la redirection.",
+        ),
         None,
     ));
 
@@ -368,17 +429,23 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
         .any(|s| s.0 == "ics" && s.2.to_lowercase().contains("moodle"));
     checks.push(Check::new(
         "moodle",
-        "Moodle école",
+        tr("School Moodle", "Moodle école"),
         if has_moodle { Status::Ok } else { Status::Warn },
         if has_moodle {
-            "flux ICS Moodle configuré".to_string()
+            tr("Moodle ICS feed configured", "flux ICS Moodle configuré")
         } else {
-            "aucun flux Moodle : cours et échéances absents".to_string()
+            tr(
+                "no Moodle feed: classes and due dates are missing",
+                "aucun flux Moodle : cours et échéances absents",
+            )
         },
         if has_moodle {
             None
         } else {
-            Some("moodle.example.ch > Calendrier > Exporter > Obtenir l'URL, puis helvyx source add-ics")
+            Some(tr(
+                "moodle.example.ch > Calendar > Export > Get URL, then helvyx source add-ics",
+                "moodle.example.ch > Calendrier > Exporter > Obtenir l'URL, puis helvyx source add-ics",
+            ))
         },
     ));
 
@@ -395,17 +462,28 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
             Status::Warn
         },
         if has_graph {
-            "source Graph configurée (mails, calendrier, fichiers, Teams)".to_string()
+            tr(
+                "Graph source configured (mail, calendar, files, Teams)",
+                "source Graph configurée (mails, calendrier, fichiers, Teams)",
+            )
         } else if has_outlook_ics {
-            "calendriers Outlook via ICS ; mails, Teams et SharePoint restent hors périmètre"
-                .to_string()
+            tr(
+                "Outlook calendars via ICS; mail, Teams, and SharePoint remain out of scope",
+                "calendriers Outlook via ICS ; mails, Teams et SharePoint restent hors périmètre",
+            )
         } else {
-            "pas encore branché : Outlook/Teams via Graph, plan B ICS".to_string()
+            tr(
+                "not connected yet: Outlook/Teams via Graph, fallback ICS",
+                "pas encore branché : Outlook/Teams via Graph, plan B ICS",
+            )
         },
         if has_graph || has_outlook_ics {
             None
         } else {
-            Some("docs/guides/OUTLOOK.md : ICS immédiat, ou Graph avec consentement Entra")
+            Some(tr(
+                "docs/guides/OUTLOOK.md: immediate ICS, or Graph with Entra consent",
+                "docs/guides/OUTLOOK.md : ICS immédiat, ou Graph avec consentement Entra",
+            ))
         },
     ));
 
@@ -415,51 +493,74 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
         "Obsidian",
         if has_local { Status::Ok } else { Status::Warn },
         if has_local {
-            "dossier local configuré (vault ou notes)".to_string()
+            tr(
+                "local folder configured (vault or notes)",
+                "dossier local configuré (vault ou notes)",
+            )
         } else {
-            "aucun vault branché".to_string()
+            tr("no vault connected", "aucun vault branché")
         },
         if has_local {
             None
         } else {
-            Some("helvyx source add-local \"Obsidian\" ~/chemin/du/vault")
+            Some(tr(
+                "helvyx source add-local \"Obsidian\" ~/path/to/vault",
+                "helvyx source add-local \"Obsidian\" ~/chemin/du/vault",
+            ))
         },
     ));
 
     let backup_age = newest_backup_age_days(&cfg.paths.data_dir.join("backups"));
     checks.push(Check::new(
         "backup",
-        "Sauvegarde",
+        tr("Backup", "Sauvegarde"),
         match backup_age {
             Some(d) if d <= 7.0 => Status::Ok,
             Some(_) => Status::Warn,
             None => Status::Missing,
         },
         match backup_age {
-            Some(d) => format!("dernière sauvegarde locale il y a {}", human_age(d)),
-            None => "aucune sauvegarde locale".to_string(),
+            Some(d) => tr!(
+                "last local backup {} ago",
+                "dernière sauvegarde locale il y a {}",
+                human_age(d)
+            ),
+            None => tr("no local backup", "aucune sauvegarde locale").into(),
         },
         if backup_age.is_some_and(|d| d <= 7.0) {
-            Some("copier la sauvegarde hors site (Borg/WebDAV/disque externe)")
+            Some(tr(
+                "copy backup off-site (Borg/WebDAV/external disk)",
+                "copier la sauvegarde hors site (Borg/WebDAV/disque externe)",
+            ))
         } else {
-            Some("scripts/backup.sh, puis copie hors site")
+            Some(tr(
+                "scripts/backup.sh, then off-site copy",
+                "scripts/backup.sh, puis copie hors site",
+            ))
         },
     ));
 
     let pg_dump = on_path("pg_dump");
     checks.push(Check::new(
         "pg_dump",
-        "Outil de sauvegarde",
+        tr("Backup tool", "Outil de sauvegarde"),
         if pg_dump { Status::Ok } else { Status::Warn },
-        if pg_dump {
-            "pg_dump installé"
-        } else {
-            "pg_dump absent : scripts/backup.sh ne peut pas copier la base"
-        }
-        .to_string(),
-        (!pg_dump).then_some(
-            "installer le client PostgreSQL (postgresql-client, même version que le serveur)",
+        tr(
+            if pg_dump {
+                "pg_dump installed"
+            } else {
+                "pg_dump missing: scripts/backup.sh cannot back up the database"
+            },
+            if pg_dump {
+                "pg_dump installé"
+            } else {
+                "pg_dump absent : scripts/backup.sh ne peut pas copier la base"
+            },
         ),
+        (!pg_dump).then_some(tr(
+            "install the PostgreSQL client (postgresql-client, same version as the server)",
+            "installer le client PostgreSQL (postgresql-client, même version que le serveur)",
+        )),
     ));
 
     checks.push(offsite_backup_check(
@@ -478,21 +579,31 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
         "service",
         "Service",
         if service { Status::Ok } else { Status::Warn },
-        if service {
-            "helvyx tourne comme service systemd".to_string()
-        } else {
-            "pas de service actif : le hub s'arrête à la fermeture du terminal".to_string()
-        },
+        tr(
+            if service {
+                "helvyx is running as a systemd service"
+            } else {
+                "no active service: the hub stops when the terminal closes"
+            },
+            if service {
+                "helvyx tourne comme service systemd"
+            } else {
+                "pas de service actif : le hub s'arrête à la fermeture du terminal"
+            },
+        ),
         if service {
             None
         } else {
-            Some("scripts/install.sh (ou install.sh system sur le Pi)")
+            Some(tr(
+                "scripts/install.sh (or install.sh system on the Pi)",
+                "scripts/install.sh (ou install.sh system sur le Pi)",
+            ))
         },
     ));
 
     checks.push(Check::new(
         "android",
-        "Téléphone Android",
+        tr("Android phone", "Téléphone Android"),
         if https && ntfy {
             Status::Ok
         } else if https || ntfy {
@@ -501,21 +612,37 @@ pub async fn check(cfg: &Config, pool: &PgPool) -> Readiness {
             Status::Missing
         },
         if https && ntfy {
-            format!(
+            tr!(
+                "ready: open {} in Chrome, then “Install app”",
                 "prêt : ouvrir {} dans Chrome puis « Installer l'application »",
                 cfg.server.base_url
             )
         } else if !https && ntfy {
-            "HTTPS manquant : la PWA ne peut pas s'installer (ntfy est prêt)".to_string()
+            tr(
+                "HTTPS missing: the PWA cannot be installed (ntfy is ready)",
+                "HTTPS manquant : la PWA ne peut pas s'installer (ntfy est prêt)",
+            )
+            .to_string()
         } else if https {
-            "HTTPS prêt, mais pas de notifications (ntfy)".to_string()
+            tr(
+                "HTTPS ready, but no notifications (ntfy)",
+                "HTTPS prêt, mais pas de notifications (ntfy)",
+            )
+            .to_string()
         } else {
-            "il manque HTTPS et un sujet ntfy".to_string()
+            tr(
+                "missing HTTPS and an ntfy topic",
+                "il manque HTTPS et un sujet ntfy",
+            )
+            .to_string()
         },
         if https && ntfy {
             None
         } else {
-            Some("docs/guides/ANDROID.md — 5 minutes, une seule fois")
+            Some(tr(
+                "docs/guides/ANDROID.md — 5 minutes, once",
+                "docs/guides/ANDROID.md — 5 minutes, une seule fois",
+            ))
         },
     ));
 
@@ -548,20 +675,25 @@ fn secret_files_check(broken: &[&str]) -> Check {
     if broken.is_empty() {
         Check::new(
             "secret_files",
-            "Fichiers de secrets",
+            tr("Secret files", "Fichiers de secrets"),
             Status::Ok,
-            "lisibles",
+            tr("readable", "lisibles"),
             None,
         )
     } else {
         Check::new(
             "secret_files",
-            "Fichiers de secrets",
+            tr("Secret files", "Fichiers de secrets"),
             Status::Warn,
-            format!("fichier de secrets illisible : {}", broken.join(", ")),
-            Some(
-                "corrige le contenu ou les droits (root:helvyx 640), voir docs/exploitation/SERVER.md",
+            tr!(
+                "unreadable secret file: {}",
+                "fichier de secrets illisible : {}",
+                broken.join(", ")
             ),
+            Some(tr(
+                "fix the content or permissions (root:helvyx 640), see docs/exploitation/SERVER.md",
+                "corrige le contenu ou les droits (root:helvyx 640), voir docs/exploitation/SERVER.md",
+            )),
         )
     }
 }
@@ -613,11 +745,11 @@ fn age_days(rfc3339: &str) -> Option<f64> {
 
 fn human_age(days: f64) -> String {
     if days < 1.0 / 24.0 {
-        "quelques minutes".into()
+        tr("a few minutes", "quelques minutes").into()
     } else if days < 1.0 {
         format!("{:.0} h", days * 24.0)
     } else {
-        format!("{days:.0} j")
+        tr!("{days:.0} d", "{days:.0} j")
     }
 }
 
@@ -681,10 +813,16 @@ fn secure_cookies_check(base_url: &str, secure_cookies: bool) -> Option<Check> {
     (https && !secure_cookies).then(|| {
         Check::new(
             "secure_cookies",
-            "Cookie de connexion",
+            tr("Session cookie", "Cookie de connexion"),
             Status::Warn,
-            "l'adresse est en HTTPS, mais le cookie peut aussi partir en HTTP simple",
-            Some("mettre secure_cookies = true sous [server] dans config.toml, puis redémarrer"),
+            tr(
+                "address is HTTPS, but the cookie can also be sent over plain HTTP",
+                "l'adresse est en HTTPS, mais le cookie peut aussi partir en HTTP simple",
+            ),
+            Some(tr(
+                "set secure_cookies = true under [server] in config.toml, then restart",
+                "mettre secure_cookies = true sous [server] dans config.toml, puis redémarrer",
+            )),
         )
     })
 }
@@ -703,9 +841,15 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             "HTTPS / PWA",
             Status::Ok,
             if ts_net {
-                format!("{url} — via Tailscale, installable sur Android et iOS")
+                tr!(
+                    "{url} — via Tailscale, can be installed on Android and iOS",
+                    "{url} — via Tailscale, installable sur Android et iOS"
+                )
             } else {
-                format!("{url} — installable sur Android et iOS")
+                tr!(
+                    "{url} — can be installed on Android and iOS",
+                    "{url} — installable sur Android et iOS"
+                )
             },
             None,
         )
@@ -714,19 +858,34 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             "https",
             "HTTPS / PWA",
             Status::Warn,
-            format!("{url} — adresse locale seulement : pas joignable hors du réseau local"),
-            Some("mettre server.base_url sur l'adresse https publique ou *.ts.net"),
+            tr!(
+                "{url} — local address only: not reachable outside the local network",
+                "{url} — adresse locale seulement : pas joignable hors du réseau local"
+            ),
+            Some(tr(
+                "set server.base_url to the public https address or *.ts.net",
+                "mettre server.base_url sur l'adresse https publique ou *.ts.net",
+            )),
         )
     } else {
         Check::new(
             "https",
             "HTTPS / PWA",
             Status::Missing,
-            "adresse en http:// : la PWA ne peut pas s'installer",
+            tr(
+                "address uses http://: the PWA cannot be installed",
+                "adresse en http:// : la PWA ne peut pas s'installer",
+            ),
             Some(if ts_up {
-                "tailscale serve --bg <port Helvyx>, puis server.base_url = \"https://<machine>.ts.net\""
+                tr(
+                    "tailscale serve --bg <Helvyx port>, then server.base_url = \"https://<machine>.ts.net\"",
+                    "tailscale serve --bg <port Helvyx>, puis server.base_url = \"https://<machine>.ts.net\"",
+                )
             } else {
-                "tailscale serve (gratuit) ou Caddy + domaine, puis server.base_url en https — docs/exploitation/REMOTE-ACCESS.md"
+                tr(
+                    "tailscale serve (free) or Caddy + domain, then server.base_url in https — docs/exploitation/REMOTE-ACCESS.md",
+                    "tailscale serve (gratuit) ou Caddy + domaine, puis server.base_url en https — docs/exploitation/REMOTE-ACCESS.md",
+                )
             }),
         )
     };
@@ -737,10 +896,14 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             "Tailscale",
             Status::Ok,
             if ts_up {
-                "connecté : HTTPS mobile via tailscale serve".to_string()
+                tr(
+                    "connected: mobile HTTPS via tailscale serve",
+                    "connecté : HTTPS mobile via tailscale serve",
+                )
+                .to_string()
             } else {
-                // Normal when tailscale runs on the host, not in the container.
-                format!(
+                tr!(
+                    "mobile HTTPS via tailscale serve ({host}); tailscale not installed here, normal if it runs on the host",
                     "HTTPS mobile via tailscale serve ({host}) ; tailscale absent ici, normal s'il tourne sur l'hôte"
                 )
             },
@@ -751,7 +914,10 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             "tailscale",
             "Tailscale",
             Status::Ok,
-            format!("optionnel : HTTPS déjà fourni par {host}"),
+            tr!(
+                "optional: HTTPS already provided by {host}",
+                "optionnel : HTTPS déjà fourni par {host}"
+            ),
             None,
         )
     } else if ts_up {
@@ -759,10 +925,14 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             "tailscale",
             "Tailscale",
             Status::Warn,
-            "connecté, mais server.base_url n'est pas en https : pas encore de HTTPS mobile",
-            Some(
-                "tailscale serve --bg <port Helvyx>, puis server.base_url = \"https://<machine>.ts.net\"",
+            tr(
+                "connected, but server.base_url is not https: no mobile HTTPS yet",
+                "connecté, mais server.base_url n'est pas en https : pas encore de HTTPS mobile",
             ),
+            Some(tr(
+                "tailscale serve --bg <Helvyx port>, then server.base_url = \"https://<machine>.ts.net\"",
+                "tailscale serve --bg <port Helvyx>, puis server.base_url = \"https://<machine>.ts.net\"",
+            )),
         )
     } else {
         Check::new(
@@ -770,14 +940,20 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             "Tailscale",
             Status::Warn,
             if ts_installed {
-                "installé mais non connecté ici, et server.base_url n'est pas en https"
+                tr(
+                    "installed but not connected here, and server.base_url is not https",
+                    "installé mais non connecté ici, et server.base_url n'est pas en https",
+                )
             } else {
-                "non installé ici et server.base_url n'est pas en https : pas de solution HTTPS immédiate"
+                tr(
+                    "not installed here and server.base_url is not https: no immediate HTTPS option",
+                    "non installé ici et server.base_url n'est pas en https : pas de solution HTTPS immédiate",
+                )
             },
-            Some(
-                "tailscale up && tailscale serve --bg <port Helvyx> (ici ou sur la machine hôte), \
-                 puis server.base_url = \"https://<machine>.ts.net\"",
-            ),
+            Some(tr(
+                "tailscale up && tailscale serve --bg <Helvyx port> (here or on the host), then server.base_url = \"https://<machine>.ts.net\"",
+                "tailscale up && tailscale serve --bg <port Helvyx> (ici ou sur la machine hôte), puis server.base_url = \"https://<machine>.ts.net\"",
+            )),
         )
     };
 
@@ -788,7 +964,7 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
         paths.push(format!("HTTPS ({host})"));
     }
     if ts_up && !ts_net {
-        paths.push("Tailscale (connecté ici)".to_string());
+        paths.push(tr("Tailscale (connected here)", "Tailscale (connecté ici)").to_string());
     }
     if wg {
         paths.push("WireGuard".to_string());
@@ -797,7 +973,7 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
     let remote = if remote_ok {
         Check::new(
             "remote",
-            "Accès distant",
+            tr("Remote access", "Accès distant"),
             Status::Ok,
             format!("via {}", paths.join(", ")),
             None,
@@ -805,23 +981,26 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
     } else {
         Check::new(
             "remote",
-            "Accès distant",
+            tr("Remote access", "Accès distant"),
             Status::Missing,
-            "aucun chemin : le hub n'est joignable que sur ce réseau",
-            Some(
-                "WireGuard + redirection UDP 51820 si IPv4 publique ; sinon Tailscale ; VPS relais (~6 CHF/mois) en dernier recours",
+            tr(
+                "no path: the hub is reachable only on this network",
+                "aucun chemin : le hub n'est joignable que sur ce réseau",
             ),
+            Some(tr(
+                "WireGuard + UDP 51820 forward if public IPv4; otherwise Tailscale; relay VPS (~6 CHF/month) as a last resort",
+                "WireGuard + redirection UDP 51820 si IPv4 publique ; sinon Tailscale ; VPS relais (~6 CHF/mois) en dernier recours",
+            )),
         )
     };
 
-    // WireGuard is one remote path among others: optional when another exists.
     let other_path = https_ok || ts_up;
     let wireguard = if wg {
         Check::new(
             "wireguard",
             "WireGuard",
             Status::Ok,
-            "wireguard-tools installé",
+            tr("wireguard-tools installed", "wireguard-tools installé"),
             None,
         )
     } else if other_path {
@@ -829,7 +1008,10 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             "wireguard",
             "WireGuard",
             Status::Ok,
-            "optionnel : non installé, l'accès distant passe déjà par un autre chemin",
+            tr(
+                "optional: not installed, remote access already uses another path",
+                "optionnel : non installé, l'accès distant passe déjà par un autre chemin",
+            ),
             None,
         )
     } else {
@@ -837,8 +1019,14 @@ fn remote_checks(base_url: &str, wg: bool, ts_installed: bool, ts_up: bool) -> R
             "wireguard",
             "WireGuard",
             Status::Warn,
-            "non installé : accès distant auto-hébergé indisponible",
-            Some("sudo apt install wireguard-tools, puis deploy/wg0.conf.example"),
+            tr(
+                "not installed: self-hosted remote access unavailable",
+                "non installé : accès distant auto-hébergé indisponible",
+            ),
+            Some(tr(
+                "sudo apt install wireguard-tools, then deploy/wg0.conf.example",
+                "sudo apt install wireguard-tools, puis deploy/wg0.conf.example",
+            )),
         )
     };
 
@@ -906,29 +1094,38 @@ fn offsite_backup_check(state_dir: &Path, env_file: &Path) -> Check {
 
 /// A copy older than this many days is a warning: the timer runs every day.
 const OFFSITE_MAX_AGE_DAYS: f64 = 8.0;
-const OFFSITE_SETUP: &str =
-    "sudo nano /etc/helvyx/restic.env (voir docs/exploitation/SERVER.md, « Sauvegarde hors site »)";
 const OFFSITE_LOGS: &str = "journalctl -u helvyx-offsite -n 40 --no-pager";
 
 /// `env_file_present`: the credentials file exists. With no status yet, that means the
 /// copy is set up but has not run, not that it was never configured.
 fn offsite_check_from(status: Option<&serde_json::Value>, env_file_present: bool) -> Check {
+    let setup = tr(
+        "sudo nano /etc/helvyx/restic.env (see docs/exploitation/SERVER.md, “Sauvegarde hors site”)",
+        "sudo nano /etc/helvyx/restic.env (voir docs/exploitation/SERVER.md, « Sauvegarde hors site »)",
+    );
+    let label = tr("Off-site backup", "Copie hors site");
     let not_configured = || {
         Check::new(
             "offsite",
-            "Copie hors site",
+            label,
             Status::Warn,
-            "sauvegarde hors site non configurée",
-            Some(OFFSITE_SETUP),
+            tr(
+                "off-site backup not configured",
+                "sauvegarde hors site non configurée",
+            ),
+            Some(setup),
         )
     };
     let Some(status) = status else {
         return if env_file_present {
             Check::new(
                 "offsite",
-                "Copie hors site",
+                label,
                 Status::Warn,
-                "copie hors site configurée, pas encore lancée",
+                tr(
+                    "off-site backup configured, not run yet",
+                    "copie hors site configurée, pas encore lancée",
+                ),
                 Some("systemctl start helvyx-offsite.service"),
             )
         } else {
@@ -938,13 +1135,18 @@ fn offsite_check_from(status: Option<&serde_json::Value>, env_file_present: bool
     if status["offsite_configured"].as_bool() != Some(true) {
         return not_configured();
     }
-    let result = status["result"].as_str().unwrap_or("inconnu");
+    let result = status["result"]
+        .as_str()
+        .unwrap_or_else(|| tr("unknown", "inconnu"));
     if result != "success" {
         return Check::new(
             "offsite",
-            "Copie hors site",
+            label,
             Status::Warn,
-            format!("dernière copie hors site en échec ({result})"),
+            tr!(
+                "last off-site backup failed ({result})",
+                "dernière copie hors site en échec ({result})"
+            ),
             Some(OFFSITE_LOGS),
         );
     }
@@ -952,23 +1154,34 @@ fn offsite_check_from(status: Option<&serde_json::Value>, env_file_present: bool
     match age {
         Some(d) if d <= OFFSITE_MAX_AGE_DAYS => Check::new(
             "offsite",
-            "Copie hors site",
+            label,
             Status::Ok,
-            format!("copie hors site il y a {}", human_age(d)),
+            tr!(
+                "off-site backup {} ago",
+                "copie hors site il y a {}",
+                human_age(d)
+            ),
             None,
         ),
         Some(d) => Check::new(
             "offsite",
-            "Copie hors site",
+            label,
             Status::Warn,
-            format!("dernière copie hors site il y a {}", human_age(d)),
+            tr!(
+                "last off-site backup {} ago",
+                "dernière copie hors site il y a {}",
+                human_age(d)
+            ),
             Some(OFFSITE_LOGS),
         ),
         None => Check::new(
             "offsite",
-            "Copie hors site",
+            label,
             Status::Warn,
-            "date de la dernière copie hors site illisible",
+            tr(
+                "date of last off-site backup unreadable",
+                "date de la dernière copie hors site illisible",
+            ),
             Some(OFFSITE_LOGS),
         ),
     }
@@ -1000,7 +1213,7 @@ fn restore_check_from(
         let action = (state != Status::Ok).then_some(LOGS);
         Some(Check::new(
             "restore",
-            "Essai de restauration",
+            tr("Restore check", "Essai de restauration"),
             state,
             detail,
             action,
@@ -1009,36 +1222,67 @@ fn restore_check_from(
     let Some(status) = status else {
         // The first run is the Sunday after the installation.
         return if installed_days? > RESTORE_MAX_AGE_DAYS {
-            check(Status::Warn, "essai jamais lancé".into())
+            check(
+                Status::Warn,
+                tr("check never run", "essai jamais lancé").into(),
+            )
         } else {
-            check(Status::Ok, "premier essai dimanche".into())
+            check(
+                Status::Ok,
+                tr("first check Sunday", "premier essai dimanche").into(),
+            )
         };
     };
     if status["covered"].as_bool() == Some(false) {
         return check(
             Status::Ok,
-            "base sur une autre machine : non vérifiée".into(),
+            tr(
+                "database on another machine: not checked",
+                "base sur une autre machine : non vérifiée",
+            )
+            .into(),
         );
     }
     let age = status["at"].as_str().and_then(age_days);
-    let result = status["result"].as_str().unwrap_or("inconnu");
+    let result = status["result"]
+        .as_str()
+        .unwrap_or_else(|| tr("unknown", "inconnu"));
     match age {
-        _ if result != "success" => {
-            check(Status::Warn, format!("dernier essai en échec ({result})"))
-        }
+        _ if result != "success" => check(
+            Status::Warn,
+            tr!(
+                "last check failed ({result})",
+                "dernier essai en échec ({result})"
+            ),
+        ),
         _ if status["exit_status"].as_str() == Some("3") => check(
             Status::Warn,
-            "la dernière copie se charge, mais son contenu ou sa date est à vérifier".into(),
+            tr(
+                "latest backup loads, but its contents or date need checking",
+                "la dernière copie se charge, mais son contenu ou sa date est à vérifier",
+            )
+            .into(),
         ),
         Some(d) if d <= RESTORE_MAX_AGE_DAYS => check(
             Status::Ok,
-            format!("dernière copie vérifiée il y a {}", human_age(d)),
+            tr!(
+                "latest backup checked {} ago",
+                "dernière copie vérifiée il y a {}",
+                human_age(d)
+            ),
         ),
         Some(d) => check(
             Status::Warn,
-            format!("dernier essai il y a {}", human_age(d)),
+            tr!("last check {} ago", "dernier essai il y a {}", human_age(d)),
         ),
-        None => check(Status::Warn, "date du dernier essai illisible".into()),
+        None => check(
+            Status::Warn,
+            tr(
+                "date of last check unreadable",
+                "date du dernier essai illisible",
+            )
+            .into(),
+        ),
     }
 }
 
@@ -1124,7 +1368,7 @@ mod tests {
     fn offsite_missing_status_warns_not_configured() {
         let c = offsite_check_from(None, false);
         assert_eq!(c.status, Status::Warn);
-        assert!(c.detail.contains("non configurée"));
+        assert!(c.detail.contains("not configured"));
         assert!(c.action.is_some());
     }
 
@@ -1132,8 +1376,8 @@ mod tests {
     fn offsite_missing_status_with_env_file_is_not_run_yet() {
         let c = offsite_check_from(None, true);
         assert_eq!(c.status, Status::Warn);
-        assert!(c.detail.contains("pas encore lancée"));
-        assert!(!c.detail.contains("non configurée"));
+        assert!(c.detail.contains("not run yet"));
+        assert!(!c.detail.contains("not configured"));
         assert_eq!(
             c.action.as_deref(),
             Some("systemctl start helvyx-offsite.service")
@@ -1144,7 +1388,7 @@ mod tests {
     fn offsite_not_configured_warns() {
         let c = offsite_check_from(Some(&offsite_status(false, "success", 0)), false);
         assert_eq!(c.status, Status::Warn);
-        assert!(c.detail.contains("non configurée"));
+        assert!(c.detail.contains("not configured"));
     }
 
     #[test]
@@ -1165,7 +1409,7 @@ mod tests {
     fn offsite_older_than_eight_days_warns() {
         let c = offsite_check_from(Some(&offsite_status(true, "success", 9)), false);
         assert_eq!(c.status, Status::Warn);
-        assert!(c.detail.contains("il y a"));
+        assert!(c.detail.contains("9 d ago"));
     }
 
     #[test]
@@ -1227,8 +1471,8 @@ mod tests {
         let r = remote_checks("https://helvyx.tail1234.ts.net", false, false, false);
         assert!(r.https_ok);
         assert_eq!(statuses(&r), [Status::Ok; 4]);
-        assert!(r.tailscale.detail.contains("hôte"));
-        assert!(r.wireguard.detail.starts_with("optionnel"));
+        assert!(r.tailscale.detail.contains("on the host"));
+        assert!(r.wireguard.detail.starts_with("optional"));
         assert!(
             r.remote
                 .detail
@@ -1253,7 +1497,7 @@ mod tests {
     fn other_https_host_makes_tailscale_and_wireguard_optional() {
         let r = remote_checks("https://helvyx.example.ch", false, false, false);
         assert_eq!(statuses(&r), [Status::Ok; 4]);
-        assert!(r.tailscale.detail.starts_with("optionnel"));
+        assert!(r.tailscale.detail.starts_with("optional"));
         assert!(r.remote.detail.contains("HTTPS (helvyx.example.ch)"));
     }
 
@@ -1321,9 +1565,9 @@ mod tests {
 
     #[test]
     fn human_age_units() {
-        assert_eq!(human_age(0.01), "quelques minutes");
+        assert_eq!(human_age(0.01), "a few minutes");
         assert_eq!(human_age(0.5), "12 h");
-        assert_eq!(human_age(3.2), "3 j");
+        assert_eq!(human_age(3.2), "3 d");
     }
 
     #[test]

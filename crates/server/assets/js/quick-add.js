@@ -1,6 +1,10 @@
-  // ---------- Quick add: natural French input ----------
+  // ---------- Quick add: natural input, French or English ----------
+  // Both languages are always read, whatever the page shows. The server reads the same way (quick_add.rs), and
+  // scripts/quick-add-cases.json tests the two.
   const MONTHS = ["janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre"];
+  const MONTHS_EN = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
   const WEEKDAYS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+  const WEEKDAYS_EN = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
   // For comparing text: no accents, no capitals, and the typographic apostrophe is the straight one.
   const fold = (text) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[’‘ʼ]/g, "'").toLowerCase();
 
@@ -14,7 +18,7 @@
     const urge = (level) => { result.priority = Math.max(result.priority ?? 0, level); };
     take(/\s!([1-3])[,;:?.]*(?=\s)/g, (m) => urge({ 1: 3, 2: 2, 3: 1 }[m[1]]));
     // "pas urgent", "non urgent", "pas très urgent", "pas du tout urgent" keep their words. One "!" alone is French punctuation: it stays too.
-    take(/(?<!\s(?:(?:pas|non|peu)(?:\s+(?:très|trop|si|vraiment))?|pas\s+du\s+tout)\s*)\s(?:urgent!*|!{2,})[,;:?.]*(?=\s)/gi, () => urge(3));
+    take(/(?<!\s(?:(?:pas|non|peu|not)(?:\s+(?:très|trop|si|vraiment|very|too|so|really))?|pas\s+du\s+tout)\s*)\s(?:urgent!*|!{2,})[,;:?.]*(?=\s)/gi, () => urge(3));
     take(/\s#([\p{L}\p{N}_-]+)/gu, (m) => { result.tags.push(m[1]); });
     const startOfDay = (offsetDays) => {
       const date = startOfLocalDay(now);
@@ -35,78 +39,104 @@
       text = before + " ".repeat(match[0].length) + after;
     };
     // "1er mars", "18/12/2027". Without a year: this year or the next, whichever has that day and is not over.
-    const numericDate = /\s(?:le\s+)?(0?[1-9]|[12]\d|3[01])[/.](0?[1-9]|1[0-2])(?:[/.](\d{4}|\d{2}))?(?=\s)/;
+    // The small word before a day goes with it: "le 5 mai", "on the 5th of May", "by Friday".
+    const small = "(?:le|(?:(?:on|by)\\s+)?the|on|by)\\s+";
+    const lead = `(?:${small})?`;
+    const months = [...MONTHS, ...MONTHS_EN].join("|");
+    const monthIndex = (name) => (MONTHS.includes(name) ? MONTHS.indexOf(name) : MONTHS_EN.indexOf(name));
+    const numericDate = new RegExp(`\\s${lead}(0?[1-9]|[12]\\d|3[01])[/.](0?[1-9]|1[0-2])(?:[/.](\\d{4}|\\d{2}))?(?=\\s)`);
     // Two digits are a year only when nothing but times, tags, priority or the end follows (#105).
-    const clock = "(?:[01]?\\d|2[0-3])(?:\\s*h(?:\\s*[0-5]\\d)?|:[0-5]\\d)";
-    const extras = `(?:\\s+(?:#[\\p{L}\\p{N}_-]+|![1-3]|!+|urgent!*|a|de|vers|[-–]|midi|${clock}(?:[-–]${clock})?))*\\s*$`;
-    const writtenDate = new RegExp(`\\s(?:le\\s+)?(\\d{1,2})(?:er|eme|e)?\\s+(${MONTHS.join("|")})(?:\\s+(\\d{4}|\\d{2}(?=${extras})))?(?=\\s)`, "u");
-    const dateOf = ([, dayOfMonth, month, year]) => {
-      const index = MONTHS.includes(month) ? MONTHS.indexOf(month) : Number(month) - 1;
+    const clock12 = "(?:1[0-2]|0?[1-9])(?::[0-5]\\d)?\\s*[ap]m(?=[\\s–-])";
+    const clock = `(?:${clock12}|(?:[01]?\\d|2[0-3])(?:\\s*h(?:\\s*[0-5]\\d)?|:[0-5]\\d))`;
+    const extras = `(?:\\s+(?:#[\\p{L}\\p{N}_-]+|![1-3]|!+|urgent!*|a|de|vers|at|by|from|to|[-–]|midi|noon|${clock}(?:[-–]${clock})?))*\\s*$`;
+    const writtenDate = new RegExp(`\\s${lead}(\\d{1,2})(?:er|eme|e|st|nd|rd|th)?\\s+(?:of\\s+(?=(?:${MONTHS_EN.join("|")})\\s))?(${months})(?:\\s+(\\d{4}|\\d{2}(?=${extras})))?(?=\\s)`, "u");
+    // "May 5", "May 5th, 2027". In "march 2 pm" the 2 is an hour, and "5 March 28 people" is the 5th.
+    const englishDate = new RegExp(`(?:(?<!\\s\\d{1,2}(?:er|eme|e|st|nd|rd|th)?(?:\\sof)?)\\s|\\s${small})(${MONTHS_EN.join("|")})\\s+(\\d{1,2})(?:st|nd|rd|th)?(?!\\s*[ap]m\\s|\\s+h)(?:\\s+(\\d{4}))?(?=\\s)`);
+    const dateOf = (match) => {
+      const [, dayOfMonth, month, year] = MONTHS_EN.includes(match[1]) ? [match[0], match[2], match[1], match[3]] : match;
+      const index = /\d/.test(month) ? Number(month) - 1 : monthIndex(month);
       const years = year ? [year.length === 2 ? 2000 + Number(year) : Number(year)] : [now.getFullYear(), now.getFullYear() + 1];
       return years.map((value) => new Date(value, index, Number(dayOfMonth)))
         .find((date) => date.getMonth() === index && date.getDate() === Number(dayOfMonth) && (year || date >= startOfLocalDay(now))) || null;
     };
     // A day that does not exist (31 février) never becomes another one: no date at all, and the form says so.
-    const impossible = [numericDate, writtenDate].map((regex) => folded().match(regex)).find((match) => match && !dateOf(match));
+    const impossible = [numericDate, writtenDate, englishDate].map((regex) => folded().match(regex)).find((match) => match && !dateOf(match));
     if (impossible) {
-      result.impossible = text.slice(impossible.index, impossible.index + impossible[0].length).trim().replace(/^le\s+/i, "");
+      result.impossible = text.slice(impossible.index, impossible.index + impossible[0].length).trim().replace(/^(?:le|(?:(?:on|by)\s+)?the|on|by)\s+/i, "");
       result.title = text.replace(/\s+/g, " ").trim();
       return result;
     }
     // Répétitions : "tous les lundis", "chaque jour", "toutes les 2 semaines", "le 1er du mois".
     const WEEKDAY_ISO = { lundi: 1, mardi: 2, mercredi: 3, jeudi: 4, vendredi: 5, samedi: 6, dimanche: 7 };
-    const every = "(?:tous\\s+les|toutes\\s+les|chaque)";
+    WEEKDAYS_EN.forEach((name, index) => { WEEKDAY_ISO[name] = index || 7; });
+    const isoDays = Object.keys(WEEKDAY_ISO).join("|");
+    const every = "(?:tous\\s+les|toutes\\s+les|chaque|every|each)";
     let repeatWeekdays = null;
     let repeatMonthDay = null;
     // "N du mois" repeats only after "le", after an hour, or as "1er"; never "du mois dernier", "prochain", "de mars".
     const afterHour = "(?<=(?:[\\s–-](?:[01]?\\d|2[0-3])(?:\\s*h(?:\\s*[0-5]\\d)?|:[0-5]\\d)|\\smidi)\\s+)";
-    const otherMonth = `(?!\\s+(?:dernier|prochain|de\\s+(?:${MONTHS.join("|")})|d['’](?:${MONTHS.join("|")}))(?=\\s))`;
+    const otherMonth = `(?!\\s+(?:dernier|prochain|de\\s+(?:${months})|d['’](?:${months}))(?=\\s))`;
     takeFolded(new RegExp(`\\s(?:(?:le\\s+)?(\\d{1,2})(?:er|e|eme)?\\s+de\\s+chaque|(?:le\\s+(\\d{1,2})(?:er|e|eme)?|(1)er|${afterHour}(\\d{1,2})(?:e|eme)?)\\s+du)\\s+mois${otherMonth}(?=\\s)`), (m) => {
       const monthDay = Number(m[1] || m[2] || m[3] || m[4]);
       if (monthDay < 1 || monthDay > 31) return false;
       repeatMonthDay = monthDay;
       result.recurrence = { freq: "monthly", interval: 1, month_day: monthDay };
     });
-    takeFolded(new RegExp(`\\s${every}\\s+jours?\\s+(?:de\\s+la\\s+semaine|de\\s+semaine|ouvres?|ouvrables?)(?=\\s)`), () => {
-      result.recurrence = { freq: "weekly", interval: 1, weekdays: [1, 2, 3, 4, 5] };
-      repeatWeekdays = [1, 2, 3, 4, 5];
+    // "the 1st of the month", "the 5th of every month", "12 of each month".
+    takeFolded(new RegExp(`\\s(?:(?:on\\s+)?(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+of\\s+(?:every|each)|(?:on\\s+)?the\\s+(\\d{1,2})(?:st|nd|rd|th)?\\s+of\\s+the)\\s+month(?=\\s)`), (m) => {
+      const monthDay = Number(m[1] || m[2]);
+      if (monthDay < 1 || monthDay > 31) return false;
+      repeatMonthDay = monthDay;
+      result.recurrence = { freq: "monthly", interval: 1, month_day: monthDay };
     });
-    takeFolded(/\sdu\s+lundi\s+au\s+vendredi(?=\s)/, () => {
-      result.recurrence = { freq: "weekly", interval: 1, weekdays: [1, 2, 3, 4, 5] };
-      repeatWeekdays = [1, 2, 3, 4, 5];
+    const onDays = (from, to) => {
+      repeatWeekdays = Array.from({ length: to - from + 1 }, (_, k) => from + k);
+      result.recurrence = { freq: "weekly", interval: 1, weekdays: repeatWeekdays };
+    };
+    takeFolded(new RegExp(`\\s(?:${every}\\s+jours?\\s+(?:de\\s+la\\s+semaine|de\\s+semaine|ouvres?|ouvrables?)|(?:every|each)\\s+weekday)(?=\\s)`), () => onDays(1, 5));
+    // "du lundi au vendredi", "from Tuesday to Thursday".
+    takeFolded(new RegExp(`\\s(?:du\\s+(${isoDays})s?\\s+au|from\\s+(${isoDays})s?\\s+to)\\s+(${isoDays})s?(?=\\s)`), (m) => {
+      const from = WEEKDAY_ISO[m[1] || m[2]], to = WEEKDAY_ISO[m[3]];
+      if (from > to) return false;
+      onDays(from, to);
     });
-    takeFolded(new RegExp(`\\s${every}\\s+(\\d{1,2})\\s+(jours?|semaines?|mois)(?=\\s)`), (m) => {
-      const freq = m[2].startsWith("jour") ? "daily" : m[2].startsWith("semaine") ? "weekly" : "monthly";
-      result.recurrence = { freq, interval: Math.max(1, Number(m[1])) };
+    takeFolded(new RegExp(`\\s${every}\\s+(\\d{1,3})\\s+(jours?|semaines?|mois|days?|weeks?|months?)(?=\\s)`), (m) => {
+      if (Number(m[1]) < 1 || Number(m[1]) > 365) return false;
+      result.recurrence = { freq: /^[jd]/.test(m[2]) ? "daily" : /^[sw]/.test(m[2]) ? "weekly" : "monthly", interval: Number(m[1]) };
     });
-    takeFolded(new RegExp(`\\s${every}\\s+(${Object.keys(WEEKDAY_ISO).join("|")})s?(?=\\s)`), (m) => {
+    takeFolded(new RegExp(`\\s${every}\\s+(${isoDays})s?(?=\\s)`), (m) => {
       const iso = WEEKDAY_ISO[m[1]];
       result.recurrence = { freq: "weekly", interval: 1, weekdays: [iso] };
       repeatWeekdays = [iso];
     });
-    takeFolded(new RegExp(`\\s${every}\\s+jours?(?=\\s)`), () => { result.recurrence = { freq: "daily", interval: 1 }; });
-    takeFolded(new RegExp(`\\s${every}\\s+semaines?(?=\\s)`), () => { result.recurrence = { freq: "weekly", interval: 1 }; });
-    takeFolded(new RegExp(`(?<!\\d(?:er|e|eme)?\\s+de)\\s${every}\\s+mois(?=\\s)`), () => { result.recurrence = { freq: "monthly", interval: 1 }; });
+    takeFolded(new RegExp(`\\s${every}\\s+(?:jours?|days?)(?=\\s)`), () => { result.recurrence = { freq: "daily", interval: 1 }; });
+    takeFolded(new RegExp(`\\s${every}\\s+(?:semaines?|weeks?)(?=\\s)`), () => { result.recurrence = { freq: "weekly", interval: 1 }; });
+    takeFolded(new RegExp(`(?<!\\d(?:er|e|eme)?\\s+de)\\s${every}\\s+(?:mois|months?)(?=\\s)`), () => { result.recurrence = { freq: "monthly", interval: 1 }; });
     // Only an hour that exists: "24h du Mans" stays in the title.
     // In "8h 12 mars" the 12 is the day, not the minutes.
-    const hour = `([01]?\\d|2[0-3])(?:\\s*h(?:([0-5]\\d)|\\s+([0-5]\\d)(?!\\s+(?:${MONTHS.join("|")}|du\\s+mois|de\\s+chaque\\s+mois)\\s))?|:([0-5]\\d))`;
-    const takeHour = (m) => { hours = Number(m[1]); minutes = Number(m[2] || m[3] || m[4] || 0); };
-    // "14h - 16h", "de 14h à 16h": a task has one hour, the first. The title tells the other.
+    const hour = `(${clock12}|(?:[01]?\\d|2[0-3])(?:\\s*h(?:[0-5]\\d|\\s+[0-5]\\d(?!\\s+(?:${months}|du\\s+mois|de\\s+chaque\\s+mois)\\s))?|:[0-5]\\d))`;
+    const readHour = (words) => {
+      const [h, m = 0] = words.match(/\d+/g).map(Number);
+      return /[ap]m$/.test(words) ? [(h % 12) + (words.endsWith("pm") ? 12 : 0), m] : [h, m];
+    };
+    // "14h - 16h", "de 14h à 16h", "from 2pm to 4pm": a task has one hour, the first. The title tells the other.
     let until = "";
-    takeFolded(new RegExp(`\\s(?:(?:de|a)\\s+)?${hour}(?:\\s*[-–]\\s*|\\s+a\\s+)${hour}(?=\\s)`), (m) => {
-      takeHour(m);
-      const past = m[6] || m[7] || m[8] || "00";
-      until = `${Number(m[5])} h${past === "00" ? "" : ` ${past}`}`;
+    takeFolded(new RegExp(`\\s(?:(?:de|a|at|by|from)\\s+)?${hour}(?:\\s*[-–]\\s*|\\s+(?:a|to)\\s+)${hour}(?=\\s)`), (m) => {
+      [hours, minutes] = readHour(m[1]);
+      const [h, past] = readHour(m[2]);
+      const two = String(past).padStart(2, "0");
+      until = lang() === "en" ? `${String(h).padStart(2, "0")}:${two}` : `${h} h${past ? ` ${two}` : ""}`;
     });
-    if (hours === null) takeFolded(new RegExp(`\\s(?:a\\s+)?${hour}(?=\\s)`), takeHour);
-    if (hours === null) takeFolded(/\s(?:a\s+)?midi(?=\s)/, () => { hours = 12; });
-    takeFolded(/\sce\s+soir(?=\s)/, () => { day = startOfLocalDay(now); if (hours === null) hours = 19; });
-    takeFolded(/\s(?:aujourd'?hui|auj)(?=\s)/, () => { day = startOfLocalDay(now); });
-    takeFolded(/\sapres[-\s]demain(?=\s)/, () => { day = startOfDay(2); });
-    takeFolded(/\sdemain(?=\s)/, () => { day = startOfDay(1); });
-    takeFolded(/\sdans\s+(\d{1,2})\s+(jours?|semaines?)(?=\s)/, (m) => { day = startOfDay(Number(m[1]) * (m[2].startsWith("semaine") ? 7 : 1)); });
+    if (hours === null) takeFolded(new RegExp(`\\s(?:(?:a|at|by|from)\\s+)?${hour}(?=\\s)`), (m) => { [hours, minutes] = readHour(m[1]); });
+    if (hours === null) takeFolded(/\s(?:(?:a|at|by|from)\s+)?(?:midi|noon)(?=\s)/, () => { hours = 12; });
+    const takeDay = (words, pick) => takeFolded(new RegExp(`\\s${lead}(?:${words})(?=\\s)`), pick);
+    takeDay("ce\\s+soir|tonight|this\\s+evening", () => { day = startOfLocalDay(now); if (hours === null) hours = 19; });
+    takeDay("aujourd'?hui|auj|today", () => { day = startOfLocalDay(now); });
+    takeDay("apres[-\\s]?demain|day\\s+after\\s+tomorrow", () => { day = startOfDay(2); });
+    takeDay("demain|tomorrow", () => { day = startOfDay(1); });
+    takeFolded(/\s(?:dans|in)\s+(\d{1,2})\s+(jours?|semaines?|days?|weeks?)(?=\s)/, (m) => { day = startOfDay(Number(m[1]) * (/^[sw]/.test(m[2]) ? 7 : 1)); });
     // "le 5 de ce mois" is one date: the next month that has that day, today included.
-    takeFolded(/\sle\s+(\d{1,2})(?:er|e|eme)?\s+de\s+ce\s+mois(?=\s)/, (m) => {
+    const nextWithDay = (m) => {
       const wanted = Number(m[1]);
       const today = startOfLocalDay(now);
       for (let k = 0; k <= 12 && wanted >= 1 && wanted <= 31; k += 1) {
@@ -114,15 +144,20 @@
         if (date.getDate() === wanted && date >= today) { day = date; return true; }
       }
       return false;
-    });
+    };
+    takeFolded(/\sle\s+(\d{1,2})(?:er|e|eme)?\s+de\s+ce\s+mois(?=\s)/, nextWithDay);
     takeFolded(numericDate, (m) => { day = dateOf(m); });
+    takeFolded(englishDate, (m) => { day = dateOf(m); });
     takeFolded(writtenDate, (m) => { day = dateOf(m); });
-    takeFolded(new RegExp(`\\s(${WEEKDAYS.join("|")})(\\s+prochain)?(?=\\s)`), (m) => {
+    takeFolded(new RegExp(`\\s${lead}(?:next\\s+)?(${[...WEEKDAYS, ...WEEKDAYS_EN].join("|")})(\\s+prochaine?)?(?=\\s)`), (m) => {
       if (day) return; // a written date, "demain"… wins over the name of a day
-      const target = WEEKDAYS.indexOf(m[1]);
+      const target = Math.max(WEEKDAYS.indexOf(m[1]), WEEKDAYS_EN.indexOf(m[1]));
       const delta = ((target - now.getDay() + 7) % 7) || 7;
       day = startOfDay(delta);
     });
+    // "le 18" is a day; "the 18th" only when no other words follow: "the 5th floor" keeps its words.
+    if (!day) takeFolded(/\sle\s+(\d{1,2})(?!\s+(?:du|de\s+chaque)\s+mois\s)(?=\s)/, nextWithDay);
+    if (!day) takeFolded(new RegExp(`\\s(?:(?:on|by)\\s+)?the\\s+(\\d{1,2})(?:st|nd|rd|th)(?=${extras})`, "u"), nextWithDay);
     const explicitDay = day !== null;
     if (!day && repeatWeekdays) day = nextRepeatDay(repeatWeekdays, startOfLocalDay(now));
     if (!day && repeatMonthDay !== null) day = monthDayFrom(repeatMonthDay, startOfLocalDay(now));
@@ -146,7 +181,7 @@
       .replace(/(?:\s+(?:à|le|pour|avant|d'ici))+$/i, "")
       .replace(/^(?:(?:à|le|pour)\s+)+/i, "")
       .trim();
-    if (until && result.title) result.title += ` (jusqu’à ${until})`;
+    if (until && result.title) result.title += ` ${t("(jusqu’à {0})", [until])}`;
     return result;
   }
 
@@ -183,9 +218,10 @@
   // French label for a quick-add repeat, e.g. "tous les lundis"; t() gives the English.
   function repeatLabel(rec) {
     if (rec.month_day) return rec.month_day === 1 ? t("le 1er de chaque mois") : t("le {0} de chaque mois", [rec.month_day]);
-    if (rec.freq === "weekly" && rec.weekdays?.length === 5) return t("du lundi au vendredi");
     // 4 January 2027 is a Monday, day 1.
-    if (rec.freq === "weekly" && rec.weekdays?.length === 1) return t("tous les {0}s", [dateText(new Date(2027, 0, 3 + (rec.weekdays[0] % 7 || 7)), { weekday: "long" })]);
+    const dayName = (iso) => dateText(new Date(2027, 0, 3 + (iso % 7 || 7)), { weekday: "long" });
+    if (rec.freq === "weekly" && rec.weekdays?.length > 1) return t("du {0} au {1}", [dayName(rec.weekdays[0]), dayName(rec.weekdays.at(-1))]);
+    if (rec.freq === "weekly" && rec.weekdays?.length === 1) return t("tous les {0}s", [dayName(rec.weekdays[0])]);
     if (rec.interval > 1) return { daily: t("tous les {0} jours", [rec.interval]), weekly: t("toutes les {0} semaines", [rec.interval]), monthly: t("tous les {0} mois", [rec.interval]) }[rec.freq];
     return { daily: t("tous les jours"), weekly: t("chaque semaine"), monthly: t("chaque mois") }[rec.freq];
   }

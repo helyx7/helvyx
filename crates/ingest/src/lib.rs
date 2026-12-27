@@ -1,5 +1,6 @@
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use helvyx_core::lang::{plural, tr};
 use helvyx_core::task::{TaskAction, TaskState, TaskStatus, transition};
 use helvyx_core::{config::Config, models::Source, stamp::Stamp};
 use helvyx_notify::Notifier;
@@ -22,7 +23,7 @@ pub use reminders::{
 };
 
 use sources::vault_tasks::{self, Known};
-pub use sources::{IncomingDoc, IncomingItem, KINDS, SourceFetcher, fetcher};
+pub use sources::{IncomingDoc, IncomingItem, SourceFetcher, fetcher, kinds};
 
 #[derive(Debug, Default, Clone)]
 pub struct SyncOutcome {
@@ -171,7 +172,13 @@ impl Engine {
             Err(e) => {
                 tracing::error!("sync lock failed: {e}");
                 return SyncOutcome {
-                    error: Some("verrou de synchronisation indisponible".into()),
+                    error: Some(
+                        tr(
+                            "sync lock unavailable",
+                            "verrou de synchronisation indisponible",
+                        )
+                        .into(),
+                    ),
                     ..Default::default()
                 };
             }
@@ -207,7 +214,13 @@ impl Engine {
         }
         match self.prune_sync_runs().await {
             Ok(0) => {}
-            Ok(n) => tracing::info!("{n} ancienne(s) synchro(s) retirée(s) de l'historique"),
+            Ok(n) => tracing::info!(
+                "{}",
+                tr!(
+                    "old syncs removed from the history: {n}",
+                    "{n} ancienne(s) synchro(s) retirée(s) de l'historique"
+                )
+            ),
             Err(e) => tracing::warn!("sync history purge failed: {e}"),
         }
         let _ = self.tx.send("refresh".into());
@@ -260,13 +273,23 @@ impl Engine {
         // upserted and nothing is removed, so an unchanged feed never deletes events.
         let mut outcome = SyncOutcome::default();
         for file in &fetched.skipped {
-            tracing::warn!("{} : fichier non importé : {file}", source.name);
+            tracing::warn!(
+                "{}",
+                tr!(
+                    "{}: file not imported: {file}",
+                    "{} : fichier non importé : {file}",
+                    source.name
+                )
+            );
         }
         outcome.warning = (fetched.unreadable > 0)
             .then(|| {
-                format!(
-                    "{} événement(s) illisible(s) dans le flux",
-                    fetched.unreadable
+                plural(
+                    fetched.unreadable as i64,
+                    "unreadable event in the feed",
+                    "unreadable events in the feed",
+                    "événement(s) illisible(s) dans le flux",
+                    "événement(s) illisible(s) dans le flux",
                 )
             })
             .or_else(|| fetched.skipped_note())
@@ -281,13 +304,27 @@ impl Engine {
                 {
                     Ok(0) => {}
                     Ok(n) => {
-                        tracing::info!("{}: {n} tâche(s) absente(s) de leur note", source.name)
+                        tracing::info!(
+                            "{}",
+                            tr!(
+                                "{}: tasks missing from their note: {n}",
+                                "{}: {n} tâche(s) absente(s) de leur note",
+                                source.name
+                            )
+                        )
                     }
                     // Without this step every edited line would make a second task.
                     Err(e) => {
                         items.retain(|i| i.vault.is_none());
                         outcome.failed += 1;
-                        tracing::warn!("{}: tâches des notes non lues : {e}", source.name);
+                        tracing::warn!(
+                            "{}",
+                            tr!(
+                                "{}: tasks of the notes not read: {e}",
+                                "{}: tâches des notes non lues : {e}",
+                                source.name
+                            )
+                        );
                     }
                 }
             }
@@ -331,16 +368,34 @@ impl Engine {
             let mut removal_ok = true;
             if !fetched.complete {
                 tracing::warn!(
-                    "{}: flux partiellement illisible, aucun événement retiré",
-                    source.name
+                    "{}",
+                    tr!(
+                        "{}: part of the feed is unreadable, no event removed",
+                        "{}: flux partiellement illisible, aucun événement retiré",
+                        source.name
+                    )
                 );
             } else if !seen.is_empty() {
                 match self.remove_vanished_events(source, &seen).await {
                     Ok(0) => {}
-                    Ok(n) => tracing::info!("{}: {n} événement(s) retiré(s) du flux", source.name),
+                    Ok(n) => tracing::info!(
+                        "{}",
+                        tr!(
+                            "{}: events removed from the feed: {n}",
+                            "{}: {n} événement(s) retiré(s) du flux",
+                            source.name
+                        )
+                    ),
                     Err(e) => {
                         removal_ok = false;
-                        tracing::warn!("{}: nettoyage des événements retirés : {e}", source.name);
+                        tracing::warn!(
+                            "{}",
+                            tr!(
+                                "{}: cleaning up removed events: {e}",
+                                "{}: nettoyage des événements retirés : {e}",
+                                source.name
+                            )
+                        );
                     }
                 }
             }
@@ -386,7 +441,13 @@ impl Engine {
 
         match reminders::run_cycle(&self.pool, &self.notifier, &self.cfg.server.base_url).await {
             Ok((sent, failed)) if sent + failed > 0 => {
-                tracing::info!("notifications: {sent} envoyée(s), {failed} échec(s)");
+                tracing::info!(
+                    "{}",
+                    tr!(
+                        "notifications: {sent} sent, {failed} failed",
+                        "notifications: {sent} envoyée(s), {failed} échec(s)"
+                    )
+                );
             }
             Ok(_) => {}
             Err(e) => tracing::warn!("dispatch notifications failed: {e}"),
@@ -2466,10 +2527,7 @@ mod http_cache_tests {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(
-            err.as_deref(),
-            Some("1 événement(s) illisible(s) dans le flux")
-        );
+        assert_eq!(err.as_deref(), Some("1 unreadable event in the feed"));
     }
 
     #[tokio::test]
@@ -2601,7 +2659,7 @@ mod http_cache_tests {
             .unwrap();
         let reload =
             || sqlx::query_as::<_, Source>("SELECT * FROM sources WHERE id = 1").fetch_one(&pool);
-        let expected = "1 fichier(s) non importé(s) : Cours/film.pdf (51 Mo, 50 Mo au plus)";
+        let expected = "1 file not imported: Cours/film.pdf (51 MB, 50 MB at most)";
         let outcome = engine.sync_source(&reload().await.unwrap()).await;
         assert_eq!((outcome.new, outcome.failed), (1, 0));
         assert_eq!(outcome.warning.as_deref(), Some(expected));
@@ -2852,7 +2910,7 @@ mod http_cache_tests {
             .unwrap();
             (status, error, note)
         };
-        let notice = Some("1 événement(s) illisible(s) dans le flux".to_string());
+        let notice = Some("1 unreadable event in the feed".to_string());
 
         // 200: the notice is written.
         let first = engine.sync_source(&reload().await.unwrap()).await;

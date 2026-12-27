@@ -1,3 +1,4 @@
+use crate::lang::tr;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -11,6 +12,8 @@ pub const DEFAULT_PORT: u16 = 8787;
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Config {
+    #[serde(default)]
+    pub lang: crate::lang::Lang,
     pub server: ServerConfig,
     pub database: DatabaseConfig,
     pub paths: PathsConfig,
@@ -256,9 +259,9 @@ fn close_to_others(path: &Path) -> std::io::Result<()> {
 
 fn redacted(value: &str) -> &'static str {
     if value.trim().is_empty() {
-        "<vide>"
+        tr("<empty>", "<vide>")
     } else {
-        "<masqué>"
+        tr("<hidden>", "<masqué>")
     }
 }
 
@@ -395,12 +398,20 @@ impl Config {
         // be in it. Generating one here would give the calendar a second, unknown URL.
         for name in &files.broken {
             tracing::error!(
-                "fichier de secrets illisible, vide ou sans valeur : {name} (aucune valeur affichée)"
+                "{}",
+                tr!(
+                    "secrets file unreadable, empty or without a value: {name} (no value shown)",
+                    "fichier de secrets illisible, vide ou sans valeur : {name} (aucune valeur affichée)"
+                )
             );
         }
         if files.broken.contains(&"calendar.env") {
             tracing::error!(
-                "aucun jeton ICS généré ni écrit tant que calendar.env n'est pas corrigé"
+                "{}",
+                tr!(
+                    "no ICS token is created or written until calendar.env is fixed",
+                    "aucun jeton ICS généré ni écrit tant que calendar.env n'est pas corrigé"
+                )
             );
         } else if cfg.calendar.token.is_empty() && !calendar_elsewhere {
             cfg.calendar.token = random_hex(24);
@@ -480,10 +491,8 @@ impl Config {
             ),
         ] {
             if source == SecretSource::Config {
-                out.push(format!(
-                    "{name} est encore dans config.toml : déplace-le dans {} (voir docs/exploitation/SERVER.md)",
-                    dir.join(file).display()
-                ));
+                let target = dir.join(file);
+                out.push(tr!("{name} is still in config.toml: move it to {} (see docs/exploitation/SERVER.md)", "{name} est encore dans config.toml : déplace-le dans {} (voir docs/exploitation/SERVER.md)", target.display()));
             }
         }
         out
@@ -519,6 +528,12 @@ impl Config {
         }
         if let Ok(v) = std::env::var("HELVYX_SCHOOL_PATH") {
             self.enrichment.school_path = (!v.is_empty()).then(|| PathBuf::from(v));
+        }
+        if let Some(lang) = std::env::var("HELVYX_LANG")
+            .ok()
+            .and_then(|v| crate::lang::Lang::parse(&v))
+        {
+            self.lang = lang;
         }
     }
 
@@ -731,23 +746,47 @@ impl NotificationSettings {
         let quiet_empty = self.quiet_start.is_empty() && self.quiet_end.is_empty();
         if !quiet_empty {
             if parse_hhmm(&self.quiet_start).is_none() {
-                return Err("début des heures calmes invalide (format HH:MM)".into());
+                return Err(tr(
+                    "invalid quiet hours start (HH:MM format)",
+                    "début des heures calmes invalide (format HH:MM)",
+                )
+                .into());
             }
             if parse_hhmm(&self.quiet_end).is_none() {
-                return Err("fin des heures calmes invalide (format HH:MM)".into());
+                return Err(tr(
+                    "invalid quiet hours end (HH:MM format)",
+                    "fin des heures calmes invalide (format HH:MM)",
+                )
+                .into());
             }
         }
         if parse_hhmm(&self.digest_time).is_none() {
-            return Err("heure du résumé quotidien invalide (format HH:MM)".into());
+            return Err(tr(
+                "invalid daily digest time (HH:MM format)",
+                "heure du résumé quotidien invalide (format HH:MM)",
+            )
+            .into());
         }
         if !(0..=23).contains(&self.morning_hour) {
-            return Err("heure du rappel du matin : entre 0 et 23".into());
+            return Err(tr(
+                "morning reminder hour: between 0 and 23",
+                "heure du rappel du matin : entre 0 et 23",
+            )
+            .into());
         }
         if self.lead_days.len() > 10 {
-            return Err("10 rappels au maximum avant une échéance".into());
+            return Err(tr(
+                "at most 10 reminders before a due date",
+                "10 rappels au maximum avant une échéance",
+            )
+            .into());
         }
         if self.lead_days.iter().any(|d| !(0..=60).contains(d)) {
-            return Err("les rappels doivent être entre 0 et 60 jours avant".into());
+            return Err(tr(
+                "reminders must be between 0 and 60 days before",
+                "les rappels doivent être entre 0 et 60 jours avant",
+            )
+            .into());
         }
         let k = &self.kinds;
         // At its hour a task is late: that push exists already.
@@ -755,21 +794,33 @@ impl NotificationSettings {
             (
                 &k.task_lead_minutes,
                 1..=MAX_REMINDER_MINUTES,
-                "rappel d'une tâche : entre 1 minute et 7 jours avant",
+                tr(
+                    "task reminder: between 1 minute and 7 days before",
+                    "rappel d'une tâche : entre 1 minute et 7 jours avant",
+                ),
             ),
             (
                 &k.event_lead_minutes,
                 0..=MAX_REMINDER_MINUTES,
-                "rappel d'un événement : entre 0 minute et 7 jours avant",
+                tr(
+                    "event reminder: between 0 minutes and 7 days before",
+                    "rappel d'un événement : entre 0 minute et 7 jours avant",
+                ),
             ),
             (
                 &k.event_all_day_lead_days,
                 0..=7,
-                "rappel d'une journée entière : entre 0 et 7 jours avant",
+                tr(
+                    "all-day event reminder: between 0 and 7 days before",
+                    "rappel d'une journée entière : entre 0 et 7 jours avant",
+                ),
             ),
         ] {
             if leads.len() > MAX_REMINDERS {
-                return Err(format!("{MAX_REMINDERS} rappels au maximum"));
+                return Err(tr!(
+                    "at most {MAX_REMINDERS} reminders",
+                    "{MAX_REMINDERS} rappels au maximum"
+                ));
             }
             if leads.iter().any(|m| !range.contains(m)) {
                 return Err(message.into());
@@ -963,9 +1014,33 @@ mod tests {
             "HELVYX_NTFY_TOKEN",
             "HELVYX_CALENDAR_TOKEN",
             "HELVYX_SECRETS_DIR",
+            "HELVYX_LANG",
         ] {
             unsafe { std::env::remove_var(k) };
         }
+    }
+
+    #[test]
+    fn the_language_is_english_then_the_file_then_the_environment() {
+        use crate::lang::Lang;
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear_env();
+        let dir = scratch("lang");
+        let conf = dir.join("config.toml");
+        unsafe { std::env::set_var("HELVYX_CONFIG", &conf) };
+        let load = |text: &str| {
+            fs::write(&conf, text).unwrap();
+            Config::load().unwrap().lang
+        };
+        assert_eq!(load("[server]\nport = 8787\n"), Lang::En);
+        assert_eq!(load("lang = \"fr\"\n"), Lang::Fr);
+        for (value, want) in [("en", Lang::En), ("", Lang::Fr), ("de", Lang::Fr)] {
+            unsafe { std::env::set_var("HELVYX_LANG", value) };
+            assert_eq!(load("lang = \"fr\"\n"), want, "{value:?}");
+        }
+        clear_env();
+        unsafe { std::env::remove_var("HELVYX_CONFIG") };
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1095,7 +1170,7 @@ mod tests {
         for secret in ["tk_env", "tk_file", "tk_legacy", "cal_file", "cal_legacy"] {
             assert!(!shown.contains(secret), "{secret} leaked in Debug");
         }
-        assert!(shown.contains("<masqué>"));
+        assert!(shown.contains("<hidden>"));
         clear_env();
 
         // Nothing configured: a calendar token is generated into config.toml; with a

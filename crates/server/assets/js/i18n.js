@@ -1,22 +1,44 @@
 
   // ---------- Language ----------
-  // The French text is the key: French needs no dictionary, and a missing line shows French.
+  // English unless this device chose French. The French text is the key: French needs no dictionary, and a missing
+  // line shows French.
   // Not for use at the top level of core.js, which runs before this file.
-  const LANGS = [["fr", "Français"], ["en", "English"]];
-  const lang = () => (readPref("lang", "fr") === "en" ? "en" : "fr"); // stored as helvyx-lang
+  const LANGS = [["en", "English"], ["fr", "Français"]];
+  const lang = () => (readPref("lang", "en") === "fr" ? "fr" : "en"); // stored as helvyx-lang
   const locale = () => (lang() === "en" ? "en-GB" : "fr-CH");
   const dateText = (date, options) => new Intl.DateTimeFormat(locale(), options).format(date);
 
+  // The switch, for every place that offers it: this HTML is all a page needs, core.js listens for its buttons.
+  function languageSwitch() {
+    return `<div class="pick-chips" role="group" aria-label="${t("Langue")}">${LANGS.map(([id, name]) => `<button class="pick-chip" type="button" lang="${id}" data-lang="${id}" aria-pressed="${id === lang()}">${name}</button>`).join("")}</div>`;
+  }
+
+  // Labels are read once, when the page loads: a new language loads it again, on the same view.
+  async function changeLanguage(id) {
+    if (id === lang()) return;
+    await flushNoteSave();
+    writePref("lang", id);
+    if (state.user) location.assign(`/?view=${state.view}`);
+    else location.reload();
+  }
+
   // {0}, {1}… are replaced by vars. Nothing is escaped here: escape a user's text before passing it.
   // English may leave a var out: a French ending such as « connectée{1} » has no English form.
+  // One French word for two English ones takes a note after a bar: « Annuler|undo ». French shows what is before it.
   function t(key, vars) {
-    const text = lang() === "en" && Object.hasOwn(EN, key) ? EN[key] : key;
+    const text = lang() === "en" && Object.hasOwn(EN, key) ? EN[key] : key.replace(/\|\w+$/, "");
     return vars ? text.replace(/\{(\d+)\}/g, (all, n) => (n in vars ? vars[n] : all)) : text;
   }
 
-  // The menu names of other services stay French until someone has read their English menus.
   // In the order of the pages. scripts/test-i18n.mjs fails when a text used by t() or plural() has no line here.
   const EN = {
+    "Travail": "Work",
+    "Perso": "Personal",
+    "Études": "Studies",
+    "Projet": "Project",
+    "Santé": "Health",
+    "Admin": "Admin",
+    "mot": "word",
     "Ton espace de travail personnel": "Your personal workspace",
     "Connexion": "Sign in",
     "Le serveur ne répond pas. Tes données y restent : rien n’a été supprimé.": "The server is not answering. Your data is still on it: nothing was deleted.",
@@ -131,7 +153,7 @@
     "Semaine {0}, jour {1} de l’année": "Week {0}, day {1} of the year",
     "Clore la journée": "Close the day",
     "Ajout rapide": "Quick add",
-    "Rapport lundi 14h !2 #stage": "Rapport lundi 14h !2 #stage",
+    "Rapport lundi 14h !2 #stage": "Read chapter 5 tomorrow 14:00 !2 #reading",
     "Ajouter": "Add",
     "Toutes les tâches": "All tasks",
     "Tout voir": "See all",
@@ -171,6 +193,7 @@
     "Supprimer": "Delete",
     "L’événement": "The event",
     "Annuler": "Cancel",
+    "Annuler|undo": "Undo",
     "Mis à la corbeille.": "Moved to the trash.",
     "« {0} » archivé.": "“{0}” archived.",
     "{0} archivé{1}.": "{0} archived.",
@@ -392,7 +415,7 @@
     "Lire ou modifier la note": "Read or edit the note",
     "Matériel, à préparer… (Markdown)": "What to bring, what to prepare… (Markdown)",
     "Synchronisé ({0}) : la source reste la référence. Tu peux le masquer, l’annoter, choisir des rappels et une couleur.": "Synced ({0}): the source stays the reference. You can hide it, add a note, choose reminders and a colour.",
-    "Écris librement dans le titre : « demain », « lundi 14h »,": "Write freely in the title (dates in French): “demain”, “lundi 14h”,",
+    "Écris librement dans le titre : « demain », « lundi 14h »,": "Write freely in the title: “tomorrow”, “Monday 2pm”,",
     "très importante,": "very important,",
     "pour une étiquette.": "for a tag.",
     "Journée entière": "All day",
@@ -413,7 +436,7 @@
     "Reste dans la source, caché dans Helvyx.": "Stays in the source, hidden in Helvyx.",
     "Ne plus masquer": "Stop hiding",
     "Masquer": "Hide",
-    "Ex. rapport lundi 14h !2 #stage": "E.g. rapport lundi 14h !2 #stage",
+    "Ex. rapport lundi 14h !2 #stage": "E.g. read chapter 5 tomorrow 14:00 !2 #reading",
     "Ex. Révision avec Léa": "E.g. Study with Léa",
     "Ajouter la tâche": "Add the task",
     "Ajouter l’événement": "Add the event",
@@ -748,7 +771,7 @@
     "Heures calmes : fin": "Quiet hours: end",
     "Tâches et événements : aucune notification entre le début et la fin.": "Tasks and events: no notification between the start and the end.",
     "Boutons dans la notification": "Buttons in the notification",
-    "Tâche : Terminer, +1 h, Demain 8h. Événement : Ouvrir, Rappeler 10 min, Ignorer.": "Task: Terminer, +1 h, Demain 8h. Event: Ouvrir, Rappeler 10 min, Ignorer.",
+    "Tâche : Terminer, +1 h, Demain 8h. Événement : Ouvrir, Rappeler 10 min, Ignorer.": "Task: Done, +1 h, Tomorrow 8:00. Event: Open, Remind in 10 min, Ignore.",
     "Passage des tâches très importantes": "Very important tasks let through",
     "activé": "on",
     "désactivé": "off",
@@ -809,30 +832,30 @@
     "Agenda pro ou perso": "Work or personal calendar",
     "Lien ICS": "ICS link",
     "Ouvre Outlook sur le web.": "Open Outlook on the web.",
-    "Paramètres → Calendrier → Calendriers partagés → « Publier un calendrier ».": "Paramètres → Calendrier → Calendriers partagés → “Publier un calendrier”.",
-    "Choisis « Tous les détails », publie, puis copie le lien ICS.": "Choose “Tous les détails”, publish, then copy the ICS link.",
+    "Paramètres → Calendrier → Calendriers partagés → « Publier un calendrier ».": "Settings → Calendar → Shared calendars → “Publish a calendar”.",
+    "Choisis « Tous les détails », publie, puis copie le lien ICS.": "Choose “Can view all details”, publish, then copy the ICS link.",
     "Utile quand la publication ICS est bloquée par ton organisation.": "Useful when your organisation blocks ICS publishing.",
     "Installe DavMail sur la machine de Helvyx et mets allow_private_ics = true dans config.toml. Sur une autre machine, il lui faut une adresse HTTPS.": "Install DavMail on the Helvyx machine and set allow_private_ics = true in config.toml. On another machine, it needs an HTTPS address.",
     "Colle l’adresse CalDAV du calendrier, ton identifiant et ton mot de passe.": "Paste the CalDAV address of the calendar, your username and your password.",
     "Adresse secrète iCal": "Secret iCal address",
     "Ouvre Google Agenda sur ordinateur.": "Open Google Calendar on a computer.",
-    "Paramètres → clique sur ton agenda → « Intégrer l’agenda ».": "Paramètres → click your calendar → “Intégrer l’agenda”.",
-    "Copie « Adresse secrète au format iCal ».": "Copy “Adresse secrète au format iCal”.",
+    "Paramètres → clique sur ton agenda → « Intégrer l’agenda ».": "Settings → click your calendar → “Integrate calendar”.",
+    "Copie « Adresse secrète au format iCal ».": "Copy “Secret address in iCal format”.",
     "Calendrier Apple": "Apple calendar",
     "Lien public (ICS)": "Public link (ICS)",
     "Ouvre l’app Calendrier (iPhone, Mac ou icloud.com).": "Open the Calendar app (iPhone, Mac or icloud.com).",
     "Partage le calendrier et active « Calendrier public ».": "Share the calendar and turn on “Calendrier public”.",
     "Copie le lien webcal://. Toute personne qui a ce lien peut lire l’agenda.": "Copy the webcal:// link. Anyone with this link can read the calendar.",
-    "Crée un « mot de passe pour application » sur account.apple.com.": "Create a “mot de passe pour application” (app password) on account.apple.com.",
+    "Crée un « mot de passe pour application » sur account.apple.com.": "Create an app-specific password on account.apple.com.",
     "Il faut l’adresse exacte de la collection CalDAV, difficile à trouver : préfère le lien public.": "You need the exact address of the CalDAV collection, which is hard to find: prefer the public link.",
     "Saisis ton identifiant Apple et ce mot de passe d’application.": "Enter your Apple username and this app password.",
     "Ouvre Proton Calendar sur le web.": "Open Proton Calendar on the web.",
-    "Paramètres → Calendriers → ton calendrier → « Partager avec n’importe qui via un lien ».": "Paramètres → Calendriers → your calendar → “Partager avec n’importe qui via un lien”.",
-    "Choisis « Tous les détails », puis copie le lien.": "Choose “Tous les détails”, then copy the link.",
+    "Paramètres → Calendriers → ton calendrier → « Partager avec n’importe qui via un lien ».": "Settings → All settings → Calendars → your calendar → “Share with anyone” → “Create link”.",
+    "Choisis « Tous les détails », puis copie le lien.": "Choose to show the full details, then copy the link.",
     "Échéances de formation": "Course due dates",
     "Dans Moodle, ouvre le Calendrier.": "In Moodle, open the Calendar.",
-    "« Exporter le calendrier » → choisis les événements et la période.": "“Exporter le calendrier” → choose the events and the period.",
-    "« Obtenir l’URL du calendrier », puis copie le lien.": "“Obtenir l’URL du calendrier”, then copy the link.",
+    "« Exporter le calendrier » → choisis les événements et la période.": "“Export calendar” → choose the events and the period.",
+    "« Obtenir l’URL du calendrier », puis copie le lien.": "“Get calendar URL”, then copy the link.",
     "Flux RSS": "RSS feed",
     "Ouvre le forum ou les annonces du cours.": "Open the forum or the announcements of the course.",
     "Copie l’adresse du flux RSS (s’il est activé par ton établissement).": "Copy the address of the RSS feed (if your school turned it on).",
@@ -842,13 +865,13 @@
     "Sur la machine de Helvyx : mets allow_private_ics = true dans config.toml. Sur une autre machine : publie-le en HTTPS.": "On the Helvyx machine: set allow_private_ics = true in config.toml. On another machine: publish it over HTTPS.",
     "Colle l’adresse du calendrier et tes identifiants.": "Paste the address of the calendar, your username and your password.",
     "Nextcloud (agenda)": "Nextcloud (calendar)",
-    "Dans Nextcloud : Paramètres → Sécurité → crée un mot de passe d’application.": "In Nextcloud: Paramètres → Sécurité → create an app password.",
-    "Dans Agenda, ouvre le menu du calendrier → « Copier le lien privé ».": "In Agenda, open the menu of the calendar → “Copier le lien privé”.",
+    "Dans Nextcloud : Paramètres → Sécurité → crée un mot de passe d’application.": "In Nextcloud: Settings → Security → “Create new app password”.",
+    "Dans Agenda, ouvre le menu du calendrier → « Copier le lien privé ».": "In Calendar, open the menu of the calendar → “Copy private link”.",
     "Colle l’adresse, ton identifiant et le mot de passe d’application.": "Paste the address, your username and the app password.",
     "Dates reçues par mail": "Dates received by mail",
     "Agenda Google (ICS)": "Google Calendar (ICS)",
-    "Gmail ajoute les réservations et invitations à Google Agenda (réglage « Événements provenant de Gmail »).": "Gmail adds bookings and invitations to Google Calendar (setting “Événements provenant de Gmail”).",
-    "Dans Google Agenda : Paramètres → ton agenda → « Intégrer l’agenda ».": "In Google Calendar: Paramètres → your calendar → “Intégrer l’agenda”.",
+    "Gmail ajoute les réservations et invitations à Google Agenda (réglage « Événements provenant de Gmail »).": "Gmail adds bookings and invitations to Google Calendar (setting “Events from Gmail”).",
+    "Dans Google Agenda : Paramètres → ton agenda → « Intégrer l’agenda ».": "In Google Calendar: Settings → your calendar → “Integrate calendar”.",
     "Transfert / IMAP (guide)": "Forwarding / IMAP (guide)",
     "Helvyx ne lit pas encore les boîtes mail.": "Helvyx does not read mailboxes yet.",
     "Pour une date reçue par mail : ajoute-la à Google Agenda, elle arrivera par le lien ICS.": "For a date received by mail: add it to Google Calendar, it will arrive through the ICS link.",
@@ -869,7 +892,7 @@
     "Colle l’adresse du dossier du coffre.": "Paste the address of the vault folder.",
     "Helvyx lit au plus 40 fichiers .md, .txt ou .pdf (4 Mo chacun).": "Helvyx reads at most 40 .md, .txt or .pdf files (4 MB each).",
     "Fichiers en ligne": "Online files",
-    "Crée un mot de passe d’application (Paramètres → Sécurité).": "Create an app password (Paramètres → Sécurité).",
+    "Crée un mot de passe d’application (Paramètres → Sécurité).": "Create an app password (Settings → Security).",
     "Copie l’adresse WebDAV du dossier à lire.": "Copy the WebDAV address of the folder to read.",
     "Sur le serveur": "On the server",
     "Autorise le dossier dans config.toml : [sources] local_roots.": "Allow the folder in config.toml: [sources] local_roots.",
@@ -880,7 +903,7 @@
     "Copie l’adresse du flux (elle finit souvent par .xml, /feed ou /rss).": "Copy the address of the feed (it often ends with .xml, /feed or /rss).",
     "Colle-la ci-dessous et teste.": "Paste it below and test it.",
     "Sur ton téléphone, ouvre l’adresse de Helvyx et connecte-toi.": "On your phone, open the Helvyx address and sign in.",
-    "Android (Chrome) : menu ⋮ → « Ajouter à l’écran d’accueil ». iPhone (Safari) : Partager → « Sur l’écran d’accueil ».": "Android (Chrome): menu ⋮ → “Ajouter à l’écran d’accueil”. iPhone (Safari): Partager → “Sur l’écran d’accueil”.",
+    "Android (Chrome) : menu ⋮ → « Ajouter à l’écran d’accueil ». iPhone (Safari) : Partager → « Sur l’écran d’accueil ».": "Android (Chrome): menu ⋮ → “Add to Home screen”. iPhone (Safari): Share → “Add to Home Screen”.",
     "Ajoute un premier agenda (onglet Agendas), puis un dossier de notes (onglet Notes &amp; Fichiers).": "Add a first calendar (Calendars tab), then a folder of notes (Notes &amp; Files tab).",
     "Active les rappels dans Réglages → Notifications, puis envoie une notification test.": "Turn on reminders in Settings → Notifications, then send a test notification.",
     "Choisis un service, suis les étapes, teste, puis ajoute.": "Choose a service, follow the steps, test, then add.",
@@ -1028,8 +1051,8 @@
     " (dont {0} en retard)": " ({0} of them overdue)",
     "Heures calmes : remplis aussi la fin.": "Quiet hours: also fill in the end.",
     "Heures calmes : remplis aussi le début.": "Quiet hours: also fill in the start.",
-    "Les messages du serveur et l’ajout rapide restent en français.": "Messages from the server and quick add stay in French.",
-    "Dans Fastmail : Paramètres → Confidentialité → Mots de passe d’application → « Générer ».": "In Fastmail: Paramètres → Confidentialité → Mots de passe d’application → “Générer”.",
+    "Sur cet appareil. Les messages du serveur ont leur propre réglage.": "On this device. Messages from the server have their own setting.",
+    "Dans Fastmail : Paramètres → Confidentialité → Mots de passe d’application → « Générer ».": "In Fastmail: Settings → Privacy & Security → Manage app passwords and access → “New app password”.",
     "L’identifiant est ton adresse Fastmail complète.": "The username is your full Fastmail address.",
     "L’adresse se termine par le nom du calendrier.": "The address ends with the name of the calendar.",
     "Ouvre ton Radicale dans un navigateur : la page liste tes calendriers.": "Open your Radicale in a browser: the page lists your calendars.",
@@ -1072,7 +1095,8 @@
     "Une tâche existe déjà pour cet élément.": "A task already exists for this item.",
     "le 1er de chaque mois": "on the 1st of every month",
     "le {0} de chaque mois": "every month on day {0}",
-    "du lundi au vendredi": "from Monday to Friday",
+    "du {0} au {1}": "from {0} to {1}",
+    "(jusqu’à {0})": "(until {0})",
     "tous les {0}s": "every {0}",
     "tous les {0} jours": "every {0} days",
     "toutes les {0} semaines": "every {0} weeks",

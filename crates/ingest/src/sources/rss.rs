@@ -4,6 +4,7 @@
 
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
+use helvyx_core::lang::tr;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
@@ -57,7 +58,7 @@ impl SourceFetcher for RssFeed {
 
     async fn fetch(&self) -> Result<Fetched> {
         let feed = Feed {
-            label: "flux RSS",
+            label: tr("RSS feed", "flux RSS"),
             url: &self.cfg.url,
             allow_private: self.allow_private,
             etag: self.etag.as_deref(),
@@ -124,7 +125,7 @@ impl Entry {
             .find(|v| !v.is_empty())?
             .to_string();
         let title = if title.is_empty() {
-            "Sans titre".to_string()
+            tr("Untitled", "Sans titre").to_string()
         } else {
             title.chars().take(240).collect()
         };
@@ -217,14 +218,26 @@ fn parse(xml: &str) -> Result<Vec<IncomingItem>> {
             Ok(_) => {}
             // A feed cut or broken half way still gives the entries before it.
             Err(_) if !out.is_empty() => {
-                tracing::warn!("flux RSS mal formé : lecture arrêtée avant la fin");
+                tracing::warn!(
+                    "{}",
+                    tr!(
+                        "malformed RSS feed: reading stopped before the end",
+                        "flux RSS mal formé : lecture arrêtée avant la fin"
+                    )
+                );
                 break;
             }
-            Err(_) => bail!("flux RSS invalide : le contenu est mal formé"),
+            Err(_) => bail!(tr(
+                "invalid RSS feed: content is malformed",
+                "flux RSS invalide : le contenu est mal formé",
+            )),
         }
     }
     if !is_feed {
-        bail!("flux RSS invalide : ce lien ne renvoie ni du RSS ni de l'Atom");
+        bail!(tr(
+            "invalid RSS feed: this link returns neither RSS nor Atom",
+            "flux RSS invalide : ce lien ne renvoie ni du RSS ni de l'Atom",
+        ));
     }
     Ok(out)
 }
@@ -295,8 +308,13 @@ struct JsonFeed<'a> {
 
 /// `next_url` is not followed and attachments are not downloaded.
 fn parse_json(json: &str) -> Result<Vec<IncomingItem>> {
-    let feed: JsonFeed = serde_json::from_str(json.trim_start_matches('\u{feff}'))
-        .map_err(|_| anyhow::anyhow!("flux RSS invalide : le contenu est mal formé"))?;
+    let feed: JsonFeed =
+        serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(|_| {
+            anyhow::anyhow!(tr(
+                "invalid RSS feed: content is malformed",
+                "flux RSS invalide : le contenu est mal formé",
+            ))
+        })?;
     let is_feed = feed
         .version
         .and_then(|v| serde_json::from_str::<String>(v.get()).ok())
@@ -310,10 +328,16 @@ fn parse_json(json: &str) -> Result<Vec<IncomingItem>> {
         .items
         .and_then(|items| serde_json::from_str::<First<MAX_ENTRIES>>(items.get()).ok())
     else {
-        bail!("flux RSS invalide : ce lien renvoie du JSON sans liste d'articles");
+        bail!(tr(
+            "invalid RSS feed: this link returns JSON without an item list",
+            "flux RSS invalide : ce lien renvoie du JSON sans liste d'articles",
+        ));
     };
     if !is_feed {
-        bail!("flux RSS invalide : ce lien renvoie du JSON, mais pas un JSON Feed");
+        bail!(tr(
+            "invalid RSS feed: this link returns JSON, but not a JSON Feed",
+            "flux RSS invalide : ce lien renvoie du JSON, mais pas un JSON Feed",
+        ));
     }
     // These fields are plain text: escaped, so that `plain_text` gives them back as they are.
     let text = |v: Option<String>| quick_xml::escape::escape(v.unwrap_or_default()).into_owned();
@@ -348,7 +372,13 @@ fn parse_json(json: &str) -> Result<Vec<IncomingItem>> {
         out.extend(entry.into_item());
     }
     if unreadable > 0 {
-        tracing::warn!("JSON Feed : {unreadable} article(s) illisible(s) ignoré(s)");
+        tracing::warn!(
+            "{}",
+            tr!(
+                "JSON Feed: unreadable entries skipped: {unreadable}",
+                "JSON Feed : {unreadable} article(s) illisible(s) ignoré(s)"
+            )
+        );
     }
     Ok(out)
 }
@@ -499,7 +529,7 @@ mod tests {
             .collect();
         let items = parse(&format!("<rss>{many}</rss>")).unwrap();
         assert_eq!(items.len(), MAX_ENTRIES);
-        assert_eq!(items[0].title, "Sans titre");
+        assert_eq!(items[0].title, "Untitled");
     }
 
     #[tokio::test]
@@ -515,11 +545,11 @@ mod tests {
         let items = fetch(base.clone(), true).await.unwrap().items.unwrap();
         assert_eq!(items[0].category.as_deref(), Some("Veille"));
         let error = fetch(base, false).await.unwrap_err().to_string();
-        assert!(error.contains("privée refusée"), "{error}");
+        assert!(error.contains("private address refused"), "{error}");
 
         let (base, _) = fake::server(vec![fake::http("200 OK", &" ".repeat(MAX_BYTES + 1))]);
         let error = fetch(base, true).await.unwrap_err().to_string();
-        assert!(error.contains("trop volumineux"), "{error}");
+        assert!(error.contains("too large"), "{error}");
     }
 
     #[test]
@@ -545,7 +575,7 @@ mod tests {
             items[0].start_at.unwrap().to_rfc3339(),
             "2026-12-01T09:00:00+00:00"
         );
-        assert_eq!(items[1].title, "Sans titre");
+        assert_eq!(items[1].title, "Untitled");
         assert_eq!(items[1].url, None);
         assert_eq!(items[1].body_md.as_deref(), Some("if a <b> c\n\nfin"));
         assert!(items[1].start_at.is_some());

@@ -45,7 +45,7 @@ Student deadlines are scattered across portals, calendars, meeting apps, and not
 - **Inbox**: triage imported items — read, turn into a task, schedule, or archive
 
 **Stay notified**
-- **ntfy**: phone push reminders with action buttons in French (**Terminer**, **+1 h**, **Demain 8h**)
+- **ntfy**: phone push reminders with action buttons (**Done**, **+1 h**, **Tomorrow 8:00**), in French with `lang = "fr"`
 - **Desktop**: local desktop notifications
 - **Digest & quiet hours**: daily morning summary with silence during chosen hours
 
@@ -130,7 +130,7 @@ cargo build --release
 ./target/release/helvyx serve                 # http://127.0.0.1:8787
 ```
 
-Config: `~/.config/helvyx/config.toml` (created on first launch, calendar token generated automatically). Database: PostgreSQL 16 or later (17 and 18 tested in CI), created beforehand (steps: [SERVER.md](docs/exploitation/SERVER.md), **Base de données**); its URL is read from `HELVYX_DATABASE_URL`, or `~/.config/helvyx/secrets/database.env`. Files: `~/.local/share/helvyx/` (`blobs/`). Useful env vars: `HELVYX_DATABASE_URL`, `HELVYX_CONFIG`, `HELVYX_DATA_DIR`, `HELVYX_BIND`, `HELVYX_PORT`, `HELVYX_BASE_URL`, `HELVYX_NTFY_URL`, `HELVYX_NTFY_TOPIC`, `HELVYX_SECURE_COOKIES=1`.
+Config: `~/.config/helvyx/config.toml` (created on first launch, calendar token generated automatically). Database: PostgreSQL 16 or later (17 and 18 tested in CI), created beforehand (steps: [SERVER.md](docs/exploitation/SERVER.md), **Base de données**); its URL is read from `HELVYX_DATABASE_URL`, or `~/.config/helvyx/secrets/database.env`. Files: `~/.local/share/helvyx/` (`blobs/`). Useful env vars: `HELVYX_DATABASE_URL`, `HELVYX_CONFIG`, `HELVYX_DATA_DIR`, `HELVYX_BIND`, `HELVYX_PORT`, `HELVYX_BASE_URL`, `HELVYX_NTFY_URL`, `HELVYX_NTFY_TOPIC`, `HELVYX_SECURE_COOKIES=1`, `HELVYX_LANG=fr` (server texts are in English by default).
 
 </details>
 

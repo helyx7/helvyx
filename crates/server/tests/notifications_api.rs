@@ -176,7 +176,7 @@ async fn test_send_without_channel_fails_and_is_in_history() {
         json_of(r).await["error"]
             .as_str()
             .unwrap()
-            .starts_with("échec de l'envoi")
+            .starts_with("send failed")
     );
 
     let history = json_of(
@@ -239,7 +239,7 @@ async fn action_token_completes_or_postpones_once_without_login() {
     )
     .await;
     assert_eq!(r.status(), StatusCode::OK);
-    assert_eq!(json_of(r).await["message"], "Terminé : A");
+    assert_eq!(json_of(r).await["message"], "Done: A");
     let (status,): (String,) = sqlx::query_as("SELECT status FROM tasks WHERE id = $1")
         .bind(a)
         .fetch_one(&state.pool)

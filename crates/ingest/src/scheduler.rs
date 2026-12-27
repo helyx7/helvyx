@@ -4,6 +4,7 @@
 use crate::Engine;
 use chrono::Utc;
 use chrono_tz::Tz;
+use helvyx_core::lang::tr;
 use helvyx_core::schedule;
 use std::sync::Arc;
 
@@ -85,12 +86,24 @@ pub async fn cleanup_pass(engine: &Engine) {
     match helvyx_core::trash::archive_past_events(&engine.pool, now, settings.past_event_days).await
     {
         Ok(0) => {}
-        Ok(n) => tracing::info!("{n} événement(s) passé(s) archivé(s)"),
+        Ok(n) => tracing::info!(
+            "{}",
+            tr!(
+                "past events archived: {n}",
+                "{n} événement(s) passé(s) archivé(s)"
+            )
+        ),
         Err(e) => tracing::warn!("archive past events failed: {e}"),
     }
     match helvyx_core::inbox::archive_read(&engine.pool, now, settings.read_item_days).await {
         Ok(0) => {}
-        Ok(n) => tracing::info!("{n} élément(s) lu(s) archivé(s)"),
+        Ok(n) => tracing::info!(
+            "{}",
+            tr!(
+                "read items archived: {n}",
+                "{n} élément(s) lu(s) archivé(s)"
+            )
+        ),
         Err(e) => tracing::warn!("archive read items failed: {e}"),
     }
 }

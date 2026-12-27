@@ -5,6 +5,7 @@
 //! under the configured folder, so the login never goes elsewhere.
 
 use anyhow::{Result, bail};
+use helvyx_core::lang::tr;
 use percent_encoding::percent_decode_str;
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -68,11 +69,17 @@ fn entries(xml: &str) -> Result<Vec<Entry>> {
                 _ => {}
             },
             Ok(_) => {}
-            Err(_) => bail!("réponse du dossier WebDAV illisible"),
+            Err(_) => bail!(tr(
+                "unreadable WebDAV folder response",
+                "réponse du dossier WebDAV illisible",
+            )),
         }
     }
     if !multistatus {
-        bail!("réponse du dossier WebDAV illisible");
+        bail!(tr(
+            "unreadable WebDAV folder response",
+            "réponse du dossier WebDAV illisible",
+        ));
     }
     Ok(out)
 }
@@ -113,8 +120,12 @@ pub struct WebDav {
 impl WebDav {
     pub fn from_config(raw: &str, allow_private: bool) -> Result<Self> {
         Ok(Self {
-            cfg: serde_json::from_str(raw)
-                .map_err(|_| anyhow::anyhow!("configuration WebDAV illisible"))?,
+            cfg: serde_json::from_str(raw).map_err(|_| {
+                anyhow::anyhow!(tr(
+                    "unreadable WebDAV configuration",
+                    "configuration WebDAV illisible"
+                ))
+            })?,
             allow_private,
         })
     }
@@ -124,7 +135,7 @@ impl WebDav {
             &self.cfg,
             self.allow_private,
             REQUEST_TIMEOUT,
-            "dossier WebDAV",
+            tr("WebDAV folder", "dossier WebDAV"),
         )
     }
 
@@ -135,7 +146,13 @@ impl WebDav {
         let mut listed = 0;
         while let Some(folder) = queue.pop_front() {
             if listed == MAX_FOLDERS {
-                tracing::warn!("webdav: seuls les {MAX_FOLDERS} premiers dossiers sont lus");
+                tracing::warn!(
+                    "{}",
+                    tr!(
+                        "webdav: only the first {MAX_FOLDERS} folders are read",
+                        "webdav: seuls les {MAX_FOLDERS} premiers dossiers sont lus"
+                    )
+                );
                 break;
             }
             let answer = dav
@@ -151,7 +168,13 @@ impl WebDav {
                 Ok(found) => found,
                 Err(e) if listed == 0 => return Err(e),
                 Err(e) => {
-                    tracing::warn!("webdav: sous-dossier ignoré : {e}");
+                    tracing::warn!(
+                        "{}",
+                        tr!(
+                            "webdav: subfolder skipped: {e}",
+                            "webdav: sous-dossier ignoré : {e}"
+                        )
+                    );
                     listed += 1;
                     continue;
                 }
@@ -178,7 +201,13 @@ impl WebDav {
                     && entry.size.is_none_or(|n| n <= MAX_FILE_BYTES as u64)
                 {
                     if files.len() == MAX_FILES {
-                        tracing::warn!("webdav: seuls les {MAX_FILES} premiers fichiers sont lus");
+                        tracing::warn!(
+                            "{}",
+                            tr!(
+                                "webdav: only the first {MAX_FILES} files are read",
+                                "webdav: seuls les {MAX_FILES} premiers fichiers sont lus"
+                            )
+                        );
                         return Ok(files);
                     }
                     files.push(RemoteFile { url, rel, mime });
@@ -212,7 +241,10 @@ impl WebDav {
             let bytes = match answer {
                 Ok(bytes) => bytes,
                 Err(e) => {
-                    tracing::warn!("webdav: fichier ignoré : {e}");
+                    tracing::warn!(
+                        "{}",
+                        tr!("webdav: file skipped: {e}", "webdav: fichier ignoré : {e}")
+                    );
                     last_error = Some(e);
                     continue;
                 }
@@ -254,7 +286,10 @@ impl SourceFetcher for WebDav {
     async fn fetch(&self) -> Result<Fetched> {
         match tokio::time::timeout(TOTAL_TIMEOUT, self.read()).await {
             Ok(items) => Ok(fetched(items?)),
-            Err(_) => bail!("dossier WebDAV injoignable : délai dépassé"),
+            Err(_) => bail!(tr(
+                "WebDAV folder unreachable: request timed out",
+                "dossier WebDAV injoignable : délai dépassé",
+            )),
         }
     }
 

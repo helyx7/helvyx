@@ -6,6 +6,7 @@ use axum::extract::State;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use helvyx_core::auth;
+use helvyx_core::lang::tr;
 use serde_json::{Value, json};
 
 use crate::{AppError, AppState, LoginReq, session_cookie};
@@ -23,7 +24,11 @@ pub(crate) async fn needed(state: &AppState) -> Result<bool, AppError> {
 fn closed() -> AppError {
     AppError {
         status: StatusCode::CONFLICT,
-        message: "un compte existe déjà : connectez-vous".into(),
+        message: tr(
+            "an account already exists: sign in",
+            "un compte existe déjà : connectez-vous",
+        )
+        .into(),
     }
 }
 

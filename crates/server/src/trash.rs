@@ -8,6 +8,7 @@ use crate::{AppError, AppState};
 use axum::Json;
 use axum::extract::{Path, State};
 use chrono::Utc;
+use helvyx_core::lang::tr;
 use helvyx_core::models::{Event, Item, Task};
 use helvyx_core::task::{TaskAction, TaskState, transition};
 use helvyx_core::trash;
@@ -81,7 +82,10 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError
 }
 
 fn kind_error() -> AppError {
-    AppError::bad("type invalide (task, event ou item)")
+    AppError::bad(tr(
+        "invalid type (task, event, or item)",
+        "type invalide (task, event ou item)",
+    ))
 }
 
 pub async fn restore(
@@ -166,9 +170,10 @@ pub async fn delete_one(
     {
         None => return Err(AppError::not_found()),
         Some(false) => {
-            return Err(AppError::bad(
+            return Err(AppError::bad(tr(
+                "only an item in the trash can be deleted permanently",
                 "seul un élément de la corbeille peut être supprimé pour de bon",
-            ));
+            )));
         }
         Some(true) => {}
     }

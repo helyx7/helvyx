@@ -246,7 +246,7 @@
     try {
       const answer = await send(complete ? "complete" : "reopen");
       // The next one of a repeating task exists already: reopening would leave two.
-      const undo = complete && !answer?.next_task_id ? { label: t("Annuler"), run: () => tickAgendaTask(id) } : null;
+      const undo = complete && !answer?.next_task_id ? { label: t("Annuler|undo"), run: () => tickAgendaTask(id) } : null;
       toast(complete ? t("Tâche terminée.") : t("Tâche rouverte."), undo);
     } catch (failure) {
       paint(!complete);

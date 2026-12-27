@@ -26,6 +26,7 @@ for (const [name, source] of page) {
   // Labels read through a table or a choice: t(LABELS[x]), t(n > 1 ? "jours" : "jour").
   for (const [, choice] of source.matchAll(/(?<![\w.$])t\((?!")([^\n]*)/g)) for (const [key] of choice.split(")")[0].matchAll(new RegExp(string, "g"))) if (JSON.parse(key)) want(JSON.parse(key), name);
 }
+for (const [key] of text["core.js"].match(/STARTER_CATEGORIES = \[(.*)\]/)[1].matchAll(/".*?"/g)) want(JSON.parse(key), "core.js");
 const kinds = text["core.js"].match(/ITEM_KIND_LABELS = \{(.*)\}/)[1];
 for (const [, key] of kinds.matchAll(/: (".*?")/g)) want(JSON.parse(key), "core.js");
 
@@ -37,11 +38,22 @@ for (const [key, value] of Object.entries(EN)) {
   const extra = [...holes(value)].filter((hole) => !holes(key).has(hole));
   if (!value.trim() || extra.length) faults.push(`i18n.js: ${JSON.stringify(value)} is empty or uses ${extra.join(" ")} that the French does not have`);
 }
+// French left inside an English line, and a text of the page that never goes through t(). « Léa » is a name.
+const FRENCH = /[àâçéèêëîïôùûœ«»]|(?<![\p{L}-])(le|la|les|des|du|une|et|pour|dans|sur|pas|aucune?|jours?|heures?|demain|lundi|avec|est|aux?|ce|cette|terminer|ouvrir|rappeler|paramètres|langue)(?![\p{L}-])/iu;
+for (const value of Object.values(EN)) if (FRENCH.test(value.replace("Léa", ""))) faults.push(`i18n.js: French in the English ${JSON.stringify(value)}`);
+const known = new Set([...wanted.keys()].map((key) => JSON.stringify(key)));
+// quick-add.js reads French words that a user types: it is left out.
+for (const [name, source] of page) if (name !== "quick-add.js") source.split("\n").forEach((line, at) => {
+  const bare = line.replace(/(?<!:)\/\/ .*$/, "").replace(new RegExp(string, "g"), (found, ...at) => (known.has(found) && !/(toast\(|textContent = |Error\(|innerHTML = )$/.test(line.slice(0, at.at(-2))) ? "" : found));
+  for (const [found] of bare.matchAll(new RegExp(`${string}|>[^<>{}\`$]+<`, "g"))) if (FRENCH.test(found)) faults.push(`${name}:${at + 1}: French outside t(): ${found}`);
+});
 // The real functions, in both languages and with a language nobody knows.
 const counts = (saved) => new Function("readPref", `${text["i18n.js"]}\n${text["core.js"].match(/  function plural\([\s\S]*?\n  \}/)[0]}\n return [0, 1, 2].map((n) => plural(n, "élément")).join() + t(" le {0}", ["{0}"]);`)(() => saved);
-for (const [saved, expected] of [["fr", "0 élément,1 élément,2 éléments le {0}"], ["en", "0 items,1 item,2 items on {0}"], ["xx", "0 élément,1 élément,2 éléments le {0}"]]) {
+for (const [saved, expected] of [["fr", "0 élément,1 élément,2 éléments le {0}"], ["en", "0 items,1 item,2 items on {0}"], ["xx", "0 items,1 item,2 items on {0}"]]) {
   if (counts(saved) !== expected) faults.push(`${saved}: ${counts(saved)} instead of ${expected}`);
 }
+const undo = (saved) => new Function("readPref", `${text["i18n.js"]} return [t("Annuler|undo"), t("Annuler")].join();`)(() => saved);
+if (undo("fr") !== "Annuler,Annuler" || undo("en") !== "Undo,Cancel") faults.push(`undo: ${undo("fr")} in French, ${undo("en")} in English`);
 // « Synchroniser » says what the sync did: a local named t would hide t() and turn each success into « a échoué ».
 const sync = (saved) => new Function("readPref", `${text["i18n.js"]}
   const said = [], none = () => {}, document = { getElementById: none };

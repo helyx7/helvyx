@@ -191,7 +191,7 @@ async fn short_password_and_bad_username_are_refused() {
         json_of(r).await["error"]
             .as_str()
             .unwrap()
-            .contains("10 caractères")
+            .contains("10 characters")
     );
 
     let r = send(
@@ -256,7 +256,7 @@ async fn login_refuses_after_ten_failures_and_never_counts_a_success() {
         assert_eq!(login("admin", "first-run-pass").await.0, 200);
     }
     // The same answer for a wrong password and an unknown name.
-    let refused = (400, json!("identifiants invalides"));
+    let refused = (400, json!("invalid credentials"));
     for _ in 0..5 {
         assert_eq!(login("admin", "wrong").await, refused);
         assert_eq!(login("nobody", "wrong").await, refused);

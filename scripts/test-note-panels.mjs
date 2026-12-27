@@ -20,7 +20,7 @@ const [port, cdp] = [await freePort(), await freePort()];
 const BASE = `http://127.0.0.1:${port}`;
 const DB = `helvyx_panels_${process.pid}`;
 const psql = (query) => execFileSync("docker", ["exec", "-i", "helvyx-pg-test", "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres"], { input: query });
-const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data"), HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
+const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data"), HELVYX_LANG: "fr", HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
 const PASSWORD = "ux-check-password";
 
 let server, chrome;
@@ -123,7 +123,7 @@ try {
   const tabTo = async (selector, modifiers = 0) => { for (let at = 0; at < 90; at++) { if (await focused(selector)) return true; await key("Tab", modifiers); } return false; };
 
   await until(() => js("document.readyState === 'complete'"));
-  await js(`fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(credentials)} }).then((r) => r.status)`);
+  await js(`localStorage.setItem("helvyx-lang", "fr"); fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(credentials)} }).then((r) => r.status)`);
   await size(1440, 900);
   await load();
 

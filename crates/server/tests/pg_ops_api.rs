@@ -123,7 +123,7 @@ async fn the_health_report_says_what_the_database_checks() {
     let passed = healthy
         .passing
         .iter()
-        .any(|c| c.label == "Intégrité de la base");
+        .any(|c| c.label == "Database integrity");
     assert_eq!(warned.is_some(), !checksums);
     assert_eq!(passed, checksums);
     if let Some(problem) = warned {
@@ -137,7 +137,7 @@ async fn the_health_report_says_what_the_database_checks() {
         .collect();
     assert!(others.is_empty(), "{others:?}");
     let trigrams = |h: &health::Health| {
-        let check = h.passing.iter().find(|c| c.label == "Extension pg_trgm");
+        let check = h.passing.iter().find(|c| c.label == "pg_trgm extension");
         check.unwrap().unset
     };
     assert!(healthy.facts.pg_trgm && !trigrams(&healthy));
