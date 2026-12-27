@@ -3,7 +3,7 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
-## [0.5.0.0] - 2026-12-27
+## [0.5.0.1] - 2026-12-27
 
 **Before you update**
 
@@ -27,16 +27,18 @@ sont en haut.
 - **Quick add**: reads English and French, whatever the language of the page.
 - **First categories**: a new hub gets them in the language of the server. Existing categories are never renamed.
 
-**Search and events**
-
-- **Search**: filters by date, source, category and tag (#164).
-- **Repeated events**: a synced series keeps its own time zone (#142). A repeat rule that Helvyx cannot read in full is marked, and its first date still sends a reminder (#143).
-- **Database**: migrations 0013 and 0014 add two columns for repeated events.
-
 **Under the hood**
 
 - **SQLite removed**: the importer (`helvyx db import-sqlite`), its old migrations and its library are gone.
 - **PWA cache**: `helvyx-shell-v42`.
+
+## [0.5.0.0] - 2026-12-27
+
+Published too early, without the new interface.
+
+- **Search**: filters by date, source, category and tag (#164).
+- **Repeated events**: a synced series keeps its own time zone (#142). A repeat rule that Helvyx cannot read in full is marked, and its first date still sends a reminder (#143).
+- **Database**: migrations 0013 and 0014 add two columns for repeated events.
 
 ## [0.4.1.3] - 2026-12-26
 
