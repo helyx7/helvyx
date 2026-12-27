@@ -11,6 +11,8 @@ services:
       POSTGRES_USER: helvyx
       POSTGRES_DB: helvyx
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?à remplir dans deploy/.env}
+      # Read only when the database is created: PostgreSQL then notices a damaged page (doctor, backups).
+      POSTGRES_INITDB_ARGS: --data-checksums
     volumes:
       - pgdata:/var/lib/postgresql/data
     # No "ports": only the helvyx container reaches the database.
