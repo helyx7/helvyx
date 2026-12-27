@@ -115,67 +115,92 @@
     if (box && note && document.querySelector(`.note-editor[data-id="${note.id}"]`)) box.innerHTML = noteChipsHtml(note);
   }
 
+  const BACK_TO_LIST = () => `<button class="btn btn-quiet note-back" type="button" id="noteBack">${t("← Liste")}</button>`;
+
+  function noteBarHtml() {
+    return `${BACK_TO_LIST()}
+      <div class="note-tabs" role="tablist" aria-label="${t("Lire ou modifier")}">
+        <button type="button" role="tab" id="noteTabPreview" data-note-tab="preview" aria-controls="notePreview" aria-selected="${notesUI.tab === "preview"}" tabindex="${notesUI.tab === "preview" ? 0 : -1}">${t("Lire")}</button>
+        <button type="button" role="tab" id="noteTabWrite" data-note-tab="write" aria-controls="noteWrite" aria-selected="${notesUI.tab === "write"}" tabindex="${notesUI.tab === "write" ? 0 : -1}">${t("Modifier")}</button>
+      </div>
+      <span class="note-status" id="noteStatus" role="status" aria-live="polite">${t("Enregistré")}</span>`;
+  }
+
   function noteEditorHtml(note) {
     if (!note) return emptyHtml(t("Choisis une note ou un document"), t("Ou crée une note avec « Nouvelle note »."), t("Nouvelle note"), () => document.getElementById("noteNew")?.click(), "", "note-empty");
     return `<div class="note-editor" data-id="${Number(note.id)}" data-pattern="${categoryPattern("note", note.category)}">
-      <div class="note-editor-bar">
-        <button class="btn btn-quiet note-back" type="button" id="noteBack">${t("← Liste")}</button>
-        <span class="note-status" id="noteStatus" role="status" aria-live="polite">${t("Enregistré")}</span>
-      </div>
       <div id="noteConflict"></div>
       <div id="noteWaiting"></div>
       <label class="visually-hidden" for="noteTitle">${t("Titre")}</label>
       <input id="noteTitle" class="note-title-input" maxlength="160" value="${note.title === "Sans titre" ? "" : esc(note.title)}" placeholder="${t("Sans titre")}">
-      <div class="form-grid note-meta-fields">
-        <label class="form-field note-tags-field">${t("Étiquettes")}<input id="noteTags" class="note-tags-input" maxlength="840" value="${esc(noteTags(note).join(", "))}" placeholder="${t("Étiquettes, séparées par des virgules")}"></label>
-        <label class="form-field">${t("Catégorie")}<select id="noteCategory"><option value="">${t("Aucune")}</option>${allCategories(note.category).map((name) => `<option value="${esc(name)}" ${name === note.category ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
-        <label class="form-field">${t("Événement lié")}<select id="noteEvent">${eventOptions(note)}</select></label>
-      </div>
-      <div class="link-chips" id="noteChips">${noteChipsHtml(note)}</div>
-      <div class="note-tools">
-        <div class="note-tabs" role="tablist" aria-label="${t("Lire ou modifier")}">
-          <button type="button" role="tab" id="noteTabPreview" data-note-tab="preview" aria-controls="notePreview" aria-selected="${notesUI.tab === "preview"}" tabindex="${notesUI.tab === "preview" ? 0 : -1}">${t("Lire")}</button>
-          <button type="button" role="tab" id="noteTabWrite" data-note-tab="write" aria-controls="noteWrite" aria-selected="${notesUI.tab === "write"}" tabindex="${notesUI.tab === "write" ? 0 : -1}">${t("Modifier")}</button>
-        </div>
-        <button class="btn btn-small btn-quiet note-pin-toggle" type="button" id="notePin" aria-pressed="${note.pinned ? "true" : "false"}">${icons.pushpin}<span>${note.pinned ? t("Épinglée") : t("Épingler")}</span></button>
-        <button class="btn btn-small btn-quiet source-remove" type="button" id="noteDelete">${t("Supprimer")}</button>
-      </div>
       <div class="note-panes" data-tab="${notesUI.tab}">
         <div id="noteWrite" class="note-write" role="tabpanel" aria-labelledby="noteTabWrite"><textarea id="noteBody" class="note-body-input" spellcheck="true" aria-label="${t("Contenu en Markdown")}" placeholder="${t("Écris en Markdown. [[Titre]] relie une autre note.")}">${esc(note.body_md)}</textarea></div>
         <div id="notePreview" class="note-preview obsidian-doc doc-rendered" role="tabpanel" aria-labelledby="noteTabPreview"></div>
       </div>
-      <section class="note-backlinks" id="noteBacklinks" aria-label="${t("Mentionné dans")}"></section>
     </div>`;
   }
 
-  // Reader for one document, inside the workspace. .md and other previews come sanitized from the server.
-  async function openDocReader(main, doc) {
-    const kind = documentKind(doc);
-    const title = docTitle(doc.title);
-    const fileUrl = `/api/documents/${Number(doc.id)}/file`;
-    const category = docCategory(doc);
-    const related = (doc.related || []).map((item) => `<li><strong>${esc(item.title)}</strong><span>${esc(item.excerpt || "")}</span></li>`).join("");
+  const detailsHtml = (body) => `<h2 class="notes-details-title">${t("Détails")}</h2>${body}`;
+
+  function noteDetailsHtml(note) {
+    return detailsHtml(`
+      <label class="form-field">${t("Étiquettes")}<input id="noteTags" class="note-tags-input" maxlength="840" value="${esc(noteTags(note).join(", "))}" placeholder="${t("Étiquettes, séparées par des virgules")}"></label>
+      <label class="form-field">${t("Catégorie")}<select id="noteCategory"><option value="">${t("Aucune")}</option>${allCategories(note.category).map((name) => `<option value="${esc(name)}" ${name === note.category ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
+      <label class="form-field">${t("Événement lié")}<select id="noteEvent">${eventOptions(note)}</select></label>
+      <div class="link-chips" id="noteChips">${noteChipsHtml(note)}</div>
+      <section class="note-backlinks" id="noteBacklinks" aria-label="${t("Mentionné dans")}"></section>
+      <div class="notes-details-actions">
+        <button class="btn btn-small btn-quiet note-pin-toggle" type="button" id="notePin"></button>
+        <button class="btn btn-small btn-quiet source-remove" type="button" id="noteDelete">${t("Supprimer")}</button>
+      </div>`);
+  }
+  function paintNotePin(note) {
+    const button = document.getElementById("notePin");
+    if (!button || !note) return;
+    button.setAttribute("aria-pressed", String(Boolean(note.pinned)));
+    button.innerHTML = `${icons.pushpin}<span>${note.pinned ? t("Épinglée") : t("Épingler")}</span>`;
+  }
+
+  function docDetailsHtml(doc) {
     const chips = [
       ...(doc.event_ids || []).map((id) => linkChip("event", id, notesUI.events.find((event) => event.id === id)?.title || t("Événement lié"))),
       ...notesUI.notes.filter((note) => note.document_id === doc.id).map((note) => linkChip("note", note.id, note.title)),
     ].join("");
+    const related = (doc.related || []).map((item) => `<li><strong>${esc(item.title)}</strong><span>${esc(item.excerpt || "")}</span></li>`).join("");
+    const facts = [
+      [t("Type"), docKindLabel(doc)],
+      [t("Taille"), formatBytes(doc.size)],
+      [t("Date"), formatDate(doc.created_at, { dateOnly: true, year: "numeric" })],
+      [t("Catégorie"), docCategory(doc)],
+      [t("Dossier"), (doc.folder || "").split("/").join(" › ")],
+      [t("Fichier"), docTitle(doc.title) === doc.title ? "" : doc.title],
+    ];
+    return detailsHtml(`
+      <dl class="pane-facts">${facts.filter(([, value]) => value).map(([name, value]) => `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>
+      <div class="notes-details-actions"><button class="btn btn-small" type="button" data-doc-task>${t("Créer une tâche")}</button></div>
+      ${chips ? `<section><h3>${t("Liens")}</h3><div class="link-chips">${chips}</div></section>` : ""}
+      <div id="docContents"></div>
+      ${related ? `<section><h3>${t("Références")}</h3><ul class="doc-related">${related}</ul></section>` : ""}`);
+  }
+
+  // Reader for one document, inside the workspace. .md and other previews come sanitized from the server.
+  async function openDocReader(main, details, doc) {
+    const kind = documentKind(doc);
+    const title = docTitle(doc.title);
+    const fileUrl = `/api/documents/${Number(doc.id)}/file`;
+    const category = docCategory(doc);
     main.innerHTML = `<article class="knowledge-doc" data-doc="${Number(doc.id)}" data-pattern="${categoryPattern("doc", category)}">
-      <div class="note-editor-bar"><button class="btn btn-quiet note-back" type="button" data-back>${t("← Liste")}</button></div>
       <header class="doc-viewer-head">
         <h2 title="${esc(docPath(doc))}">${esc(title)}</h2>
-        <p class="doc-facts"><span class="doc-kind">${docKindLabel(doc)}</span><span>${formatBytes(doc.size)}</span><span>${formatDate(doc.created_at, { dateOnly: true, year: "numeric" })}</span>${category ? `<span>${esc(category)}</span>` : ""}${doc.folder ? `<span>${esc(doc.folder.split("/").join(" › "))}</span>` : ""}</p>
-        ${title === doc.title ? "" : `<p class="doc-file"><span class="visually-hidden">${t("Fichier")} : </span>${esc(doc.title)}</p>`}
         <div class="doc-viewer-actions">
           <a class="btn btn-small" href="${fileUrl}" target="_blank" rel="noopener noreferrer">${t("Ouvrir le fichier")}</a>
           <a class="btn btn-small" href="${fileUrl}?download=1" rel="noreferrer">${t("Télécharger")}</a>
-          <button class="btn btn-small btn-quiet" type="button" data-doc-task>${t("Créer une tâche")}</button>
         </div>
       </header>
-      ${chips ? docFold(t("Liens"), `<div class="link-chips">${chips}</div>`) : ""}
       <div class="doc-viewer-body"><p class="doc-preview-loading">${t("Chargement de l’aperçu…")}</p></div>
-      ${related ? `<footer class="doc-viewer-foot"><h3 class="panel-title">${t("Références")}</h3><ul class="doc-related">${related}</ul></footer>` : ""}
     </article>`;
-    main.querySelector("[data-doc-task]").addEventListener("click", () => {
+    details.innerHTML = docDetailsHtml(doc);
+    details.querySelector("[data-doc-task]").addEventListener("click", () => {
       if (doc.item_id) createTaskFromItem(doc.item_id);
       else openTaskComposer({ title, due_at: "", category });
     });
@@ -201,30 +226,132 @@
     notesUI.events = events;
     if (!notesUI.notes.some((n) => n.id === notesUI.active)) notesUI.active = null;
     if (!docs.some((doc) => doc.id === notesUI.doc)) notesUI.doc = null;
-    const hasActive = () => notesUI.active != null || notesUI.doc != null;
     page.innerHTML = `${pageHeader(t("Notes &amp; Docs"), `${plural(notesUI.notes.length, "note")} · ${plural(docs.length, "document")}`)}
-      <div class="knowledge-shell notes-layout${hasActive() ? " has-active" : ""}" id="knowledgeView">
-        <section class="notes-side" aria-label="${t("Liste des notes et documents")}">
-          <div class="search-bar">${icons.search}<label class="visually-hidden" for="noteSearch">${t("Rechercher")}</label><input id="noteSearch" type="search" value="${esc(notesUI.q)}" placeholder="${t("Rechercher…")}"></div>
-          <div class="docs-filters knowledge-tabs" role="group" aria-label="${t("Type de contenu")}" id="knowledgeTabs"></div>
-          <div class="notes-filters">
-            <div class="docs-filters knowledge-categories" role="group" aria-label="${t("Filtrer par catégorie")}" id="knowledgeCategories"></div>
+      <div class="notes-layout" id="knowledgeView">
+        <section class="notes-list" id="notesList" aria-label="${t("Liste des notes et documents")}">
+          <div class="notes-find">
+            <div class="search-bar">${icons.search}<label class="visually-hidden" for="noteSearch">${t("Rechercher")}</label><input id="noteSearch" type="search" value="${esc(notesUI.q)}" placeholder="${t("Rechercher…")}"></div>
+            <button class="btn" type="button" id="noteFiltersToggle" aria-controls="noteFilters"></button>
+          </div>
+          <div class="notes-active" id="noteActiveFilters" role="group" aria-label="${t("Filtres actifs")}"></div>
+          <div class="notes-filter-panel" id="noteFilters" role="group" aria-label="${t("Filtres")}">
+            <div><h3>${t("Type")}</h3><div class="docs-filters" role="group" aria-label="${t("Type de contenu")}" id="knowledgeTabs"></div></div>
+            <div><h3>${t("Catégorie")}</h3><div class="docs-filters" role="group" aria-label="${t("Filtrer par catégorie")}" id="knowledgeCategories"></div></div>
+            <div><h3>${t("Étiquette")}</h3><div class="docs-filters" role="group" aria-label="${t("Filtrer par étiquette")}" id="noteTagFilters"></div></div>
             <label class="docs-sort"><span>${t("Trier")}</span><select id="noteSort"><option value="rank">${t("Pertinence")}</option><option value="updated">${t("Récents")}</option><option value="title">${t("Titre A–Z")}</option></select></label>
-            <div class="docs-filters" role="group" aria-label="${t("Filtrer par étiquette")}" id="noteTagFilters"></div>
+            ${rollmenu("note-settings", t("Réglages des notes"), `
+              <label class="form-field">${t("Tri par défaut")}<select id="noteDefaultSort"><option value="updated"${notesUI.settings.sort === "updated" ? " selected" : ""}>${t("Récentes")}</option><option value="title"${notesUI.settings.sort === "title" ? " selected" : ""}>${t("Titre A–Z")}</option></select></label>
+              <label class="form-field">${t("Modèle d’une nouvelle note")}<textarea id="noteTemplate" rows="5" placeholder="${t("## Contexte&#10;&#10;## Idées")}">${esc(notesUI.settings.template)}</textarea></label>
+              <button class="btn" type="button" id="noteSettingsSave">${t("Enregistrer")}</button>`)}
           </div>
           <button type="button" id="noteNew" hidden></button><!-- pressed by « Nouveau » in the header (primaryAction) -->
           <p class="visually-hidden" id="noteCount" role="status" aria-live="polite"></p>
           <div class="note-list" id="noteList"></div>
-          ${rollmenu("note-settings", t("Réglages des notes"), `
-            <label class="form-field">${t("Tri par défaut")}<select id="noteDefaultSort"><option value="updated"${notesUI.settings.sort === "updated" ? " selected" : ""}>${t("Récentes")}</option><option value="title"${notesUI.settings.sort === "title" ? " selected" : ""}>${t("Titre A–Z")}</option></select></label>
-            <label class="form-field">${t("Modèle d’une nouvelle note")}<textarea id="noteTemplate" rows="5" placeholder="${t("## Contexte&#10;&#10;## Idées")}">${esc(notesUI.settings.template)}</textarea></label>
-            <button class="btn" type="button" id="noteSettingsSave">${t("Enregistrer")}</button>`)}
         </section>
-        <section class="notes-main" id="noteMain" aria-label="${t("Élément ouvert")}"></section>
+        <div class="notes-center">
+          <div class="notes-bar">
+            <button class="btn btn-small panel-toggle" type="button" id="notesListToggle" aria-controls="notesList">${icons.chevronLeft}<span>${t("Liste")}</span></button>
+            <div class="notes-bar-item" id="noteBar"></div>
+            <button class="btn btn-small panel-toggle" type="button" id="noteDetailsToggle" aria-controls="noteDetails"><span>${t("Détails")}</span>${icons.chevronRight}</button>
+          </div>
+          <div class="notes-body">
+            <section class="notes-main" id="noteMain" aria-label="${t("Élément ouvert")}"></section>
+            <aside class="notes-details" id="noteDetails" tabindex="-1" aria-label="${t("Détails")}"></aside>
+          </div>
+        </div>
       </div>`;
     const list = document.getElementById("noteList");
     const main = document.getElementById("noteMain");
     const layout = document.getElementById("knowledgeView");
+    const bar = document.getElementById("noteBar");
+    const side = document.getElementById("notesList");
+    const details = document.getElementById("noteDetails");
+    const toggles = { list: document.getElementById("notesListToggle"), details: document.getElementById("noteDetailsToggle") };
+    const setPanel = (name, open) => {
+      layout.dataset[name] = open ? "open" : "closed";
+      toggles[name].setAttribute("aria-expanded", String(open));
+    };
+    // Below the desktop width the details lie over the text (--slides-over in w12-notes.css): closed at first, never
+    // remembered, and Escape, Back or a click beside them closes them. The editor itself is never drawn again.
+    const slidesOver = () => getComputedStyle(details).getPropertyValue("--slides-over").trim() === "1";
+    let dropLayer = null;
+    const setDetails = (open) => {
+      if (!open && details.contains(document.activeElement)) toggles.details.focus({ preventScroll: true }); // also saves the field being edited
+      setPanel("details", open);
+      const over = open && slidesOver();
+      main.inert = side.inert = over;
+      if (over && !dropLayer) dropLayer = pushBackLayer(() => { dropLayer = null; setDetails(false); });
+      else if (!over && dropLayer) {
+        const drop = dropLayer;
+        dropLayer = null;
+        drop();
+      }
+    };
+    const setItem = (kind) => {
+      layout.classList.toggle("has-active", Boolean(kind));
+      layout.dataset.kind = kind;
+      toggles.details.hidden = !kind;
+    };
+    const detailsWanted = () => readPref("notes-details", "open") !== "closed";
+    let wasOver = slidesOver();
+    // Also runs once the page is replaced: the panel then gives its history entry back.
+    new ResizeObserver(() => {
+      if (slidesOver() === wasOver) return;
+      wasOver = !wasOver;
+      setDetails(!wasOver && layout.isConnected && detailsWanted());
+    }).observe(layout);
+    setPanel("list", readPref("notes-list", "open") !== "closed");
+    setDetails(!wasOver && detailsWanted());
+    toggles.list.addEventListener("click", () => {
+      const open = layout.dataset.list === "closed";
+      layout.classList.add("is-rolling"); // a panel moves for a click, not for a page that is drawn
+      writePref("notes-list", open ? "open" : "closed");
+      setPanel("list", open);
+    });
+    toggles.details.addEventListener("click", () => {
+      const open = layout.dataset.details === "closed";
+      layout.classList.add("is-rolling");
+      if (!slidesOver()) writePref("notes-details", open ? "open" : "closed");
+      setDetails(open);
+      if (dropLayer) details.focus({ preventScroll: true });
+    });
+    layout.addEventListener("click", (event) => {
+      if (dropLayer && !event.composedPath().some((node) => node === details || node === toggles.details)) setDetails(false);
+    });
+    // Over the text, a line of the contents table closes the panel first: going back in history would undo the jump.
+    details.addEventListener("click", (event) => {
+      const link = dropLayer && event.target.closest(".doc-contents a");
+      if (!link) return;
+      event.preventDefault();
+      setDetails(false);
+      const heading = main.querySelector(link.hash);
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView();
+    });
+    layout.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && dropLayer && !event.defaultPrevented) setDetails(false);
+    });
+    // The buttons are drawn again after each choice: the one that has the focus keeps it.
+    const paintChoices = (id, html) => {
+      const box = document.getElementById(id);
+      const value = (button) => Object.values(button.dataset)[0];
+      const held = box.contains(document.activeElement) ? value(document.activeElement) : null;
+      box.innerHTML = html;
+      if (held !== null) [...box.children].find((button) => value(button) === held)?.focus({ preventScroll: true });
+    };
+    const filtersToggle = document.getElementById("noteFiltersToggle");
+    const paintFilters = () => {
+      const type = notesUI.filter !== "all" && knowledgeTabs().find(([key]) => key === notesUI.filter);
+      const active = [type && ["filter", type[1]], notesUI.category && ["category", notesUI.category], notesUI.tag && ["tag", notesUI.tag]].filter(Boolean);
+      const open = Boolean(notesUI.filtersOpen);
+      filtersToggle.setAttribute("aria-expanded", String(open));
+      filtersToggle.innerHTML = `${t("Filtres")}${active.length ? ` <span class="notes-filter-count">${active.length}</span>` : ""}`;
+      document.getElementById("noteFilters").hidden = !open;
+      const labels = document.getElementById("noteActiveFilters");
+      labels.hidden = open || !active.length;
+      labels.innerHTML = active.map(([key, label]) => `<button class="btn btn-small" type="button" data-clear="${key}" aria-label="${t("Retirer le filtre : {0}", [esc(label)])}"><span>${esc(label)}</span>${icons.close}</button>`).join("");
+    };
     const paintList = () => {
       if (!list || !list.isConnected) return; // the page was left while the search was running
       list.innerHTML = knowledgeListHtml();
@@ -235,21 +362,28 @@
       sort.options[0].hidden = sort.options[0].disabled = !notesUI.q.trim(); // only a search has a best match
       sort.value = notesSort();
       const tab = (attr, value, label, pressed, full = "") => `<button class="filter-tab" type="button"${full ? ` aria-label="${full}" title="${full}"` : ""} data-${attr}="${esc(value)}" aria-pressed="${pressed}">${label}</button>`;
-      document.getElementById("knowledgeTabs").innerHTML = knowledgeTabs().map(([key, label, full]) => tab("kfilter", key, label, key === notesUI.filter, full)).join("");
+      paintChoices("knowledgeTabs", knowledgeTabs().map(([key, label, full]) => tab("kfilter", key, label, key === notesUI.filter, full)).join(""));
       const categories = [...new Set([notesUI.category, ...(notesUI.filter === "documents" ? [] : notesUI.notes.map((note) => note.category)), ...(notesUI.filter === "notes" ? [] : notesUI.docs.map(docCategory))].filter(Boolean))].sort((a, b) => a.localeCompare(b, "fr"));
-      document.getElementById("knowledgeCategories").innerHTML = categories.map((name) => tab("category", name, esc(name), name === notesUI.category)).join("");
-      document.getElementById("noteTagFilters").innerHTML = (notesUI.filter === "documents" && !notesUI.tag ? [] : notesUI.tags).map(({ tag, count }) => tab("tag", tag, `${esc(tag)} <span>${count}</span>`, tag === notesUI.tag)).join("");
+      paintChoices("knowledgeCategories", categories.map((name) => tab("category", name, esc(name), name === notesUI.category)).join(""));
+      paintChoices("noteTagFilters", (notesUI.filter === "documents" && !notesUI.tag ? [] : notesUI.tags).map(({ tag, count }) => tab("tag", tag, `${esc(tag)} <span>${count}</span>`, tag === notesUI.tag)).join(""));
+      paintFilters();
     };
     const reload = async () => { await Promise.all([loadNotesList(), loadDocMatches(), loadPassages()]); paintList(); };
     const markCurrent = () => list.querySelectorAll(".note-row").forEach((row) => row.setAttribute("aria-current", String(Number(row.dataset.id) === (row.dataset.type === "note" ? notesUI.active : notesUI.doc))));
     const close = () => {
       notesUI.active = null;
       notesUI.doc = null;
+      if (dropLayer) setDetails(false);
       main.innerHTML = noteEditorHtml(null);
-      layout.classList.remove("has-active");
+      bar.innerHTML = details.innerHTML = "";
+      setItem("");
       markCurrent();
     };
-    const open = async (id) => { await flushNoteSave(); paint(id); };
+    const open = async (id) => {
+      await flushNoteSave();
+      if (dropLayer) setDetails(false); // a link of the panel shows what it opens
+      paint(id);
+    };
     const paint = (id) => {
       const held = notesUI.notes.find((n) => n.id === id);
       if (!held) return close();
@@ -261,7 +395,9 @@
       const draft = notesUI.drafts.get(id);
       notesUI.base = draft?.base ?? notesUI.server.get(id);
       main.innerHTML = noteEditorHtml(note);
-      layout.classList.add("has-active");
+      bar.innerHTML = noteBarHtml();
+      details.innerHTML = noteDetailsHtml(note);
+      setItem("note");
       markCurrent();
       wireEditor(note);
       paintNoteWaiting();
@@ -277,9 +413,12 @@
       if (!doc) return close();
       notesUI.doc = id;
       notesUI.active = null;
-      layout.classList.add("has-active");
+      if (dropLayer) setDetails(false);
+      bar.innerHTML = BACK_TO_LIST();
+      bar.firstElementChild.addEventListener("click", close);
+      setItem(documentKind(doc));
       markCurrent();
-      await openDocReader(main, doc);
+      await openDocReader(main, details, doc);
     };
     const wireEditor = (note) => {
       const body = document.getElementById("noteBody");
@@ -305,12 +444,13 @@
         saveChoice({ category: event.target.value });
       });
       document.getElementById("noteEvent").addEventListener("change", (event) => saveChoice({ event_id: Number(event.target.value) || null }));
+      paintNotePin(note);
       document.getElementById("notePin").addEventListener("click", async () => {
-        const pinned = !notesUI.notes.find((n) => n.id === note.id)?.pinned;
-        queueNoteSave(note.id, { pinned });
+        const held = () => notesUI.notes.find((n) => n.id === note.id);
+        queueNoteSave(note.id, { pinned: !held()?.pinned });
         await flushNoteSave();
         await reload();
-        await open(note.id);
+        if (notesUI.active === note.id) paintNotePin(held()); // the editor stays: the user may be typing again
       });
       document.getElementById("noteBack").addEventListener("click", async () => { await flushNoteSave(); await reload(); close(); keepNoteDrafts(); });
       document.getElementById("noteDelete").addEventListener("click", async () => {
@@ -325,7 +465,7 @@
           await reload();
         } catch (failure) { toast(failure.message); }
       });
-      bindNoteTabs(main, (tab) => {
+      bindNoteTabs(bar, (tab) => {
         notesUI.tab = tab;
         document.querySelector(".note-panes").dataset.tab = tab;
         if (tab === "preview") renderNotePreview(body.value);
@@ -349,19 +489,20 @@
       } catch { /* the panel stays empty */ }
     };
     paintList();
-    main.addEventListener("click", (event) => { if (event.target.closest("[data-back]")) close(); });
     if (notesUI.active != null) await open(notesUI.active);
     else if (notesUI.doc != null) await openDoc(notesUI.doc);
-    else main.innerHTML = noteEditorHtml(null);
-    let newTimer;
-    list.addEventListener("click", (event) => {
+    else close();
+    let motion = 0;
+    list.addEventListener("click", async (event) => {
       const row = event.target.closest(".note-row");
       if (!row) return;
       notesUI.tab = "preview";
       main.classList.add("is-new");
-      clearTimeout(newTimer); // the row before must not end the motion of this one
-      newTimer = setTimeout(() => main.classList.remove("is-new"), 600);
-      (row.dataset.type === "doc" ? openDoc : open)(Number(row.dataset.id));
+      const own = ++motion; // the row before must not end the motion of this one
+      try {
+        await (row.dataset.type === "doc" ? openDoc : open)(Number(row.dataset.id));
+        await Promise.allSettled(main.getAnimations({ subtree: true }).map((animation) => animation.finished));
+      } finally { if (own === motion) main.classList.remove("is-new"); }
     });
     document.getElementById("knowledgeTabs").addEventListener("click", (event) => {
       const button = event.target.closest("[data-kfilter]");
@@ -382,6 +523,15 @@
       if (!button) return;
       notesUI.tag = notesUI.tag === button.dataset.tag ? "" : button.dataset.tag;
       await reload();
+    });
+    filtersToggle.addEventListener("click", () => { notesUI.filtersOpen = !notesUI.filtersOpen; paintFilters(); });
+    document.getElementById("noteActiveFilters").addEventListener("click", async (event) => {
+      const key = event.target.closest("[data-clear]")?.dataset.clear;
+      if (!key) return;
+      notesUI[key] = key === "filter" ? "all" : "";
+      if (key === "tag") await reload();
+      else paintList();
+      (document.querySelector("#noteActiveFilters [data-clear]") || filtersToggle).focus({ preventScroll: true });
     });
     let searchTimer;
     document.getElementById("noteSearch").addEventListener("input", (event) => {

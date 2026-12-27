@@ -232,9 +232,9 @@ try {
     const cut = await page.js(`(() => { const button = document.querySelector(".doc-zoom-toggle"); const ring = button.getBoundingClientRect(); const cut = []; for (let box = button.parentElement; box && box !== document.body; box = box.parentElement) { const edge = box.getBoundingClientRect(); if (getComputedStyle(box).overflow !== "visible" && (ring.left - 5 < edge.left || ring.top - 5 < edge.top)) cut.push(box.className); } return cut; })()`);
     check("image: the focus ring of the zoom button is not cut", cut.length === 0, cut);
 
-    // 700 ms after the first row and 350 ms after the second, the motion of the second is not over.
-    const moving = await page.js(`(async () => { const wait = (ms) => new Promise((done) => setTimeout(done, ms)); const row = (id) => document.querySelector('.note-row[data-type="doc"][data-id="' + id + '"]').click(); const main = document.getElementById("noteMain"); await wait(700); row(901); await wait(350); row(903); await wait(350); const during = main.classList.contains("is-new"); await wait(500); return [during, main.classList.contains("is-new")]; })()`);
-    check("two rows in a row: the motion of the second ends on its own time", moving[0] === true && moving[1] === false, moving);
+    // Read at each frame: while something of the open item moves, the class that moves it stays. It leaves with the last movement.
+    const moving = await page.js(`(async () => { const wait = (ms) => new Promise((done) => setTimeout(done, ms)); const row = (id) => document.querySelector('.note-row[data-type="doc"][data-id="' + id + '"]').click(); const main = document.getElementById("noteMain"); let on = true, second = false, moved = 0, cut = 0; const look = () => { const runs = main.getAnimations({ subtree: true }).some((animation) => animation.playState === "running"); if (runs && second) moved += 1; if (runs && !main.classList.contains("is-new")) cut += 1; if (on) requestAnimationFrame(look); }; await wait(700); look(); row(901); await wait(150); second = true; row(903); await wait(850); on = false; return [moved > 0, cut, main.classList.contains("is-new")]; })()`);
+    check("two rows in a row: the motion of the second ends on its own time", moving[0] === true && moving[1] === 0 && moving[2] === false, moving);
   }
 
   // Every search starts with the best match, whatever the sort of the list; a sort picked during the search wins until the search is cleared.
