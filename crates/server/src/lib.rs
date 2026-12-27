@@ -862,21 +862,6 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
         .await
         .map_err(AppError::internal)?;
 
-    let by_category: Vec<CountRow> = sqlx::query_as(
-        "SELECT coalesce(category, 'À trier') AS key, count(*) AS count
-         FROM items WHERE status NOT IN ('trashed', 'purged') GROUP BY 1 ORDER BY count DESC",
-    )
-    .fetch_all(&state.pool)
-    .await?;
-
-    let by_source: Vec<CountRow> = sqlx::query_as(
-        "SELECT s.name AS key, count(i.id) AS count
-         FROM sources s LEFT JOIN items i ON i.source_id = s.id AND i.status NOT IN ('trashed', 'purged')
-         GROUP BY s.id ORDER BY count DESC",
-    )
-    .fetch_all(&state.pool)
-    .await?;
-
     let by_kind: Vec<CountRow> = sqlx::query_as(
         "SELECT kind AS key, count(*) AS count FROM items WHERE status NOT IN ('trashed', 'purged') GROUP BY kind ORDER BY count DESC",
     )
@@ -921,8 +906,6 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
 
     let dashboard = Dashboard {
         totals,
-        by_category,
-        by_source,
         by_kind,
         per_day,
         upcoming,

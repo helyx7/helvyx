@@ -130,7 +130,6 @@ mod tests {
         ("ingest/src/sources/vault_tasks.rs", "distinct_keys"),
         ("ingest/src/sources/vault_tasks.rs", "items"),
         ("ingest/src/sources/vault_tasks.rs", "table_row"),
-        ("server/src/lib.rs", "dashboard"),
         ("server/src/notes.rs", "UNTITLED"),
         // Names of places and of the French parts of the documentation.
         ("core/src/ics.rs", "WINDOWS_ZONES"),
