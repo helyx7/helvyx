@@ -4,10 +4,11 @@ use crate::tasks::{literal_sql, only_words, search_sql};
 use crate::{AppError, AppState};
 use axum::Json;
 use axum::extract::{Query, State};
+use chrono::NaiveDate;
 use helvyx_core::inbox::INBOX_WHERE;
 use helvyx_core::stamp::Stamp;
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 
 /// Longest snippet, in characters.
 const SNIPPET: usize = 300;
@@ -33,6 +34,129 @@ pub struct SearchQuery {
     q: Option<String>,
     kind: Option<String>,
     limit: Option<i64>,
+    /// First and last day, both included, in the user's time zone: `2027-01-31`.
+    from: Option<String>,
+    to: Option<String>,
+    /// Source id. A text, so that a wrong one gets the French message.
+    source: Option<String>,
+    category: Option<String>,
+    tag: Option<String>,
+}
+
+/// What limits the results, combined with AND.
+#[derive(Default)]
+struct Filters {
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    source: Option<i64>,
+    category: Option<String>,
+    tag: Option<String>,
+}
+
+impl Filters {
+    async fn read(q: &SearchQuery, pool: &PgPool) -> Result<Self, AppError> {
+        let from = q.from.as_deref().map(day).transpose()?;
+        let to = q.to.as_deref().map(day).transpose()?;
+        if from.zip(to).is_some_and(|(from, to)| to < from) {
+            return Err(AppError::bad(
+                "la fin de la période ne peut pas précéder son début",
+            ));
+        }
+        let source = match q.source.as_deref() {
+            None => None,
+            Some(raw) => {
+                let unknown = || AppError::bad("source inconnue");
+                let id: i64 = raw.parse().map_err(|_| unknown())?;
+                let known: bool =
+                    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sources WHERE id = $1)")
+                        .bind(id)
+                        .fetch_one(pool)
+                        .await?;
+                if !known {
+                    return Err(unknown());
+                }
+                Some(id)
+            }
+        };
+        let filled = |raw: &str| Some(raw.trim().to_owned()).filter(|v| !v.is_empty());
+        Ok(Self {
+            from,
+            to,
+            source,
+            category: q.category.as_deref().and_then(filled),
+            // « # » alone stays an empty tag, which no row has: the filter does not disappear.
+            tag: q
+                .tag
+                .as_deref()
+                .and_then(filled)
+                .map(|t| t.trim_start_matches('#').trim().to_owned()),
+        })
+    }
+
+    /// The conditions on the rows of one kind, from ` AND`. The values stay in $3 to $7: see `rows`.
+    fn sql(&self, kind: &str) -> String {
+        // The date of each kind: start, due date, last change, import, arrival (the date the inbox shows).
+        // Only the start of the series counts for a repeated event: its later dates are not in the database.
+        let (date, source, category, tags) = match kind {
+            "tasks" => (
+                "due_at",
+                "(SELECT items.source_id FROM items WHERE items.id = tasks.item_id)",
+                "category",
+                Some("labels"),
+            ),
+            "notes" => (
+                "updated_at",
+                "(SELECT items.source_id FROM items WHERE items.id = notes.item_id)",
+                "category",
+                Some("tags"),
+            ),
+            "documents" => ("d.created_at", "i.source_id", "i.category", None),
+            "events" => (
+                "start_at",
+                "(SELECT items.source_id FROM items WHERE items.id = events.item_id)",
+                "category",
+                Some("labels"),
+            ),
+            _ => (
+                "i.fetched_at",
+                "i.source_id",
+                "i.category",
+                Some("i.labels"),
+            ),
+        };
+        let mut sql = String::new();
+        if self.from.is_some() {
+            sql += &format!(" AND user_date({date}) >= $3");
+        }
+        if self.to.is_some() {
+            sql += &format!(" AND user_date({date}) <= $4");
+        }
+        if self.source.is_some() {
+            sql += &format!(" AND {source} = $5");
+        }
+        if self.category.is_some() {
+            sql += &format!(" AND {category} = $6");
+        }
+        if self.tag.is_some() {
+            sql += &match tags {
+                Some(tags) => format!(
+                    " AND EXISTS (SELECT 1 FROM json_list({tags}) AS tag WHERE lower(tag) = lower($7))"
+                ),
+                // A document has no tag.
+                None => " AND false".to_owned(),
+            };
+        }
+        sql
+    }
+}
+
+/// A day of a filter, written exactly `2027-01-05`: chrono also reads « +2027-1-05 » or a leading space.
+/// The length keeps out the years after 9999, some of which PostgreSQL does not have.
+fn day(raw: &str) -> Result<NaiveDate, AppError> {
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .ok()
+        .filter(|d| raw.len() == 10 && d.to_string() == raw)
+        .ok_or_else(|| AppError::bad("date de filtre invalide (AAAA-MM-JJ)"))
 }
 
 #[derive(Serialize)]
@@ -70,6 +194,7 @@ pub async fn search(
             ));
         }
     };
+    let filters = Filters::read(&q, &state.pool).await?;
     let query = q.q.unwrap_or_default().trim().to_owned();
     if query.is_empty() {
         return Ok(Json(SearchResults {
@@ -84,14 +209,10 @@ pub async fn search(
         Mode::Written
     };
     let limit = q.limit.unwrap_or(20).clamp(1, 100);
-    let mut results: Vec<Hit> = sqlx::query_as(&search_all_sql(&kinds, mode))
-        .bind(&query)
-        .bind(limit)
-        .fetch_all(&state.pool)
-        .await?;
+    let mut results = rows(&state.pool, &kinds, mode, &query, limit, &filters).await?;
     let mut approximate = false;
     if results.is_empty() && query.chars().count() >= 3 {
-        results = close_titles(&state.pool, &kinds, &query, limit).await?;
+        results = close_titles(&state.pool, &kinds, &query, limit, &filters).await?;
         approximate = !results.is_empty();
     }
     for hit in &mut results {
@@ -104,12 +225,34 @@ pub async fn search(
     }))
 }
 
+/// The best rows of all `kinds`. Every value is bound here, also the ones no condition uses.
+async fn rows(
+    db: impl PgExecutor<'_>,
+    kinds: &[&str],
+    mode: Mode,
+    query: &str,
+    limit: i64,
+    filters: &Filters,
+) -> Result<Vec<Hit>, sqlx::Error> {
+    sqlx::query_as(&search_all_sql(kinds, mode, filters))
+        .bind(query)
+        .bind(limit)
+        .bind(filters.from)
+        .bind(filters.to)
+        .bind(filters.source)
+        .bind(&filters.category)
+        .bind(&filters.tag)
+        .fetch_all(db)
+        .await
+}
+
 /// The titles closest to `query`, the closest first. Nothing without `pg_trgm`, which is optional.
 async fn close_titles(
     pool: &PgPool,
     kinds: &[&str],
     query: &str,
     limit: i64,
+    filters: &Filters,
 ) -> Result<Vec<Hit>, AppError> {
     // The titles of the inbox have no trigram index: a search would read every item ever imported.
     let kinds: Vec<&str> = kinds.iter().copied().filter(|k| *k != "inbox").collect();
@@ -127,11 +270,8 @@ async fn close_titles(
     sqlx::query("SET LOCAL pg_trgm.word_similarity_threshold = 0.45")
         .execute(&mut *tx)
         .await?;
-    let found = sqlx::query_as(&search_all_sql(&kinds, Mode::Close))
-        .bind(query)
-        .bind(limit.min(CLOSE_LIMIT))
-        .fetch_all(&mut *tx)
-        .await?;
+    let limit = limit.min(CLOSE_LIMIT);
+    let found = rows(&mut *tx, &kinds, Mode::Close, query, limit, filters).await?;
     tx.commit().await?;
     Ok(found)
 }
@@ -147,8 +287,8 @@ fn plain(raw: &str) -> String {
 const TASK_BODY: &str =
     "coalesce(description, (SELECT body_md FROM items WHERE items.id = tasks.item_id))";
 
-/// The best rows of one kind. $1: text; $2: limit. `lead` and `body` give the snippet.
-fn kind_sql(kind: &str, mode: Mode) -> String {
+/// The best rows of one kind. $1: text; $2: limit; $3 to $7: `filters`. `lead` and `body` give the snippet.
+fn kind_sql(kind: &str, mode: Mode, filters: &Filters) -> String {
     // Words use the stored vector, and the title for a part of a word. With a sign, also the whole text as written.
     let found = |search: &str, title: &str, rest: &[&str]| {
         if mode == Mode::Close {
@@ -251,12 +391,17 @@ fn kind_sql(kind: &str, mode: Mode) -> String {
             found("i.search", "i.title", &["i.summary", "i.body_md"]),
         ),
     };
-    format!("({select} ORDER BY rank DESC, id DESC LIMIT $2)")
+    // Before the limit: a row that fits the filters is found whatever its rank.
+    let filters = filters.sql(kind);
+    format!("({select}{filters} ORDER BY rank DESC, id DESC LIMIT $2)")
 }
 
 /// The best rows of all `kinds`. The snippets are computed last, for the rows returned only.
-fn search_all_sql(kinds: &[&str], mode: Mode) -> String {
-    let rows: Vec<String> = kinds.iter().map(|kind| kind_sql(kind, mode)).collect();
+fn search_all_sql(kinds: &[&str], mode: Mode, filters: &Filters) -> String {
+    let rows: Vec<String> = kinds
+        .iter()
+        .map(|kind| kind_sql(kind, mode, filters))
+        .collect();
     // No start and stop marks: plain text.
     let headline =
         "coalesce(ts_headline('public.helvyx_fr', left(body, 145000), (SELECT search_query($1)),
@@ -318,7 +463,10 @@ mod tests {
             ("events", "events_search", "events"),
             ("documents", "items_search", "items"),
         ] {
-            let sql = format!("EXPLAIN {}", search_all_sql(&[kind], Mode::Words));
+            let sql = format!(
+                "EXPLAIN {}",
+                search_all_sql(&[kind], Mode::Words, &Filters::default())
+            );
             let plan: Vec<String> = sqlx::query_scalar(&sql)
                 .bind("reseau")
                 .bind(20_i64)
@@ -355,7 +503,10 @@ mod tests {
             .await
             .unwrap();
         for kind in ["tasks", "notes", "documents", "events"] {
-            let sql = format!("EXPLAIN {}", search_all_sql(&[kind], Mode::Close));
+            let sql = format!(
+                "EXPLAIN {}",
+                search_all_sql(&[kind], Mode::Close, &Filters::default())
+            );
             let plan: Vec<String> = sqlx::query_scalar(&sql)
                 .bind("photosyntese")
                 .bind(CLOSE_LIMIT)
