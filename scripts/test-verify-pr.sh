@@ -220,7 +220,7 @@ JS
   echo "const CACHE = 'shell-v1';" > "$A/sw.js"
   echo '"Tes tâches": "Your tasks, vous",' > "$A/js/i18n.js"
   echo '<!-- vous --><p>Choisis ton mot de passe.</p><script>// vous</script>' > "$A/setup.html"
-  echo ':root { --t-in: 240ms; --t-ink: 520ms; --t-sun: 1100ms; --slow: var(--t-sun); }' > "$A/css/almanach.css"
+  echo ':root { --t-in: 240ms; --t-ink: 320ms; --e-in: ease-in; --t-sun: 1100ms; --slow: var(--t-sun); }' > "$A/css/almanach.css"
   cat > "$A/css/w6-motion.css" <<'CSS'
 /* infinite */
 .a { animation: leave var(--t-ink) var(--e-in) 2s both, leave .2s cubic-bezier(.2, 0, 0, 1); }

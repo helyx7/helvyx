@@ -60,7 +60,7 @@ function icons() {
   return faults;
 }
 
-const LONGEST = 520; // --t-ink
+const LONGEST = 320; // --t-sheet-in (rules.md, section 1)
 function motion() {
   const file = "css/w6-motion.css";
   if (!existsSync(join(assets, file))) return "no w6-motion.css in this checkout";
@@ -92,6 +92,19 @@ function motion() {
         if (!/^(?:transform|opacity|clip-path|animation-timing-function)$/.test(property)) fault(found.index, `@keyframes ${found[1]} animates ${property}`);
       }
     }
+  }
+  for (const name of ["almanach.css", "responsive.css", "events-tasks.css", "w6-motion.css"]) {
+    const path = join(assets, "css", name);
+    if (!existsSync(path)) continue;
+    const text = uncomment(read(`css/${name}`));
+    for (const found of text.matchAll(/--(?:dur|ease)-[\w-]*/g)) faults.push(`${name}:${line(text, found.index)}: old token ${found[0]}`);
+  }
+  const ownedJs = ["core.js", "shell.js", "navigation.js", "settings.js", "tasks.js", "task-sheet.js", "notifications.js", "palette.js"];
+  for (const name of ownedJs) {
+    const path = join(assets, "js", name);
+    if (!existsSync(path)) continue;
+    const text = read(`js/${name}`);
+    for (const found of text.matchAll(/prefers-reduced-motion/g)) faults.push(`js/${name}:${line(text, found.index)}: use prefersReduced() from motion.js`);
   }
   return faults;
 }

@@ -41,7 +41,7 @@
     version: "", // version of the running binary, from /api/config
     openRolls: new Set(), // open .rollmenu ids, kept across re-renders
   };
-  const UNDO_DELAY = 5000;
+  const UNDO_DELAY = 8000;
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
@@ -161,33 +161,133 @@
     return payload;
   }
 
-  // One pending undo at a time. A toast with the same key (another removal in the same list) merges into it;
-  // any other toast commits the pending action first, so its change is kept, not silently lost.
+  // One undo bar component (rules.md, section 10): compact, centered, pause on hover/focus/hidden, Ctrl+Z, swipe down on phone.
   let pendingUndo = null;
+  let toastState = null; // { action, remaining, startedAt, timer, countTimer, paused, viaKeyboard }
+  let toastElBound = false;
   function commitPendingUndo() {
     const pending = pendingUndo;
     if (!pending) return;
     pendingUndo = null;
     pending.commit?.();
   }
-  // The toast is a manual popover, so it sits in the top layer above an open <dialog> (the task sheet). Without popover support it stays a normal fixed element.
   const toastOpen = (node) => Boolean(node.showPopover) && node.matches(":popover-open");
-  function hideToastNode(node) {
-    node.classList.remove("is-visible");
-    setTimeout(() => {
-      if (!node.classList.contains("is-visible") && toastOpen(node)) node.hidePopover();
-    }, 200); // after the fade
+  function clearToastTimers() {
+    clearTimeout(state.toastTimer);
+    clearInterval(toastState?.countTimer);
+    state.toastTimer = null;
+  }
+  function updateToastCountdown(node) {
+    if (!toastState?.action) return;
+    const num = node.querySelector(".toast-count-num");
+    if (!num) return;
+    const left = Math.max(0, Math.ceil((toastState.paused ? toastState.remaining : toastState.remaining - (performance.now() - toastState.startedAt)) / 1000));
+    num.textContent = `${left} s`;
+  }
+  function hideToastNode(node, { commit = false } = {}) {
+    clearToastTimers();
+    toastState = null;
+    node.classList.remove("is-visible", "is-paused", "is-counting");
+    node.style.removeProperty("--toast-drag");
+    node.classList.remove("is-dragging");
+    if (commit) commitPendingUndo();
+    onMotionEnd(node, () => {
+      if (!node.classList.contains("is-visible")) {
+        node.querySelector(".toast-action")?.remove();
+        node.classList.remove("has-action");
+        if (toastOpen(node)) node.hidePopover();
+      }
+    });
+  }
+  function expireToast(node, action, pending) {
+    hideToastNode(node);
+    if (action && pendingUndo === pending) commitPendingUndo();
+  }
+  function scheduleToastTimer(node) {
+    clearTimeout(state.toastTimer);
+    if (!toastState || toastState.paused) return;
+    const { action, pending } = toastState;
+    toastState.startedAt = performance.now();
+    state.toastTimer = setTimeout(() => expireToast(node, action, pending), Math.max(0, toastState.remaining));
+  }
+  function setToastPaused(node, paused) {
+    if (!toastState?.action || toastState.paused === paused) return;
+    if (paused) {
+      toastState.remaining = Math.max(0, toastState.remaining - (performance.now() - toastState.startedAt));
+      clearTimeout(state.toastTimer);
+      toastState.paused = true;
+      node.classList.add("is-paused");
+    } else {
+      toastState.paused = false;
+      node.classList.remove("is-paused");
+      scheduleToastTimer(node);
+    }
+    updateToastCountdown(node);
+  }
+  function bindToastNode(node) {
+    if (toastElBound) return;
+    toastElBound = true;
+    const pause = () => setToastPaused(node, true);
+    const resume = () => {
+      if (node.matches(":hover") || node.contains(document.activeElement) || document.hidden) return;
+      setToastPaused(node, false);
+    };
+    node.addEventListener("pointerenter", pause);
+    node.addEventListener("pointerleave", resume);
+    node.addEventListener("focusin", pause);
+    node.addEventListener("focusout", () => setTimeout(resume, 0));
+    let startY = null;
+    let dragY = 0;
+    node.addEventListener("touchstart", (event) => {
+      pause();
+      if (event.touches.length === 1) startY = event.touches[0].clientY;
+      dragY = 0;
+    }, { passive: true });
+    node.addEventListener("touchmove", (event) => {
+      if (startY === null || event.touches.length !== 1) return;
+      const dy = event.touches[0].clientY - startY;
+      if (dy <= 0) return;
+      dragY = dy;
+      node.classList.add("is-dragging");
+      node.style.setProperty("--toast-drag", `${Math.round(dy)}px`);
+    }, { passive: true });
+    node.addEventListener("touchend", () => {
+      startY = null;
+      node.classList.remove("is-dragging");
+      node.style.removeProperty("--toast-drag");
+      if (dragY > 48) hideToastNode(node, { commit: true });
+      else resume();
+    }, { passive: true });
+    node.addEventListener("touchcancel", () => {
+      startY = null;
+      node.classList.remove("is-dragging");
+      node.style.removeProperty("--toast-drag");
+      resume();
+    }, { passive: true });
   }
   function toast(message, action = null) {
     const node = document.getElementById("helvyxToast");
     if (!node) return;
+    bindToastNode(node);
     const merge = Boolean(action?.key) && pendingUndo?.key === action.key;
     if (!merge) commitPendingUndo();
+    clearToastTimers();
     node.textContent = "";
+    node.classList.remove("is-paused", "is-dragging");
+    node.style.removeProperty("--toast-drag");
+    const isUndo = Boolean(action);
+    if (isUndo) {
+      const icon = document.createElement("span");
+      icon.className = "toast-icon";
+      icon.innerHTML = icons.check;
+      node.append(icon);
+    }
     const text = document.createElement("span");
+    text.className = "toast-msg";
     text.textContent = message;
+    text.title = message;
     node.append(text);
-    node.classList.toggle("has-action", Boolean(action));
+    node.classList.toggle("has-action", isUndo);
     let pending = null;
     if (action) {
       pending = { key: action.key ?? null, commit: action.commit ?? null };
@@ -195,35 +295,69 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "toast-action";
-      button.textContent = action.label;
-      button.addEventListener("click", () => {
-        hideToastNode(node);
+      const label = document.createElement("span");
+      label.textContent = action.label;
+      button.append(label);
+      const isMac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+      const kbd = document.createElement("kbd");
+      kbd.className = "toast-kbd";
+      kbd.textContent = isMac ? "⌘Z" : "Ctrl Z";
+      button.append(kbd);
+      const runUndo = async (viaKeyboard = false) => {
         if (pendingUndo === pending) pendingUndo = null;
-        action.run();
-      }, { once: true });
+        hideToastNode(node);
+        try {
+          await action.run(viaKeyboard);
+        } catch (failure) {
+          toast(failure?.message || t("La demande a échoué ({0}). Réessaie.", [""]), { label: t("Réessayer"), run: () => runUndo(viaKeyboard) });
+        }
+      };
+      button.addEventListener("click", () => runUndo(Boolean(toastState?.viaKeyboard)), { once: true });
       node.append(button);
+      const num = document.createElement("span");
+      num.className = "toast-count-num";
+      num.setAttribute("aria-hidden", "true");
+      node.append(num);
+      const closeWrap = document.createElement("span");
+      closeWrap.innerHTML = iconButton("close", t("Fermer"), { className: "btn btn-icon btn-quiet toast-close" });
+      const closeBtn = closeWrap.firstElementChild;
+      closeBtn.addEventListener("click", () => hideToastNode(node, { commit: true }));
+      node.append(closeBtn);
     }
+    const duration = action ? UNDO_DELAY : 2400;
+    toastState = { action, pending, remaining: duration, startedAt: performance.now(), paused: false, countTimer: null, viaKeyboard: false };
     node.classList.add("is-visible");
     if (node.showPopover && !toastOpen(node)) node.showPopover();
     node.classList.remove("is-counting");
     if (action) {
       node.style.setProperty("--toast-ms", `${UNDO_DELAY}ms`);
-      void node.offsetWidth; // restarts the countdown when one undo toast replaces another
+      void node.offsetWidth; // restarts the countdown bar when one undo toast replaces another
       node.classList.add("is-counting");
+      updateToastCountdown(node);
+      toastState.countTimer = setInterval(() => updateToastCountdown(node), 250);
     }
-    clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => {
-      hideToastNode(node);
-      // Expired: the action button leaves the DOM, so it cannot be reached by keyboard while hidden.
-      if (action) {
-        node.querySelector(".toast-action")?.remove();
-        node.classList.remove("has-action", "is-counting");
-        if (pendingUndo === pending) commitPendingUndo();
-      }
-    }, action ? UNDO_DELAY : 3400);
+    scheduleToastTimer(node);
   }
-  // Leaving the page must not drop a removal that is still inside its undo window.
-  document.addEventListener("visibilitychange", () => { if (document.hidden) commitPendingUndo(); });
+  document.addEventListener("keydown", (event) => {
+    if (!toastState?.action || event.shiftKey || event.altKey) return;
+    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z") return;
+    if (typingTarget(event.target)) return;
+    const btn = document.querySelector("#helvyxToast.is-visible .toast-action");
+    if (!btn) return;
+    event.preventDefault();
+    toastState.viaKeyboard = true;
+    btn.click();
+  });
+  // Leaving the page must not drop a removal that is still inside its undo window; hidden tab pauses countdown.
+  document.addEventListener("visibilitychange", () => {
+    const node = document.getElementById("helvyxToast");
+    if (document.hidden) {
+      if (node) setToastPaused(node, true);
+      commitPendingUndo();
+    } else if (node && !node.matches(":hover") && !node.contains(document.activeElement)) {
+      setToastPaused(node, false);
+    }
+  });
   window.addEventListener("pagehide", commitPendingUndo);
 
   // The small engraved drawing of an empty page: one per screen. It follows the theme.
@@ -301,11 +435,7 @@
     const trigger = event.target.closest?.(".rollmenu-trigger");
     if (!trigger) return;
     const menu = trigger.closest(".rollmenu");
-    const open = menu.dataset.open !== "true";
-    menu.dataset.open = String(open);
-    trigger.setAttribute("aria-expanded", String(open));
-    menu.querySelector(".rollmenu-panel").inert = !open;
-    state.openRolls[open ? "add" : "delete"](menu.dataset.roll);
+    toggleRollmenu(menu, menu.dataset.open !== "true");
   });
 
   // ---------- Reload cooldown: one 30 s window for every "reload the sources" gesture ----------
@@ -418,7 +548,7 @@
   }, true);
   document.addEventListener("click", (event) => {
     document.querySelectorAll(`:is(${POPOVER_MENUS})[open]`).forEach((menu) => {
-      if (!menu.contains(event.target)) menu.open = false;
+      if (!menu.contains(event.target)) closePopoverMenu(menu);
     });
   });
   document.addEventListener("keydown", (event) => {
@@ -426,7 +556,7 @@
     const menu = event.target.closest?.(`:is(${POPOVER_MENUS})[open]`) || document.querySelector(`:is(${POPOVER_MENUS})[open]`);
     if (!menu) return;
     event.preventDefault(); // keep an enclosing <dialog> open
-    menu.open = false;
+    closePopoverMenu(menu);
     menu.querySelector(":scope > summary")?.focus();
   });
 

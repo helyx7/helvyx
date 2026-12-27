@@ -621,6 +621,7 @@
     if (state.pendingAction?.id === id && state.pendingAction.action === action) return;
     commitPendingAction();
     const task = state.taskIndex.get(id);
+    const label = action === "complete" && task?.title ? t("Terminée : {0}", [task.title]) : TASK_MESSAGES[action];
     const entry = { id, action, until: Date.now() + UNDO_DELAY, before: task ? taskStamp(task) : null };
     storeDecision(entry);
     state.pendingAction = { id, action, entry, timer: setTimeout(() => commitPendingAction(), UNDO_DELAY) };
@@ -629,11 +630,12 @@
       row.classList.add("is-completing");
       row.querySelector("button.task-mark")?.classList.add("is-popping");
     });
-    if (rows.length) setTimeout(hidePendingRows, 250); // lets the check pop and the row fade (--dur) before it goes
+    if (rows.length) hidePendingRowsWithMotion(); // motion.js hides the row once row-leave ends
     else hidePendingRows();
-    toast(TASK_MESSAGES[action], {
+    toast(label, {
+      key: `task-${action}`,
       label: t("Annuler"),
-      run: () => {
+      run: (viaKeyboard = false) => {
         // Past the delay another window may have sent it, even if this page's timer is late (the computer slept).
         if (state.pendingAction?.id !== id || Date.now() >= state.pendingAction.entry.until) {
           toast(t("Trop tard : l’action est déjà envoyée."));
@@ -643,6 +645,12 @@
         state.pendingAction = null;
         forgetDecision(id);
         hidePendingRows();
+        const returned = document.querySelector(`#pageView .task-row[data-task-id="${id}"]`);
+        if (returned) {
+          returned.classList.add("is-focused");
+          if (viaKeyboard) returned.querySelector("button, .task-title")?.focus({ preventScroll: true });
+          setTimeout(() => returned.classList.remove("is-focused"), 1000);
+        }
         toast(t("Action annulée. Rien n’a changé."));
       },
     });

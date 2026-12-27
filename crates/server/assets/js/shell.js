@@ -279,9 +279,6 @@
     sectionObserver.observe(document.getElementById("pageView"), { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
     setupSheetDrag(document.getElementById("moreDialog"));
     setupSheetDrag(document.getElementById("taskComposer"));
-    document.getElementById("pageView").addEventListener("animationend", (event) => {
-      if (event.target === event.currentTarget) event.target.classList.remove(...VIEW_ENTER);
-    });
     document.getElementById("taskComposer").addEventListener("cancel", () => {});
     if (!state.networkListeners) {
       bindShortcuts();

@@ -42,9 +42,9 @@
       <ul class="checklist" id="checklistItems">${items.map((item, index) => `<li data-check-id="${Number(item.id)}">
         <label class="check"><input type="checkbox" ${item.done ? "checked" : ""} data-check-toggle="${Number(item.id)}"><span>${esc(item.text)}</span></label>
         <span class="checklist-tools">
-          <button class="btn btn-icon btn-quiet" type="button" data-check-move="${Number(item.id)}" data-dir="-1" ${index === 0 ? "disabled" : ""} aria-label="${t("Monter « {0} »", [esc(item.text)])}">${icons.chevronUp}<span>${t("Monter")}</span></button>
-          <button class="btn btn-icon btn-quiet" type="button" data-check-move="${Number(item.id)}" data-dir="1" ${index === items.length - 1 ? "disabled" : ""} aria-label="${t("Descendre « {0} »", [esc(item.text)])}">${icons.chevronDown}<span>${t("Descendre")}</span></button>
-          <button class="btn btn-icon btn-quiet" type="button" data-check-remove="${Number(item.id)}" aria-label="${t("Supprimer « {0} »", [esc(item.text)])}">${icons.close}<span>${t("Supprimer")}</span></button>
+          ${iconButton("chevronUp", t("Monter"), { ariaLabel: t("Monter « {0} »", [item.text]), attrs: `data-check-move="${Number(item.id)}" data-dir="-1"${index === 0 ? " disabled" : ""}` })}
+          ${iconButton("chevronDown", t("Descendre"), { ariaLabel: t("Descendre « {0} »", [item.text]), attrs: `data-check-move="${Number(item.id)}" data-dir="1"${index === items.length - 1 ? " disabled" : ""}` })}
+          ${iconButton("close", t("Supprimer"), { ariaLabel: t("Supprimer « {0} »", [item.text]), attrs: `data-check-remove="${Number(item.id)}"` })}
         </span>
       </li>`).join("")}</ul>
       <div class="checklist-add" id="checklistAdd"><label class="visually-hidden" for="checklistNew">${t("Nouvel élément")}</label><input id="checklistNew" maxlength="200" placeholder="${t("Ajouter un élément…")}" autocomplete="off" enterkeyhint="done"><button class="btn btn-small" type="button" data-check-add>${icons.add}<span>${t("Ajouter")}</span></button></div>
@@ -63,7 +63,7 @@
     sheet.innerHTML = `<form class="sheet-panel editor-form" novalidate>
       <header class="sheet-head">
         <div class="sheet-head-copy"><p class="sheet-status">${status}</p>${title}</div>
-        <button class="btn btn-icon btn-quiet" type="button" data-close aria-label="${t("Fermer")}">${icons.close}<span>${t("Fermer")}</span></button>
+        ${iconButton("close", t("Fermer"), { attrs: "data-close" })}
       </header>
       <div class="sheet-body">${body}</div>
       <footer class="sheet-foot">${foot}</footer>
@@ -340,10 +340,10 @@
       if (action === "reopen") {
         try {
           await api(`/api/tasks/${task.id}/action`, { method: "POST", body: JSON.stringify({ action: "reopen" }) });
+          sheet.addEventListener("close", () => onMotionEnd(sheet, () => openTaskDetail(task.id)), { once: true });
           sheet.close();
           toast(t("Tâche rouverte."));
           refresh({ quiet: true });
-          setTimeout(() => openTaskDetail(task.id), 300);
         } catch (failure) {
           error.textContent = failure.message;
         }

@@ -400,7 +400,7 @@
     dialog.className = "shortcut-sheet";
     dialog.setAttribute("aria-labelledby", "shortcutTitle");
     dialog.innerHTML = `<div class="dialog-panel">
-      <header class="dialog-head"><div><h2 id="shortcutTitle">${t("Raccourcis clavier")}</h2><p>${t("Valables partout, sauf quand tu écris dans un champ.")}</p></div><button class="btn btn-icon btn-quiet" type="button" data-close aria-label="${t("Fermer")}">${icons.close}<span>${t("Fermer")}</span></button></header>
+      <header class="dialog-head"><div><h2 id="shortcutTitle">${t("Raccourcis clavier")}</h2><p>${t("Valables partout, sauf quand tu écris dans un champ.")}</p></div>${iconButton("close", t("Fermer"), { attrs: "data-close" })}</header>
       <div class="dialog-body shortcut-body">
         <section class="shortcut-group"><h3>${t("Partout")}</h3>
           <dl class="shortcut-list">

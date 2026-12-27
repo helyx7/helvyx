@@ -193,19 +193,22 @@ The mark is a slab H on an ink square, with a red sun on its bar. The app, `crat
 
 ## 7. Motion
 
-| Token | Value | Used for |
-|---|---|---|
-| `--t-touch` | 120 ms | hover, press, tick |
-| `--t-out` | 160 ms | anything that leaves |
-| `--t-in` | 240 ms | anything that arrives |
-| `--t-sheet` | 360 ms, `--e-sheet` | a sheet or the new-task panel |
-| `--t-ink` | 520 ms | ink stroke, theme change |
+All motion tokens and styles live in `crates/server/assets/css/w6-motion.css`, and `crates/server/assets/js/motion.js` is the single module that starts, ends or cancels a movement.
 
-- One curve, `--e-in`, for arriving and leaving: it starts fast, so closing never feels late.
-- A button gives way under the finger (scale .97). A pane fills with a 6 px rise only when the user chose the row.
-- A page change is a fade with a 12 px slide. It follows the order of the index: to the right for a later page, to the left for an earlier one.
+| Movement | In | Out | Used for |
+|---|---|---|---|
+| `press` (`--t-press-in` / `--t-press-out`) | 90 ms | 160 ms | every button, tab, row and tick at pointer down, Enter or Space (`scale(.97)` or 1–2 px) |
+| `stretch` (`--t-stretch-in` / `--t-stretch-out`) | 200 ms | 140 ms | icon-only button reveals its accessible name after 80 ms hover, at once on focus, or for 900 ms on touch |
+| `page` (`--t-page-in` / `--t-page-out`) | 260 ms | 120 ms | screen content fades and slides 12 px on an opaque surface; header and menu stand still |
+| `panel` (`--t-panel-in` / `--t-panel-out`) | 280 ms | 200 ms | menu, folding panel and details |
+| `sheet` (`--t-sheet-in` / `--t-sheet-out`) | 280 ms | 180 ms | centered modal rectangle (480 px short, 720 px form/detail) with fixed 12 px blurred backdrop |
+| `whoosh` (`--t-whoosh`) | 320 ms | 320 ms | Agenda day/period strip and layout morph (Month, Week, Day, List) |
+| `row` (`--t-row-in` / `--t-row-out`) | 240 ms | 200 ms | a line added, finished, removed or undone |
+
+- Curves: arrive `--e-in: cubic-bezier(.22, 1, .36, 1)`, leave `--e-out: cubic-bezier(.4, 0, 1, 1)`, move `--e-move: cubic-bezier(.65, 0, .35, 1)`.
+- Theme change fades over `--t-theme` (240 ms) without a blank, white or red wipe.
 - Animate only `transform`, `opacity` and `clip-path`. Nothing loops or bounces. Background refreshes never animate.
-- `prefers-reduced-motion` and the switch in Réglages set every `--t-*` token to 0 s, and everything still works. So a duration is always a token, never a number.
+- `prefers-reduced-motion` and the switch in Réglages set every `--t-*` token to 0 s via `prefersReduced()` in `motion.js`, and everything still works. So a duration is always a token, never a number.
 
 ## 8. Do and do not
 

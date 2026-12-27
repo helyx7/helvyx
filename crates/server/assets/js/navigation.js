@@ -1,14 +1,3 @@
-  // A dialog built on demand leaves the DOM once its CSS exit motion is over (280 ms at most).
-  function removeDialogOnClose(dialog) {
-    dialog.addEventListener("close", async () => {
-      await Promise.race([
-        Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished)),
-        new Promise((resolve) => setTimeout(resolve, 280)),
-      ]);
-      if (!dialog.open) dialog.remove();
-    }, { once: true });
-  }
-
   const PHONE = window.matchMedia("(max-width: 767px)");
 
   // History: one entry per page, plus one per opened layer (dialog, sheet, open note or document, settings
@@ -66,23 +55,21 @@
     settleHistory(); // Forward onto the entry of a closed layer goes straight back to its page
   });
 
-  // Every modal dialog: a visible Retour button on the phone, and a history entry.
-  const nativeShowModal = HTMLDialogElement.prototype.showModal;
-  HTMLDialogElement.prototype.showModal = function showModal() {
-    nativeShowModal.call(this);
-    if (!this.querySelector(":scope [data-phone-back]")) {
+  // Every modal dialog: a visible Retour button on the phone, and a history entry. Called by motion.js when open changes.
+  function prepareDialogOpen(dialog) {
+    if (!dialog.querySelector(":scope [data-phone-back]")) {
       const back = document.createElement("button");
       back.type = "button";
       back.className = "btn btn-quiet phone-back";
       back.dataset.phoneBack = "";
       back.textContent = t("Retour");
-      back.addEventListener("click", () => this.close());
-      const head = this.querySelector(".sheet-head, .dialog-head, .task-form-head, .palette-head");
-      (head || this.firstElementChild || this).prepend(back);
+      back.addEventListener("click", () => dialog.close());
+      const head = dialog.querySelector(".sheet-head, .dialog-head, .task-form-head, .palette-head");
+      (head || dialog.firstElementChild || dialog).prepend(back);
     }
-    const drop = pushBackLayer(() => { if (this.open) this.close(); }, this);
-    this.addEventListener("close", drop, { once: true });
-  };
+    const drop = pushBackLayer(() => { if (dialog.open) dialog.close(); }, dialog);
+    dialog.addEventListener("close", drop, { once: true });
+  }
 
   // An open note, document or settings section of the current page: the same history entry, while its
   // own Back button is visible (phone and narrow layouts only; at any width for a day opened from Mois).
@@ -163,22 +150,6 @@
     viewport.addEventListener("resize", update);
     document.addEventListener("focusin", update); // a sheet can open with the keyboard already up: no resize then
     document.addEventListener("close", update, true); // <dialog> close does not bubble
-  }
-
-  // View switch asked by the user: the class goes on with the new content, not on the old view while it loads.
-  // Background refreshes never come here, so they never animate.
-  const VIEW_ENTER = ["view-enter", "view-enter-left", "view-enter-right"];
-  let viewEnterObserver = null;
-  function animateViewSwitch(from, to) {
-    const page = document.getElementById("pageView");
-    viewEnterObserver?.disconnect();
-    page.classList.remove(...VIEW_ENTER);
-    const step = Math.sign(VIEWS.indexOf(to) - VIEWS.indexOf(from));
-    viewEnterObserver = new MutationObserver((_, observer) => {
-      observer.disconnect();
-      page.classList.add(step > 0 ? "view-enter-right" : step < 0 ? "view-enter-left" : "view-enter");
-    });
-    viewEnterObserver.observe(page, { childList: true });
   }
 
   // A page change asked by the user (or the app): it adds one history entry, except for the first page
