@@ -88,7 +88,7 @@
       button.type = "button";
       button.className = "btn btn-small doc-zoom-toggle";
       button.textContent = t("Agrandir l’image");
-      body.closest(".knowledge-doc").querySelector(".doc-viewer-actions > .btn-quiet").before(button);
+      body.closest(".knowledge-doc").querySelector(".doc-viewer-actions").append(button);
       const toggle = () => { button.textContent = zoom.classList.toggle("is-zoomed") ? t("Réduire l’image") : t("Agrandir l’image"); };
       button.addEventListener("click", toggle);
       zoom.addEventListener("click", toggle);
@@ -163,27 +163,23 @@
   const docFold = (label, html) => `<details class="fold doc-fold" ${PHONE.matches ? "" : "open"}><summary>${label}</summary>${html}</details>`;
   PHONE.addEventListener("change", () => { if (!PHONE.matches) document.querySelectorAll(".doc-fold").forEach((fold) => { fold.open = true; }); });
 
-  // Table of contents from h1–h3; [[wikilinks]] open the note or document they name.
+  // Table of contents from h1–h3, in the details panel; [[wikilinks]] open the note or document they name.
   function wireDocMarkdown(body) {
     const rendered = body.querySelector(".doc-rendered");
     const headings = [...rendered.querySelectorAll("h1, h2, h3")];
     const properties = rendered.querySelector(":scope > .properties");
     if (properties) properties.outerHTML = docFold(t("Propriétés"), properties.outerHTML);
-    if (headings.length > 1) {
-      const nav = document.createElement("nav");
-      nav.className = "doc-toc";
-      nav.setAttribute("aria-label", t("Sommaire du document"));
-      nav.innerHTML = docFold(t("Sommaire"), '<div class="doc-toc-links"></div>');
-      const links = nav.querySelector(".doc-toc-links");
+    const slot = document.getElementById("docContents"); // in the details panel
+    if (headings.length > 1 && slot) {
+      slot.innerHTML = `<nav class="doc-contents" aria-label="${t("Sommaire du document")}"><h3>${t("Sommaire")}</h3></nav>`;
       headings.forEach((heading, index) => {
         heading.id = `doc-h-${index}`;
         const link = document.createElement("a");
         link.href = `#doc-h-${index}`;
         link.className = `doc-toc-${heading.tagName.toLowerCase()}`;
         link.textContent = heading.textContent;
-        links.appendChild(link);
+        slot.firstElementChild.appendChild(link);
       });
-      rendered.before(nav);
     }
   }
 

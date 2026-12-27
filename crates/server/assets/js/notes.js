@@ -1,5 +1,5 @@
   // ---------- Notes: Markdown editor, preview, tags, pin, search (#26) ----------
-  // The list is on the left; the open note on the right (phone: one or the other). Edits save by themselves.
+  // Three panels: the list, the text, the details of the note (phone: the list, or the note). Edits save by themselves.
   const notesUI = { notes: [], tags: [], active: null, q: "", tag: "", sort: "updated", searchSort: "", settings: { sort: "updated", template: "" }, saveTimer: null, previewTimer: null, drafts: new Map(), server: new Map(), saves: new Map(), clock: 0, listed: 0, base: null, retries: 0, tagError: "", tab: "preview", filter: "all", category: "", doc: null, docs: [], docMatches: new Map(), events: [] };
 
   const noteTags = (note) => { try { return JSON.parse(note.tags || "[]"); } catch { return []; } };
@@ -347,7 +347,7 @@
 
   // Paints the editor again without moving the cursor or the scroll.
   function keepCursor(paint) {
-    const field = document.activeElement?.closest?.(".note-editor") ? document.activeElement : null;
+    const field = document.activeElement?.closest?.(".note-editor, #noteDetails") ? document.activeElement : null;
     const { id: name, selectionStart, selectionEnd } = field || {};
     const top = document.getElementById("noteBody")?.scrollTop;
     paint();

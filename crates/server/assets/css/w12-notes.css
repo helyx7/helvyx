@@ -1,1 +1,109 @@
-/* Notes & Docs: folding panels. */
+/* Notes & Docs: three panels. The list, the text, the details; the two side ones roll away (js/knowledge.js).
+   data-list and data-details say "open" or "closed". The space changes at once, only the panel that arrives moves. */
+.notes-layout { --bar: 60px; --slides-over: 0; gap: 0; }
+.notes-list, .notes-center, .notes-body { min-width: 0; }
+.notes-list { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-3); }
+
+/* ---------- Left: one search field, one button, the rows ---------- */
+.notes-find { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
+.notes-find .search-bar { position: relative; top: 0; margin: 0; padding: 0; }
+.notes-find .btn { gap: var(--space-2); }
+.notes-filter-count { font-variant-numeric: lining-nums tabular-nums; font-weight: 600; }
+.notes-find .btn[aria-expanded="true"] { background: var(--hover); }
+.notes-active { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.notes-active .btn { max-width: 100%; gap: var(--space-2); }
+.notes-active .btn > span { min-width: 0; overflow-wrap: anywhere; }
+.notes-active svg { flex: none; width: 16px; height: 16px; }
+.notes-filter-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--card); }
+.notes-filter-panel > div:has(> .docs-filters:empty) { display: none; }
+.notes-filter-panel h3, .notes-filter-panel .docs-sort { color: var(--ink2); font: 500 14px/20px var(--font); }
+.notes-filter-panel h3 { margin: 0; }
+.notes-filter-panel .filter-tab { overflow-wrap: anywhere; text-align: start; }
+.notes-filter-panel .docs-sort select { flex: 1; min-width: 0; min-height: var(--tap); }
+.notes-filter-panel .rollmenu { border-bottom: 0; }
+
+/* ---------- Middle: the bar, the title, the text ---------- */
+.notes-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--bar); padding-block: var(--space-2); background: var(--leaf); }
+.notes-bar-item { display: contents; }
+.notes-bar .note-status { flex: 1 1 120px; min-width: 0; margin: 0; font: 13px/18px var(--font); overflow: visible; overflow-wrap: anywhere; white-space: normal; }
+.panel-toggle { flex: none; gap: var(--space-1); }
+.panel-toggle svg { width: 18px; height: 18px; transition: transform var(--t-touch) var(--e-in); }
+#noteDetailsToggle { margin-inline-start: auto; }
+.notes-layout[data-list="closed"] #notesListToggle svg, .notes-layout[data-details="closed"] #noteDetailsToggle svg { transform: rotate(180deg); }
+.notes-body { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.notes-main > .note-editor[data-id] { display: flex; flex-direction: column; min-width: 0; }
+.note-editor > :is(#noteConflict, #noteWaiting):empty { display: none; }
+.notes-main > .knowledge-doc { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
+.notes-main > .knowledge-doc > .doc-viewer-head { padding: 0; border: 0; border-radius: 0; background: none; }
+.notes-main > .knowledge-doc > .doc-viewer-body { padding: 0; border: 0; background: none; }
+.notes-main :is(a, button, summary, input, textarea, h1, h2, h3) { scroll-margin-top: calc(var(--stick) + var(--bar) + 12px); }
+
+/* ---------- Right: the details ---------- */
+.notes-details { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-4); min-width: 0; padding: var(--space-5); border: 1px solid var(--line); border-radius: var(--r-card); background: var(--card); overflow-y: auto; overscroll-behavior: contain; }
+.notes-details:focus { outline: 0; }
+.notes-layout:not(.has-active) .notes-details, .notes-layout[data-details="closed"] .notes-details { display: none; }
+.notes-details-title { margin: 0; font: var(--h3); }
+.notes-details h3 { margin: 0 0 var(--space-2); font: 500 16px/24px var(--font); }
+.notes-details :is(.pane-facts, .doc-related) { margin: 0; }
+.notes-details .doc-related li { padding: var(--space-2) 0; border: 0; border-bottom: 1px solid var(--line); background: none; }
+.notes-details .note-backlinks { margin: 0; padding: 0; border: 0; }
+.notes-details .note-backlink { width: 100%; padding-inline: 0; overflow-wrap: anywhere; }
+.notes-details .link-chip { max-width: 100%; min-height: var(--tap); }
+.notes-details #docContents:empty { display: none; }
+.notes-details-actions { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.doc-contents a { display: flex; align-items: center; min-height: var(--tap); padding-block: var(--space-2); border-bottom: 1px solid var(--line); color: var(--ink2); font: 14px/20px var(--font); overflow-wrap: anywhere; text-decoration: none; }
+.doc-contents a:is(:hover, :focus-visible) { color: var(--ink); text-decoration: underline; }
+.doc-contents .doc-toc-h2 { padding-inline-start: var(--space-3); } .doc-contents .doc-toc-h3 { padding-inline-start: var(--space-6); }
+
+/* ---------- Phone: the list, then the item. The details come from the bottom ---------- */
+@media (max-width: 767px) {
+  .page-head:has(+ .notes-layout.has-active) { display: none; }
+  .notes-layout.has-active > .notes-list, .notes-layout:not(.has-active) > .notes-center, #notesListToggle { display: none; }
+  .notes-layout { --slides-over: 1; }
+  .notes-layout[data-details] #noteDetailsToggle svg { transform: rotate(90deg); } .notes-layout[data-details="closed"] #noteDetailsToggle svg { transform: rotate(-90deg); }
+  .notes-details { position: fixed; z-index: 41; inset: auto 0 0; max-height: 70dvh; padding-bottom: calc(var(--space-5) + var(--safe-bottom)); border-width: 1px 0 0; border-radius: var(--r-card) var(--r-card) 0 0; background: var(--raised); --from: 0 100%; }
+  .notes-layout.has-active[data-details="open"]::after { content: ""; position: fixed; z-index: 40; inset: 0; background: var(--veil); }
+}
+
+/* ---------- Tablet and up: the list beside the text. The details lie over the text, under the bar ---------- */
+@media (min-width: 768px) {
+  .notes-layout { grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); column-gap: 24px; }
+  .notes-layout[data-list="closed"] { grid-template-columns: minmax(0, 1fr); }
+  .notes-layout[data-list="closed"] > .notes-list { display: none; }
+  .notes-list { position: sticky; top: calc(var(--stick) + 8px); max-height: calc(100dvh - var(--stick) - 24px); padding: var(--space-2) var(--space-4) var(--space-6) var(--space-1); border-inline-end: 1px solid var(--line); overflow-y: auto; overscroll-behavior: contain; }
+  .notes-bar { position: sticky; z-index: 3; top: var(--stick); }
+  .notes-details { position: sticky; z-index: 2; top: calc(var(--stick) + var(--bar)); max-height: calc(100dvh - var(--stick) - var(--bar) - 16px); --from: 16px 0; } /* less than the gutter: nothing leaves the page */
+}
+@media (min-width: 768px) and (max-width: 1199px) {
+  .notes-layout { --slides-over: 1; }
+  /* The state of the save has its own line: its words change, the buttons do not move. */
+  .notes-layout[data-kind="note"] { --bar: 88px; } .notes-bar .note-status { order: 1; flex-basis: 100%; }
+  .notes-main, .notes-details { grid-area: 1 / 1; }
+  .notes-details { justify-self: end; width: min(360px, 100%); background: var(--raised); }
+}
+
+/* ---------- Desktop: three panels ---------- */
+@media (min-width: 1200px) {
+  .notes-layout { grid-template-columns: 340px minmax(0, 1fr); column-gap: 32px; }
+  .notes-layout.has-active[data-details="open"] .notes-body { grid-template-columns: minmax(0, 1fr) 300px; column-gap: 32px; }
+  /* Text stays at 65 characters: on a very wide screen its details stay beside it. A PDF, an image or a table takes the room. */
+  .notes-layout:is([data-kind="note"], [data-kind="markdown"], [data-kind="word"]) > .notes-center { max-width: 1120px; }
+  .notes-details-title { display: none; }
+}
+@media (min-width: 1800px) {
+  .notes-layout { grid-template-columns: 420px minmax(0, 1fr); column-gap: 40px; }
+  .notes-layout.has-active[data-details="open"] .notes-body { grid-template-columns: minmax(0, 1fr) 380px; column-gap: 40px; }
+}
+
+/* A panel arrives with transform and opacity. One that lies over the text also leaves with them. */
+.notes-details { translate: none; transition: opacity var(--t-in) var(--e-in), translate var(--t-in) var(--e-in); }
+.notes-list { transition: opacity var(--t-in) var(--e-in), translate var(--t-in) var(--e-in); }
+.notes-filter-panel { transition: opacity var(--t-in) var(--e-in), translate var(--t-in) var(--e-in); }
+@starting-style { .is-rolling .notes-details { opacity: 0; translate: var(--from); } }
+@media (min-width: 768px) { @starting-style { .is-rolling > .notes-list { opacity: 0; translate: -24px 0; } } }
+@starting-style { .notes-filter-panel { opacity: 0; translate: 0 -8px; } }
+@media (max-width: 1199px) {
+  .notes-details { transition: opacity var(--t-out) var(--e-out), translate var(--t-out) var(--e-out), display var(--t-out) allow-discrete; }
+  .notes-layout.has-active[data-details="open"] .notes-details { transition-duration: var(--t-in); }
+  .notes-layout[data-details="closed"] .notes-details { opacity: 0; translate: var(--from); }
+}
