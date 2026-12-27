@@ -4,6 +4,8 @@
 pub const APP_JS: &str = concat!(
     include_str!("../assets/js/core.js"),
     include_str!("../assets/js/i18n.js"),
+    include_str!("../assets/js/i18n-notes.js"),
+    include_str!("../assets/js/i18n-stats.js"),
     include_str!("../assets/js/shell.js"),
     include_str!("../assets/js/navigation.js"),
     include_str!("../assets/js/shared.js"),

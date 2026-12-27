@@ -336,28 +336,40 @@ async fn the_reminder_and_the_digest_use_the_same_instant() {
     );
 }
 
-/// Sundays 20:00 in New York are Mondays in Zurich: one hour in each week, not two in the first.
+/// Sundays 20:00 in New York are Mondays in Zurich: one hour on each Monday, none on the Sundays.
 #[tokio::test]
-async fn statistics_count_each_occurrence_in_its_own_week() {
+async fn statistics_count_each_occurrence_on_its_own_day() {
     let app = App::with(calendar(&["UID:sunday\r\nSUMMARY:Class\r\n\
         DTSTART;TZID=America/New_York:20270103T200000\r\n\
         DTEND;TZID=America/New_York:20270103T210000\r\n\
         RRULE:FREQ=WEEKLY;BYDAY=SU;COUNT=2\r\n"]))
     .await;
-    let stats = helvyx_core::stats::compute(&app.state.pool, ZURICH, utc(1, 13, 12, 0), &|_| None)
-        .await
-        .unwrap();
-    let weeks: Vec<(String, f64)> = stats
-        .courses
-        .weeks
-        .into_iter()
-        .filter(|w| w.hours > 0.0)
-        .map(|w| (w.week_start, w.hours))
+    // The page gives the hours of seven days: from Sunday 3 January, then from Sunday 10.
+    let mut days = Vec::new();
+    for sunday in [3, 10] {
+        let now = utc(1, sunday, 12, 0);
+        let period = helvyx_core::stats::Period::Days7;
+        let stats = helvyx_core::stats::compute(&app.state.pool, ZURICH, now, period, &|_| None)
+            .await
+            .unwrap();
+        days.extend(
+            stats
+                .coming
+                .days
+                .value
+                .into_iter()
+                .map(|d| (d.day.to_string(), d.hours)),
+        );
+    }
+    let expected: Vec<(String, f64)> = (3..17)
+        .map(|day| {
+            (
+                format!("2027-01-{day:02}"),
+                if day == 4 || day == 11 { 1.0 } else { 0.0 },
+            )
+        })
         .collect();
-    assert_eq!(
-        weeks,
-        [("2027-01-04".into(), 1.0), ("2027-01-11".into(), 1.0)]
-    );
+    assert_eq!(days, expected);
 }
 
 #[tokio::test]

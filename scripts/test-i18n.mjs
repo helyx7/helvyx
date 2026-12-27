@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-// Every French text the page can show has an English line in i18n.js, and no line is left unused.
+// Every French text the page can show has an English line in i18n.js or i18n-*.js, and no line is left unused.
 // Reads the literals given to t("…") and plural(n, "…"); French itself needs no dictionary.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const dir = join(import.meta.dirname, "../crates/server/assets/js");
 const text = Object.fromEntries(readdirSync(dir).filter((name) => name.endsWith(".js")).map((name) => [name, readFileSync(join(dir, name), "utf8")]));
-const EN = new Function(`${text["i18n.js"].match(/const EN = \{[\s\S]*?\n  \};/)[0]} return EN;`)();
+// The dictionary is i18n.js, then one i18n-<screen>.js per group of screens: read here as one file.
+for (const name of Object.keys(text).filter((name) => name.startsWith("i18n-"))) { text["i18n.js"] += text[name]; delete text[name]; }
+const EN = new Function("readPref", `${text["i18n.js"]} return EN;`)();
 const page = Object.entries(text).filter(([name]) => name !== "i18n.js");
 
 const string = `"(?:[^"\\\\]|\\\\.)*"`;

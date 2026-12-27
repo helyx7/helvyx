@@ -96,9 +96,9 @@ function motion() {
   return faults;
 }
 
-// i18n.js is left out: its French lines are the texts of the other files (test-i18n.mjs), the rest is English.
+// i18n*.js are left out: their French lines are the texts of the other files (test-i18n.mjs), the rest is English.
 function tone() {
-  const pages = readdirSync(join(assets, "js")).filter((name) => name.endsWith(".js") && name !== "i18n.js").map((name) => [`js/${name}`, strings(read(`js/${name}`))]);
+  const pages = readdirSync(join(assets, "js")).filter((name) => name.endsWith(".js") && !name.startsWith("i18n")).map((name) => [`js/${name}`, strings(read(`js/${name}`))]);
   const setup = read("setup.html").replace(/<!--[^]*?-->/g, blank).replace(/(<script\b[^>]*>)([^]*?)(<\/script>)/g, (all, open, script, close) => open + strings(script) + close);
   return [...pages, ["setup.html", setup]].flatMap(([name, text]) =>
     [...text.matchAll(/(?<![\p{L}\p{N}_$]|rendez-)(?:vous|votre|vos)(?![\p{L}\p{N}_$])/giu)].map((found) => `${name}:${line(text, found.index)}: « ${found[0]} », write with « tu »`));

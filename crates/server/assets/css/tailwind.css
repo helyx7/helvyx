@@ -7,6 +7,8 @@
 @import "./w6-pages.css" layer(almanach);
 @import "./w6-graphics.css" layer(almanach);
 @import "./w6-motion.css" layer(almanach);
+@import "./w12-notes.css" layer(almanach);
+@import "./w12-stats.css" layer(almanach);
 @import "tailwindcss/utilities" layer(utilities) source(none);
 @source "../js/*.js";
 @source "../../src/dashboard.html";

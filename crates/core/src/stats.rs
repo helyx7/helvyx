@@ -1,635 +1,494 @@
-//! Statistiques: read-only aggregates for the Statistiques view.
+//! Statistiques: read-only aggregates, computed from the tables at request time. Nothing is stored.
 //!
-//! Every number is computed from existing tables at request time. Nothing is
-//! stored or cached. Weeks start on Monday, and days follow the calendar
-//! timezone from the configuration.
+//! Each figure has one definition, written in `docs/domain/statistics.md`. A figure over days says which
+//! ones ([`Figure`], both included, in the calendar timezone); a figure as of now says its instant ([`Now`]).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use anyhow::{Result, anyhow};
-use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use serde::Serialize;
 use sqlx::PgPool;
 
 use crate::recurrence::{RRule, is_excluded, parse_exdates, series_tz, to_utc};
-use crate::stamp::Stamp;
-use crate::task::TaskStatus;
 
-/// Weeks of completed tasks shown, the current week included.
-pub const DONE_WEEKS: i64 = 8;
-/// Course weeks shown before the current week.
-pub const COURSE_WEEKS_BACK: i64 = 4;
-/// Course weeks shown after the current week.
-pub const COURSE_WEEKS_FORWARD: i64 = 4;
-/// Days of import history, the current day included.
-pub const IMPORT_DAYS: i64 = 14;
-/// Window of the average delay of done tasks.
-pub const DELAY_DAYS: i64 = 90;
-/// Window of the recent sync errors.
-pub const ERROR_DAYS: i64 = 14;
-/// Categories listed in the task breakdown.
-pub const CATEGORY_LIMIT: usize = 10;
-/// Sync errors listed.
-pub const ERROR_LIMIT: i64 = 10;
-/// Window of the "added in the last 30 days" counters.
-pub const LIBRARY_DAYS: i64 = 30;
-/// Days of the per-day task chart (`Stats::days`).
-pub const DAYS_WINDOW: i64 = 14;
-/// Days of the regularity heatmap (`Stats::heatmap`), 12 weeks.
-pub const HEATMAP_DAYS: i64 = 84;
-/// Look-back for the streak.
-pub const STREAK_WINDOW: i64 = 366;
+/// Finished tasks with a due date needed before a percentage or an average is given.
+pub const MIN_SAMPLE: i64 = 5;
+/// Days of « Qu’est-ce qui arrive ? », today included.
+pub const COMING_DAYS: i64 = 7;
 
-/// title, start, end, rrule, its zone, category, exdates.
-type CourseRow = (
-    String,
-    DateTime<Utc>,
-    Option<DateTime<Utc>>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
+/// The one period of the page: whole days, the last one is today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Period {
+    Days7,
+    Days30,
+    Weeks12,
+}
 
-/// done, due, due all day (0 or 1).
-type DoneRow = (DateTime<Utc>, Option<DateTime<Utc>>, i64);
+impl Period {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "7d" => Some(Self::Days7),
+            "30d" => Some(Self::Days30),
+            "12w" => Some(Self::Weeks12),
+            _ => None,
+        }
+    }
 
-const NO_CATEGORY: &str = "Sans catégorie";
-const NO_MODULE: &str = "Sans module";
-const NO_SOURCE: &str = "Sans source";
-const MAX_OCCURRENCES: usize = 400;
-const ERROR_MAX_CHARS: usize = 300;
+    fn name(self) -> &'static str {
+        match self {
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+            Self::Weeks12 => "12w",
+        }
+    }
+
+    fn days(self) -> i64 {
+        match self {
+            Self::Days7 => 7,
+            Self::Days30 => 30,
+            Self::Weeks12 => 84,
+        }
+    }
+}
+
+/// A value over days, both included.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Figure<T> {
+    pub value: T,
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+}
+
+/// A count at one instant.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Now {
+    pub value: i64,
+    pub at: DateTime<Utc>,
+}
 
 #[derive(Debug, Serialize)]
 pub struct Stats {
-    pub generated_at: String,
     pub timezone: String,
-    pub tasks: TaskStats,
-    pub courses: CourseStats,
-    pub imports: ImportStats,
-    pub library: LibraryStats,
-    /// Per day, oldest first, `DAYS_WINDOW` entries.
-    pub days: Vec<DayStat>,
-    /// Daily done counts, oldest first, `HEATMAP_DAYS` entries.
-    pub heatmap: Vec<DayCount>,
-    /// Totals over `DAYS_WINDOW`.
-    pub window: DoneWindow,
-    pub streak: Streak,
+    pub period: &'static str,
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    /// [`MIN_SAMPLE`], for the text that says what is missing.
+    pub min_sample: i64,
+    pub punctuality: Punctuality,
+    pub coming: Coming,
+    pub time: TimeSpent,
+    pub sources: SourceHealth,
+    /// Series whose repeat cannot be read whole: some of their hours are missing.
+    pub unread_series: i64,
 }
 
+/// « Est-ce que je suis à l’heure ? » `finished` = `on_time` + `late` + `no_due`.
 #[derive(Debug, Serialize)]
-pub struct DayStat {
-    pub day: String,
-    /// Done on this day (calendar timezone).
-    pub done: i64,
-    /// Due on this day, any non-trashed status.
-    pub planned: i64,
-    /// Due on this day, due time passed, and still open/late or done after the due time.
-    pub late: i64,
+pub struct Punctuality {
+    pub finished: Figure<i64>,
+    pub on_time: Figure<i64>,
+    pub late: Figure<i64>,
+    pub no_due: Figure<i64>,
+    /// Percent of the finished tasks with a due date. None under [`MIN_SAMPLE`].
+    pub on_time_rate: Figure<Option<i64>>,
+    /// Positive: after the due date. None under [`MIN_SAMPLE`].
+    pub average_delay_days: Figure<Option<f64>>,
+    /// Days with a finished task.
+    pub active_days: Figure<i64>,
+    pub days: Figure<Vec<DoneDay>>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct DoneWindow {
-    /// Done in the last `DAYS_WINDOW` days.
-    pub done: i64,
-    /// Of those, the ones with a due date.
-    pub with_due: i64,
-    /// Of those with a due date: done on or before the due date.
+/// The tasks finished on one day, each in one state.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DoneDay {
+    pub day: NaiveDate,
     pub on_time: i64,
+    pub late: i64,
+    pub no_due: i64,
 }
 
+/// « Qu’est-ce qui arrive ? »
 #[derive(Debug, Serialize)]
-pub struct Streak {
-    /// Consecutive days with at least one done, ending today or yesterday.
-    pub days: i64,
-    /// First day of the streak (`YYYY-MM-DD`), `None` when `days` is 0.
-    pub since: Option<String>,
+pub struct Coming {
+    pub open: Now,
+    pub overdue: Now,
+    pub due: Figure<i64>,
+    pub hours: Figure<f64>,
+    pub days: Figure<Vec<ComingDay>>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct TaskStats {
-    /// Oldest week first, `DONE_WEEKS` entries (zero weeks included).
-    pub done_per_week: Vec<WeekCount>,
-    /// Open and late tasks, overdue ones included.
-    pub open: i64,
-    /// Open tasks whose due date has passed and that are not snoozed.
-    pub overdue: i64,
-    /// Mean of `done_at - due_at` in days over the last `DELAY_DAYS`.
-    /// Positive: finished after the due date. Negative: finished early.
-    pub avg_done_delay_days: Option<f64>,
-    /// Done tasks with a due date, used for the average.
-    pub done_delay_sample: i64,
-    pub by_category: Vec<CategoryCount>,
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ComingDay {
+    pub day: NaiveDate,
+    pub due: i64,
+    pub hours: f64,
 }
 
+/// « Où passe mon temps ? » The largest first; no name for what has none.
 #[derive(Debug, Serialize)]
-pub struct WeekCount {
-    /// Monday of the week, `YYYY-MM-DD` in the calendar timezone.
-    pub week_start: String,
-    pub count: i64,
+pub struct TimeSpent {
+    pub categories: Figure<Vec<CategoryCount>>,
+    pub modules: Figure<Vec<ModuleHours>>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 pub struct CategoryCount {
-    pub category: String,
-    pub open: i64,
-    pub done: i64,
+    pub name: Option<String>,
+    pub finished: i64,
 }
 
-#[derive(Debug, Serialize)]
-pub struct CourseStats {
-    /// Oldest week first: `COURSE_WEEKS_BACK` + 1 + `COURSE_WEEKS_FORWARD` entries.
-    pub weeks: Vec<WeekHours>,
-    /// Busiest module first. `weeks` is aligned with `CourseStats::weeks`.
-    pub modules: Vec<ModuleHours>,
-    /// Series whose RRULE could not be read: counted once, not expanded.
-    pub unparsed_series: i64,
-}
-
-#[derive(Debug, Serialize)]
-pub struct WeekHours {
-    pub week_start: String,
-    pub hours: f64,
-}
-
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 pub struct ModuleHours {
-    pub module: String,
+    pub name: Option<String>,
     pub hours: f64,
-    pub weeks: Vec<f64>,
 }
 
 #[derive(Debug, Serialize)]
-pub struct ImportStats {
-    /// Oldest day first, `IMPORT_DAYS` entries (zero days included).
-    pub days: Vec<DayCount>,
-    /// Items created in the window, busiest source first.
-    pub by_source: Vec<SourceCount>,
-    /// Failed syncs in the last `ERROR_DAYS`, newest first.
-    pub errors: Vec<SyncError>,
+pub struct SourceHealth {
+    pub enabled: Now,
+    pub in_error: Now,
 }
 
-#[derive(Debug, Serialize)]
-pub struct DayCount {
-    pub day: String,
-    pub count: i64,
+/// The days of the page: the period, then the days to come. Today is in both.
+struct Days {
+    from: NaiveDate,
+    today: NaiveDate,
+    now: DateTime<Utc>,
+    tz: Tz,
 }
 
-#[derive(Debug, Serialize)]
-pub struct SourceCount {
-    pub source: String,
-    pub count: i64,
+impl Days {
+    fn period<T>(&self, value: T) -> Figure<T> {
+        Figure {
+            value,
+            from: self.from,
+            to: self.today,
+        }
+    }
+
+    fn coming<T>(&self, value: T) -> Figure<T> {
+        Figure {
+            value,
+            from: self.today,
+            to: self.today + Duration::days(COMING_DAYS - 1),
+        }
+    }
+
+    fn now(&self, value: i64) -> Now {
+        Now {
+            value,
+            at: self.now,
+        }
+    }
+
+    /// Index of today, from the first day of the period.
+    fn today_index(&self) -> usize {
+        (self.today - self.from).num_days() as usize
+    }
+
+    fn midnight(&self, day: NaiveDate) -> Result<DateTime<Utc>> {
+        to_utc(self.tz, day.and_time(NaiveTime::MIN))
+            .ok_or_else(|| anyhow!("minuit introuvable pour {day}"))
+    }
 }
 
-#[derive(Debug, Serialize)]
-pub struct SyncError {
-    pub source: String,
-    pub started_at: Stamp,
-    /// Raw error text (masked when stored); the viewer shows `friendly` first.
-    pub error: String,
-    pub friendly: crate::syncerr::Friendly,
-}
-
-#[derive(Debug, Serialize)]
-pub struct LibraryStats {
-    pub documents: i64,
-    pub documents_added: i64,
-    pub notes: i64,
-    pub notes_added: i64,
-    pub added_days: i64,
-}
-
-/// Compute every aggregate. `module_of` maps an event title to its school
-/// module label, when the server knows one; events without one fall back to
-/// their category.
+/// Compute every figure. `module_of` maps an event title to its school module, when the server knows one.
 pub async fn compute(
     pool: &PgPool,
     tz: Tz,
     now: DateTime<Utc>,
+    period: Period,
     module_of: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<Stats> {
-    let today = now.with_timezone(&tz).date_naive();
-    let this_monday = monday_of(today);
-    // One read of the done tasks: the week, delay, heatmap and streak windows are all inside it.
-    let since = midnight_utc(tz, today - Duration::days(STREAK_WINDOW - 1))?;
-    let done: Vec<DoneRow> = sqlx::query_as(
-        "SELECT done_at, due_at, due_all_day FROM tasks
-         WHERE status = 'done' AND done_at >= $1 AND trashed_at IS NULL AND purged = 0",
+    let today = local_date(now, tz);
+    let days = Days {
+        from: today - Duration::days(period.days() - 1),
+        today,
+        now,
+        tz,
+    };
+    let (punctuality, categories) = finished(pool, &days).await?;
+    let hours = hours(pool, &days, module_of).await?;
+    let (enabled, in_error): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE last_status = 'error') FROM sources WHERE enabled",
     )
-    .bind(since)
-    .fetch_all(pool)
+    .fetch_one(pool)
     .await?;
-    let (days, heatmap, window, streak) = daily(pool, tz, now, today, &done).await?;
     Ok(Stats {
-        generated_at: now.to_rfc3339(),
         timezone: tz.name().to_string(),
-        tasks: tasks(pool, tz, now, this_monday, &done).await?,
-        courses: courses(pool, tz, this_monday, module_of).await?,
-        imports: imports(pool, tz, now, today).await?,
-        library: library(pool, tz, today).await?,
-        days,
-        heatmap,
-        window,
-        streak,
+        period: period.name(),
+        from: days.from,
+        to: days.today,
+        min_sample: MIN_SAMPLE,
+        punctuality,
+        coming: coming(pool, &days, &hours.coming).await?,
+        time: TimeSpent {
+            categories: days.period(categories),
+            modules: days.period(hours.modules),
+        },
+        sources: SourceHealth {
+            enabled: days.now(enabled),
+            in_error: days.now(in_error),
+        },
+        unread_series: hours.unread_series,
     })
 }
 
-async fn tasks(
-    pool: &PgPool,
-    tz: Tz,
-    now: DateTime<Utc>,
-    this_monday: NaiveDate,
-    done: &[DoneRow],
-) -> Result<TaskStats> {
-    let first_week = this_monday - Duration::weeks(DONE_WEEKS - 1);
-    let mut per_week = vec![0i64; DONE_WEEKS as usize];
-    for (at, _, _) in done {
-        let index = (monday_of(local_date(*at, tz)) - first_week).num_days() / 7;
-        if let Ok(index) = usize::try_from(index)
-            && let Some(slot) = per_week.get_mut(index)
-        {
-            *slot += 1;
-        }
-    }
-    let done_per_week = per_week
-        .into_iter()
-        .enumerate()
-        .map(|(i, count)| WeekCount {
-            week_start: (first_week + Duration::weeks(i as i64)).to_string(),
-            count,
-        })
-        .collect();
+/// done, due, due all day (0 or 1), category.
+type DoneRow = (DateTime<Utc>, Option<DateTime<Utc>>, i64, Option<String>);
 
-    let delay_since = now - Duration::days(DELAY_DAYS);
-    let delays: Vec<f64> = done
-        .iter()
-        .filter(|(at, _, _)| *at >= delay_since)
-        .filter_map(|(at, due, all_day)| Some(delay_days(tz, (*due)?, *at, *all_day != 0)))
-        .collect();
-    let sample = delays.len() as i64;
-    let avg = (!delays.is_empty()).then(|| delays.iter().sum::<f64>() / delays.len() as f64);
-
-    let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(
-        "SELECT coalesce(NULLIF(trim(category), ''), $1) AS category,
-                count(*) FILTER (WHERE status IN ('open', 'late')) AS open,
-                count(*) FILTER (WHERE status = 'done') AS done,
-                count(*) FILTER (WHERE status IN ('open', 'late') AND due_at < $2
-                  AND (remind_at IS NULL OR remind_at <= $2)) AS overdue
-         FROM tasks
-         WHERE status IN ('open', 'late', 'done') AND trashed_at IS NULL AND purged = 0
-         GROUP BY 1",
+/// The tasks finished in the period: their state is decided here only.
+async fn finished(pool: &PgPool, days: &Days) -> Result<(Punctuality, Vec<CategoryCount>)> {
+    let rows: Vec<DoneRow> = sqlx::query_as(
+        "SELECT done_at, due_at, due_all_day, NULLIF(trim(category), '') FROM tasks
+         WHERE status = 'done' AND done_at >= $1 AND done_at < $2
+           AND trashed_at IS NULL AND purged = 0",
     )
-    .bind(NO_CATEGORY)
-    .bind(now)
+    .bind(days.midnight(days.from)?)
+    .bind(days.midnight(days.today + Duration::days(1))?)
     .fetch_all(pool)
     .await?;
-    let open: i64 = rows.iter().map(|(_, open, _, _)| open).sum();
-    let overdue: i64 = rows.iter().map(|(_, _, _, overdue)| overdue).sum();
-    let mut by_category: Vec<CategoryCount> = rows
-        .into_iter()
-        .map(|(category, open, done, _)| CategoryCount {
-            category,
-            open,
-            done,
+
+    let mut per_day: Vec<DoneDay> = days
+        .from
+        .iter_days()
+        .take(days.today_index() + 1)
+        .map(|day| DoneDay {
+            day,
+            on_time: 0,
+            late: 0,
+            no_due: 0,
         })
         .collect();
-    by_category.sort_by(|a, b| {
-        (b.open + b.done)
-            .cmp(&(a.open + a.done))
-            .then(a.category.cmp(&b.category))
-    });
-    by_category.truncate(CATEGORY_LIMIT);
+    let mut categories: HashMap<Option<String>, i64> = HashMap::new();
+    let mut total_delay = 0.0;
+    for (done, due, all_day, category) in rows {
+        let slot = &mut per_day[(local_date(done, days.tz) - days.from).num_days() as usize];
+        match due.map(|due| delay_days(days.tz, due, done, all_day != 0)) {
+            None => slot.no_due += 1,
+            Some(delay) => {
+                total_delay += delay;
+                if delay > 0.0 {
+                    slot.late += 1;
+                } else {
+                    slot.on_time += 1;
+                }
+            }
+        }
+        *categories.entry(category).or_default() += 1;
+    }
 
-    Ok(TaskStats {
-        done_per_week,
-        open,
-        overdue,
-        avg_done_delay_days: avg.map(round1),
-        done_delay_sample: sample,
-        by_category,
+    let sum = |part: fn(&DoneDay) -> i64| per_day.iter().map(part).sum::<i64>();
+    let (on_time, late, no_due) = (sum(|d| d.on_time), sum(|d| d.late), sum(|d| d.no_due));
+    let with_due = on_time + late;
+    let enough = with_due >= MIN_SAMPLE;
+    let active = per_day
+        .iter()
+        .filter(|d| d.on_time + d.late + d.no_due > 0)
+        .count() as i64;
+
+    let mut categories: Vec<CategoryCount> = categories
+        .into_iter()
+        .map(|(name, finished)| CategoryCount { name, finished })
+        .collect();
+    categories.sort_by(|a, b| {
+        b.finished
+            .cmp(&a.finished)
+            .then_with(|| by_name(&a.name, &b.name))
+    });
+
+    Ok((
+        Punctuality {
+            finished: days.period(with_due + no_due),
+            on_time: days.period(on_time),
+            late: days.period(late),
+            no_due: days.period(no_due),
+            on_time_rate: days
+                .period(enough.then(|| (on_time as f64 * 100.0 / with_due as f64).round() as i64)),
+            average_delay_days: days
+                .period(enough.then(|| round(total_delay / with_due as f64, 10.0))),
+            active_days: days.period(active),
+            days: days.period(per_day),
+        },
+        categories,
+    ))
+}
+
+/// The active tasks: overdue, or due in the days to come, never both.
+async fn coming(pool: &PgPool, days: &Days, hours: &[f64]) -> Result<Coming> {
+    let (open, overdue): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE due_at < $1) FROM tasks
+         WHERE status IN ('open', 'late') AND trashed_at IS NULL AND purged = 0",
+    )
+    .bind(days.now)
+    .fetch_one(pool)
+    .await?;
+    let due: Vec<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT due_at FROM tasks
+         WHERE status IN ('open', 'late') AND trashed_at IS NULL AND purged = 0
+           AND due_at >= $1 AND due_at < $2",
+    )
+    .bind(days.now)
+    .bind(days.midnight(days.today + Duration::days(COMING_DAYS))?)
+    .fetch_all(pool)
+    .await?;
+
+    let mut per_day: Vec<ComingDay> = days
+        .today
+        .iter_days()
+        .zip(hours)
+        .map(|(day, hours)| ComingDay {
+            day,
+            due: 0,
+            hours: round(*hours, 100.0),
+        })
+        .collect();
+    for at in &due {
+        per_day[(local_date(*at, days.tz) - days.today).num_days() as usize].due += 1;
+    }
+    Ok(Coming {
+        open: days.now(open),
+        overdue: days.now(overdue),
+        due: days.coming(due.len() as i64),
+        hours: days.coming(round(hours.iter().sum(), 100.0)),
+        days: days.coming(per_day),
     })
 }
 
-async fn courses(
-    pool: &PgPool,
-    tz: Tz,
-    this_monday: NaiveDate,
-    module_of: &(dyn Fn(&str) -> Option<String> + Sync),
-) -> Result<CourseStats> {
-    let weeks_total = COURSE_WEEKS_BACK + 1 + COURSE_WEEKS_FORWARD;
-    let first_week = this_monday - Duration::weeks(COURSE_WEEKS_BACK);
-    let from = midnight_utc(tz, first_week)?;
-    let to = midnight_utc(tz, first_week + Duration::weeks(weeks_total))?;
-    let total = weeks_total as usize;
+/// title, start, end, rrule, its zone, extra dates, category, exdates.
+type EventRow = (
+    String,
+    DateTime<Utc>,
+    DateTime<Utc>,
+    Option<String>,
+    Option<String>,
+    bool,
+    Option<String>,
+    Option<String>,
+);
 
-    // Recurring series can start long before the window: they are expanded below.
-    let rows: Vec<CourseRow> = sqlx::query_as(
-        "SELECT title, start_at, end_at, rrule, rrule_tz, category, exdates FROM events
-             WHERE hidden = 0 AND archived = 0 AND trashed_at IS NULL AND purged = 0 AND all_day = 0
-               AND start_at < $1
-               AND (rrule IS NOT NULL OR start_at >= $2)",
+struct Hours {
+    modules: Vec<ModuleHours>,
+    /// One value per day to come, today first.
+    coming: Vec<f64>,
+    unread_series: i64,
+}
+
+/// Hours of the events with a start and an end, cut at each midnight.
+async fn hours(
+    pool: &PgPool,
+    days: &Days,
+    module_of: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<Hours> {
+    let today = days.today_index();
+    let midnights = days
+        .from
+        .iter_days()
+        .take(today + COMING_DAYS as usize + 1)
+        .map(|day| days.midnight(day))
+        .collect::<Result<Vec<_>>>()?;
+    let (from, to) = (midnights[0], midnights[midnights.len() - 1]);
+
+    // Archived events stay: Helvyx archives a past event by itself after a few days.
+    let rows: Vec<EventRow> = sqlx::query_as(
+        "SELECT title, start_at, end_at, rrule, rrule_tz, has_rdate, NULLIF(trim(category), ''), exdates
+         FROM events
+         WHERE hidden = 0 AND trashed_at IS NULL AND purged = 0 AND all_day = 0
+           AND end_at > start_at AND start_at < $1
+           AND (rrule IS NOT NULL OR has_rdate OR end_at > $2)",
     )
     .bind(to)
     .bind(from)
     .fetch_all(pool)
     .await?;
 
-    let mut weeks = vec![0f64; total];
-    let mut modules: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-    let mut unparsed_series = 0i64;
-    for (title, start, end, rrule, rrule_tz, category, exdates) in rows {
-        let own_tz = series_tz(rrule_tz.as_deref(), tz);
-        let duration = end
-            .map(|end| end - start)
-            .filter(|d| *d > Duration::zero())
-            .unwrap_or_else(Duration::zero);
-        let module = module_of(&title)
-            .or_else(|| category.filter(|c| !c.trim().is_empty()))
-            .unwrap_or_else(|| NO_MODULE.to_string());
-        let starts = match rrule.as_deref().map(|r| RRule::parse(r, own_tz)) {
-            Some(Ok(rule)) => rule.occurrences(start, duration, own_tz, from, to, MAX_OCCURRENCES),
-            // An unsupported rule: the first instance only, and the page says so.
-            Some(Err(_)) => {
-                unparsed_series += 1;
-                vec![start]
-            }
-            None => vec![start],
+    let mut modules: HashMap<Option<String>, f64> = HashMap::new();
+    let mut coming = vec![0.0; COMING_DAYS as usize];
+    let mut unread_series = 0;
+    for (title, start, end, rrule, rrule_tz, has_rdate, category, exdates) in rows {
+        let own_tz = series_tz(rrule_tz.as_deref(), days.tz);
+        let rule = rrule.as_deref().map(|r| RRule::parse(r, own_tz));
+        if has_rdate || matches!(rule, Some(Err(_))) {
+            unread_series += 1;
+        }
+        let starts = match rule {
+            // An occurrence can last longer than the first one (clock change): search a little further back.
+            Some(Ok(rule)) => rule.occurrences(
+                start,
+                end - start,
+                own_tz,
+                from - Duration::hours(2),
+                to,
+                usize::MAX,
+            ),
+            // No repeat, or one that cannot be read: the first date only.
+            _ => vec![start],
         };
         let excluded = parse_exdates(exdates.as_deref());
-        let hours = duration.num_seconds() as f64 / 3600.0;
-        for occurrence in starts {
-            if occurrence < from
-                || occurrence >= to
-                || is_excluded(occurrence, false, &excluded, own_tz)
-            {
+        let module = module_of(&title).or(category);
+        for at in starts {
+            if is_excluded(at, false, &excluded, own_tz) {
                 continue;
             }
-            let index = (monday_of(local_date(occurrence, tz)) - first_week).num_days() / 7;
-            let Ok(index) = usize::try_from(index) else {
-                continue;
-            };
-            if index >= total {
-                continue;
-            }
-            weeks[index] += hours;
-            modules
-                .entry(module.clone())
-                .or_insert_with(|| vec![0.0; total])[index] += hours;
-        }
-    }
-
-    let week_hours = weeks
-        .iter()
-        .enumerate()
-        .map(|(i, hours)| WeekHours {
-            week_start: (first_week + Duration::weeks(i as i64)).to_string(),
-            hours: round2(*hours),
-        })
-        .collect();
-
-    let mut module_list: Vec<ModuleHours> = modules
-        .into_iter()
-        .map(|(module, weeks)| ModuleHours {
-            module,
-            hours: round2(weeks.iter().sum()),
-            weeks: weeks.into_iter().map(round2).collect(),
-        })
-        .filter(|m| m.hours > 0.0)
-        .collect();
-    module_list.sort_by(|a, b| b.hours.total_cmp(&a.hours).then(a.module.cmp(&b.module)));
-
-    Ok(CourseStats {
-        weeks: week_hours,
-        modules: module_list,
-        unparsed_series,
-    })
-}
-
-async fn imports(
-    pool: &PgPool,
-    tz: Tz,
-    now: DateTime<Utc>,
-    today: NaiveDate,
-) -> Result<ImportStats> {
-    let first_day = today - Duration::days(IMPORT_DAYS - 1);
-    let since = midnight_utc(tz, first_day)?;
-
-    let created: Vec<(DateTime<Utc>, Option<i64>)> = sqlx::query_as(
-        "SELECT created_at, source_id FROM items \
-         WHERE created_at >= $1 AND status NOT IN ('trashed', 'purged')",
-    )
-    .bind(since)
-    .fetch_all(pool)
-    .await?;
-    let names: HashMap<i64, String> =
-        sqlx::query_as::<_, (i64, String)>("SELECT id, name FROM sources")
-            .fetch_all(pool)
-            .await?
-            .into_iter()
-            .collect();
-
-    let mut per_day = vec![0i64; IMPORT_DAYS as usize];
-    let mut per_source: HashMap<String, i64> = HashMap::new();
-    for (at, source_id) in created {
-        let index = (local_date(at, tz) - first_day).num_days();
-        let Ok(index) = usize::try_from(index) else {
-            continue;
-        };
-        let Some(slot) = per_day.get_mut(index) else {
-            continue;
-        };
-        *slot += 1;
-        let source = source_id
-            .and_then(|id| names.get(&id).cloned())
-            .unwrap_or_else(|| NO_SOURCE.to_string());
-        *per_source.entry(source).or_insert(0) += 1;
-    }
-    let days = per_day
-        .into_iter()
-        .enumerate()
-        .map(|(i, count)| DayCount {
-            day: (first_day + Duration::days(i as i64)).to_string(),
-            count,
-        })
-        .collect();
-    let mut by_source: Vec<SourceCount> = per_source
-        .into_iter()
-        .map(|(source, count)| SourceCount { source, count })
-        .collect();
-    by_source.sort_by(|a, b| b.count.cmp(&a.count).then(a.source.cmp(&b.source)));
-
-    let error_since = now - Duration::days(ERROR_DAYS);
-    let errors: Vec<(String, String, Stamp, Option<String>)> = sqlx::query_as(
-        "SELECT s.name, s.kind, r.started_at, r.error FROM sync_runs r
-         JOIN sources s ON s.id = r.source_id
-         WHERE r.status = 'error' AND r.started_at >= $1
-         ORDER BY r.started_at DESC LIMIT $2",
-    )
-    .bind(error_since)
-    .bind(ERROR_LIMIT)
-    .fetch_all(pool)
-    .await?;
-    let errors = errors
-        .into_iter()
-        .map(|(source, kind, started_at, error)| {
-            // Explain the whole text first: cutting it could drop the words that
-            // identify the case.
-            let error = error.unwrap_or_default();
-            let mut friendly = crate::syncerr::explain(&kind, &error);
-            // Bound only what is returned; `detail` is already masked.
-            friendly.detail = friendly.detail.chars().take(ERROR_MAX_CHARS).collect();
-            SyncError {
-                source,
-                started_at,
-                error: friendly.detail.clone(),
-                friendly,
-            }
-        })
-        .collect();
-
-    Ok(ImportStats {
-        days,
-        by_source,
-        errors,
-    })
-}
-
-async fn library(pool: &PgPool, tz: Tz, today: NaiveDate) -> Result<LibraryStats> {
-    let since = midnight_utc(tz, today - Duration::days(LIBRARY_DAYS - 1))?;
-    let (documents, documents_added, notes, notes_added): (i64, i64, i64, i64) = sqlx::query_as(
-        "SELECT
-           (SELECT count(*) FROM documents),
-           (SELECT count(*) FROM documents WHERE created_at >= $1),
-           (SELECT count(*) FROM notes),
-           (SELECT count(*) FROM notes WHERE created_at >= $2)",
-    )
-    .bind(since)
-    .bind(since)
-    .fetch_one(pool)
-    .await?;
-    Ok(LibraryStats {
-        documents,
-        documents_added,
-        notes,
-        notes_added,
-        added_days: LIBRARY_DAYS,
-    })
-}
-
-/// Monday of the week containing `day`.
-/// Per-day done, planned and late counts, the heatmap, the window totals and the streak.
-async fn daily(
-    pool: &PgPool,
-    tz: Tz,
-    now: DateTime<Utc>,
-    today: NaiveDate,
-    done: &[DoneRow],
-) -> Result<(Vec<DayStat>, Vec<DayCount>, DoneWindow, Streak)> {
-    let window_first = today - Duration::days(DAYS_WINDOW - 1);
-    let due: Vec<(DateTime<Utc>, TaskStatus, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT due_at, status, done_at FROM tasks
-         WHERE due_at IS NOT NULL AND due_at >= $1
-           AND trashed_at IS NULL AND purged = 0",
-    )
-    .bind(midnight_utc(tz, window_first)?)
-    .fetch_all(pool)
-    .await?;
-
-    let mut done_per_day: BTreeMap<NaiveDate, i64> = BTreeMap::new();
-    let (mut window_done, mut with_due, mut on_time) = (0i64, 0i64, 0i64);
-    for (at, due_at, all_day) in done {
-        let day = local_date(*at, tz);
-        *done_per_day.entry(day).or_default() += 1;
-        if day >= window_first {
-            window_done += 1;
-            if let Some(due_at) = due_at {
-                with_due += 1;
-                if delay_days(tz, *due_at, *at, *all_day != 0) <= 0.0 {
-                    on_time += 1;
+            let until = end_of(start, end, at, own_tz);
+            for (day, bounds) in midnights.windows(2).enumerate() {
+                let part = until.min(bounds[1]) - at.max(bounds[0]);
+                if part <= Duration::zero() {
+                    continue;
+                }
+                let part = part.num_seconds() as f64 / 3600.0;
+                if day <= today {
+                    *modules.entry(module.clone()).or_default() += part;
+                }
+                if day >= today {
+                    coming[day - today] += part;
                 }
             }
         }
     }
 
-    let mut planned: BTreeMap<NaiveDate, i64> = BTreeMap::new();
-    let mut late: BTreeMap<NaiveDate, i64> = BTreeMap::new();
-    for (due_at, status, done_at) in due {
-        let day = local_date(due_at, tz);
-        *planned.entry(day).or_default() += 1;
-        let done_after_due = done_at.is_some_and(|d| d > due_at);
-        let open = match status {
-            TaskStatus::Open | TaskStatus::Late => true,
-            TaskStatus::Done | TaskStatus::Dismissed => false,
-        };
-        if due_at < now && (open || done_after_due) {
-            *late.entry(day).or_default() += 1;
-        }
-    }
-
-    let days = (0..DAYS_WINDOW)
-        .map(|i| {
-            let d = window_first + Duration::days(i);
-            DayStat {
-                day: d.to_string(),
-                done: done_per_day.get(&d).copied().unwrap_or(0),
-                planned: planned.get(&d).copied().unwrap_or(0),
-                late: late.get(&d).copied().unwrap_or(0),
-            }
-        })
-        .collect();
-
-    let heat_first = today - Duration::days(HEATMAP_DAYS - 1);
-    let heatmap = (0..HEATMAP_DAYS)
-        .map(|i| {
-            let d = heat_first + Duration::days(i);
-            DayCount {
-                day: d.to_string(),
-                count: done_per_day.get(&d).copied().unwrap_or(0),
-            }
-        })
-        .collect();
-
-    // Count back from today, or from yesterday when today has nothing done yet.
-    let mut cursor = [today, today - Duration::days(1)]
+    let mut modules: Vec<ModuleHours> = modules
         .into_iter()
-        .find(|d| done_per_day.contains_key(d));
-    let (mut len, mut since_day) = (0i64, None);
-    while let Some(d) = cursor.filter(|d| done_per_day.contains_key(d)) {
-        len += 1;
-        since_day = Some(d);
-        cursor = Some(d - Duration::days(1));
-    }
-
-    Ok((
-        days,
-        heatmap,
-        DoneWindow {
-            done: window_done,
-            with_due,
-            on_time,
-        },
-        Streak {
-            days: len,
-            since: since_day.map(|d| d.to_string()),
-        },
-    ))
+        .map(|(name, hours)| ModuleHours {
+            name,
+            hours: round(hours, 100.0),
+        })
+        .collect();
+    modules.sort_by(|a, b| {
+        b.hours
+            .total_cmp(&a.hours)
+            .then_with(|| by_name(&a.name, &b.name))
+    });
+    Ok(Hours {
+        modules,
+        coming,
+        unread_series,
+    })
 }
 
-fn monday_of(day: NaiveDate) -> NaiveDate {
-    day - Duration::days(i64::from(day.weekday().num_days_from_monday()))
+/// End of the occurrence starting at `at`: it keeps the local time of the series, as in the Agenda
+/// (`end_of` in `crates/server/src/events.rs`).
+fn end_of(start: DateTime<Utc>, end: DateTime<Utc>, at: DateTime<Utc>, tz: Tz) -> DateTime<Utc> {
+    let days = local_date(end, tz) - local_date(start, tz);
+    let time = end.with_timezone(&tz).time();
+    to_utc(tz, (local_date(at, tz) + days).and_time(time))
+        .filter(|kept| *kept > at)
+        .unwrap_or(at + (end - start))
+}
+
+/// In alphabetical order, what has no name last.
+fn by_name(a: &Option<String>, b: &Option<String>) -> std::cmp::Ordering {
+    (a.is_none(), a).cmp(&(b.is_none(), b))
 }
 
 fn local_date(at: DateTime<Utc>, tz: Tz) -> NaiveDate {
     at.with_timezone(&tz).date_naive()
 }
 
-fn midnight_utc(tz: Tz, day: NaiveDate) -> Result<DateTime<Utc>> {
-    to_utc(tz, day.and_time(NaiveTime::MIN)).ok_or_else(|| anyhow!("minuit introuvable pour {day}"))
-}
-
-/// Days from due to done. An all-day due date (stored at 23:59 local) counts
-/// whole calendar days in the local timezone; a timed one counts the exact gap.
+/// Days from due to done. A whole-day task counts calendar days: finished on its day, it is on time.
+/// A task with an hour counts the exact gap.
 fn delay_days(tz: Tz, due: DateTime<Utc>, done: DateTime<Utc>, all_day: bool) -> f64 {
     if all_day {
         (local_date(done, tz) - local_date(due, tz)).num_days() as f64
@@ -638,12 +497,9 @@ fn delay_days(tz: Tz, due: DateTime<Utc>, done: DateTime<Utc>, all_day: bool) ->
     }
 }
 
-fn round1(value: f64) -> f64 {
-    (value * 10.0).round() / 10.0
-}
-
-fn round2(value: f64) -> f64 {
-    (value * 100.0).round() / 100.0
+/// `scale` 10 keeps one decimal, 100 two. Adding 0.0 turns -0.0 into 0.0.
+fn round(value: f64, scale: f64) -> f64 {
+    (value * scale).round() / scale + 0.0
 }
 
 #[cfg(test)]
@@ -651,243 +507,450 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
 
-    fn zurich() -> Tz {
-        "Europe/Zurich".parse().unwrap()
-    }
+    const ZURICH: Tz = chrono_tz::Europe::Zurich;
 
-    /// Local wall-clock time in Zurich, as UTC.
-    fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Utc> {
-        zurich()
-            .with_ymd_and_hms(y, m, d, h, min, 0)
+    /// Local time in Zurich, 2026.
+    fn at(m: u32, d: u32, h: u32, min: u32) -> DateTime<Utc> {
+        ZURICH
+            .with_ymd_and_hms(2026, m, d, h, min, 0)
             .unwrap()
             .with_timezone(&Utc)
     }
 
-    /// Wednesday 9 Dec 2026, 12:00 in Zurich: every test uses this clock.
+    fn day(m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, m, d).unwrap()
+    }
+
+    /// Wednesday 28 October, 12:00. The clocks went back on Sunday 25, at 03:00.
     fn now() -> DateTime<Utc> {
-        at(2026, 12, 9, 12, 0)
+        at(10, 28, 12, 0)
     }
 
     async fn pool() -> PgPool {
         crate::testdb::pool().await
     }
 
-    async fn stats_of(pool: &PgPool) -> Stats {
-        compute(pool, zurich(), now(), &|_| None).await.unwrap()
+    async fn stats(pool: &PgPool, period: Period) -> Stats {
+        let module = |title: &str| (title == "TP").then(|| "123 Réseaux".to_string());
+        compute(pool, ZURICH, now(), period, &module).await.unwrap()
     }
 
-    async fn done_task(pool: &PgPool, due: DateTime<Utc>, done: DateTime<Utc>, all_day: bool) {
-        sqlx::query(
-            "INSERT INTO tasks (title, status, due_at, due_all_day, done_at, origin)
-             VALUES ('t', 'done', $1, $2, $3, 'manual')",
-        )
-        .bind(due)
-        .bind(all_day as i64)
-        .bind(done)
-        .execute(pool)
-        .await
-        .unwrap();
-    }
-
-    #[tokio::test]
-    async fn all_day_task_delay_counts_whole_days_even_when_done_early() {
-        let pool = pool().await;
-        // Due Thursday (stored at 23:59 local). Done Tuesday morning: two days early.
-        done_task(&pool, at(2026, 12, 10, 23, 59), at(2026, 12, 8, 8, 0), true).await;
-        // Due and done the same Tuesday: on time.
-        done_task(&pool, at(2026, 12, 8, 23, 59), at(2026, 12, 8, 8, 0), true).await;
-        let avg = stats_of(&pool).await.tasks.avg_done_delay_days;
-        assert_eq!(avg, Some(-1.0), "whole days: (-2 + 0) / 2");
-    }
-
-    #[tokio::test]
-    async fn timed_task_delay_is_the_exact_difference() {
-        let pool = pool().await;
-        // Due Thursday 09:00, done Tuesday 09:00: exactly two days early.
-        done_task(&pool, at(2026, 12, 10, 9, 0), at(2026, 12, 8, 9, 0), false).await;
-        let avg = stats_of(&pool).await.tasks.avg_done_delay_days;
-        assert_eq!(avg, Some(-2.0));
-    }
-
-    #[tokio::test]
-    async fn week_starts_on_monday_in_zurich_not_utc() {
-        let pool = pool().await;
-        // Sunday 23:30 Zurich: still the week of Mon 30 Nov.
-        done_task(
-            &pool,
-            at(2026, 12, 6, 22, 0),
-            at(2026, 12, 6, 23, 30),
-            false,
-        )
-        .await;
-        // Monday 00:30 Zurich is Sunday 23:30 UTC: already the week of Mon 7 Dec.
-        done_task(&pool, at(2026, 12, 7, 22, 0), at(2026, 12, 7, 0, 30), false).await;
-        let weeks = stats_of(&pool).await.tasks.done_per_week;
-        let count = |week: &str| {
-            weeks
-                .iter()
-                .find(|w| w.week_start == week)
-                .map(|w| w.count)
-                .unwrap()
-        };
-        assert_eq!(count("2026-11-30"), 1);
-        assert_eq!(count("2026-12-07"), 1);
-    }
-
-    #[tokio::test]
-    async fn recurring_course_honours_count_and_exdate() {
-        let pool = pool().await;
-        // Mondays 7, 14, 21 Dec (COUNT=3) and 28 Dec would follow: 14 Dec is deleted.
-        sqlx::query(
-            "INSERT INTO events (uid, title, start_at, end_at, rrule, exdates)
-             VALUES ('reseaux', 'Réseaux', $1, $2, 'FREQ=WEEKLY;COUNT=3', $3)",
-        )
-        .bind(at(2026, 12, 7, 10, 0))
-        .bind(at(2026, 12, 7, 11, 0))
-        .bind(r#"["2026-12-14T09:00:00Z"]"#)
-        .execute(&pool)
-        .await
-        .unwrap();
-        let courses = stats_of(&pool).await.courses;
-        let total: f64 = courses.weeks.iter().map(|w| w.hours).sum();
-        assert_eq!(
-            total, 2.0,
-            "7 and 21 Dec only: COUNT stops at 3, EXDATE drops 14"
-        );
-    }
-
-    #[tokio::test]
-    async fn unparsed_rrule_is_flagged_and_its_first_instance_kept() {
-        let pool = pool().await;
-        sqlx::query(
-            "INSERT INTO events (uid, title, start_at, end_at, rrule)
-             VALUES ('bogus', 'Atelier', $1, $2, 'FREQ=BOGUS')",
-        )
-        .bind(at(2026, 12, 8, 10, 0))
-        .bind(at(2026, 12, 8, 11, 0))
-        .execute(&pool)
-        .await
-        .unwrap();
-        let courses = stats_of(&pool).await.courses;
-        assert_eq!(courses.unparsed_series, 1);
-        let total: f64 = courses.weeks.iter().map(|w| w.hours).sum();
-        assert_eq!(total, 1.0);
-    }
-
-    async fn insert_task(
+    /// A task: status, due (and whole day), done, category. Returns its id.
+    async fn task(
         pool: &PgPool,
         status: &str,
-        due: DateTime<Utc>,
+        due: Option<(DateTime<Utc>, bool)>,
         done: Option<DateTime<Utc>>,
-    ) {
-        sqlx::query(
-            "INSERT INTO tasks (title, status, due_at, due_all_day, done_at, origin)
-             VALUES ('t', $1, $2, 0, $3, 'manual')",
+        category: Option<&str>,
+    ) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO tasks (title, status, due_at, due_all_day, done_at, category, origin)
+             VALUES ('t', $1, $2, $3, $4, $5, 'manual') RETURNING id",
         )
         .bind(status)
-        .bind(due)
+        .bind(due.map(|d| d.0))
+        .bind(due.is_some_and(|d| d.1) as i64)
         .bind(done)
+        .bind(category)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn event(
+        pool: &PgPool,
+        uid: &str,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        category: Option<&str>,
+    ) {
+        sqlx::query(
+            "INSERT INTO events (uid, title, start_at, end_at, category) VALUES ($1, $1, $2, $3, $4)",
+        )
+        .bind(uid)
+        .bind(start)
+        .bind(end)
+        .bind(category)
         .execute(pool)
         .await
         .unwrap();
     }
 
-    #[tokio::test]
-    async fn empty_database_gives_zeros_and_no_streak() {
-        let pool = pool().await;
-        let s = stats_of(&pool).await;
-        assert_eq!(s.days.len(), 14);
-        assert!(s.days.iter().all(|d| d.done + d.planned + d.late == 0));
-        assert_eq!(s.heatmap.len(), 84);
-        assert_eq!(s.window.done, 0);
-        assert_eq!((s.streak.days, s.streak.since), (0, None));
+    async fn sql(pool: &PgPool, query: &str) {
+        sqlx::raw_sql(query).execute(pool).await.unwrap();
     }
 
-    #[tokio::test]
-    async fn streak_counts_back_from_yesterday_and_breaks_on_a_gap() {
-        let pool = pool().await;
-        // Fri 4 (then a gap on Sat 5), then Sun 6, Mon 7, Tue 8. Today (Wed 9) has nothing yet.
-        for d in [4, 6, 7, 8] {
-            done_task(&pool, at(2026, 12, d, 9, 0), at(2026, 12, d, 12, 0), false).await;
+    /// The fixed data set. Its figures are counted by hand, here and nowhere else.
+    ///
+    /// Finished tasks (day finished, delay in days):
+    ///   early          due Sun 1 Nov 09:00   done Mon 26 09:00   -6        on time  Maths
+    ///   on time        due Tue 27 10:00      done Tue 27 10:00    0        on time  Maths
+    ///   late           due Tue 27 10:00      done Wed 28 10:00   +1        late     none
+    ///   whole day      due Sat 24            done Sat 24 23:59:30 0        on time  blank = none
+    ///   whole day      due Thu 22            done Sat 24 08:00   +2        late     Réseaux
+    ///   midnight       due Sun 25 23:30      done Mon 26 00:30   +1 h      late     Réseaux
+    ///   clock change   due Sat 24 12:00      done Sun 25 12:00   +25 h     late     Réseaux
+    ///   no due date                          done Thu 22 00:00             no due   Maths
+    ///   no due date                          done Wed 21 23:59             no due   Perso  (not in 7d)
+    ///   whole day      due Thu 6 Aug         done Thu 6 Aug 00:00 0        on time  Perso  (only 12w)
+    ///   no due date                          done Wed 5 Aug 23:59          in no period
+    ///   trashed, purged: done Tue 27, in no figure. Dismissed, due Tue 27: in no figure.
+    ///
+    /// Sum of the delays: -6 + 0 + 1 + 0 + 2 + 1/24 + 25/24 = -1.9167.
+    ///   7d   8 = 3 on time + 4 late + 1 no due    3/7 = 43 %   -1.9167/7 = -0.3   6 days (not Fri 23)
+    ///   30d  9 = 3 + 4 + 2                        43 %         -0.3               7 days
+    ///   12w  10 = 4 + 4 + 2                       4/8 = 50 %   -1.9167/8 = -0.2   8 days
+    ///
+    /// Active tasks: 8 open.
+    ///   overdue 3: Mon 26 18:00 (the day the early task was finished), Tue 27 09:00 snoozed to Thu 29,
+    ///              Tue 20 whole day kept overdue
+    ///   to come 3: Wed 28 whole day, Fri 30 10:00 snoozed, Tue 3 Nov whole day
+    ///   neither 2: Wed 4 Nov 00:00 (eighth day), one without a date. A trashed one, Thu 29: in no figure.
+    ///
+    /// Events (hours of the period, then of the days to come):
+    ///   Cours   Tue 20 08-10, archived, Études            30d 2
+    ///   Garde   Wed 21 22:00 to Thu 22 02:00, none        7d 2, 30d 4
+    ///   Veille  Sat 17 and Sat 24, 22:00 to 06:00, Perso  8, then 9 (25 h day): 7d 9, 30d 17
+    ///   TP      Mondays 08-10 from 5 Oct, 12 deleted      7d 2 (26), 30d 6 (5, 19, 26); Mon 2 Nov 2
+    ///   Été     Wed 5 Aug 23:00 to Thu 6 Aug 02:00, none  12w 2
+    ///   Nuit    Thu 29 22:00 to Fri 30 01:00              Thu 2, Fri 1
+    ///   Bord    Tue 3 Nov 23:00 to Wed 4 Nov 01:00        Tue 1
+    ///   hidden, trashed, whole day, without an end: in no figure
+    async fn data_set() -> PgPool {
+        let pool = &pool().await;
+        let whole = |m, d| Some((at(m, d, 23, 59), true));
+        let timed = |m, d, h, min| Some((at(m, d, h, min), false));
+        let (maths, net, perso) = (Some("Maths"), Some("Réseaux"), Some("Perso"));
+        let last_minute = at(10, 24, 23, 59) + Duration::seconds(30);
+        for (due, done, category) in [
+            (timed(11, 1, 9, 0), at(10, 26, 9, 0), maths),
+            (timed(10, 27, 10, 0), at(10, 27, 10, 0), maths),
+            (timed(10, 27, 10, 0), at(10, 28, 10, 0), None),
+            (whole(10, 24), last_minute, Some("  ")),
+            (whole(10, 22), at(10, 24, 8, 0), net),
+            (timed(10, 25, 23, 30), at(10, 26, 0, 30), net),
+            (timed(10, 24, 12, 0), at(10, 25, 12, 0), net),
+            (None, at(10, 22, 0, 0), maths),
+            (None, at(10, 21, 23, 59), perso),
+            (whole(8, 6), at(8, 6, 0, 0), perso),
+            (None, at(8, 5, 23, 59), perso),
+        ] {
+            task(pool, "done", due, Some(done), category).await;
         }
-        let streak = stats_of(&pool).await.streak;
-        assert_eq!(streak.days, 3);
-        assert_eq!(streak.since.as_deref(), Some("2026-12-06"));
+        let trashed = task(
+            pool,
+            "done",
+            timed(10, 27, 9, 0),
+            Some(at(10, 27, 8, 0)),
+            maths,
+        )
+        .await;
+        let purged = task(
+            pool,
+            "done",
+            timed(10, 27, 9, 0),
+            Some(at(10, 27, 8, 0)),
+            maths,
+        )
+        .await;
+        task(pool, "dismissed", timed(10, 27, 9, 0), None, maths).await;
+
+        task(pool, "open", timed(10, 26, 18, 0), None, maths).await;
+        let snoozed_late = task(pool, "open", timed(10, 27, 9, 0), None, None).await;
+        task(pool, "late", whole(10, 20), None, None).await;
+        task(pool, "open", whole(10, 28), None, None).await;
+        let snoozed = task(pool, "open", timed(10, 30, 10, 0), None, None).await;
+        task(pool, "open", whole(11, 3), None, None).await;
+        task(pool, "open", timed(11, 4, 0, 0), None, None).await;
+        task(pool, "open", None, None, None).await;
+        let trashed_open = task(pool, "open", timed(10, 29, 9, 0), None, None).await;
+        sql(
+            pool,
+            &format!(
+                "UPDATE tasks SET trashed_at = now() WHERE id IN ({trashed}, {trashed_open});
+                 UPDATE tasks SET purged = 1 WHERE id = {purged};
+                 UPDATE tasks SET remind_at = '2026-10-29T08:00:00Z' WHERE id IN ({snoozed_late}, {snoozed});"
+            ),
+        )
+        .await;
+
+        for (uid, start, end, category) in [
+            ("Cours", at(10, 20, 8, 0), at(10, 20, 10, 0), Some("Études")),
+            ("Garde", at(10, 21, 22, 0), at(10, 22, 2, 0), None),
+            ("Veille", at(10, 17, 22, 0), at(10, 18, 6, 0), perso),
+            ("TP", at(10, 5, 8, 0), at(10, 5, 10, 0), Some("Études")),
+            ("Été", at(8, 5, 23, 0), at(8, 6, 2, 0), Some(" ")),
+            ("Nuit", at(10, 29, 22, 0), at(10, 30, 1, 0), None),
+            ("Bord", at(11, 3, 23, 0), at(11, 4, 1, 0), Some("Études")),
+            ("Masqué", at(10, 27, 8, 0), at(10, 27, 9, 0), None),
+            ("Jeté", at(10, 27, 8, 0), at(10, 27, 9, 0), None),
+            ("Congé", at(10, 27, 0, 0), at(10, 28, 0, 0), None),
+            ("Sans fin", at(10, 27, 8, 0), at(10, 27, 9, 0), None),
+        ] {
+            event(pool, uid, start, end, category).await;
+        }
+        sql(
+            pool,
+            r#"UPDATE events SET archived = 1 WHERE uid = 'Cours';
+               UPDATE events SET rrule = 'FREQ=WEEKLY;COUNT=2' WHERE uid = 'Veille';
+               UPDATE events SET rrule = 'FREQ=WEEKLY', exdates = '["2026-10-12T06:00:00Z"]' WHERE uid = 'TP';
+               UPDATE events SET hidden = 1 WHERE uid = 'Masqué';
+               UPDATE events SET trashed_at = now() WHERE uid = 'Jeté';
+               UPDATE events SET all_day = 1 WHERE uid = 'Congé';
+               UPDATE events SET end_at = NULL WHERE uid = 'Sans fin';
+               INSERT INTO sources (kind, name, config, enabled, last_status) VALUES
+                 ('ics', 'a', '1', true, 'ok'), ('ics', 'b', '2', true, 'error'), ('ics', 'c', '3', false, 'error');"#,
+        )
+        .await;
+        pool.clone()
     }
 
     #[tokio::test]
-    async fn streak_is_zero_when_neither_today_nor_yesterday_has_done() {
-        let pool = pool().await;
-        done_task(&pool, at(2026, 12, 7, 9, 0), at(2026, 12, 7, 12, 0), false).await;
-        let streak = stats_of(&pool).await.streak;
-        assert_eq!((streak.days, streak.since), (0, None));
+    async fn punctuality_equals_the_figures_counted_by_hand() {
+        let pool = data_set().await;
+        for (period, from, counts, rate, delay, active) in [
+            (Period::Days7, day(10, 22), [8, 3, 4, 1], 43, -0.3, 6),
+            (Period::Days30, day(9, 29), [9, 3, 4, 2], 43, -0.3, 7),
+            (Period::Weeks12, day(8, 6), [10, 4, 4, 2], 50, -0.2, 8),
+        ] {
+            let s = stats(&pool, period).await;
+            let p = s.punctuality;
+            assert_eq!((s.from, s.to), (from, day(10, 28)));
+            assert_eq!(
+                [
+                    p.finished.value,
+                    p.on_time.value,
+                    p.late.value,
+                    p.no_due.value
+                ],
+                counts,
+                "{period:?}"
+            );
+            assert_eq!(p.on_time_rate.value, Some(rate), "{period:?}");
+            assert_eq!(p.average_delay_days.value, Some(delay), "{period:?}");
+            assert_eq!(p.active_days.value, active, "{period:?}");
+            assert_eq!((p.late.from, p.late.to), (from, day(10, 28)));
+            assert_eq!(p.days.value.len() as i64, period.days());
+        }
     }
 
     #[tokio::test]
-    async fn streak_includes_today_when_done_today() {
-        let pool = pool().await;
-        done_task(&pool, at(2026, 12, 8, 9, 0), at(2026, 12, 8, 10, 0), false).await;
-        done_task(&pool, at(2026, 12, 9, 9, 0), at(2026, 12, 9, 10, 0), false).await;
-        assert_eq!(stats_of(&pool).await.streak.days, 2);
+    async fn each_finished_task_is_in_one_state_on_the_day_it_was_finished() {
+        let pool = data_set().await;
+        let days = stats(&pool, Period::Days7).await.punctuality.days.value;
+        let seen: Vec<_> = days
+            .iter()
+            .map(|d| (d.day, d.on_time, d.late, d.no_due))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (day(10, 22), 0, 0, 1),
+                (day(10, 23), 0, 0, 0),
+                (day(10, 24), 1, 1, 0),
+                (day(10, 25), 0, 1, 0),
+                (day(10, 26), 1, 1, 0),
+                (day(10, 27), 1, 0, 0),
+                (day(10, 28), 0, 1, 0),
+            ]
+        );
+        // Aujourd’hui asks for 7 days, Statistiques for any period: the same days have the same figures.
+        for period in [Period::Days30, Period::Weeks12] {
+            let longer = stats(&pool, period).await.punctuality.days.value;
+            assert_eq!(longer[longer.len() - 7..], days);
+        }
     }
 
     #[tokio::test]
-    async fn late_keeps_a_past_day_red_when_finished_late() {
-        let pool = pool().await;
-        // Due Tue 8 09:00, done Wed 9 10:00: late on the 8th, and it is not on time.
-        done_task(&pool, at(2026, 12, 8, 9, 0), at(2026, 12, 9, 10, 0), false).await;
-        // Due Tue 8 09:00, done Tue 8 08:00: on time, not late.
-        done_task(&pool, at(2026, 12, 8, 9, 0), at(2026, 12, 8, 8, 0), false).await;
-        let s = stats_of(&pool).await;
-        let tue = s.days.iter().find(|d| d.day == "2026-12-08").unwrap();
-        assert_eq!((tue.planned, tue.late), (2, 1));
-        assert_eq!((s.window.with_due, s.window.on_time), (2, 1));
+    async fn an_early_finish_never_hides_a_task_still_due() {
+        let pool = data_set().await;
+        // Mon 26: one task finished early, another one due that day and still open. Both are counted.
+        let s = stats(&pool, Period::Days7).await;
+        assert_eq!(s.punctuality.days.value[4].on_time, 1);
+        assert_eq!(s.coming.overdue.value, 3);
     }
 
     #[tokio::test]
-    async fn open_past_due_is_late_and_later_today_is_not() {
-        let pool = pool().await;
-        insert_task(&pool, "open", at(2026, 12, 8, 9, 0), None).await;
-        // Today at 18:00: due later, so planned but not late yet.
-        insert_task(&pool, "open", at(2026, 12, 9, 18, 0), None).await;
-        let s = stats_of(&pool).await;
-        let tue = s.days.iter().find(|d| d.day == "2026-12-08").unwrap();
-        let today = s.days.iter().find(|d| d.day == "2026-12-09").unwrap();
-        assert_eq!((tue.planned, tue.late), (1, 1));
-        assert_eq!((today.planned, today.late), (1, 0));
+    async fn coming_equals_the_figures_counted_by_hand_whatever_the_period() {
+        let pool = data_set().await;
+        for period in [Period::Days7, Period::Days30, Period::Weeks12] {
+            let c = stats(&pool, period).await.coming;
+            assert_eq!((c.open.value, c.overdue.value, c.due.value), (8, 3, 3));
+            assert_eq!(c.overdue.at, now());
+            assert_eq!(c.hours.value, 6.0);
+            assert_eq!((c.due.from, c.due.to), (day(10, 28), day(11, 3)));
+            let days: Vec<_> = c.days.value.iter().map(|d| (d.due, d.hours)).collect();
+            assert_eq!(
+                days,
+                [
+                    (1, 0.0),
+                    (0, 2.0),
+                    (1, 1.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 2.0),
+                    (1, 1.0)
+                ]
+            );
+        }
     }
 
     #[tokio::test]
-    async fn day_buckets_use_the_configured_timezone() {
-        let pool = pool().await;
-        // Wed 9 00:30 Zurich is Tue 8 23:30 UTC.
-        done_task(&pool, at(2026, 12, 9, 9, 0), at(2026, 12, 9, 0, 30), false).await;
-        let zurich_last = stats_of(&pool).await.days.last().unwrap().done;
-        assert_eq!(zurich_last, 1);
-        let utc = compute(&pool, "UTC".parse().unwrap(), now(), &|_| None)
-            .await
-            .unwrap();
-        assert_eq!(utc.days.last().unwrap().done, 0);
-        assert_eq!(utc.days[utc.days.len() - 2].done, 1);
+    async fn time_equals_the_figures_counted_by_hand() {
+        let pool = data_set().await;
+        let (net, perso, study) = (Some("123 Réseaux"), Some("Perso"), Some("Études"));
+        for (period, categories, modules) in [
+            (
+                Period::Days7,
+                vec![(Some("Maths"), 3), (Some("Réseaux"), 3), (None, 2)],
+                vec![(perso, 9.0), (net, 2.0), (None, 2.0)],
+            ),
+            (
+                Period::Days30,
+                vec![
+                    (Some("Maths"), 3),
+                    (Some("Réseaux"), 3),
+                    (None, 2),
+                    (perso, 1),
+                ],
+                vec![(perso, 17.0), (net, 6.0), (None, 4.0), (study, 2.0)],
+            ),
+            (
+                Period::Weeks12,
+                vec![
+                    (Some("Maths"), 3),
+                    (Some("Réseaux"), 3),
+                    (perso, 2),
+                    (None, 2),
+                ],
+                vec![(perso, 17.0), (net, 6.0), (None, 6.0), (study, 2.0)],
+            ),
+        ] {
+            let time = stats(&pool, period).await.time;
+            let seen: Vec<_> = time
+                .categories
+                .value
+                .iter()
+                .map(|c| (c.name.as_deref(), c.finished))
+                .collect();
+            assert_eq!(seen, categories, "{period:?}");
+            let seen: Vec<_> = time
+                .modules
+                .value
+                .iter()
+                .map(|m| (m.name.as_deref(), m.hours))
+                .collect();
+            assert_eq!(seen, modules, "{period:?}");
+        }
     }
 
     #[tokio::test]
-    async fn open_and_overdue_count_the_categories_that_are_not_listed() {
+    async fn only_enabled_sources_count() {
+        let s = stats(&data_set().await, Period::Days7).await;
+        assert_eq!((s.sources.enabled.value, s.sources.in_error.value), (2, 1));
+        assert_eq!(s.unread_series, 0);
+    }
+
+    #[tokio::test]
+    async fn an_empty_database_gives_zeros_and_no_percentage() {
+        let s = stats(&pool().await, Period::Days30).await;
+        let p = s.punctuality;
+        assert_eq!((p.finished.value, p.active_days.value), (0, 0));
+        assert_eq!(
+            (p.on_time_rate.value, p.average_delay_days.value),
+            (None, None)
+        );
+        assert_eq!(p.days.value.len(), 30);
+        assert_eq!((s.coming.open.value, s.coming.days.value.len()), (0, 7));
+        assert!(s.time.categories.value.is_empty() && s.time.modules.value.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_percentage_needs_five_tasks_with_a_due_date() {
         let pool = pool().await;
-        // Twelve categories, ten are listed. The last task is snoozed until tomorrow.
-        for n in 0..12 {
-            sqlx::query(
-                "INSERT INTO tasks (title, status, due_at, remind_at, category) VALUES ('t', 'open', $1, $2, $3)",
+        // Four with a due date, one without: the fifth does not help.
+        for _ in 0..4 {
+            task(
+                &pool,
+                "done",
+                Some((at(10, 27, 9, 0), false)),
+                Some(at(10, 27, 8, 0)),
+                None,
             )
-            .bind(at(2026, 12, 8, 9, 0))
-            .bind((n == 11).then(|| at(2026, 12, 10, 9, 0)))
-            .bind(format!("c{n:02}"))
-            .execute(&pool)
+            .await;
+        }
+        task(&pool, "done", None, Some(at(10, 27, 8, 0)), None).await;
+        let p = stats(&pool, Period::Days7).await.punctuality;
+        assert_eq!((p.finished.value, p.on_time.value), (5, 4));
+        assert_eq!(
+            (p.on_time_rate.value, p.average_delay_days.value),
+            (None, None)
+        );
+        task(
+            &pool,
+            "done",
+            Some((at(10, 27, 8, 0), false)),
+            Some(at(10, 27, 8, 0)),
+            None,
+        )
+        .await;
+        let p = stats(&pool, Period::Days7).await.punctuality;
+        assert_eq!(p.on_time_rate.value, Some(100));
+    }
+
+    #[tokio::test]
+    async fn the_automatic_archive_changes_no_hour() {
+        let pool = pool().await;
+        event(
+            &pool,
+            "Cours",
+            at(10, 23, 10, 0),
+            at(10, 23, 12, 0),
+            Some("Études"),
+        )
+        .await;
+        crate::trash::archive_past_events(&pool, now(), 2)
             .await
             .unwrap();
+        let (archived,): (i64,) = sqlx::query_as("SELECT archived FROM events")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(archived, 1);
+        let modules = stats(&pool, Period::Days7).await.time.modules.value;
+        assert_eq!(modules[0].hours, 2.0);
+    }
+
+    #[tokio::test]
+    async fn a_repeat_that_cannot_be_read_is_flagged_and_its_first_date_counted() {
+        let pool = pool().await;
+        for uid in ["bogus", "rdate"] {
+            event(&pool, uid, at(10, 27, 10, 0), at(10, 27, 11, 0), None).await;
         }
-        let tasks = stats_of(&pool).await.tasks;
-        assert_eq!(tasks.by_category.len(), CATEGORY_LIMIT);
-        assert_eq!((tasks.open, tasks.overdue), (12, 11));
+        sql(
+            &pool,
+            "UPDATE events SET rrule = 'FREQ=BOGUS' WHERE uid = 'bogus';
+             UPDATE events SET has_rdate = true WHERE uid = 'rdate';",
+        )
+        .await;
+        let s = stats(&pool, Period::Days7).await;
+        assert_eq!(s.unread_series, 2);
+        assert_eq!(s.time.modules.value[0].hours, 2.0);
+    }
+
+    #[tokio::test]
+    async fn days_follow_the_configured_timezone() {
+        let pool = pool().await;
+        // Wed 28 00:30 in Zurich is Tue 27 23:30 UTC.
+        task(&pool, "done", None, Some(at(10, 28, 0, 30)), None).await;
+        let last = async |tz| {
+            let s = compute(&pool, tz, now(), Period::Days7, &|_| None)
+                .await
+                .unwrap();
+            let days = s.punctuality.days.value;
+            (days[5].no_due, days[6].no_due)
+        };
+        assert_eq!(last(ZURICH).await, (0, 1));
+        assert_eq!(last(chrono_tz::UTC).await, (1, 0));
     }
 }
