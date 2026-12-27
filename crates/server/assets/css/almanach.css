@@ -784,7 +784,14 @@ dialog.palette[open], dialog.palette[open]::backdrop { transition-duration: var(
 .palette-filters button:hover { color: var(--text); }
 .palette-filters button:focus-visible { outline-offset: -2px; }
 .palette-filters button[aria-selected="true"] { color: var(--ink); }
-.palette-panel > .palette-list { flex: 0 1 auto; min-height: 0; margin: 0; padding: var(--space-2); overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+/* The filters of the search. The list keeps the rest of the height, so the form scrolls on a low screen. */
+.palette-limits { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; padding: var(--space-1) var(--space-4); border-bottom: 1px solid var(--line); }
+.palette-limits > .pick-chips { flex: none; }
+#paletteLimits { min-height: 0; margin-inline: calc(-1 * var(--space-1)); padding: var(--space-1); max-height: 44dvh; overflow-y: auto; overscroll-behavior: contain; }
+#paletteLimits :is(input, select) { width: 100%; min-width: 0; height: var(--tap); }
+.palette-limits > .pick-chips.is-row { padding-block: var(--space-1); } /* room for the focus ring */
+#paletteLimits .form-error:empty { display: none; }
+.palette-panel > .palette-list { flex: 0 9999 auto; /* gives its height before the form does */ min-height: 0; margin: 0; padding: var(--space-2); overflow-y: auto; overscroll-behavior: contain; list-style: none; }
 .palette-list li { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); min-height: var(--tap); padding: 0 var(--space-3); border-radius: 0; color: var(--text-soft); cursor: pointer; }
 .palette-list li svg { width: 18px; height: 18px; color: var(--faint); }
 .palette-list li[aria-selected="true"] { background: var(--hover); color: var(--ink); }
@@ -796,12 +803,21 @@ dialog.palette[open], dialog.palette[open]::backdrop { transition-duration: var(
 .palette-snippet { grid-column: 2 / -1; overflow: hidden; color: var(--ink2); font: 13px/18px var(--font); text-overflow: ellipsis; white-space: nowrap; }
 .palette-list li:has(.palette-snippet) { row-gap: 0; padding-block: var(--space-2); }
 .palette-list .palette-note { display: block; min-height: 0; padding-top: var(--space-3); color: var(--ink2); font: 13px/18px var(--font); cursor: default; }
+.palette-list .palette-note:last-child { padding-bottom: var(--space-3); }
 .palette-list .palette-empty { grid-template-columns: minmax(0, 1fr); color: var(--faint); cursor: default; }
 .palette-hint { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-4) var(--space-3); border-top: 1px solid var(--line); color: var(--faint); font-size: var(--fs-2xs); }
 @media (max-width: 767px) {
   .palette-hint { display: none; }
   dialog.palette { width: calc(100vw - 20px); max-width: none; margin: calc(var(--space-3) + var(--safe-top)) auto auto; }
   .palette-panel { max-height: 82dvh; }
+}
+/* A phone held sideways: the window takes the height, the filters that are on stay on one line. */
+@media (max-height: 500px) {
+  .palette-hint { display: none; }
+  dialog.palette { margin-top: calc(var(--space-3) + var(--safe-top)); }
+  .palette-panel { max-height: calc(100dvh - 2 * var(--space-3) - var(--safe-top)); }
+  .palette-limits > .pick-chips.is-row { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .palette-limits > .pick-chips.is-row > * { flex: none; }
 }
 @media (max-width: 767px), (pointer: coarse) {
   .palette-filters button { min-height: 44px; }

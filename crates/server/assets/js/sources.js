@@ -28,7 +28,7 @@
       ? t("{0} événement{1}", [Number(source.events || 0), source.events === 1 ? "" : "s"])
       : usesToken(source) ? plural(Number(source.items || 0), "élément") : plural(Number(source.items || 0), "fichier");
     const synced = `${source.last_sync_at ? t("synchronisé {0}", [formatDate(source.last_sync_at)]) : t("pas encore synchronisé")}${source.enabled && source.next_sync_at ? t(" · prochaine {0}", [formatDate(source.next_sync_at)]) : ""}`;
-    const dot = !source.enabled ? "is-off" : source.last_status === "error" ? "is-error" : source.unreadable_note ? "is-warn" : "";
+    const dot = !source.enabled ? "is-off" : source.last_status === "error" ? "is-error" : source.unreadable_note || source.unsupported_repeats ? "is-warn" : "";
     return `<div class="settings-source source-admin-row${source.enabled ? "" : " is-disabled"}" data-source-id="${Number(source.id)}">
       <span class="source-dot ${dot}" aria-hidden="true"></span>
       <span class="settings-source-copy">
@@ -37,6 +37,7 @@
         <span class="settings-source-detail">${counts} · ${synced}${source.enabled ? "" : t(" · désactivée")}</span>
         ${source.last_error ? friendlyError(source.last_error_info, source.last_error) : ""}
         ${source.unreadable_note ? `<span class="settings-error is-warn">${esc(source.unreadable_note)}</span>` : ""}
+        ${source.unsupported_repeats ? `<span class="settings-error is-warn">${t("Répétition lue en partie pour {0} : des dates peuvent manquer. Vérifie-les dans l’agenda d’origine.", [plural(source.unsupported_repeats, "événement")])}</span>` : ""}
         ${calendarColorPicker(source)}
       </span>
       <span class="source-admin-actions">

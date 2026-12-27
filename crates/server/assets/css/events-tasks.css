@@ -25,6 +25,13 @@
 .cal-rail { box-shadow: inset 3px 0 0 hsl(var(--hue) 62% var(--dot)); }
 .conflict-mark { color: var(--rub); border-color: var(--rub); font-weight: 600; }
 .conflict-mark svg { flex: none; width: 12px; height: 12px; }
+/* A repeat that is read in part: a line on the card, a framed note in the window. Words first, not red: nothing is late. */
+.repeat-partial { display: flex; align-items: flex-start; gap: var(--space-1); min-width: 0; color: var(--ink); font: 13px/18px var(--font); overflow-wrap: anywhere; }
+.repeat-partial svg { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+.repeat-partial.is-sign { display: inline-block; flex: none; vertical-align: -2px; line-height: 0; }
+.repeat-partial.is-sign svg { margin-top: 0; }
+.repeat-partial.is-note { gap: var(--space-2); margin: 0; padding: var(--space-3); border: 1px solid var(--ctl); border-radius: var(--r-ctl); background: var(--card); font: 14px/20px var(--font); }
+.repeat-partial.is-note svg { width: 20px; height: 20px; margin-top: 0; }
 .conflict-mark.is-icon { display: inline-block; vertical-align: -1px; }
 .is-conflict { box-shadow: inset 0 0 0 1.5px var(--rub); }
 .cal-rail.is-conflict { box-shadow: inset 3px 0 0 hsl(var(--hue) 62% var(--dot)), inset 0 0 0 1.5px var(--rub); }

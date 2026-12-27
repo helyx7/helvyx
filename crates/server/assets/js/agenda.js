@@ -189,6 +189,14 @@
     return calendarNames()[String(event.source_id)]?.name || "";
   }
 
+  // `rrule_supported: false`: a rule that is not read (only the first date is listed), or extra dates (RDATE) that are not. The words fit both.
+  const repeatPartial = (event) => event.rrule_supported === false;
+  const repeatWords = () => t("Répétition lue en partie : des dates peuvent manquer.");
+  // Mois and the hours of Jour have room for the sign only: the words are in the label and the tooltip.
+  const repeatSign = (event) => (repeatPartial(event) ? `<span class="repeat-partial is-sign">${icons.alert}</span>` : "");
+  const repeatLine = (event, className = "") => (repeatPartial(event) ? `<span class="repeat-partial ${className}">${icons.alert}<span>${repeatWords()}</span></span>` : "");
+  const repeatSaid = (event) => (repeatPartial(event) ? `. ${repeatWords()}` : "");
+
   function eventCard(event, linkedItems, day) {
     const linked = event.item_id && linkedItems.has(event.item_id);
     const undecided = state.pastEventIds.has(Number(event.id));
@@ -202,6 +210,7 @@
         <span class="event-card-time flex flex-wrap items-center gap-x-2 gap-y-0.5 type-meta text-ink2 [&_svg]:size-3.5 [&_svg]:flex-none"><span class="dot"></span>${cal ? `<span class="min-w-0 font-medium text-ink wrap-anywhere">${esc(cal)}</span>` : ""}<time class="min-w-0 wrap-anywhere" datetime="${esc(occStart(event))}">${eventTime(event, day)}</time>${event.recurring ? `<span class="visually-hidden"> ${t("(répété)")}</span>${icons.sync}` : ""}${event.reminders?.length ? `<span class="visually-hidden"> ${t("(rappel)")}</span>${icons.bell}` : ""}</span>
         ${event.conflict ? `<span class="my-1 flex min-w-0 max-w-full">${conflictMark()}</span>` : ""}
         <span class="event-card-title block type-title leading-5 wrap-anywhere ${soft ? "text-ink2" : "font-semibold"}">${esc(event.title)}</span>
+        ${repeatLine(event)}
         ${about ? `<span class="event-card-meta block type-meta text-ink2 wrap-anywhere">${esc(about)}</span>` : ""}
         ${event.note ? `<span class="event-card-note block type-meta text-ink2 wrap-anywhere">${esc(event.note)}</span>` : ""}
       </button>
