@@ -9,10 +9,13 @@
   const fold = (text) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[’‘ʼ]/g, "'").toLowerCase();
 
   // "rapport lundi 14h !2 #stage" -> { title: "rapport", due, priority: 2, tags: ["stage"] }
-  function parseQuickTask(input, now = new Date()) {
+  // For an event, a level or a tag has no field: those words stay in the title. The hour of the end has one: it is given
+  // in `end`, and the title does not repeat it. `hasDay`: the text names a day, not only an hour.
+  function parseQuickTask(input, now = new Date(), event = false) {
     let text = ` ${String(input || "").normalize("NFC")} `; // NFC: fold() keeps the length, so its positions fit the text
     const result = { title: "", due: null, hasTime: false, priority: null, tags: [], impossible: null };
     const take = (regex, handler) => {
+      if (event) return;
       text = text.replace(regex, (...match) => { handler(match); return " "; });
     };
     const urge = (level) => { result.priority = Math.max(result.priority ?? 0, level); };
@@ -125,6 +128,7 @@
       [hours, minutes] = readHour(m[1]);
       const [h, past] = readHour(m[2]);
       const two = String(past).padStart(2, "0");
+      result.end = `${String(h).padStart(2, "0")}:${two}`;
       until = lang() === "en" ? `${String(h).padStart(2, "0")}:${two}` : `${h} h${past ? ` ${two}` : ""}`;
     });
     if (hours === null) takeFolded(new RegExp(`\\s(?:(?:a|at|by|from)\\s+)?${hour}(?=\\s)`), (m) => { [hours, minutes] = readHour(m[1]); });
@@ -159,6 +163,7 @@
     if (!day) takeFolded(/\sle\s+(\d{1,2})(?!\s+(?:du|de\s+chaque)\s+mois\s)(?=\s)/, nextWithDay);
     if (!day) takeFolded(new RegExp(`\\s(?:(?:on|by)\\s+)?the\\s+(\\d{1,2})(?:st|nd|rd|th)(?=${extras})`, "u"), nextWithDay);
     const explicitDay = day !== null;
+    result.hasDay = explicitDay || Boolean(result.recurrence);
     if (!day && repeatWeekdays) day = nextRepeatDay(repeatWeekdays, startOfLocalDay(now));
     if (!day && repeatMonthDay !== null) day = monthDayFrom(repeatMonthDay, startOfLocalDay(now));
     if (!day && result.recurrence) day = startOfLocalDay(now);
@@ -181,7 +186,7 @@
       .replace(/(?:\s+(?:à|le|pour|avant|d'ici))+$/i, "")
       .replace(/^(?:(?:à|le|pour)\s+)+/i, "")
       .trim();
-    if (until && result.title) result.title += ` ${t("(jusqu’à {0})", [until])}`;
+    if (until && result.title && !event) result.title += ` ${t("(jusqu’à {0})", [until])}`;
     return result;
   }
 
@@ -229,7 +234,7 @@
   function quickPreview(parsed, categoryFromTag) {
     const chips = [];
     chips.push(`<span class="preview-chip is-title"><strong>${parsed.title ? esc(parsed.title) : `<em>${t("Titre à écrire")}</em>`}</strong></span>`);
-    if (parsed.due) chips.push(`<span class="preview-chip">${icons.clock}${esc(formatDate(parsed.due, parsed.hasTime ? { weekday: "long" } : { weekday: "long", dateOnly: true }))}${parsed.hasTime ? "" : ` · ${t("toute la journée")}`}</span>`);
+    if (parsed.due) chips.push(`<span class="preview-chip">${icons.clock}${esc(formatDate(parsed.due, parsed.hasTime ? { weekday: "long" } : { weekday: "long", dateOnly: true }))}${parsed.hasTime ? parsed.until ? ` – ${parsed.until}` : "" : ` · ${t("toute la journée")}`}</span>`);
     if (parsed.recurrence) chips.push(`<span class="preview-chip">${icons.sync}${esc(repeatLabel(parsed.recurrence))}</span>`);
     if (parsed.priority !== null) chips.push(`<span class="preview-chip">${esc(PRIORITY_LABEL[parsed.priority])}</span>`);
     if (categoryFromTag) chips.push(`<span class="preview-chip">${t("Catégorie : {0}", [esc(categoryFromTag)])}</span>`);

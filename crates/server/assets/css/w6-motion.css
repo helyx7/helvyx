@@ -152,7 +152,7 @@ dialog {
   max-width: calc(100vw - 32px);
   height: fit-content;
   max-height: min(85dvh, calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom) - var(--kb-offset)));
-  border: 1px solid var(--ink);
+  border: 1px solid var(--rule);
   border-radius: var(--r-card);
   background: var(--raised);
   color: var(--ink);
@@ -172,8 +172,8 @@ dialog:is(.more-options, .shortcut-sheet, .replace-dialog, .confirm-dialog) {
 dialog:is(.sheet, #taskComposer, .palette, .installer-dialog) {
   width: min(720px, calc(100vw - 32px));
 }
-dialog.sheet { border: 1px solid var(--ink); outline: none; }
-dialog.palette { overflow: hidden; background: var(--raised); border: 1px solid var(--ink); }
+dialog.sheet { border: 1px solid var(--rule); outline: none; }
+dialog.palette { overflow: hidden; background: var(--raised); border: 1px solid var(--rule); }
 dialog.more-options { padding: var(--space-3); }
 dialog > :is(form, .dialog-panel, .palette-panel, .sheet-panel) {
   display: flex;
@@ -189,8 +189,7 @@ dialog :is(.dialog-body, .sheet-body, .palette-list) { flex: 1 1 auto; min-heigh
 dialog::before { content: none !important; display: none !important; }
 dialog::backdrop {
   background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px); /* no -webkit- line beside it: the compiler would keep that one only, and Chromium ignores it */
   opacity: 0;
   transition: opacity var(--t-sheet-out) var(--e-out), overlay var(--t-sheet-out) allow-discrete, display var(--t-sheet-out) allow-discrete;
   transition-behavior: allow-discrete;
@@ -201,7 +200,6 @@ dialog::backdrop {
 html.no-blur dialog::backdrop {
   background: rgba(0, 0, 0, 0.6);
   backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 dialog[open], dialog[open]::backdrop {
   opacity: 1;
@@ -221,7 +219,7 @@ dialog { overscroll-behavior: contain; }
     max-width: calc(100vw - 32px);
     margin: auto;
     max-height: min(85dvh, calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom) - var(--kb-offset)));
-    border: 1px solid var(--ink);
+    border: 1px solid var(--rule);
     border-radius: var(--r-card);
   }
   dialog.sheet, #taskComposer { padding: 0; }
@@ -268,7 +266,7 @@ dialog { overscroll-behavior: contain; }
 /* 8. Undo bar / messages (rules.md, section 10): compact, centered, never covers the menu. */
 .toast {
   position: fixed;
-  inset: auto auto calc(24px + var(--safe-bottom)) 50%;
+  inset: auto auto calc(24px + var(--safe-bottom)) calc(50% + var(--nav-w) / 2);
   margin: 0;
   z-index: 120;
   display: inline-flex;
@@ -276,7 +274,7 @@ dialog { overscroll-behavior: contain; }
   gap: var(--space-3);
   width: max-content;
   min-width: min(320px, calc(100vw - 48px));
-  max-width: min(520px, calc(100vw - 48px));
+  max-width: min(760px, calc(100vw - var(--nav-w, 0px) - 48px));
   min-height: var(--tap);
   padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
   border: 1px solid var(--ctl);

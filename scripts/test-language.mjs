@@ -166,6 +166,23 @@ try {
   const added = due && due.toDateString() === tomorrow.toDateString() && due.getHours() === 14 && Number(made.priority) === 2 && JSON.stringify(made.tags).includes("reading");
   console.log(`${added ? "ok  " : "FAIL"} quick add in English${added ? "" : `: ${JSON.stringify(made)}`}`);
   if (!added) failed.push("quick add");
+  const said = await until(() => js(`document.querySelector("#helvyxToast")?.textContent.match(/Task added.*/)?.[0]`));
+  if (!/^Task added: /.test(said)) { console.log(`FAIL task message: ${said}`); failed.push("task message"); }
+  // A note stored without a title, in the list, and the title of an event read in English.
+  await js(`fetch("/api/notes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "", body_md: "Empty title" }) }).then((r) => r.status)`);
+  await go(`${BASE}/?view=notes`);
+  await look("untitled-note");
+  if (!await js(`document.querySelector("#noteList").innerText.includes("Untitled")`)) { console.log("FAIL untitled note"); failed.push("untitled"); }
+  await go(`${BASE}/?view=calendar`);
+  await js(`HelvyxUI.openEventDialog(null)`);
+  await until(() => js(`document.querySelector("#eventDialog[open]")`));
+  await js(`(() => { const title = document.querySelector("#eventDialogTitle"); title.value = "Lunch with Sam tomorrow 12:30 to 13:30"; title.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await sleep(300);
+  await look("event-title");
+  await js(`document.querySelector("#eventDialog form").requestSubmit()`);
+  const lunch = await until(() => js(`fetch("/api/events").then((r) => r.json()).then((all) => all.find((event) => event.title.startsWith("Lunch with")))`));
+  const [from, to] = [new Date(lunch?.start_at), new Date(lunch?.end_at)];
+  if (lunch?.title !== "Lunch with Sam" || from.toDateString() !== tomorrow.toDateString() || `${from.getHours()}:${from.getMinutes()} ${to.getHours()}:${to.getMinutes()}` !== "12:30 13:30") { console.log(`FAIL event in English: ${JSON.stringify(lunch)}`); failed.push("event"); }
   // Every service and every way to connect it.
   await go(`${BASE}/?view=settings`);
   await js("HelvyxUI.openInstallerWizard()");

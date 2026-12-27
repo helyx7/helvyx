@@ -124,7 +124,7 @@
   function calendarColorPicker(source) {
     const id = Number(source.id);
     const current = nearestCalendarHue(source.color);
-    const swatch = (hue, label, text) => `<button type="button" class="calendar-swatch${hue == null ? " is-auto" : ""}" data-color="${hue ?? "auto"}" style="--hue:${hue ?? CALENDAR_HUES[0]}" aria-pressed="${current === hue}" aria-label="${label}" title="${label}" onclick="HelvyxUI.setSourceColor(${id}, ${hue ?? "null"}, this)">${text}</button>`;
+    const swatch = (hue, label, text) => `<button type="button" class="calendar-swatch${hue == null ? " is-auto" : ""}" data-color="${hue ?? "auto"}" ${calendarMark(hue ?? CALENDAR_HUES[0])} aria-pressed="${current === hue}" aria-label="${label}" title="${label}" onclick="HelvyxUI.setSourceColor(${id}, ${hue ?? "null"}, this)">${text}</button>`;
     return `<span class="calendar-colors" role="group" aria-label="${t("Couleur de l’agenda {0}", [esc(source.name)])}">${swatch(null, t("Automatique"), "Auto")}${CALENDAR_HUES.map((hue) => swatch(hue, t("Couleur {0}", [CALENDAR_LABELS[hue]]), "")).join("")}</span>`;
   }
 

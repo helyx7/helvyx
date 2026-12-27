@@ -138,7 +138,7 @@
   };
 
   // Drawing a page takes longer than a frame, and a movement that runs meanwhile would stop. So the page that the user asked
-  // for is drawn in two frames, and one that comes from the background waits for the end of the movements.
+  // for is drawn in a few frames, and one that comes from the background waits for the end of the movements.
   const nextPaint = () => new Promise((done) => {
     const limit = setTimeout(done, 100); // a hidden tab paints nothing
     requestAnimationFrame(() => setTimeout(() => { clearTimeout(limit); done(); }));
@@ -163,13 +163,16 @@
     const enter = steps ? leaveWhoosh(box) : null;
     if (steps) await nextPaint();
     if (!box.isConnected) return false;
-    box.innerHTML = content();
+    const html = content(); // writing it takes as long as laying it out: a frame for each
+    if (steps) await nextPaint();
+    if (!box.isConnected) return false;
+    box.innerHTML = html;
     enter?.();
     return true;
   }
 
   // 7. Whoosh: another day or period (Agenda, Statistiques) goes by as one strip, another layout of the Agenda fades while the
-  // days travel to their new place. The old content leaves with the first frame, the new one comes with the second.
+  // days travel to their new place. The old content leaves with the first frame, the new one comes with the third.
   const AGENDA_MODES = ["day", "week", "month", "list"];
   const WHOOSH_BOX = ":is(.agenda, .stats-content):not(.whoosh-ghost)";
   const WHOOSH_CHOICE = "#pageView :is(.agenda-views, .stats-periods)";
@@ -207,7 +210,7 @@
     return { ghost, height: Math.ceil(rect.height), width: Math.ceil(rect.width), days: new Map(agendaDays(box).map(([key, el]) => [key, el.getBoundingClientRect()])), tab: chosenTab(document.querySelector(WHOOSH_CHOICE)) };
   }
 
-  // First frame: the old content, the title and the mark start. Returns what the second frame does once the box is filled.
+  // First frame: the old content, the title and the mark start. Returns what the last frame does once the box is filled.
   function leaveWhoosh(box) {
     const asked = nextWhoosh;
     nextWhoosh = null;
@@ -335,7 +338,7 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
     const rect = button.getBoundingClientRect();
     const rightFree = innerWidth - rect.right - 8;
     const leftFree = rect.left - 8;
-    const left = rightFree < 120 && leftFree > rightFree;
+    const left = button.dataset.stretch === "left" ? leftFree >= 120 : rightFree < 120 && leftFree > rightFree;
     pill.classList.toggle("is-left", left);
     pill.style.height = `${Math.max(36, Math.round(rect.height))}px`;
     pill.style.top = `${Math.round(rect.top + (rect.height - Math.max(36, Math.round(rect.height))) / 2)}px`;
@@ -402,7 +405,8 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
   }, { passive: true });
   document.addEventListener("focusin", (event) => {
     const button = event.target.closest?.("button");
-    if (button?.matches(":focus-visible") && isIconOnly(button)) showStretch(button);
+    // Later, not now: a menu that closes gives the focus back while the browser still refuses to show another popover.
+    if (button?.matches(":focus-visible") && isIconOnly(button)) setTimeout(() => { if (document.activeElement === button) showStretch(button); });
   });
   document.addEventListener("focusout", (event) => {
     if (event.target.closest?.("button") === stretchFor) closeStretch();
@@ -473,6 +477,25 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
   }
   const seenOpenDialogs = new WeakSet();
   const dialogReturnFocus = new WeakMap();
+  // The blur behind a panel stays. A device that is slow gets the veil alone, for this visit: a slow opening adds one, a good
+  // one takes one away, and from three on there is no blur. One late frame says nothing: an opening is slow from two of them.
+  // A page that is still starting and a hidden tab are slow for another reason: they do not count.
+  const SLOW_OPENINGS = 3;
+  const STARTING_MS = 5000;
+  let slowOpenings = 0;
+  function watchBlur(dialog) {
+    document.documentElement.classList.toggle("no-blur", slowOpenings >= SLOW_OPENINGS); // never in the middle of a movement
+    if (performance.now() < STARTING_MS) return;
+    let last = 0, frames = 0, late = 0;
+    const watch = (now) => {
+      if (!dialog.open || document.hidden) return;
+      if (last && now - last > 34) late += 1;
+      last = now;
+      if ((frames += 1) < 12) { requestAnimationFrame(watch); return; }
+      slowOpenings = late > 1 ? Math.min(SLOW_OPENINGS, slowOpenings + 1) : Math.max(0, slowOpenings - 1);
+    };
+    requestAnimationFrame(watch);
+  }
   function onDialogOpened(dialog) {
     if (!dialog.open || seenOpenDialogs.has(dialog)) return;
     // One rectangle at a time: close any previous modal dialog cleanly.
@@ -485,21 +508,7 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
       dialogReturnFocus.set(dialog, active);
     }
     if (dialog.matches(":modal")) prepareDialogOpen(dialog);
-    // rules.md section 9: if the 12 px backdrop blur causes a frame over 34 ms, fall back to the 60 % veil alone.
-    if (!prefersReduced() && !document.documentElement.classList.contains("no-blur")) {
-      let last = performance.now();
-      let left = 4;
-      const checkBlur = (now) => {
-        if (!dialog.open) return;
-        if (now - last > 34) {
-          document.documentElement.classList.add("no-blur");
-          return;
-        }
-        last = now;
-        if (--left > 0) requestAnimationFrame(checkBlur);
-      };
-      requestAnimationFrame((now) => { last = now; requestAnimationFrame(checkBlur); });
-    }
+    if (!prefersReduced()) watchBlur(dialog);
     dialog.addEventListener("close", () => {
       seenOpenDialogs.delete(dialog);
       const opener = dialogReturnFocus.get(dialog);

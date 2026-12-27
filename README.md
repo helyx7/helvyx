@@ -12,7 +12,7 @@
 
 ## What this is / TL;DR
 
-- Self-hosted personal hub (single Rust binary + PostgreSQL, tested on 17 and 18 + PWA with no front-end build to run) with a French or English interface.
+- Self-hosted personal hub (single Rust binary + PostgreSQL, tested on 17 and 18 + PWA with no front-end build to run) in English, with French one click away.
 - Pulls calendars, tasks, files, feeds, and issues from ICS, CalDAV, WebDAV, RSS, GitHub, GitLab, and local folders (e.g., Obsidian vaults). Sources are read, never written back to.
 - Keeps your notes linked to events and documents, with accent-insensitive search (notes, tasks, Markdown/plain text files, Word (.docx), and spreadsheets (.xlsx, .ods), labelled "Found in the text"; PDF and legacy .xls by title only, #128), overlap badges in Agenda, and phone reminders via ntfy.
 - Runs privately on your own server under AGPL-3.0-or-later — inspectable and customizable.
@@ -21,46 +21,53 @@
 
 Student deadlines are scattered across portals, calendars, meeting apps, and notes. Helvyx pulls everything into one calm **Today** view. Reminders arrive on your phone, notes link directly to classes and documents, and every byte stays on your own server inside your private network.
 
-<p align="center"><img src="docs/screenshots/today-desktop.png" alt="Today view in Noir theme: overdue decisions, large date with engraved mountain-and-sun illustration, and today's tasks" width="100%"></p>
+<p align="center"><img src="docs/screenshots/today-retro-black.png" alt="Today in the Retro-futurism style, Black: the date, late tasks waiting for a decision, and the plan of the day" width="100%"></p>
 
-<table><tr><td width="40%"><img src="docs/screenshots/today-desktop-blanc.png" alt="The same Today view in Blanc theme" width="100%"></td>
-<td width="40%"><img src="docs/screenshots/agenda-desktop.png" alt="Weekly Agenda in Noir theme: a color and dot per calendar, an Overlap badge on two events at the same time, tasks below events" width="100%"></td>
-<td width="20%"><img src="docs/screenshots/today-phone.png" alt="Today view on mobile with bottom navigation bar" width="100%"></td></tr></table>
+<table><tr><td width="50%"><img src="docs/screenshots/today-acid-black.png" alt="The same Today page in the Acid graphics style, Black" width="100%"></td>
+<td width="50%"><img src="docs/screenshots/agenda-retro-white.png" alt="The week in the Calendar, Retro-futurism style, White" width="100%"></td></tr></table>
 
-<p align="center"><img src="docs/screenshots/notes-desktop.png" alt="Notes & Docs in Noir theme: notes and documents with clean titles on the left, a Markdown document open on the right" width="100%"></p>
+<table><tr><td width="39%"><img src="docs/screenshots/notes-retro-black.png" alt="Notes & Docs: the list, the text and the details side by side" width="100%"></td>
+<td width="39%"><img src="docs/screenshots/stats-acid-white.png" alt="Statistics of the last 30 days in the Acid graphics style, White" width="100%"></td>
+<td width="11%"><img src="docs/screenshots/today-phone-retro.png" alt="Today on a phone, Retro-futurism style" width="100%"></td>
+<td width="11%"><img src="docs/screenshots/today-phone-acid.png" alt="Today on a phone, Acid graphics style" width="100%"></td></tr></table>
 
 ## Features
+
+**Look and movement**
+- **Two styles**: **Retro-futurism** (default) and **Acid graphics**, both red, each in Black, White, or Automatic. Change them in the header (**More** on a phone) or in Settings
+- **Calm movement**: days and weeks slide, buttons press and stretch to show their name, panels open in the middle over a blurred page. No red flash, and your system's "reduce motion" setting is respected
+- **Undo**: one compact bar for the last action, also with `Ctrl+Z`. It waits while your pointer is on it
 
 **Organize**
 - **Today**: decisions waiting on you, today's tasks, multi-day and daily agenda, and **Close the day** to carry leftovers to tomorrow
 - **Tasks**: list or board view, live-counted filters, checklists, duration estimates, **Remind me** without changing the due date, **Reschedule**, and recurrences (daily, weekly, weekdays, 1st of month, every N weeks)
-- **Quick add**: one line of French text — e.g., `Exposé demain 16h30 #cours !2` or `Payer le loyer urgent` — with live preview before saving
-- **Agenda**: Day, Week, Month, and List views, per-calendar colors, imported (ICS, CalDAV) or manual events including multi-day spans, recurrences, reminders, and **Overlap** badges on timed events that share time
+- **Quick add**: one line in English or French, for example `Presentation tomorrow 4:30pm #class !2` or `Payer le loyer urgent`, with a live preview before saving
+- **Calendar**: Day, Week, Month, and List views, per-calendar colors, imported (ICS, CalDAV) or manual events including multi-day spans, recurrences, reminders, and **Overlap** badges on timed events that share time
 
 **Read and write**
-- **Notes & Docs**: unified workspace with clean human-readable document titles (raw filenames kept quietly underneath), raised reader header panels, type/size/date/folder metadata, and previews for PDF, images, CSV, spreadsheets (XLSX, XLS, ODS), Word (DOCX), text, and Markdown
+- **Notes & Docs**: three panels (the list, the text, the details); the side panels roll away and filters sit behind one button. It has clean human-readable document titles (raw filenames kept quietly underneath), raised reader header panels, type/size/date/folder metadata, and previews for PDF, images, CSV, spreadsheets (XLSX, XLS, ODS), Word (DOCX), text, and Markdown
 - **Notes**: Markdown, `[[wikilinks]]` to notes and documents (including frontmatter links), backlinks, pinning, tags, and local draft recovery with conflict resolution across devices
 - **Clean titles everywhere**: the `Ctrl K` palette and dialogs show the same readable document titles, with the file type beside them
 - **Full-text search**: PostgreSQL GIN indexes, accent-insensitive prefix matching and French stemming. Documents are found by title first, then by the text of text files (Markdown, plain text, CSV), Word (.docx), and spreadsheets (.xlsx, .ods) (labelled "Found in the text"). PDF and legacy .xls files are still found by title only (#128). Notes, tasks, and documents can be ordered by relevance, title matches first (the Notes page keeps its usual order)
 - **Inbox**: triage imported items — read, turn into a task, schedule, or archive
 
 **Stay notified**
-- **ntfy**: phone push reminders with action buttons (**Done**, **+1 h**, **Tomorrow 8:00**), in French with `lang = "fr"`
+- **ntfy**: phone push reminders with buttons to finish a task or move it
 - **Desktop**: local desktop notifications
 - **Digest & quiet hours**: daily morning summary with silence during chosen hours
 
 **Everywhere**
 - **PWA & Android APK**: installable on Chrome, Android, Safari, and iOS with offline view; you can also build your own signed TWA APK ([ANDROID.md](docs/guides/ANDROID.md)), which shares the PWA's data
 - **Desktop widget**: today's tasks and agenda in Noctalia (hover preview + click panel), Waybar, or SwiftBar (macOS) — see [docs/guides/WIDGET.md](docs/guides/WIDGET.md)
-- **Mobile-first ergonomics**: bottom navigation bar, **More** menu, dedicated search button, and a unified 44 px control system across Noir, Blanc, and Automatic themes
-- **FR / EN interface**: switch language in Settings; units, labels, and dates follow. Server messages and quick add stay French
+- **Mobile-first ergonomics**: bottom navigation bar, **More** menu, dedicated search button, and a unified 44 px control system in every style
+- **English and French**: the page is in English by default; change it on the sign-in page or in Settings. Reminders, `doctor` and other server messages follow `lang = "fr"` in `config.toml`
 - **`Ctrl K` palette & shortcuts**: search tasks, events, notes, and documents or create a task; `?` opens the shortcut sheet, `g` + letter jumps between pages
 
 **Stay in control**
 - **Backups & Trash**: local `pg_dump` backup script plus encrypted off-site copy; restore, permanent delete, and configurable auto-cleanup
-- **Self-maintaining database**: a sync of all sources deletes sync history older than 90 days (keeping the last success and last error of each source); event time spans are stored and indexed for Agenda queries
+- **Self-maintaining database**: a sync of all sources deletes sync history older than 90 days (keeping the last success and last error of each source); event time spans are stored and indexed for Calendar queries
 - **Signed updates**: the server's automatic update installs only four-digit signed release tags (the desktop `update.sh` pulls and builds without a signature check)
-- **Statistics**: completed tasks, overdue counts, average delay, regularity heatmap, and breakdown by course
+- **Statistics**: finished, late, and planned work over 7 days, 30 days, or 12 weeks. Each figure belongs to the chosen period, and [statistics.md](docs/domain/statistics.md) says exactly how it is counted
 - **Agent tokens**: read-only token for local AI assistants
 
 ## Status
@@ -69,7 +76,7 @@ Student deadlines are scattered across portals, calendars, meeting apps, and not
 - **Core & sources**: config, PostgreSQL database (16 or later; 17 and 18 tested in CI) with relevance-ranked search, argon2 auth, ICS, CalDAV (with calendar discovery), WebDAV, RSS, GitHub and GitLab (assigned issues and pull/merge requests, read-only), and local folders; manual or scheduled sync; exported ICS calendar feed
 - **Server**: login, dashboard, tasks, notes, documents, calendar, stats, inbox, trash; create, filter, remind, reschedule, complete, keep overdue, flag overlapping events
 - **Notifications**: ntfy and desktop with action buttons, daily digest, quiet hours
-- **Interface & Android**: responsive PWA with unified 44 px control system, FR/EN UI, Noir (default) / Blanc / Automatic themes, clean document reader panels, Agenda overlap badges, offline screen, and a guide to build a signed TWA APK (since v0.3.1.0)
+- **Interface & Android**: responsive PWA with unified 44 px control system, English and French, two red styles in Black / White / Automatic, clean document reader panels, Calendar overlap badges, offline screen, and a guide to build a signed TWA APK (since v0.3.1.0)
 
 **Not yet**
 - Microsoft Graph (Outlook, Teams, SharePoint) — ICS fallback is already supported
@@ -163,6 +170,8 @@ cargo test --workspace            # Rust unit & integration tests (PG 17/18)
 node scripts/test-quick-add.mjs   # quick add, no browser
 cargo build -p helvyx-cli         # needed by test-ux.mjs, with Chromium installed
 node scripts/test-ux.mjs          # pages in Chromium, throwaway server
+node scripts/test-styles.mjs      # both styles on every page and width
+node scripts/test-motion.mjs      # smooth movement, no flash
 ```
 
 </details>

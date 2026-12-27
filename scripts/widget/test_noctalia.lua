@@ -131,16 +131,22 @@ local function checkProps(node)
   for _, child in ipairs(node.children) do checkProps(child) end
 end
 checkProps(bar.tree)
-panel.render = function(t) checkProps(t) tree = t end
+local function checkGugi(node)
+  -- Gugi has no accents: a word with one would be drawn in two fonts.
+  if node.props.fontFamily == "fonts/gugi.ttf" then assert(not node.props.text:find("[\128-\255]"), node.props.text) end
+  for _, child in ipairs(node.children) do checkGugi(child) end
+end
+panel.render = function(t) checkProps(t) checkGugi(t) tree = t end
 
 assert(loadfile(dir .. "panel.luau"))()
-assert(fonts["fonts/playfair.ttf"] and fonts["fonts/franklin.ttf"])
+assert(fonts["fonts/gugi.ttf"] and fonts["fonts/figtree.ttf"])
 state["helvyx.data"] = nil
 onOpen()
 assert(says("Chargement…") and ran[#ran]:match("%-%-panel$"))
 answer("day", day)
-assert(says("22") and says("Mardi") and says("À décider") and says("1 date passée") and says("et 2 autres"))
-assert(says("Rien de prévu aujourd’hui") and says("¶ 20 déc.") and says("<b>x</b>"))
+-- One plate per figure of the date.
+assert(#find(tree, function(n) return n.type == "label" and n.props.text == "2" end) == 2 and says("Mardi") and says("À décider") and says("1 date passée") and says("et 2 autres"))
+assert(says("Rien de prévu aujourd’hui") and says("20 déc.") and #find(tree, function(n) return n.props.name == "alert-triangle" end) == 1 and says("<b>x</b>"))
 -- No address: nothing opens and the panel says where to set it.
 assert(says("Liens désactivés : mets l’adresse de Helvyx dans les réglages du plugin."))
 assert(row("<b>x</b>").props.onClick == nil and row("dock-tasks").props.onClick == nil)
@@ -149,16 +155,16 @@ assert(row("<b>x</b>").props.onClick == nil and row("dock-tasks").props.onClick 
 local function looks(bg, rub)
   onOpen()
   answer("day", day)
-  assert(tree.props.fill == bg and label("À décider").props.color == rub, tree.props.fill)
+  assert(tree.props.fill == bg and label("20 déc.").props.color == rub, tree.props.fill)
 end
 config.theme = "auto"
-looks("#0e0c0c", "#ff6f66")
+looks("#5e0a17", "#ffc45c")
 dark = false
-looks("#ffffff", "#b90f26")
+looks("#c4122d", "#7a4700")
 config.theme = "noir"
-looks("#0e0c0c", "#ff6f66")
+looks("#5e0a17", "#ffc45c")
 config.theme, dark = "blanc", true
-looks("#ffffff", "#b90f26")
+looks("#c4122d", "#7a4700")
 
 -- Opened again: the data already read shows at once, then refreshes.
 config.url = "https://helvyx.example.org/"

@@ -113,7 +113,8 @@ commence par `https://` ou `http://`). Sans adresse, le panneau s'affiche mais s
   la date, les rubriques « À décider », « Gardées en retard », « À faire » et « Agenda », même quand la journée est vide.
   Une ligne ouvre l'élément dans Helvyx. En bas : Aujourd'hui, Tâches, Agenda, Boîte. La flèche en haut actualise.
 - **Thème** (réglage du plugin) : automatique (suit le mode clair ou sombre de Noctalia), Noir ou Blanc.
-- Les polices de l'app (Playfair, Libre Franklin, licences OFL) sont dans `noctalia/fonts/`.
+- Il a les couleurs et les polices du style Rétro-futurisme de l'app (Gugi pour le nom et le jour, Figtree pour le texte,
+  licences OFL), gardées dans `noctalia/fonts/`.
 - Le panneau montre d'abord les données déjà lues, puis les relit. La barre relit toutes les 5 minutes.
 - Il ne modifie rien : on ne peut pas cocher une tâche.
 

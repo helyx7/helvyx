@@ -45,15 +45,15 @@
   const LIVE_VIEWS = ["today", "tasks", "calendar", "settings", "trash"];
   const START_PREF = () => (["today", "tasks", "calendar", "inbox"].includes(readPref("start", "today")) ? readPref("start", "today") : "today");
   const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
-  const PWA_CACHE_VERSION = "helvyx-shell-v40";
+  const PWA_CACHE_VERSION = "helvyx-shell-v42";
 
   // One set: a 24 by 24 grid, one 1.75 stroke, round ends. Only the brand mark and solid dots differ.
   const icon = (body) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
   const icons = {
-    helvyx: '<svg viewBox="0 0 40 40" aria-hidden="true"><path fill="var(--ink)" d="M0 0h40v40H0z"/><path fill="var(--leaf)" d="M6 7h12v1.500h-2.500V19h9V8.500H22V7h12v1.500h-2.500v23H34V33H22v-1.500h2.500V20.500h-9v11H18V33H6v-1.500h2.500v-23H6z"/><circle cx="20" cy="19.700" r="4" fill="var(--sun)"/></svg>',
     today: icon('<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M8 3.5v3M16 3.5v3M3.5 9.5h17"/><circle cx="12" cy="15" r="2" fill="currentColor" stroke="none"/>'),
     tasks: icon('<path d="m4 6.5 1.7 1.7 2.8-3M11.5 6.5H20M4 12l1.7 1.7 2.8-3M11.5 12H20M4 17.5l1.7 1.7 2.8-3M11.5 17.5H20"/>'),
     calendar: icon('<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M8 3.5v3M16 3.5v3M3.5 9.5h17M8 13h2M14 13h2M8 16.5h2M14 16.5h2"/>'),
+    look: icon('<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17M12 8h7.500M12 12h8.500M12 16h7.500"/>'),
     inbox: icon('<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 13h4.2l1.6 2.5h5.4l1.6-2.5h4.2"/>'),
     documents: icon('<path d="M6.5 3.5h7l4.5 4.5v10.5a2 2 0 0 1-2 2h-9.5a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z"/><path d="M13 3.5v4.5h5M8.5 12h7M8.5 15.5h5"/>'),
     notes: icon('<path d="M12.5 4.5H6a2 2 0 0 0-2 2V18a2 2 0 0 0 2 2h11.5a2 2 0 0 0 2-2v-6.5"/><path d="M17.3 3.9a1.85 1.85 0 0 1 2.6 2.6l-7.9 7.9-3.4.8.8-3.4Z"/>'),
@@ -375,11 +375,11 @@
   });
   window.addEventListener("pagehide", () => endPendingUndo({ keepalive: true }));
 
-  // The small engraved drawing of an empty page: one per screen. It follows the theme.
-  function vignette(kind, size = { W: 96, H: 64 }) {
-    const mode = getComputedStyle(document.documentElement).getPropertyValue("--en").trim();
-    return window.HelvyxEngrave?.vignette({ kind, mode, ...size }) || "";
-  }
+  // The place of the drawing of an empty page: one per screen, filled by the style.
+  const EMPTY_ART = `<i class="art" data-art="empty" aria-hidden="true"></i>`;
+
+  // The day of the month, one element per figure: a style can make a flap clock or cast letters of it.
+  const dateDigits = (date) => [...String(date.getDate())].map((digit) => `<span class="digit" data-d="${digit}"><b>${digit}</b></span>`).join("");
 
   // One empty state: a title, a hint, and at most one action. Returns an element so callers can append it.
   // Use it instead of hand-written markup, so every empty view says what to do next.
@@ -423,8 +423,10 @@
 
   // ---------- Categories and surface patterns ----------
   const STARTER_CATEGORIES = ["Travail", "Perso", "Études", "Projet", "Santé", "Admin"];
+  // The hub's own categories, in the words the user gave them. The starters only fill a hub that has none.
   function allCategories(current = "") {
-    return [...new Set([current, ...(state.categories || []).map((category) => category.name), ...STARTER_CATEGORIES.map((name) => t(name))].filter(Boolean))];
+    const own = (state.categories || []).map((category) => category.name);
+    return [...new Set([current, ...(own.length ? own : STARTER_CATEGORIES.map((name) => t(name)))].filter(Boolean))];
   }
   async function loadCategories() {
     if (!state.categories) state.categories = await api("/api/categories").catch(() => null);
@@ -520,6 +522,8 @@
     setTimeout(() => { button.textContent = t("Copier"); button.classList.remove("is-copied"); }, 1500);
   }
 
+  // The server stores a note without a title as « Sans titre », in every language: shown in the language of the page.
+  const noteTitle = (title) => (!title || title === "Sans titre" ? t("Sans titre") : title);
   const linkChip = (type, id, label) => `<button type="button" class="link-chip" data-chip="${type}:${Number(id)}">${icons[{ note: "notes", doc: "documents", event: "calendar" }[type]]}<span>${esc(label)}</span></button>`;
 
   document.addEventListener("click", (event) => {
@@ -611,8 +615,8 @@
     const view = document.getElementById("pageView");
     if (!view) return false;
     const active = document.activeElement;
-    // A field hidden with its form keeps focus for a moment: only a visible field counts.
-    if (active && view.contains(active) && active.matches(TEXT_FIELDS) && active.getClientRects().length) return true;
+    // A field hidden with its form keeps focus for a moment: only a visible field counts. The quick line that was just sent has nothing to lose.
+    if (active && view.contains(active) && active.matches(TEXT_FIELDS) && active.getClientRects().length && !(active.dataset.sent && !active.value)) return true;
     if (view.querySelector(".reschedule-form:not([hidden]), form[data-dirty]")) return true;
     return Boolean(document.querySelector("dialog[open]"));
   }

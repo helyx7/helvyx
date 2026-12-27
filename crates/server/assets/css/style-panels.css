@@ -1,0 +1,110 @@
+/* What the styles share on top of base.css: pages made of panels, a date as a picture, calendars told by their shape.
+   Only variables here: a style gives their values in its own file. */
+html[data-skin] {
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3 22 20H2zM12 10v4M12 17h.01'/%3E%3C/svg%3E");
+
+  /* ---------- Header ---------- */
+  & .page-main > main { padding: var(--gutter) var(--gutter) 0; background: var(--page); }
+  & .foot { margin: 0; padding: 24px var(--gutter); border: 0; background: var(--page); }
+  & .topbar { position: sticky; top: 0; z-index: 22; min-height: var(--head); }
+  & .topbar .find { min-width: 0; } & .topbar kbd { border-color: currentColor; color: inherit; }
+  & .offline-inline .brand-mark { margin-bottom: 20px; }
+  & :is(.index, .mobile-nav) [aria-current="page"]::after { display: none; }
+  & .index .nav-link { justify-content: flex-start; font: 600 16px/24px var(--font); }
+  & .index .nav-link > svg { display: block; }
+  & .index .nav-link > span:first-of-type { position: static; width: auto; height: auto; clip-path: none; text-decoration: none; }
+  & .index .nav-link[data-view="trash"] { margin: 0; }
+  & .offline-banner { margin: 0; padding: 12px var(--gutter); border: 0; border-radius: 0; background: var(--mark); color: var(--mark-ink); & .btn { border-color: currentColor; background: none; box-shadow: none; color: inherit; } }
+
+  /* ---------- Pages made of panels ---------- */
+  & .page-head { align-items: center; min-height: 56px; margin-bottom: 16px; }
+  & :is(.btn, .pick-chip, .due-shortcuts button) { min-width: var(--tap); }
+  /* The date stands before its arrows, in a place of fixed width: the arrows stay put, and a label opens to the free side of each. */
+  @media (min-width: 768px) { & .agenda-title { order: -1; width: 100%; } & .agenda-nav { margin-inline: auto; } }
+  @media (min-width: 1024px) {
+    & .agenda-toolbar:not(:has(.agenda-back)) { flex-wrap: nowrap; column-gap: 0; & .agenda-title { flex: none; width: 390px; padding-inline-end: 152px; } & .agenda-nav { margin-inline: 0; } }
+  }
+  @media (min-width: 1200px) { & .agenda-toolbar:not(:has(.agenda-back)) { & .agenda-title { width: 480px; } & .agenda-nav { padding-inline-end: 152px; } } }
+  & .panel-header { padding-bottom: 8px; border: 0; }
+  & .panel-title, & .panel-title.text-rub { color: var(--ink); }
+  & :is(.td .panel, .pane, .tasks-list, .inbox-list, .notes-list, .notes-details, .settings-pane, .stats-question, .trash-sections > .panel) { min-width: 0; border: var(--frame); border-radius: var(--r-card); background: var(--card); padding: var(--pad); }
+  & .notes-list { align-content: start; }
+  & .tasks-list, & .inbox-list { padding-block: 4px 12px; }
+  & :is(.td .fold, .fold) { border: 0; }
+  & :is(.task-group, .inbox-group) { margin-bottom: 12px; }
+  & :is(.task-group > h2, .inbox-group-title) { padding: 12px 0 8px; border-bottom: 1px solid var(--line); }
+  & :is(.settings-pane > h2, .settings-content h2, .settings-group-title, .settings-block-title, .pane-facts, .doc-related) { border-color: var(--line); }
+  & :is(.task-row, .item-row, .review-row, .inbox-row, .list > *):last-child { border-bottom: 0 !important; }
+  & .td .review-row .task-title { font: 600 18px/26px var(--font); }
+  & .border-ink { border-color: var(--rule); }
+  & .td #quickLine { gap: 8px; border: 0; margin-block: 4px 8px; & input { min-height: 44px; padding: 8px 16px; border: 1px solid var(--ctl); border-radius: var(--r-small); } }
+  & .task-filters { gap: 4px; } & .filter-tab { padding: 8px 12px; border-radius: var(--r-small); color: var(--ink); } & .filter-tab:hover { background: var(--hover); }
+  & .filter-tab[aria-pressed="true"] { background: var(--ink); color: var(--page); box-shadow: none; }
+  & .board-column { padding-inline: 8px; border: 0; } & .board-column:first-child { padding-inline-start: 0; } & .board-column:last-child { padding-inline-end: 0; }
+  & :is(.sheet-title, .note-title-input) { border-radius: 0; background: none; }
+  & .settings-nav-item, & .settings-nav-item[aria-current="true"] { border: 0; border-radius: var(--r-ctl); padding-inline: 16px; }
+  & .stats-questions { gap: var(--space-4); } & .stats-sources { border-color: var(--line); }
+
+  & .login-shell:not(:has(.login-date)) { grid-template-columns: minmax(0, 520px); place-content: safe center; }
+  & .login-panel h1 { margin-bottom: 8px; } & .login-panel .brand { margin-bottom: 32px; }
+
+  /* What waits for a decision: a triangle and the words. What deletes or fails has its own colour. */
+  & :is(.rub.p, .td .review-row .task-meta time.is-overdue, .task-group[data-group="overdue"] > h2, .stats-error > strong)::before { content: "" / ""; display: inline-block; width: 14px; height: 14px; margin-inline-end: 4px; vertical-align: -2px; background: currentColor; mask: var(--sign) center / contain no-repeat; }
+  & :is(.btn.btn-danger, .form-error, .login-error, .save-status.is-error, .health-state.is-error .health-state-title, .health-problem.is-error .health-level, .status-pill.is-error) { color: var(--error); }
+  & .btn.btn-danger { border-color: var(--error); }
+  & .rub[data-now-time], & .rub[data-now-time] + .bg-rub, & .day-now { --rub: var(--now); }
+
+  /* ---------- A calendar: its name, then a shape and a colour or a pattern ---------- */
+  & [data-cal] { --cal: hsl(var(--hue) 65% var(--dot)); --shape: circle(50%); }
+  & [data-cal="1"] { --shape: inset(1px); } & [data-cal="2"] { --shape: polygon(50% 0, 100% 100%, 0 100%); } & [data-cal="3"] { --shape: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+  & [data-cal="4"] { --shape: polygon(0 0, 100% 0, 50% 100%); } & [data-cal="5"] { --shape: polygon(35% 0, 65% 0, 65% 35%, 100% 35%, 100% 65%, 65% 65%, 65% 100%, 35% 100%, 35% 65%, 0 65%, 0 35%, 35% 35%); }
+  & [data-cal="6"] { --shape: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); } & [data-cal="7"] { --shape: inset(30% 0); } & [data-cal="8"] { --shape: inset(0 30%); }
+  & .dot { width: 12px; height: 12px; border-radius: 0; background: var(--cal); clip-path: var(--shape); } & .month-day .dot { width: 8px; height: 8px; }
+  & .calendar-swatch::before { border: 0; border-radius: 0; background: var(--cal); clip-path: var(--shape); }
+  & :is(.tint, .tint-past) { background: var(--up); } & :is(.tint, .tint-past):hover { background: color-mix(in srgb, var(--up), var(--ink) 8%); }
+  & :is(.cal-rail, .month-event) { position: relative; box-shadow: none; overflow: hidden; padding-inline-start: var(--rail-room); }
+  & :is(.cal-rail, .month-event)::before { content: ""; position: absolute; inset: var(--rail-inset); width: var(--rail); border-radius: var(--rail-r); background: var(--cal); }
+  & .event-card :is(.event-card-main, .event-card-flags) { padding-inline: 4px; }
+  & .day-event.cal-rail { position: relative; padding-inline-start: calc(var(--rail-room) + 4px); }
+  & .month-event { padding-inline-start: calc(var(--rail-room) + 4px); & .dot { display: none; } }
+  & .is-conflict { box-shadow: inset 0 0 0 2px var(--rub); }
+  & .agenda-toggle:not(:has(:checked)) { border-style: dashed; & .dot { background: var(--cal); box-shadow: none; opacity: .6; } }
+  & td:has(> [aria-current="date"]) { background: var(--card); box-shadow: inset 0 0 0 3px var(--fill); }
+
+  /* ---------- The date is the picture of the day ---------- */
+  & .hero-day, & .login-day { display: flex; }
+  & .td .td-hero { position: relative; isolation: isolate; overflow: hidden; }
+  & .td-hero .art, & .login-date .art { display: block; position: absolute; z-index: -1; }
+  & .hero-clock { display: block; position: absolute; font-variant-numeric: tabular-nums; }
+  & .login-date { position: relative; isolation: isolate; overflow: hidden; border: 0; }
+}
+
+/* Today: one row for the date, then the panels. The groups of the page stay, only their place changes. */
+@media (min-width: 768px) {
+  html[data-skin] {
+    & .td, & .td > div { gap: var(--space-4); }
+    & .td > .td-day { display: contents; }
+    & .td > .td-day > .panel { align-self: start; }
+  }
+}
+@media (min-width: 768px) and (max-width: 1199px) { html[data-skin] .page-head { flex-wrap: wrap; } }
+@media (max-width: 767px) {
+  html[data-skin] {
+    & .page-main { padding-bottom: 0; } & .page-main > main { padding: 12px var(--gutter) calc(84px + var(--safe-bottom)); }
+    & .topbar { padding: 4px 12px; gap: 8px; }
+    & .topbar .btn { border-color: currentColor; }
+    & .topbar .btn-primary { width: auto; margin: 0; padding: 8px 16px; & > span { display: inline; } }
+    & .brand { min-width: 0; } & .topbar .art { display: none; }
+    & .mobile-nav { grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 4px 8px calc(4px + var(--safe-bottom)); border: 0; }
+    & .mobile-nav button { min-height: 56px; padding: 4px 2px; }
+    & .mobile-nav :is(.nav-badge, .health-dot), & .mobile-nav [data-more] .nav-badge { left: calc(50% + 8px); top: 2px; min-width: 20px; padding: 0 4px; }
+    & .task-filters-panel .task-filters { padding-inline-end: 32px; mask-image: linear-gradient(to left, transparent, #000 28px); }
+    & .settings-nav { border: 0; }
+  }
+}
+@media (max-width: 359px) { html[data-skin] .mobile-nav { padding-inline: 0; grid-template-columns: 1.3fr repeat(4, minmax(0, 1fr)); & button { padding-inline: 0; } } }
+/* A wide screen: the week goes down to the foot of the page, the lead chart is taller, the list of tasks is easier to read from afar. */
+@media (min-width: 1800px) and (min-height: 800px) { html[data-skin] { & .agenda-week > .agenda-day { min-height: calc(100dvh - 300px); } & .stats-page .is-lead { --lead: 420px; } } }
+@media (min-width: 2400px) { html[data-skin] .tasks-list { & .task-title { font-size: 18px; line-height: 28px; } & .task-meta { font-size: 16px; line-height: 24px; } } }
+@media (max-width: 420px) { html[data-skin] { & .topbar .btn-primary { width: 44px; padding: 0; & > span { display: none; } } } }
+@media (forced-colors: active) { html[data-skin] :is(.dot, .cal-rail::before, .month-event::before) { forced-color-adjust: none; } }

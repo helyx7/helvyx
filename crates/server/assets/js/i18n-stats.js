@@ -20,6 +20,7 @@
     "À l’heure et délai moyen": "On time and average delay",
     "Pas assez de données : il faut {0} tâches terminées avec une échéance, tu en as {1}.": "Not enough data: {0} finished tasks with a due date are needed, you have {1}.",
     "Régularité": "Regularity",
+    "jour sur {0}": "day of {0}",
     "jours sur {0}": "days of {0}",
     "avec une tâche terminée": "with a finished task",
     "Tâches terminées par semaine": "Tasks finished per week",

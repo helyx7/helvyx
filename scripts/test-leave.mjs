@@ -5,7 +5,7 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-leave.mjs
 //
 // Throwaway server and browser profile, data created through the API. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks
-// another binary. UX_ONLY=leave|offline|windows|undo|hidden|batch runs one part, so they can run side by side.
+// another binary. UX_ONLY=leave|offline|windows|undo|hidden|batch|after runs one part, so they can run side by side.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -304,6 +304,36 @@ try {
     await undo(page);
     await sleep(800);
     check("another kind: the first is sent, Annuler is for the second", sentNow && await status(fourth) === "open", [await status(third), await status(fourth)]);
+  }
+  // Once the action is sent: the other pages show it.
+  if (!only || only === "after") {
+    const go = async (view) => { await page.js(`window.HelvyxUI.navigate("${view}")`); await until(() => page.js(`document.documentElement && !document.querySelector("#pageView .skeleton")`)); };
+    const trash = () => page.js(`[...document.querySelectorAll("#pageView .trash-row")].map((row) => row.querySelector(".trash-title").textContent + ": " + [...row.querySelectorAll("[data-trash-action]")].map((button) => button.dataset.trashAction)).sort().join("; ")`);
+    if (only) { // the first part would have filled the trash
+      await until(() => page.js(`Boolean(window.HelvyxUI)`)); await go("trash");
+      const says = await until(() => page.js(`document.querySelector("#pageView .empty-state")?.textContent`));
+      check("the empty trash says that a note does not come here", /note/i.test(says || ""), says);
+    }
+    const [finished, retired, counted] = [await add("after finished"), await add("after removed"), await add("after counted")];
+    await tick(page, finished);
+    check("after the undo time: the finished task is sent", await until(async () => await status(finished) === "done", 11000));
+    await ready(page, retired);
+    await page.js(`window.HelvyxUI.taskAction(${retired}, "dismiss", null, "list")`);
+    check("after the undo time: the removed task is sent", await until(async () => await status(retired) === "dismissed", 11000));
+    await go("trash");
+    const both = async () => { const seen = await trash(); return seen.includes("after finished: reopen") && seen.includes("after removed: reopen"); };
+    check("the trash page holds the finished and the removed task", await until(both, 3000), await trash());
+    await page.js(`[...document.querySelectorAll(".trash-row")].find((row) => row.textContent.includes("after removed"))?.querySelector("button").click()`);
+    check("a removed task comes back from there", await until(async () => await status(retired) === "open", 3000), await status(retired));
+
+    const figure = () => page.js(`document.querySelector('#pageView [data-figure="finished"]')?.textContent`);
+    await go("stats");
+    const before = Number(await until(figure));
+    await tick(page, counted);
+    // A slow server: Statistiques is drawn before the action has arrived.
+    await page.js(`(() => { const real = window.fetch; window.fetch = async (url, options) => { if (String(url).endsWith("/action")) await new Promise((done) => setTimeout(done, 900)); return real(url, options); }; })()`);
+    await go("stats");
+    check("Statistiques opened during the undo time counts the task once it is sent", before > 0 && await until(async () => Number(await figure()) === before + 1, 5000), [before, await figure()]);
   }
 } catch (failure) {
   console.log(failure);

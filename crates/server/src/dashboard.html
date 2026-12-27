@@ -3,24 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0e0c0c">
+<meta name="theme-color" content="#5e0a17">
 <meta name="description" content="Helvyx — your personal workspace.">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="color-scheme" content="dark light">
 <script>
+  // Style and theme before the first paint, as kept on this device. The same lines are in setup.html and dashboard.html.
   (() => {
-    let saved = null;
-    try { saved = localStorage.getItem("helvyx-theme"); } catch { /* storage unavailable: noir */ }
-    const light = saved === "blanc" || saved === "light" || (saved === "auto" && matchMedia("(prefers-color-scheme: light)").matches);
-    document.documentElement.dataset.theme = light ? "blanc" : "noir";
-    document.querySelector('meta[name="theme-color"]').content = light ? "#f5f2f0" : "#0e0c0c";
-    try {
-      if (localStorage.getItem("helvyx-lang") === "fr") {
-        document.documentElement.lang = "fr";
-        document.querySelector('meta[name="description"]').content = "Helvyx — ton espace de travail personnel.";
-        document.querySelector('link[rel="manifest"]').href = "/manifest.webmanifest?lang=fr";
-      }
-    } catch { /* English */ }
+    const kept = (key) => { try { return localStorage.getItem(`helvyx-${key}`); } catch { return null; } }; // storage unavailable: the defaults
+    const styles = { // colour of the browser bar on Black and White, then the fonts to load first
+      retro: ["#5e0a17", "#c4122d", "gugi", "figtree"],
+      acid: ["#08090a", "#f3f4f5", "syne", "archivo"],
+    };
+    const skin = Object.hasOwn(styles, kept("skin")) ? kept("skin") : "retro";
+    const theme = { noir: "noir", dark: "noir", blanc: "blanc", light: "blanc" }[kept("theme")] || (matchMedia("(prefers-color-scheme: light)").matches ? "blanc" : "noir");
+    const [noir, blanc, ...fonts] = styles[skin];
+    Object.assign(document.documentElement.dataset, { skin, theme });
+    document.querySelector('meta[name="theme-color"]').content = theme === "blanc" ? blanc : noir;
+    for (const name of fonts) document.head.append(Object.assign(document.createElement("link"), { rel: "preload", as: "font", type: "font/woff2", crossOrigin: "", href: `/fonts/${name}.woff2` }));
+    if (kept("lang") === "fr") {
+      document.documentElement.lang = "fr";
+      document.querySelector('meta[name="description"]').content = "Helvyx — ton espace de travail personnel.";
+      document.querySelector('link[rel="manifest"]').href = "/manifest.webmanifest?lang=fr";
+    }
   })();
 </script>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -32,14 +37,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Helvyx">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="preload" href="/fonts/playfair.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/franklin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app.css">
 <title>Helvyx</title>
 </head>
 <body>
 <div id="root"></div>
-<script src="/engrave.js" defer></script>
 <script src="/app.js" defer></script>
 </body>
 </html>

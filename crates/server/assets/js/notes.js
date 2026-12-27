@@ -73,7 +73,7 @@
     box.dataset.shown = shown;
     box.innerHTML = waiting ? `<div class="grid gap-1 border border-solid border-line p-4" role="status">
       <p class="m-0"><strong>${t("Un autre texte non enregistré de cette note attend.")}</strong></p>
-      <details><summary class="min-h-11 content-center underline">${t("Le voir")}</summary><h3 class="m-0">${esc(waiting.title)}</h3><p class="m-0 max-h-60 overflow-auto whitespace-pre-wrap" tabindex="0">${esc(waiting.body_md || t("Note vide"))}</p><p class="field-hint">${t("Il sera repris quand tu fermeras cette note.")}</p></details>
+      <details><summary class="min-h-11 content-center underline">${t("Le voir")}</summary><h3 class="m-0">${esc(noteTitle(waiting.title))}</h3><p class="m-0 max-h-60 overflow-auto whitespace-pre-wrap" tabindex="0">${esc(waiting.body_md || t("Note vide"))}</p><p class="field-hint">${t("Il sera repris quand tu fermeras cette note.")}</p></details>
     </div>` : "";
   }
 
@@ -98,7 +98,7 @@
     if (at >= 0) notesUI.notes[at] = { ...notesUI.notes[at], ...fresh };
     if ("title" in patch) {
       const name = document.querySelector(`.note-row[data-type="note"][data-id="${id}"] .note-row-name`);
-      if (name) name.textContent = saved.title;
+      if (name) name.textContent = noteTitle(saved.title);
     }
     if ("event_id" in patch) paintNoteChips(notesUI.notes[at]);
     if ("body_md" in patch) {
@@ -275,13 +275,13 @@
   function paintNoteConflict(draft) {
     const box = document.getElementById("noteConflict");
     if (!box || notesUI.active !== draft.id) {
-      toast(t("« {0} » a été modifiée ailleurs. Ton texte est gardé : ouvre la note pour choisir.", [draft.conflict.title]));
+      toast(t("« {0} » a été modifiée ailleurs. Ton texte est gardé : ouvre la note pour choisir.", [noteTitle(draft.conflict.title)]));
       return;
     }
     setNoteStatus(draft.id, t("Non enregistré"));
     box.innerHTML = `<div class="grid gap-3 border border-solid border-rub p-4" role="alert">
       <p class="m-0"><strong class="rub">${t("Cette note a été modifiée ailleurs.")}</strong> ${t("Ton texte n’est pas enregistré : il reste ici et sur cet appareil. Choisis quoi faire.")}</p>
-      <details><summary class="min-h-11 content-center underline">${t("Lire l’autre version")}</summary><h3 class="m-0">${esc(draft.conflict.title)}</h3><p class="m-0 max-h-60 overflow-auto whitespace-pre-wrap" tabindex="0">${esc(draft.conflict.body_md || t("Note vide"))}</p></details>
+      <details><summary class="min-h-11 content-center underline">${t("Lire l’autre version")}</summary><h3 class="m-0">${esc(noteTitle(draft.conflict.title))}</h3><p class="m-0 max-h-60 overflow-auto whitespace-pre-wrap" tabindex="0">${esc(draft.conflict.body_md || t("Note vide"))}</p></details>
       <div class="flex flex-wrap gap-2"><button class="btn btn-primary" type="button" data-keep-both>${t("Garder les deux")}</button><button class="btn" type="button" data-take-other>${t("Prendre l’autre version")}</button></div>
       <p class="field-hint">${t("« Garder les deux » met ton texte dans une nouvelle note.")}</p>
     </div>`;
@@ -411,5 +411,6 @@
     notesUI.server = new Map(data.notes.map((note) => [note.id, noteBase(note)]));
     notesUI.notes = data.notes.map(withDraft);
     notesUI.tags = data.tags;
+    if (!params.has("q") && !params.has("tag")) notesUI.total = data.notes.length;
   }
 

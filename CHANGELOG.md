@@ -3,6 +3,41 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.0.0] - 2026-12-27
+
+**Before you update**
+
+- An existing French hub becomes English. For the server messages, set `lang = "fr"` in `config.toml` and restart. For the page, choose Français on the sign-in page or in Settings > General, on each device that had not chosen a language.
+- A hub that still uses SQLite must first go through `v0.4.1.3`, the last version that can import its data. This version refuses to start on an empty PostgreSQL database beside an old `helvyx.db`.
+
+**The new interface**
+
+- **Styles**: two new red styles, **Retro-futurism** (default) and **Acid graphics**, each in Black, White or Automatic. The menu is in the header, under More on a phone, and in Settings. They replace the Almanach look; a device keeps its choice of Black, White or Automatic.
+- **Notes & Docs**: three panels (the list, the text, the details). The side panels roll away and keep their state on the device, and the filters sit behind one button that counts them.
+- **Statistics**: written again around one period (7 days, 30 days or 12 weeks), with each figure defined in `docs/domain/statistics.md`. A task finished early no longer hides another one due that day, an event over midnight is shared between its two days, and archived events still count.
+- **Movement**: one set of rules for every page. Days, weeks and periods slide, buttons press and stretch to show their name, and panels open in the middle over a blurred page. No red flash, and nothing moves when reduced motion is on.
+- **Undo**: one compact bar, also with `Ctrl+Z` and a swipe down on a phone. Its time stands still under the pointer, several tasks finished in a row come back together, and nothing is lost when the page closes.
+- **Icons**: one family, drawn again on one grid.
+- **New panel**: the title of an event is read like the one of a task, such as `Lunch tomorrow 12:30 to 13:30`, and what is picked by hand wins. Enter in the title saves. The categories offered are those of the hub.
+- **Trash**: finished and removed tasks are there at once. A deleted note does not go there: it is gone for good, and the page says so.
+
+**Language**
+
+- **English by default**: the page, the server messages, the reminders and `doctor`. French stays complete.
+- **Quick add**: reads English and French, whatever the language of the page.
+- **First categories**: a new hub gets them in the language of the server. Existing categories are never renamed.
+
+**Search and events**
+
+- **Search**: filters by date, source, category and tag (#164).
+- **Repeated events**: a synced series keeps its own time zone (#142). A repeat rule that Helvyx cannot read in full is marked, and its first date still sends a reminder (#143).
+- **Database**: migrations 0013 and 0014 add two columns for repeated events.
+
+**Under the hood**
+
+- **SQLite removed**: the importer (`helvyx db import-sqlite`), its old migrations and its library are gone.
+- **PWA cache**: `helvyx-shell-v42`.
+
 ## [0.4.1.3] - 2026-12-26
 
 - **Search**: Ctrl+K searches inside tasks, notes, documents, events and inbox, and shows the passage found. French small words are ignored, and close titles are proposed after a typing mistake (optional `pg_trgm` extension, inbox not covered). New `GET /api/search`; `GET /api/events` accepts `q`. Migrations 0010 and 0011.

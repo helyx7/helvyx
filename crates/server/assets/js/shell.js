@@ -1,7 +1,7 @@
-  // Beside the forms without a session, on a wide screen: the day as on a page of the almanac.
+  // Beside the forms without a session, on a wide screen: the date as a picture.
   function loginDate() {
     const now = new Date();
-    return `<div class="login-date" aria-hidden="true"><span class="login-day">${now.getDate()}</span><span class="login-month">${capitalize(dateText(now, { weekday: "long" }))}<br>${dateText(now, { month: "long", year: "numeric" })}</span><div data-engraving="sun"></div></div>`;
+    return `<div class="login-date" aria-hidden="true"><span class="login-day">${dateDigits(now)}</span><span class="login-month">${capitalize(dateText(now, { weekday: "long" }))}<br>${dateText(now, { month: "long", year: "numeric" })}</span><i class="art" data-art="hero"></i></div>`;
   }
 
   function showLogin(message = "") {
@@ -17,7 +17,7 @@
         ${loginDate()}
         <form class="login-panel" id="loginForm" aria-labelledby="loginTitle">
           <div class="brand">
-            <span class="brand-mark">${icons.helvyx}</span>
+            <span class="brand-mark"></span>
             <span><span class="brand-name">Helvyx</span><span class="brand-caption">${t("Ton espace de travail personnel")}</span></span>
           </div>
           <h1 id="loginTitle">${t("Connexion")}</h1>
@@ -32,7 +32,6 @@
           <div class="login-field">${t("Langue")}${languageSwitch()}</div>
         </form>
       </main>`;
-    paintEngraving();
     const form = document.getElementById("loginForm");
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -86,7 +85,7 @@
       <main class="offline-shell">
         ${loginDate()}
         <section class="offline-panel" aria-labelledby="offlineTitle">
-          <div class="offline-mark" aria-hidden="true">${icons.helvyx}</div>
+          <div class="brand-mark" aria-hidden="true"></div>
           <h1 id="offlineTitle">${t("Helvyx est hors ligne")}</h1>
           <p class="offline-lead">${t("Le serveur ne répond pas. Tes données y restent : rien n’a été supprimé.")}</p>
           <div class="offline-reason" id="offlineReason">${esc(message || t("L’app ne peut pas joindre le serveur pour le moment."))}</div>
@@ -102,7 +101,6 @@
           <p class="offline-note">${t("L’app garde son écran installable hors ligne, mais ne montre pas de données périmées.")}</p>
         </section>
       </main>`;
-    paintEngraving();
     if (state.offlineTimer) clearInterval(state.offlineTimer);
     state.offlineTimer = setInterval(() => retryConnection(), 60000);
   }
@@ -236,7 +234,9 @@
         <div class="app-main">
           <div class="page-main">
             <header class="topbar">
-              <div class="brand"><span class="brand-mark">${icons.helvyx}</span><span class="brand-name">Helvyx</span></div>
+              <div class="brand"><span class="brand-mark"></span><span class="brand-name">Helvyx</span></div>
+              <i class="art" data-art="top" aria-hidden="true"></i>
+              <button class="btn" id="lookBtn" data-stretch="left" type="button" popovertarget="lookMenu" aria-label="${t("Style et thème")}">${icons.look}<span>${t("Thème")}</span></button>
               <button class="btn find" id="mobileSearchBtn" type="button" onclick="HelvyxUI.openPalette()" aria-label="${t("Rechercher ou aller à une page (Ctrl K)")}">${icons.search}<span>${t("Rechercher")}</span><kbd>Ctrl K</kbd></button>
               <button class="btn" id="mobileSyncBtn" data-sync type="button" onclick="HelvyxUI.syncAll(this)" aria-label="${t("Synchroniser")}">${icons.sync}<span>${t("Synchroniser")}</span></button>
               <button class="btn btn-primary" id="mobileAddBtn" type="button" onclick="HelvyxUI.primaryAction()" aria-label="${t("Nouveau")}">${icons.add}<span>${t("Nouveau")}</span></button>
@@ -268,6 +268,7 @@
         </nav>
         <dialog id="taskComposer" aria-labelledby="taskComposerTitle"></dialog>
         <dialog id="moreDialog" class="more-options" aria-label="${t("Autres pages")}"></dialog>
+        <div class="look-menu" id="lookMenu" popover role="group" aria-label="${t("Style et thème")}">${lookMenu("menu")}</div>
         <div class="ptr" id="ptr" aria-hidden="true">${icons.sync}</div>
         <div class="toast" id="helvyxToast" role="status" aria-live="polite" popover="manual"></div>
       </div>`;
@@ -276,6 +277,7 @@
       button.addEventListener("click", () => navigate(button.dataset.view));
     });
     root.querySelector("[data-more]").addEventListener("click", openMoreMenu);
+    bindLookMenu();
     setupPullToRefresh(root.querySelector(".app-main"));
     sectionObserver.observe(document.getElementById("pageView"), { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
     setupSheetDrag(document.getElementById("moreDialog"));

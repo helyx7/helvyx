@@ -4,15 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<meta name="theme-color" content="#0e0c0c">
+<meta name="theme-color" content="#5e0a17">
 <script>
+  // Style and theme before the first paint, as kept on this device. The same lines are in setup.html and dashboard.html.
   (() => {
-    let saved = null;
-    try { saved = localStorage.getItem("helvyx-theme"); } catch { /* storage unavailable: noir */ }
-    const light = saved === "blanc" || saved === "light" || (saved === "auto" && matchMedia("(prefers-color-scheme: light)").matches);
-    document.documentElement.dataset.theme = light ? "blanc" : "noir";
-    document.querySelector('meta[name="theme-color"]').content = light ? "#f5f2f0" : "#0e0c0c";
-    try { if (localStorage.getItem("helvyx-lang") === "fr") document.documentElement.lang = "fr"; } catch { /* English */ }
+    const kept = (key) => { try { return localStorage.getItem(`helvyx-${key}`); } catch { return null; } }; // storage unavailable: the defaults
+    const styles = { // colour of the browser bar on Black and White, then the fonts to load first
+      retro: ["#5e0a17", "#c4122d", "gugi", "figtree"],
+      acid: ["#08090a", "#f3f4f5", "syne", "archivo"],
+    };
+    const skin = Object.hasOwn(styles, kept("skin")) ? kept("skin") : "retro";
+    const theme = { noir: "noir", dark: "noir", blanc: "blanc", light: "blanc" }[kept("theme")] || (matchMedia("(prefers-color-scheme: light)").matches ? "blanc" : "noir");
+    const [noir, blanc, ...fonts] = styles[skin];
+    Object.assign(document.documentElement.dataset, { skin, theme });
+    document.querySelector('meta[name="theme-color"]').content = theme === "blanc" ? blanc : noir;
+    for (const name of fonts) document.head.append(Object.assign(document.createElement("link"), { rel: "preload", as: "font", type: "font/woff2", crossOrigin: "", href: `/fonts/${name}.woff2` }));
+    if (kept("lang") === "fr") document.documentElement.lang = "fr";
   })();
 </script>
 <title>Create an account · Helvyx</title>
@@ -26,7 +33,7 @@
 <body>
 <main class="login-shell">
 <div class="login-panel">
-  <div class="brand"><img src="/favicon.svg" alt="" width="32" height="32"><span class="brand-name">Helvyx</span></div>
+  <div class="brand"><span class="brand-mark"></span><span class="brand-name">Helvyx</span></div>
   <h1 data-t>Create an account</h1>
   <p data-t>First launch: choose the username and password of your installation.</p>
   <form id="setup" novalidate>

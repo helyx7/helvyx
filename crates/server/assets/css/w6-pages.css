@@ -1,5 +1,5 @@
 /* Tâches, Boîte, Notes & Docs, Réglages, Corbeille and the pages without a session. Loaded last in the layer: it corrects
-   almanach.css and responsive.css. Checkboxes stay square, also inside a pane (DESIGN.md, section 4). */
+   base.css and responsive.css. Checkboxes stay square, also inside a pane (DESIGN.md, section 4). */
 
 /* ---------- Tâches ---------- */
 .row-more > summary, .checklist-tools .btn.btn-icon { min-height: var(--tap); }
@@ -81,12 +81,6 @@ kbd { border-radius: calc(var(--r-small) / 2); }
 }
 #syncSchedule .pick-chip { padding-inline: 12px; } /* the seven delays on one line from 1280 px */
 .calendar-swatch:is([aria-pressed="true"], .is-auto[aria-pressed="true"]) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
-/* Phone: the three themes side by side. */
-@media (max-width: 767px) {
-  .theme-choice { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-  .theme-sample { padding: 8px; font-size: 32px; line-height: 32px; } .theme-sample i { width: 16px; height: 16px; }
-  .theme-name { padding: 8px; font: 14px/20px var(--font); }
-}
 .calendar-swatch { border-radius: var(--r-small); } .calendar-swatch::before { border-radius: 50%; }
 .switch input { border-radius: var(--r-small); } .switch input::after { border-radius: 5px; } /* the corner of the track, less its 3 px inset */
 /* The state of the hub: a frame each. Red edge and red words for an error only. */

@@ -44,6 +44,10 @@
     return nearestCalendarHue(color) ?? automaticHues()[key] ?? CALENDAR_HUES[Number(key) % CALENDAR_HUES.length];
   }
 
+  // A calendar is told by more than its colour: each hue has its shape or pattern, and a style draws it (css/style-*.css).
+  const MARK_HUES = [...CALENDAR_HUES, 95, 245, 325];
+  const calendarMark = (hue, style = "") => `data-cal="${MARK_HUES.reduce((best, other, index) => (hueGap(other, hue) < hueGap(MARK_HUES[best], hue) ? index : best), 0)}" style="--hue:${hue};${style}"`;
+
   function calendarNames() {
     try { return JSON.parse(readPref("calendar-names", "{}")) || {}; } catch { return {}; }
   }
@@ -104,7 +108,7 @@
   function calendarFilterBar(calendars) {
     const hidden = hiddenCalendars();
     return `<fieldset class="calendar-filters m-0 min-w-0 border-0 p-0"><legend class="visually-hidden">${t("Agendas affichés, avec leur couleur")}</legend>
-      <div class="flex flex-wrap gap-2 max-tablet:flex-nowrap max-tablet:overflow-x-auto max-tablet:p-0.5 max-tablet:pe-6 max-tablet:[mask-image:linear-gradient(to_left,transparent,#000_24px)]">${calendars.map((calendar) => `<label class="calendar-filter agenda-toggle" style="--hue:${calendar.hue}"><input type="checkbox" value="${esc(calendar.key)}" ${hidden.has(calendar.key) ? "" : "checked"} onchange="HelvyxUI.toggleCalendar(this)"><span class="dot"></span><span>${esc(calendar.name)}</span>${icons.check}</label>`).join("")}<label class="agenda-toggle"><input type="checkbox" data-agenda-tasks ${agendaShowsTasks() ? "checked" : ""}><span class="ring-dot"></span><span>${t("Tâches")}</span>${icons.check}</label></div>
+      <div class="flex flex-wrap gap-2 max-tablet:flex-nowrap max-tablet:overflow-x-auto max-tablet:p-0.5 max-tablet:pe-6 max-tablet:[mask-image:linear-gradient(to_left,transparent,#000_24px)]">${calendars.map((calendar) => `<label class="calendar-filter agenda-toggle" ${calendarMark(calendar.hue)}><input type="checkbox" value="${esc(calendar.key)}" ${hidden.has(calendar.key) ? "" : "checked"} onchange="HelvyxUI.toggleCalendar(this)"><span class="dot"></span><span>${esc(calendar.name)}</span>${icons.check}</label>`).join("")}<label class="agenda-toggle"><input type="checkbox" data-agenda-tasks ${agendaShowsTasks() ? "checked" : ""}><span class="ring-dot"></span><span>${t("Tâches")}</span>${icons.check}</label></div>
     </fieldset>`;
   }
 
@@ -205,7 +209,7 @@
     const cal = calendarLabel(event);
     const about = [event.location, event.category && event.category !== cal ? event.category : ""].filter(Boolean).join(" · ");
     const flags = `${undecided ? `<span class="font-semibold text-rub">${t("À décider")}</span>` : ""}${event.source_id != null ? originChip(event, "event") : ""}${event.hidden ? `<span>${t("Masqué")}</span>` : ""}${linked ? `<span>${t("Tâche liée")}</span>` : ""}`;
-    return `<article data-pattern="${categoryPattern("meeting", event.category)}" class="event-card cal-rail m-0 min-w-0 rounded-event p-0 ${soft ? "is-past tint-past" : "tint"}${event.conflict ? " is-conflict" : ""}" style="--hue:${eventHue(event)}" data-event-id="${Number(event.id)}">
+    return `<article data-pattern="${categoryPattern("meeting", event.category)}" class="event-card cal-rail m-0 min-w-0 rounded-event p-0 ${soft ? "is-past tint-past" : "tint"}${event.conflict ? " is-conflict" : ""}" ${calendarMark(eventHue(event))} data-event-id="${Number(event.id)}">
       <button class="event-card-main block min-h-11 w-full rounded-event border-0 bg-transparent ps-3 pe-2 pt-2 pb-1 text-start text-ink" type="button" onclick="HelvyxUI.openEventDialog(${Number(event.id)})">
         <span class="event-card-time flex flex-wrap items-center gap-x-2 gap-y-0.5 type-meta text-ink2 [&_svg]:size-3.5 [&_svg]:flex-none"><span class="dot"></span>${cal ? `<span class="min-w-0 font-medium text-ink wrap-anywhere">${esc(cal)}</span>` : ""}<time class="min-w-0 wrap-anywhere" datetime="${esc(occStart(event))}">${eventTime(event, day)}</time>${event.recurring ? `<span class="visually-hidden"> ${t("(répété)")}</span>${icons.sync}` : ""}${event.reminders?.length ? `<span class="visually-hidden"> ${t("(rappel)")}</span>${icons.bell}` : ""}</span>
         ${event.conflict ? `<span class="my-1 flex min-w-0 max-w-full">${conflictMark()}</span>` : ""}
@@ -351,7 +355,7 @@
       <div class="agenda-bars"><div class="agenda-toolbar flex flex-wrap items-center gap-x-5 gap-y-2">
         ${inDay && state.agendaFrom ? `<button class="btn agenda-back" type="button" onclick="HelvyxUI.backToMonth()">${icons.chevronLeft}<span>${t("Retour au mois")}</span></button>` : ""}
         <div class="agenda-nav flex items-center gap-2">
-          <button class="btn btn-icon" type="button" onclick="HelvyxUI.shiftAgenda(-1)" aria-label="${before}">${icons.chevronLeft}<span>${before}</span></button>
+          <button class="btn btn-icon" type="button" data-stretch="left" onclick="HelvyxUI.shiftAgenda(-1)" aria-label="${before}">${icons.chevronLeft}<span>${before}</span></button>
           <button class="btn" type="button" onclick="HelvyxUI.shiftAgenda(0)">${now}</button>
           <button class="btn btn-icon" type="button" onclick="HelvyxUI.shiftAgenda(1)" aria-label="${after}">${icons.chevronRight}<span>${after}</span></button>
         </div>

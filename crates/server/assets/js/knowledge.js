@@ -67,7 +67,7 @@
     const inTitle = ({ title, item }) => { const text = fold(`${title} ${item.title}`); return words.every((word) => text.includes(word)); };
     const notes = filter === "documents" ? [] : notesUI.notes
       .filter((note) => filter !== "linked" || note.event_id)
-      .map((note) => ({ type: "note", item: note, title: note.title, category: note.category || "", date: note.updated_at, pinned: Boolean(note.pinned) }));
+      .map((note) => ({ type: "note", item: note, title: noteTitle(note.title), category: note.category || "", date: note.updated_at, pinned: Boolean(note.pinned) }));
     // Tags exist only on notes, so a tag filter hides documents. The server already searched the notes.
     const docs = filter === "notes" || tag ? [] : notesUI.docs
       .filter((doc) => filter !== "linked" || docLinked(doc))
@@ -93,12 +93,22 @@
     </button>`;
   }
 
+  async function showAllKnowledge() {
+    Object.assign(notesUI, { filter: "all", category: "", tag: "", q: "" });
+    const search = document.getElementById("noteSearch");
+    search.value = "";
+    search.focus({ preventScroll: true }); // the button that had the focus goes away
+    await notesUI.reload().catch((failure) => toast(failure.message));
+  }
+  // The number of notes: a search or a tag shortens the list, not this number.
+  const knowledgeCounts = () => `${plural(notesUI.total ?? notesUI.notes.length, "note")} · ${plural(notesUI.docs.length, "document")}`;
+
   function knowledgeListHtml() {
     const entries = knowledgeEntries();
     if (entries.length) return entries.map(knowledgeRowHtml).join("");
-    return notesUI.q || notesUI.tag || notesUI.category || notesUI.filter === "linked"
-      ? emptyHtml(t("Rien ne correspond"), t("Essaie un autre mot ou retire un filtre."))
-      : emptyHtml(t("Rien ici pour l’instant"), t("Crée une note, ou ajoute un dossier de documents."), t("Ajouter une source"), () => openInstallerWizard("fichiers"), vignette("book"));
+    return notesUI.q || notesUI.tag || notesUI.category || (notesUI.filter !== "all" && notesUI.notes.length + notesUI.docs.length)
+      ? emptyHtml(t("Rien ne correspond"), t("Essaie un autre mot ou retire un filtre."), t("Tout afficher"), showAllKnowledge)
+      : emptyHtml(t("Rien ici pour l’instant"), t("Crée une note, ou ajoute un dossier de documents."), t("Ajouter une source"), () => openInstallerWizard("fichiers"), EMPTY_ART);
   }
 
   function eventOptions(note) {
@@ -164,7 +174,7 @@
   function docDetailsHtml(doc) {
     const chips = [
       ...(doc.event_ids || []).map((id) => linkChip("event", id, notesUI.events.find((event) => event.id === id)?.title || t("Événement lié"))),
-      ...notesUI.notes.filter((note) => note.document_id === doc.id).map((note) => linkChip("note", note.id, note.title)),
+      ...notesUI.notes.filter((note) => note.document_id === doc.id).map((note) => linkChip("note", note.id, noteTitle(note.title))),
     ].join("");
     const related = (doc.related || []).map((item) => `<li><strong>${esc(item.title)}</strong><span>${esc(item.excerpt || "")}</span></li>`).join("");
     const facts = [
@@ -226,7 +236,7 @@
     notesUI.events = events;
     if (!notesUI.notes.some((n) => n.id === notesUI.active)) notesUI.active = null;
     if (!docs.some((doc) => doc.id === notesUI.doc)) notesUI.doc = null;
-    page.innerHTML = `${pageHeader(t("Notes &amp; Docs"), `${plural(notesUI.notes.length, "note")} · ${plural(docs.length, "document")}`)}
+    page.innerHTML = `${pageHeader(t("Notes &amp; Docs"), knowledgeCounts())}
       <div class="notes-layout" id="knowledgeView">
         <section class="notes-list" id="notesList" aria-label="${t("Liste des notes et documents")}">
           <div class="notes-find">
@@ -355,6 +365,7 @@
     const paintList = () => {
       if (!list || !list.isConnected) return; // the page was left while the search was running
       list.innerHTML = knowledgeListHtml();
+      page.querySelector(".page-subtitle").textContent = knowledgeCounts();
       const query = notesUI.q.trim();
       if (query) list.querySelectorAll(".note-row-name, .note-row-excerpt").forEach((node) => markWords(node, query));
       document.getElementById("noteCount").textContent = query ? resultCount(list.querySelectorAll(".note-row").length) : "";
@@ -460,6 +471,7 @@
           clearTimeout(notesUI.saveTimer);
           await api(`/api/notes/${note.id}`, { method: "DELETE" });
           dropDraft(note.id);
+          if (notesUI.total) notesUI.total -= 1; // a filtered list does not tell the new number
           toast(t("Note supprimée."));
           close();
           await reload();
@@ -481,7 +493,7 @@
         if (!panel || notesUI.active !== id) return;
         if (!found.length) return; // an empty panel is not shown
         panel.innerHTML = `<h3 class="panel-title">${t("Mentionné dans")}</h3>
-          <ul class="note-backlink-list">${found.map((n) => `<li><button class="note-backlink" type="button" data-id="${Number(n.id)}">${esc(n.title)}</button></li>`).join("")}</ul>`;
+          <ul class="note-backlink-list">${found.map((n) => `<li><button class="note-backlink" type="button" data-id="${Number(n.id)}">${esc(noteTitle(n.title))}</button></li>`).join("")}</ul>`;
         panel.addEventListener("click", (event) => {
           const button = event.target.closest("[data-id]");
           if (button) open(Number(button.dataset.id));

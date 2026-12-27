@@ -8,6 +8,7 @@ mod notes;
 mod quick_add;
 mod search;
 mod setup;
+mod style_files;
 mod tasks;
 mod trash;
 
@@ -285,9 +286,8 @@ pub fn router(state: AppState) -> Router {
         .route("/sw.js", get(service_worker))
         .route("/app.css", get(app_css))
         .route("/app.js", get(app_js))
-        .route("/engrave.js", get(engrave_js))
-        .route("/fonts/playfair.woff2", get(font_playfair))
-        .route("/fonts/franklin.woff2", get(font_franklin))
+        .route("/fonts/{name}", get(style_files::font))
+        .route("/art/{name}", get(style_files::art))
         .route("/icon-192.png", get(icon_192))
         .route("/icon-512.png", get(icon_512))
         .route("/icon-maskable-512.png", get(icon_maskable))
@@ -601,38 +601,6 @@ async fn app_js() -> Response {
         app_js::APP_JS,
     )
         .into_response()
-}
-
-async fn engrave_js() -> Response {
-    (
-        [
-            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
-        include_str!("../assets/engrave.js"),
-    )
-        .into_response()
-}
-
-// The file names carry no version: replace a font under a new name.
-fn woff2(bytes: &'static [u8]) -> Response {
-    (
-        [
-            (header::CONTENT_TYPE, "font/woff2"),
-            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        bytes,
-    )
-        .into_response()
-}
-
-async fn font_playfair() -> Response {
-    woff2(include_bytes!("../assets/fonts/playfair.woff2"))
-}
-
-async fn font_franklin() -> Response {
-    woff2(include_bytes!("../assets/fonts/franklin.woff2"))
 }
 
 fn png(bytes: &'static [u8]) -> Response {

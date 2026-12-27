@@ -109,7 +109,7 @@
       : "";
     if (!data.counts.total) {
       page.innerHTML = `${pageHeader(t("Boîte de réception"), sub)}
-        <section class="panel">${emptyHtml(t("Tout est trié"), t("Ce qui arrive de tes sources apparaîtra ici."), t("Voir les sources"), () => navigate("settings"), vignette("inbox"), "inbox-zero")}</section>`;
+        <section class="panel">${emptyHtml(t("Tout est trié"), t("Ce qui arrive de tes sources apparaîtra ici."), t("Voir les sources"), () => navigate("settings"), EMPTY_ART, "inbox-zero")}</section>`;
       return;
     }
     const groups = data.sources.map((src) => ({ src, rows: inbox.items.filter((i) => (i.source_id ?? null) === src.id) })).filter((g) => g.rows.length);

@@ -33,7 +33,7 @@ async fn set_up(pool: &PgPool, cfg: &Config) -> Result<()> {
     if old.exists() && is_empty(pool).await? {
         bail!(tr!(
             "the PostgreSQL database is empty and an old SQLite database exists: {}\n\
-                 → migrate through v0.4.1.3 first to import it (docs/exploitation/SERVER.md, “Venir de SQLite”)\n\
+                 → migrate through v0.4.1.3 first to import it (see the SQLite part of docs/exploitation/SERVER.md)\n\
                  → or start fresh: rename this file",
             "la base PostgreSQL est vide et une ancienne base SQLite existe : {}\n\
                  → passer d'abord par v0.4.1.3 pour l'importer (docs/exploitation/SERVER.md, « Venir de SQLite »)\n\
@@ -54,7 +54,7 @@ fn options(cfg: &Config) -> Result<PgConnectOptions> {
         let env_file = Config::secrets_dir().join("database.env");
         bail!(tr!(
             "no PostgreSQL database configured: set HELVYX_DATABASE_URL=postgres://… in {} \
-                 (see docs/exploitation/SERVER.md, “Base de données”)",
+                 (see the database part of docs/exploitation/SERVER.md)",
             "aucune base PostgreSQL configurée : mettre HELVYX_DATABASE_URL=postgres://… dans {} \
                  (voir docs/exploitation/SERVER.md, « Base de données »)",
             env_file.display()

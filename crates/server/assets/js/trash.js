@@ -1,10 +1,11 @@
-  // ---------- Corbeille: deleted tasks/events, archived past events, done tasks ----------
+  // ---------- Corbeille: deleted tasks/events, archived past events, done and removed tasks. Notes never come here ----------
   // Everything here can be taken back, except "Supprimer définitivement" and "Vider la corbeille" (both confirmed).
   async function viewTrash(seq = state.refreshSeq) {
     const page = document.getElementById("pageView");
     showSkeleton(page, t("Chargement de la corbeille"));
     // An older server has no trash route: show a plain note instead of an error page.
-    const data = await optionalApi("/api/trash");
+    // The trash route gives the tasks that have left the lists; the ones finished or removed since then are in the task list.
+    const [data, recent] = await Promise.all([optionalApi("/api/trash"), recentTasks()]);
     if (seq !== state.refreshSeq) return; // a newer refresh owns the page
     if (!data) {
       page.innerHTML = `${pageHeader(t("Corbeille"), "")}
@@ -17,7 +18,9 @@
       ...(data.items || []).map((item) => ({ kind: "item", item })),
     ];
     const archived = data.archived || [];
-    const done = data.done || [];
+    const past = (status, older) => [...recent.filter((task) => task.status === status), ...(older || [])];
+    const done = past("done", data.done);
+    const removed = past("dismissed", data.dismissed);
     const days = Number(data.purge_days) || 30;
     setBadge("trash", deleted.length);
     const trashRow = ({ kind, item }) => `<article class="trash-row" data-trash-kind="${kind}" data-trash-id="${Number(item.id)}">
@@ -39,8 +42,8 @@
     </article>`;
     const doneRow = (task) => `<article class="trash-row" data-trash-kind="task" data-trash-id="${Number(task.id)}">
       <div class="trash-copy">
-        <div class="trash-title is-done">${esc(task.title)}</div>
-        <div class="trash-meta"><span class="tag is-done">${t("Terminée")}</span>${task.done_at ? `<time datetime="${esc(task.done_at)}">${t("Le {0}", [esc(formatDate(task.done_at))])}</time>` : ""}</div>
+        <div class="trash-title ${task.status === "done" ? "is-done" : ""}">${esc(task.title)}</div>
+        <div class="trash-meta"><span class="tag is-done">${task.status === "done" ? t("Terminée") : t("Retirée")}</span>${task.done_at ? `<time datetime="${esc(task.done_at)}">${t("Le {0}", [esc(formatDate(task.done_at))])}</time>` : ""}</div>
       </div>
       <div class="trash-actions"><button class="btn btn-small" type="button" data-trash-action="reopen">${t("Rouvrir")}</button></div>
     </article>`;
@@ -51,14 +54,15 @@
     </section>` : "");
     const sections = section("trashDeletedHeading", t("Supprimés"), deleted, trashRow)
       + section("trashArchivedHeading", t("Événements archivés"), archived, archivedRow)
-      + section("trashDoneHeading", t("Terminées"), done, doneRow);
+      + section("trashDoneHeading", t("Terminées"), done, doneRow)
+      + section("trashRemovedHeading", t("Retirées"), removed, doneRow);
     const facts = deleted.length ? t("{0} · effacement après {1}", [plural(deleted.length, "élément supprimé", "éléments supprimés"), plural(days, "jour")]) : "";
     const actions = deleted.length
       ? `<button class="btn btn-danger" type="button" data-trash-empty>${t("Vider la corbeille")}</button>`
       : "";
     page.innerHTML = `${pageHeader(t("Corbeille"), facts, actions)}
       ${sections ? `<div class="trash-sections">${sections}</div>`
-        : `<section class="panel">${emptyHtml(t("Rien dans la corbeille"), t("Ce que tu supprimes, archives ou termines arrive ici."), t("Voir les tâches"), () => navigate("tasks"), vignette("trash"))}</section>`}`;
+        : `<section class="panel">${emptyHtml(t("Rien dans la corbeille"), t("Les tâches et les événements que tu supprimes, archives ou termines arrivent ici. Une note supprimée n’y vient pas : elle est effacée pour de bon."), t("Voir les tâches"), () => navigate("tasks"), EMPTY_ART)}</section>`}`;
     page.querySelectorAll("[data-trash-action]").forEach((button) => button.addEventListener("click", () => {
       const row = button.closest("[data-trash-id]");
       const kind = row.dataset.trashKind;
@@ -111,7 +115,7 @@
   async function emptyTrash(count) {
     const ok = await confirmDialog({
       title: t("Vider la corbeille ?"),
-      message: t("{0} partira{1} définitivement. Les événements archivés et les tâches terminées restent.", [plural(count, "élément supprimé", "éléments supprimés"), count > 1 ? "nt" : ""]),
+      message: t("{0} partira{1} définitivement. Les événements archivés et les tâches terminées ou retirées restent.", [plural(count, "élément supprimé", "éléments supprimés"), count > 1 ? "nt" : ""]),
       confirmLabel: t("Vider la corbeille"),
     });
     if (!ok) return;

@@ -50,7 +50,7 @@
     const p = stats.punctuality;
     const title = t("Est-ce que je suis à l’heure ?");
     if (!p.finished.value) {
-      return statSection("statPunctuality", title, `<div class="empty-state">${vignette("chart", {})}<strong>${t("Aucune tâche terminée sur cette période")}</strong><p>${t("Coche une tâche quand elle est faite : elle est comptée ici.")}</p>
+      return statSection("statPunctuality", title, `<div class="empty-state">${EMPTY_ART}<strong>${t("Aucune tâche terminée sur cette période")}</strong><p>${t("Coche une tâche quand elle est faite : elle est comptée ici.")}</p>
         <button class="btn empty-action" type="button" onclick="HelvyxUI.openTaskComposer()">${icons.add}<span>${t("Nouvelle tâche")}</span></button></div>`);
     }
     const delay = p.average_delay_days.value;
@@ -62,7 +62,7 @@
     return statSection("statPunctuality", title, `<dl class="stats-facts">
         ${statCell("finished", t("Terminées"), statNumber(p.finished.value), "", t("tâches sur la période"))}
         ${timing}
-        ${statCell("active_days", t("Régularité"), statNumber(p.active_days.value), t("jours sur {0}", [p.days.value.length]), t("avec une tâche terminée"))}
+        ${statCell("active_days", t("Régularité"), statNumber(p.active_days.value), plural(p.active_days.value, "jour sur {0}", "jours sur {0}").replace(/^\d+ /, "").replace("{0}", p.days.value.length), t("avec une tâche terminée"))}
       </dl>
       ${statDoneChart(p)}`);
   }

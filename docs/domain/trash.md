@@ -14,9 +14,10 @@ Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Règles : `crates/cor
 `DELETE /api/tasks/{id}` et `DELETE /api/events/{id}` mettent à la corbeille ; ils n'effacent pas.
 Une tâche de source peut aussi y aller.
 
-`GET /api/trash` renvoie aussi les tâches retirées depuis plus de `retired_task_days` (clé
-`dismissed`), mais l'écran Corbeille ne les affiche pas, et le filtre « Retirées » de Tâches ne montre
-que les plus récentes. Les autres restent en base, accessibles par l'API seulement.
+L'écran Corbeille montre aussi toutes les tâches terminées et retirées, dès que leur délai « Annuler » est
+passé : les récentes viennent de `GET /api/tasks`, les plus anciennes de `GET /api/trash` (clés `done` et
+`dismissed`). « Rouvrir » les ramène dans les listes. Une note supprimée ne passe pas par la corbeille :
+elle est effacée pour de bon, après une question.
 
 ## Restaurer
 
