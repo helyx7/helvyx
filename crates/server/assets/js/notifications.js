@@ -211,8 +211,7 @@
 
   function highlightRow(row) {
     row.classList.add("is-focused");
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    row.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+    row.scrollIntoView({ block: "center", behavior: prefersReduced() ? "auto" : "smooth" });
     row.querySelector("button")?.focus({ preventScroll: true });
     setTimeout(() => row.classList.remove("is-focused"), 4000);
   }

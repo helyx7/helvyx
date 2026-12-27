@@ -32,11 +32,14 @@
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
     paintEngraving();
   }
-  // The user picked a theme: the new ink rolls over the page. Without view transitions the change is instant.
+  // The user picked a theme: soft opacity fade over --t-theme. Without view transitions or with reduced motion the change is instant.
   function rollTheme() {
-    const still = document.documentElement.classList.contains("reduce-motion") || matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (still || !document.startViewTransition) applyTheme();
-    else document.startViewTransition(applyTheme);
+    if (prefersReduced() || !document.startViewTransition) applyTheme();
+    else {
+      const transition = document.startViewTransition(applyTheme);
+      transition.ready?.catch(() => {});
+      transition.finished?.catch(() => {});
+    }
   }
   LIGHT.addEventListener("change", applyTheme);
 
@@ -180,8 +183,7 @@
     layout.querySelectorAll("[data-settings-open]").forEach((button) => button.setAttribute("aria-current", button.dataset.settingsOpen === shown ? "true" : "false"));
     layout.querySelectorAll(".settings-pane").forEach((pane) => { pane.hidden = pane.dataset.section !== shown; });
     if (!PHONE.matches) return;
-    const reduce = document.documentElement.classList.contains("reduce-motion") || matchMedia("(prefers-reduced-motion: reduce)").matches;
-    layout.querySelector('.settings-nav [aria-current="true"]')?.scrollIntoView({ inline: "center", block: "nearest", behavior: reduce ? "auto" : "smooth" });
+    layout.querySelector('.settings-nav [aria-current="true"]')?.scrollIntoView({ inline: "center", block: "nearest", behavior: prefersReduced() ? "auto" : "smooth" });
     const main = root.querySelector(".app-main");
     if (main) main.scrollTop = 0;
     const target = id ? layout.querySelector(`[data-section="${id}"] h2`) : layout.querySelector(`[data-settings-open="${previous}"]`);

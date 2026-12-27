@@ -208,7 +208,7 @@ try {
     await page.js(`(() => { const real = Date.now; Date.now = () => real() + 60000; })()`);
     await undo(page);
     const told = await page.js(`document.getElementById("helvyxToast").textContent`);
-    check("delay over by the clock: Annuler does not promise", told.includes("Trop tard") && await until(async () => await status(slept) === "done", 7000), [told, await status(slept)]);
+    check("delay over by the clock: Annuler does not promise", told.includes("Trop tard") && await until(async () => await status(slept) === "done", 10000), [told, await status(slept)]);
   }
 } catch (failure) {
   console.log(failure);

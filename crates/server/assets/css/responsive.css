@@ -17,7 +17,7 @@ dialog:not(.sheet), .palette-panel, .pane { border-radius: var(--r-card); }
 .pane > :first-child { margin-top: 0; }
 .pane h2 { margin: 0; font: var(--h2); overflow-wrap: anywhere; text-wrap: balance; }
 .pane .doc-rendered, .pane .prose { max-width: 65ch; overflow-wrap: anywhere; }
-.pane.is-new > * { transition: opacity var(--t-in) var(--e-in), translate var(--t-in) var(--e-in); @starting-style { opacity: 0; translate: 0 6px; } }
+.pane.is-new > * { transition: opacity var(--t-panel-in) var(--e-in), translate var(--t-panel-in) var(--e-in); @starting-style { opacity: 0; translate: 0 6px; } }
 .pane-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 20px; margin: 16px 0; border-top: 1px solid var(--ink); }
 .pane-facts > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .pane-facts dt { color: var(--ink2); font: 14px/20px var(--font); } .pane-facts dd { margin: 0; overflow-wrap: anywhere; } .pane-facts .origin-chip { font: inherit; }
@@ -133,9 +133,4 @@ dialog:not(.sheet), .palette-panel, .pane { border-radius: var(--r-card); }
 /* Text to read never gets wider than this, whatever the pane. */
 :is(.doc-rendered, .prose) > :is(p, ul, ol, blockquote, h1, h2, h3, h4), .page-subtitle, .panel-description, .settings-help { max-width: 65ch; }
 
-/* ---------- Motion ---------- */
-.btn:active:not(:disabled) { transform: scale(.97); } .btn { transition: background-color var(--t-touch), color var(--t-touch), border-color var(--t-touch), transform var(--t-touch) var(--e-in); }
-dialog.sheet[open], #taskComposer[open] { transition-duration: var(--t-sheet); transition-timing-function: var(--e-sheet); }
-.move-menu-list { transition: opacity var(--t-out) var(--e-in), translate var(--t-out) var(--e-in); @starting-style { opacity: 0; translate: 0 -4px; } }
-.task-row, .inbox-row, .note-row { transition: background-color var(--t-touch); }
-@media (prefers-reduced-motion: reduce) { .btn:active:not(:disabled) { transform: none; } }
+/* ---------- Motion: defined in w6-motion.css ---------- */

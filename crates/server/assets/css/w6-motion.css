@@ -1,40 +1,355 @@
-/* Motion of the page (DESIGN.md, section 7). The classes come from js/motion.js, after a click of the user, never after a background refresh.
-   Only transform, opacity and clip-path move. The durations are the --t-* tokens of almanach.css: --dur-* and --ease-* are other names for them. */
+/* One table of times and curves (DESIGN.md, section 7; rules.md, sections 1, 2, 3, 7).
+   Six movements: press, stretch, page, panel, sheet, row. Only transform, opacity and clip-path move.
+   Another theme changes only the token values at the top of this file. */
+:root {
+  --t-press-in: 90ms;
+  --t-press-out: 160ms;
+  --t-stretch-in: 200ms;
+  --t-stretch-out: 140ms;
+  --t-stretch-delay: 80ms;
+  --t-page-in: 260ms;
+  --t-page-out: 120ms;
+  --t-panel-in: 280ms;
+  --t-panel-out: 200ms;
+  --t-sheet-in: 280ms;
+  --t-sheet-out: 180ms;
+  --t-row-in: 240ms;
+  --t-row-out: 200ms;
+  --t-whoosh: 320ms;
+  --t-theme: 240ms;
+  --t-turn: 0.8s;
+  --e-in: cubic-bezier(.22, 1, .36, 1);
+  --e-out: cubic-bezier(.4, 0, 1, 1);
+  --e-move: cubic-bezier(.65, 0, .35, 1);
+}
 
-/* A finished task: the tick, the ink stroke, then the row leaves. Any other removal only leaves. "Annuler" plays it backwards. */
-#pageView .is-leaving[hidden] { display: grid !important; } #pageView .td .review-row.is-leaving[hidden] { display: block !important; }
+/* Reduced motion, asked by the device or in Réglages: every duration becomes 0 s. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --t-press-in: 0s; --t-press-out: 0s;
+    --t-stretch-in: 0s; --t-stretch-out: 0s; --t-stretch-delay: 0s;
+    --t-page-in: 0s; --t-page-out: 0s;
+    --t-panel-in: 0s; --t-panel-out: 0s;
+    --t-sheet-in: 0s; --t-sheet-out: 0s;
+    --t-row-in: 0s; --t-row-out: 0s;
+    --t-whoosh: 0s; --t-theme: 0s; --t-turn: 0s;
+  }
+  details::details-content { transition: none !important; }
+  dialog { --from: none !important; }
+  .toast.has-action.is-counting::after { content: none; }
+  .toast-count-num { display: inline-flex; }
+  :is(.btn, .palette-trigger, .mobile-search-btn, .palette-clear, .filter-tab, .task-mark, .task-card, .agenda-chip, .mobile-nav button, .reschedule-form, .view-enter, .view-enter-left, .view-enter-right, .note-row, .doc-card, .event-card, .provider-card, .more-tile, .more-action, .is-pressing, .is-pressing > span, .stretch-pill) { transform: none !important; }
+  .toast { transition: opacity 0s !important; }
+  .stretch-pill { transition: none !important; clip-path: none !important; }
+}
+:root.reduce-motion {
+  --t-press-in: 0s; --t-press-out: 0s;
+  --t-stretch-in: 0s; --t-stretch-out: 0s; --t-stretch-delay: 0s;
+  --t-page-in: 0s; --t-page-out: 0s;
+  --t-panel-in: 0s; --t-panel-out: 0s;
+  --t-sheet-in: 0s; --t-sheet-out: 0s;
+  --t-row-in: 0s; --t-row-out: 0s;
+  --t-whoosh: 0s; --t-theme: 0s; --t-turn: 0s;
+}
+html.reduce-motion details::details-content { transition: none !important; }
+html.reduce-motion dialog { --from: none !important; }
+html.reduce-motion .toast.has-action.is-counting::after { content: none; }
+html.reduce-motion .toast-count-num { display: inline-flex; }
+html.reduce-motion :is(.btn, .palette-trigger, .mobile-search-btn, .palette-clear, .filter-tab, .task-mark, .task-card, .agenda-chip, .mobile-nav button, .reschedule-form, .view-enter, .view-enter-left, .view-enter-right, .note-row, .doc-card, .event-card, .provider-card, .more-tile, .more-action, .is-pressing, .is-pressing > span, .stretch-pill) { transform: none !important; }
+html.reduce-motion .toast { transition: opacity 0s !important; }
+html.reduce-motion .stretch-pill { transition: none !important; clip-path: none !important; }
+
+/* 1. Press: buttons, tabs and ticks scale .97; rows and flat controls move 1 px down. */
+.btn, .filter-tab, .pick-chip, .segmented button, .segmented label, .nav-link, .mobile-nav button, .agenda-toggle, .agenda-chip, .toast-action, .more-tile, .more-action, .doc-sheet-tab, .palette-clear, .palette-filters button, .code-copy-btn, .link-chip, .settings-nav-item, .rollmenu-trigger, .due-shortcuts button, .snooze-row button, .move-menu-list button, .agenda-tick > span, button.task-mark {
+  transition: background-color var(--t-press-out) var(--e-in), color var(--t-press-out) var(--e-in), border-color var(--t-press-out) var(--e-in), transform var(--t-press-out) var(--e-in);
+}
+:is(.btn, .filter-tab, .pick-chip, .segmented button, .segmented label, .nav-link, .mobile-nav button, .agenda-toggle, .agenda-chip, .toast-action, .more-tile, .doc-sheet-tab, .palette-clear, .palette-filters button, .code-copy-btn, .link-chip, .due-shortcuts button, .snooze-row button, button.task-mark):is(.is-pressing, :active):not(:disabled):not(.is-press-flat) {
+  transform: scale(.97);
+  transition-duration: var(--t-press-in);
+  transition-timing-function: var(--e-in);
+}
+.agenda-tick:is(.is-pressing, :active) > span {
+  transform: scale(.92);
+  transition-duration: var(--t-press-in);
+  transition-timing-function: var(--e-in);
+}
+.is-pressing.is-press-flat:not(:disabled) {
+  transform: translateY(1px);
+  transition-duration: var(--t-press-in);
+  transition-timing-function: var(--e-in);
+}
+
+/* 2. Stretch: shared pill extending from an icon-only button towards free space.
+   Only transform, opacity and clip-path animate; zero layout shift. */
+.stretch-pill {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 150;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--ctl);
+  border-radius: var(--r-small);
+  background: var(--raised);
+  color: var(--ink);
+  font: 500 var(--fs-xs)/20px var(--font);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  --clip-closed: inset(0 100% 0 0 round var(--r-small));
+  clip-path: var(--clip-closed);
+  transform: translateX(-6px);
+  transition: opacity var(--t-stretch-out) var(--e-out), clip-path var(--t-stretch-out) var(--e-out), transform var(--t-stretch-out) var(--e-out);
+}
+.stretch-pill.is-left {
+  --clip-closed: inset(0 0 0 100% round var(--r-small));
+  transform: translateX(6px);
+}
+.stretch-pill.is-open {
+  opacity: 1;
+  clip-path: inset(0 round var(--r-small));
+  transform: none;
+  transition-duration: var(--t-stretch-in);
+  transition-timing-function: var(--e-in);
+}
+@supports selector(:popover-open) {
+  .stretch-pill:not(:popover-open) { display: none; }
+}
+
+/* 3. Page: content fades and slides 12 px on an opaque surface. */
+.page-view { background: var(--page); }
+.view-enter-right > * { animation: uncover-right var(--t-page-in) var(--e-in); }
+.view-enter-left > * { animation: uncover-left var(--t-page-in) var(--e-in); }
+.view-enter > * { animation: arrive var(--t-page-in) var(--e-in); }
+@keyframes uncover-right { from { opacity: 0; transform: translateX(12px); } }
+@keyframes uncover-left { from { opacity: 0; transform: translateX(-12px); } }
+@keyframes arrive { from { opacity: 0; } }
+
+/* 4. Panel: menus and folding details. Only transform, opacity and clip-path animate (never grid-template-rows). */
+.move-menu-list { transition: opacity var(--t-panel-out) var(--e-out), transform var(--t-panel-out) var(--e-out); }
+details[open]:not(.is-closing) > .move-menu-list { opacity: 1; transform: none; transition-duration: var(--t-panel-in); transition-timing-function: var(--e-in); }
+details.is-closing > .move-menu-list { opacity: 0; transform: translateY(-4px); pointer-events: none; transition-duration: var(--t-panel-out); transition-timing-function: var(--e-out); }
+@starting-style { details[open]:not(.is-closing) > .move-menu-list { opacity: 0; transform: translateY(-4px); } }
+
+.rollmenu-panel { display: block; overflow: clip; visibility: hidden; }
+.rollmenu[data-open="false"]:not(.is-closing) > .rollmenu-panel { display: none; }
+.rollmenu[data-open="true"] > .rollmenu-panel,
+.rollmenu.is-closing > .rollmenu-panel { display: block; visibility: visible; }
+.rollmenu-inner { opacity: 0; transform: translateY(-8px); clip-path: inset(0 0 100% 0); transition: opacity var(--t-panel-out) var(--e-out), transform var(--t-panel-out) var(--e-out), clip-path var(--t-panel-out) var(--e-out); }
+.rollmenu[data-open="true"]:not(.is-closing) > .rollmenu-panel > .rollmenu-inner { opacity: 1; transform: none; clip-path: inset(0); transition-duration: var(--t-panel-in); transition-timing-function: var(--e-in); }
+@starting-style { .rollmenu[data-open="true"]:not(.is-closing) > .rollmenu-panel > .rollmenu-inner { opacity: 0; transform: translateY(-8px); clip-path: inset(0 0 100% 0); } }
+.rollmenu.is-closing > .rollmenu-panel > .rollmenu-inner { opacity: 0; transform: translateY(-8px); clip-path: inset(0 0 100% 0); }
+
+/* 5. Centered panel (rules.md, section 9): one centered rectangle for every dialog/sheet, fixed 12 px blur on backdrop. */
+dialog {
+  --from: translateY(12px) scale(.96);
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  width: min(720px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  height: fit-content;
+  max-height: min(85dvh, calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom) - var(--kb-offset)));
+  border: 1px solid var(--ink);
+  border-radius: var(--r-card);
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: none;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  transform: var(--from);
+  transition: opacity var(--t-sheet-out) var(--e-out), transform var(--t-sheet-out) var(--e-out), overlay var(--t-sheet-out) allow-discrete, display var(--t-sheet-out) allow-discrete;
+  transition-behavior: allow-discrete;
+}
+dialog:not([open]) { display: none !important; pointer-events: none; }
+dialog:is(.more-options, .shortcut-sheet, .replace-dialog, .confirm-dialog) {
+  width: min(480px, calc(100vw - 32px));
+}
+dialog:is(.sheet, #taskComposer, .palette, .installer-dialog) {
+  width: min(720px, calc(100vw - 32px));
+}
+dialog.sheet { border: 1px solid var(--ink); outline: none; }
+dialog.palette { overflow: hidden; background: var(--raised); border: 1px solid var(--ink); }
+dialog.more-options { padding: var(--space-3); }
+dialog > :is(form, .dialog-panel, .palette-panel, .sheet-panel) {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+dialog :is(.dialog-head, .sheet-head, .task-form-head, .dialog-footer, .sheet-foot, .form-actions) { flex: none; }
+dialog :is(.dialog-body, .sheet-body, .palette-list) { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+dialog::before { content: none !important; display: none !important; }
+dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  opacity: 0;
+  transition: opacity var(--t-sheet-out) var(--e-out), overlay var(--t-sheet-out) allow-discrete, display var(--t-sheet-out) allow-discrete;
+  transition-behavior: allow-discrete;
+}
+@supports not (backdrop-filter: blur(1px)) {
+  dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+}
+html.no-blur dialog::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+dialog[open], dialog[open]::backdrop {
+  opacity: 1;
+  transition-duration: var(--t-sheet-in);
+  transition-timing-function: var(--e-in);
+}
+dialog[open] { transform: none; }
+@starting-style {
+  dialog[open], dialog[open]::backdrop { opacity: 0; }
+  dialog[open] { transform: var(--from); }
+}
+/* Keep scroll inside the modal without toggling overflow on .app-main (avoids full-page relayout). */
+dialog { overscroll-behavior: contain; }
+@media (max-width: 767px) {
+  dialog, dialog:is(.sheet, #taskComposer, .palette, .more-options, .shortcut-sheet, .installer-dialog) {
+    width: calc(100vw - 32px);
+    max-width: calc(100vw - 32px);
+    margin: auto;
+    max-height: min(85dvh, calc(100dvh - 32px - var(--safe-top) - var(--safe-bottom) - var(--kb-offset)));
+    border: 1px solid var(--ink);
+    border-radius: var(--r-card);
+  }
+  dialog.sheet, #taskComposer { padding: 0; }
+  #taskComposer > .task-form { width: 100%; padding: var(--space-4); }
+  #taskComposer .form-actions { margin-inline: 0; padding: var(--space-3) 0 0; }
+}
+
+/* 6. Row: a finished task ticks, strikes through, then leaves. "Annuler" plays it backwards. */
+.task-row, .inbox-row, .note-row { transition: background-color var(--t-press-out) var(--e-in); }
+#pageView .is-leaving[hidden] { display: grid !important; }
+#pageView .td .review-row.is-leaving[hidden] { display: block !important; }
 .task-group:has(> .task-row.is-leaving[hidden]):not(:has(> .task-row:not([hidden]))) { display: block; }
-.is-leaving, .is-leaving.is-completing { opacity: 1; animation: row-leave var(--t-out) var(--e-in) both; }
-.is-leaving.is-inked { animation-delay: var(--t-in); }
-.is-returning { animation: row-return var(--t-in) var(--e-in); }
-.is-leaving .task-mark { animation: ink-tick var(--t-touch) var(--e-in); }
+.is-leaving, .is-leaving.is-completing { opacity: 1; animation: row-leave var(--t-row-out) var(--e-out) both; }
+.is-leaving.is-inked { animation-delay: var(--t-row-in); }
+.is-returning { animation: row-return var(--t-row-in) var(--e-in); }
+.is-leaving .task-mark { animation: ink-tick var(--t-press-in) var(--e-in); }
 .is-leaving.is-inked button.task-mark { border-color: var(--ink); background: var(--ink); color: var(--leaf); }
-.agenda-tick.is-ticked > span { animation: ink-tick var(--t-touch) var(--e-in); }
+.agenda-tick.is-ticked > span { animation: ink-tick var(--t-press-in) var(--e-in); }
 /* The stroke is the title written again without its letters: it wraps on the same lines. */
 .is-inked [data-ink] { position: relative; }
-.is-inked [data-ink]::before { content: attr(data-ink); position: absolute; inset: 0; padding: inherit; color: transparent; text-decoration: line-through 1.5px var(--ink); pointer-events: none; animation: ink-stroke var(--t-in) var(--e-in) both; }
+.is-inked [data-ink]::before { content: attr(data-ink); position: absolute; inset: 0; padding: inherit; color: transparent; text-decoration: line-through 1.5px var(--ink); pointer-events: none; animation: ink-stroke var(--t-row-in) var(--e-in) both; }
 .is-returning.is-inked [data-ink]::before { animation-direction: reverse; }
 @keyframes ink-tick { from { transform: scale(.8); } }
 @keyframes ink-stroke { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
 @keyframes row-leave { to { opacity: 0; transform: translateX(12px); } }
 @keyframes row-return { from { opacity: 0; transform: translateX(12px); } }
 
-/* A window grows from the control that called it and goes back there. Sheets keep their edge. */
-dialog.is-called:not(.sheet, .more-options) { --from: translate(var(--call-x), var(--call-y)) scale(.96); }
-dialog[open], dialog[open]::backdrop { transition-duration: var(--t-sheet); transition-timing-function: var(--e-sheet); }
+/* 7. Whoosh: Agenda day/period strip and layout morph (rules.md, section 8). */
+.whoosh-stage { position: relative; overflow: clip; contain: layout style; min-width: 0; background: var(--page); }
+.whoosh-ghost { position: absolute; inset: 0 0 auto 0; width: 100%; max-height: 100dvh; overflow: clip; pointer-events: none; user-select: none; margin: 0; z-index: 1; }
+.whoosh-title { display: inline-block; overflow: clip; }
+.agenda-views { position: relative; isolation: isolate; }
+.agenda-views > button { position: relative; z-index: 1; }
+.agenda-views > button[aria-pressed="true"].is-sliding-bg { background: transparent; }
+.whoosh-indicator { position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none; background: var(--ink); transform-origin: left center; }
 
-/* The Agenda moves with time: later comes from the right, earlier from the left. */
-.agenda.is-forward { animation: uncover-right var(--t-in) var(--e-in); }
-.agenda.is-backward { animation: uncover-left var(--t-in) var(--e-in); }
-
-/* The charts are drawn once, when the user opens Statistiques. */
-.ink-days.is-drawing .ink-bar i { transform-origin: bottom; animation: draw-up var(--t-ink) var(--e-in); }
-.meter.is-drawing .meter-fill { animation: draw-along var(--t-ink) var(--e-in); }
-:is(.hm-grid, .cat-bar).is-drawing { animation: ink-stroke var(--t-ink) var(--e-in); }
+/* Charts draw once when Statistiques opens. */
+.ink-days.is-drawing .ink-bar i { transform-origin: bottom; animation: draw-up var(--t-row-in) var(--e-in); }
+.meter.is-drawing .meter-fill { animation: draw-along var(--t-row-in) var(--e-in); }
+:is(.hm-grid, .cat-bar).is-drawing { animation: ink-stroke var(--t-row-in) var(--e-in); }
 @keyframes draw-up { from { transform: scaleY(0); } }
 @keyframes draw-along { from { transform: scaleX(0); } }
 
-/* Reduced motion, asked by the device or in Réglages: almanach.css sets every --t-* token to 0 s, so a duration is always a token.
-   Only the countdown of a message follows its own delay (--toast-ms): without motion it is not drawn. */
-@media (prefers-reduced-motion: reduce) { .toast.has-action.is-counting::after { content: none; } }
-html.reduce-motion .toast.has-action.is-counting::after { content: none; }
+/* 8. Undo bar / messages (rules.md, section 10): compact, centered, never covers the menu. */
+.toast {
+  position: fixed;
+  inset: auto auto calc(24px + var(--safe-bottom)) 50%;
+  margin: 0;
+  z-index: 120;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: max-content;
+  min-width: min(320px, calc(100vw - 48px));
+  max-width: min(520px, calc(100vw - 48px));
+  min-height: var(--tap);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border: 1px solid var(--ctl);
+  border-radius: var(--r-ctl);
+  background: var(--ink);
+  color: var(--leaf);
+  font: 500 15px/20px var(--font);
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 12px);
+  transition: opacity var(--t-panel-out) var(--e-out), transform var(--t-panel-out) var(--e-out);
+}
+.toast.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+  transition-duration: var(--t-sheet-in);
+  transition-timing-function: var(--e-in);
+}
+@starting-style {
+  .toast.is-visible { opacity: 0; transform: translate(-50%, 12px); }
+}
+.toast.is-dragging { transition: none; transform: translate(-50%, var(--toast-drag, 0px)); }
+.toast-icon { display: inline-flex; flex: none; }
+.toast-icon svg { width: 18px; height: 18px; }
+.toast-msg { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  margin: 0;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--r-small);
+  background: var(--leaf);
+  color: var(--ink);
+  font: 600 14px/20px var(--font);
+  text-decoration: none;
+}
+.toast-action:hover { background: var(--up); }
+.toast-kbd {
+  min-height: 0;
+  padding: 0 4px;
+  border: 1px solid var(--ctl);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink2);
+  font: 500 13px/18px var(--font-code);
+}
+.toast-count-num { display: none; flex: none; font: 500 13px/18px var(--font); color: var(--leaf); opacity: 0.85; font-variant-numeric: tabular-nums; }
+.toast-close { flex: none; width: var(--tap); min-width: var(--tap); min-height: var(--tap); color: var(--leaf); }
+.toast.has-action.is-counting.is-paused::after { animation-play-state: paused; }
+@media (max-width: 767px) {
+  .toast {
+    left: calc(12px + var(--safe-left));
+    right: calc(12px + var(--safe-right));
+    bottom: calc(76px + var(--safe-bottom));
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    transform: translateY(12px);
+  }
+  .toast.is-visible { transform: none; }
+  @starting-style { .toast.is-visible { opacity: 0; transform: translateY(12px); } }
+  .toast.is-dragging { transform: translateY(var(--toast-drag, 0px)); }
+  .toast-kbd { display: none; }
+  .toast-action, .toast-close { min-height: var(--tap); }
+  .toast-close { width: var(--tap); min-width: var(--tap); }
+}
+
+/* Theme fade: soft opacity fade of 240 ms, no blank, white, or red wipe. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-new(root) { animation: arrive var(--t-theme) var(--e-in); }

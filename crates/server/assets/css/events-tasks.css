@@ -39,7 +39,7 @@
 .panel-count.is-danger { color: var(--rub); font-weight: 600; }
 /* One control system: every button and choice strip is a finger high, and answers the same way. */
 .btn.btn-small, .segmented button, .segmented label { min-height: var(--tap); }
-.segmented button, .segmented label, .agenda-toggle, .pick-chip { transition: background-color var(--t-touch), color var(--t-touch), border-color var(--t-touch); }
+.segmented button, .segmented label, .agenda-toggle, .pick-chip { transition: background-color var(--t-press-out) var(--e-in), color var(--t-press-out) var(--e-in), border-color var(--t-press-out) var(--e-in); }
 /* Mois below the wide screen: no hours, as for the events, so that a title keeps its room. */
 @media (max-width: 1199px) { .agenda-month .agenda-task.is-line time { display: none; } }
 
