@@ -186,7 +186,7 @@ versions() {
 # sqlx garde la somme de contrôle de chaque migration déjà livrée.
 migrations() {
   local changed
-  changed=$(git diff --no-renames --name-status "$base...HEAD" -- crates/core/migrations crates/core/migrations-pg) || return 1
+  changed=$(git diff --no-renames --name-status "$base...HEAD" -- crates/core/migrations-pg) || return 1
   changed=$(grep -v '^A' <<< "$changed" || true)
   [ -z "$changed" ] || { echo "migration existante modifiée :"; echo "$changed"; return 1; }
 }

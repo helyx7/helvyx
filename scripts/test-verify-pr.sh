@@ -7,7 +7,7 @@ export HELVYX_PRIVATE_WORDS="$T/.git/words" # not a tracked file
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.com
 cd "$T"; git init -q -b main
-mkdir -p scripts crates/server/assets crates/core/migrations crates/core/migrations-pg
+mkdir -p scripts crates/server/assets crates/core/migrations-pg
 cp "$repo/scripts/verify-pr.sh" scripts/
 echo 'exit 0' > scripts/css.sh
 : > scripts/test-spacing.mjs
@@ -15,7 +15,7 @@ echo 1.0.0.0 > VERSION
 printf '## [Non publié]\n\n## [1.0.0.0] - 2026-01-01\n' > CHANGELOG.md
 echo "const CACHE = 'shell-v1';" > crates/server/assets/sw.js
 echo 'const PWA_CACHE_VERSION = "shell-v1";' > crates/server/assets/dashboard.js
-echo 'SELECT 1;' > crates/core/migrations/0001_a.sql
+echo 'SELECT 1;' > crates/core/migrations-pg/0001_a.sql
 git add -A; git commit -qm 'feat: base'
 echo 'Lycée Inventé' > "$HELVYX_PRIVATE_WORDS"
 
@@ -182,7 +182,7 @@ change a.md x wip; expect "message wip seul" 1 'ne dit rien'
 change a.md x 'wip(db): verrous'; expect "travail en cours : signalé" 0 'attention :'
 change VERSION 2; expect "version" 1 'CHANGELOG.md = 1.0.0.0'
 change crates/server/assets/sw.js "const CACHE = 'shell-v2';"; expect "cache" 1 'cache : sw.js'
-change crates/core/migrations/0001_a.sql '-- note'; expect "migration modifiée" 1 'migration existante modifiée'
+change crates/core/migrations-pg/0001_a.sql '-- note'; expect "migration modifiée" 1 'migration existante modifiée'
 change crates/core/migrations-pg/0002_b.sql 'SELECT 2;'; expect "migration ajoutée" 0 'ok    migrations'
 
 # The page script in slices: scripts/js.sh replaces dashboard.js.

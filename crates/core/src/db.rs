@@ -27,12 +27,12 @@ pub async fn connect(cfg: &Config) -> Result<PgPool> {
 }
 
 async fn set_up(pool: &PgPool, cfg: &Config) -> Result<()> {
-    // Never start from zero beside data that was not imported.
+    // Never start from zero beside data that was not imported yet.
     let old = cfg.sqlite_path();
     if old.exists() && is_empty(pool).await? {
         bail!(
-            "la base PostgreSQL est vide et une ancienne base existe : {0}\n\
-             → l'importer : helvyx db import-sqlite {0}\n\
+            "la base PostgreSQL est vide et une ancienne base SQLite existe : {}\n\
+             → passer d'abord par v0.4.1.3 pour l'importer (docs/exploitation/SERVER.md, « Venir de SQLite »)\n\
              → ou repartir de zéro : renommer ce fichier",
             old.display()
         );
@@ -271,7 +271,7 @@ mod tests {
         cfg.database.url = crate::testdb::url().await;
         std::fs::write(dir.join("helvyx.db"), "").unwrap();
         let error = connect(&cfg).await.unwrap_err().to_string();
-        assert!(error.contains("import-sqlite"), "{error}");
+        assert!(error.contains("v0.4.1.3"), "{error}");
         std::fs::remove_file(dir.join("helvyx.db")).unwrap();
         connect(&cfg).await.unwrap();
         // Once the schema is there, the old file no longer matters.
