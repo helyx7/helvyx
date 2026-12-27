@@ -188,9 +188,7 @@ async fn the_dashboard_keeps_its_shape_and_counts() {
     assert_eq!(
         keys(&body),
         [
-            "by_category",
             "by_kind",
-            "by_source",
             "inbox",
             "last_runs",
             "overdue",
@@ -217,14 +215,9 @@ async fn the_dashboard_keeps_its_shape_and_counts() {
     assert_eq!(body["trash"], 3);
     assert_eq!(body["inbox"], 1);
     assert_eq!(
-        body["by_category"],
-        json!([{"key": "Cours", "count": 2}, {"key": "À trier", "count": 1}])
-    );
-    assert_eq!(
         body["by_kind"],
         json!([{"key": "task", "count": 2}, {"key": "document", "count": 1}])
     );
-    assert_eq!(body["by_source"], json!([{"key": "École", "count": 3}]));
     assert_eq!(keys(&body["per_day"][0]), ["count", "day"]);
     assert_eq!(body["per_day"][0]["count"], 3);
     let titles = |list: &str| -> Vec<&str> {

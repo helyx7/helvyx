@@ -260,8 +260,6 @@ pub struct Category {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Dashboard {
     pub totals: Totals,
-    pub by_category: Vec<CountRow>,
-    pub by_source: Vec<CountRow>,
     pub by_kind: Vec<CountRow>,
     pub per_day: Vec<DayRow>,
     pub upcoming: Vec<Item>,
