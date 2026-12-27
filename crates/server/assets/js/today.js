@@ -45,7 +45,7 @@
       optionalApi("/api/notifications?limit=20"),
       loadNotifyStatus(),
       optionalApi("/api/events/past"),
-      optionalApi("/api/stats"),
+      optionalApi("/api/stats?period=7d"),
     ]);
     pruneCalendars(sources);
     const events = visibleEvents(allEvents);
@@ -141,7 +141,7 @@
         </section>
       </div>
       <div class="${col} wide:max-cockpit:col-start-3 tablet:max-wide:col-span-full tablet:max-wide:row-start-3 tablet:max-wide:grid-cols-2 tablet:max-wide:gap-6">
-        ${stats?.days?.length ? `<section class="panel max-tablet:order-8" data-fold="week" aria-labelledby="weekGraphHeading">${rubric("weekGraphHeading", t("Sept derniers jours"))}${dayBars(stats.days.slice(-7))}</section>` : ""}
+        ${stats?.punctuality ? `<section class="panel max-tablet:order-8" data-fold="week" aria-labelledby="weekGraphHeading">${rubric("weekGraphHeading", t("Sept derniers jours"))}${dayBars(stats.punctuality)}</section>` : ""}
         <section class="panel max-tablet:order-9" data-fold="recent" aria-labelledby="recentHeading">
           ${rubric("recentHeading", t("Récemment reçu"), plural(dashboard.totals.items, "élément"))}
           <div class="activity-list">${recent.map((item) => itemRow(item, true)).join("") || emptyHtml(t("Rien de reçu pour l’instant"), t("Les éléments de tes sources arrivent ici après une synchro."), t("Voir les sources"), () => navigate("settings"))}</div>
@@ -334,23 +334,24 @@
     </div>`;
   }
 
-  // One ink bar per day: late (red), done (solid), planned (engraved). An empty day shows only the rule.
-  function dayBars(days) {
-    const today = isoDay(new Date());
-    const rows = days.map((day) => {
-      const done = Number(day.done) || 0;
-      const late = Number(day.late) || 0;
-      return { day: day.day, done, late, plan: Math.max((Number(day.planned) || 0) - done - late, 0) };
-    });
-    const unit = 96 / Math.max(4, ...rows.map((row) => row.done + row.late + row.plan));
-    const part = (name, count) => (count ? `<i class="${name}" style="height:${(count * unit).toFixed(1)}px"></i>` : "");
-    return `<div class="ink-days">${rows.map((row) => {
-      const date = new Date(`${row.day}T12:00:00`);
-      const text = t("{0} : {1}, {2}, {3} en retard", [capitalize(formatDay(date)), plural(row.done, "faite"), plural(row.plan, "prévue"), row.late]);
+  // Finished tasks, each in one state: on time (solid), after its due date (slanted), without one (outlined).
+  // Shared with Statistiques, which shows the same figures for the same days.
+  const doneTotal = (day) => day.on_time + day.late + day.no_due;
+  const doneText = (when, day) => t("{0} : {1}, dont {2} après l’échéance et {3} sans échéance", [when, plural(doneTotal(day), "terminée"), day.late, day.no_due]);
+  const doneParts = (day, height) => [["undated", day.no_due], ["after", day.late], ["done", day.on_time]].map(([name, count]) => (count ? `<i class="${name}" style="height:${height(count)}"></i>` : "")).join("");
+  const doneKey = (figures) => `<p class="ink-key">${[["done", "on_time", t("à l’heure")], ["after", "late", t("après l’échéance")], ["undated", "no_due", t("sans échéance")]].map(([name, figure, label]) => `<span><i class="${name}" aria-hidden="true"></i>${label} <b data-figure="${figure}">${figures[figure].value}</b></span>`).join("")}</p>`;
+
+  // One bar per day; the last one is today. An empty day shows only the rule.
+  function dayBars(figures) {
+    const days = figures.days.value;
+    const unit = 96 / Math.max(4, ...days.map(doneTotal));
+    return `<div class="ink-days is-done">${days.map((day, i) => {
+      const date = new Date(`${day.day}T12:00:00`);
+      const text = esc(doneText(capitalize(formatDay(date)), day));
       const name = `${capitalize(dateText(date, { weekday: "short" }).replace(".", ""))} `;
-      return `<div class="ink-day ${row.day === today ? "is-today" : ""}" role="img" aria-label="${esc(text)}" title="${esc(text)}"><span class="ink-bar">${row.done ? `<b>${row.done}</b>` : ""}${part("late", row.late)}${part("plan", row.plan)}${part("done", row.done)}</span><span class="ink-name">${name}${date.getDate()}</span></div>`;
+      return `<div class="ink-day ${i === days.length - 1 ? "is-today" : ""}" role="img" aria-label="${text}" title="${text}"><span class="ink-bar">${doneTotal(day) ? `<b>${doneTotal(day)}</b>` : ""}${doneParts(day, (count) => `${(count * unit).toFixed(1)}px`)}</span><span class="ink-name">${name}${date.getDate()}</span></div>`;
     }).join("")}</div>
-    <p class="ink-key" aria-hidden="true"><span><i class="done"></i>${t("faites")}</span><span><i class="plan"></i>${t("prévues")}</span><span><i class="late"></i>${t("en retard")}</span></p>`;
+    ${doneKey(figures)}`;
   }
 
   function isoDay(date) {

@@ -945,11 +945,21 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     Ok(Json(value))
 }
 
-/// Statistiques: aggregates of the existing tables (see `helvyx_core::stats`).
-async fn stats(State(state): State<AppState>) -> Result<Json<helvyx_core::stats::Stats>, AppError> {
+#[derive(Deserialize)]
+struct StatsQuery {
+    period: Option<String>,
+}
+
+/// Statistiques: aggregates of the existing tables over one period (see `helvyx_core::stats`).
+async fn stats(
+    State(state): State<AppState>,
+    Query(q): Query<StatsQuery>,
+) -> Result<Json<helvyx_core::stats::Stats>, AppError> {
+    let period = helvyx_core::stats::Period::parse(q.period.as_deref().unwrap_or("30d"))
+        .ok_or_else(|| AppError::bad("période inconnue : choisis 7d, 30d ou 12w"))?;
     let tz = state.notifier.timezone();
     let module_of = |title: &str| state.enrichment.library().event(title, None).module_label;
-    let stats = helvyx_core::stats::compute(&state.pool, tz, Utc::now(), &module_of)
+    let stats = helvyx_core::stats::compute(&state.pool, tz, Utc::now(), period, &module_of)
         .await
         .map_err(AppError::internal)?;
     Ok(Json(stats))

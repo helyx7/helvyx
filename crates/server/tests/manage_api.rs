@@ -2062,15 +2062,6 @@ async fn trashed_and_purged_items_leave_every_item_list_and_count() {
     assert_eq!(ids(&dash["recent"]), vec![1]);
     assert!(ids(&dash["overdue"]).is_empty());
     assert_eq!(dash["totals"]["items"], 1);
-
-    let stats = app.ok("GET", "/api/stats", None).await;
-    let imported: i64 = stats["imports"]["days"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|d| d["count"].as_i64().unwrap())
-        .sum();
-    assert_eq!(imported, 1);
 }
 
 #[tokio::test]
@@ -2332,27 +2323,12 @@ async fn sync_errors_come_back_in_plain_french_with_the_raw_text_as_detail() {
         "timeout"
     );
 
-    // Statistics list the same wording for failed runs.
-    sqlx::query("INSERT INTO sync_runs (source_id, started_at, status, error) VALUES (1, now(), 'error', 'local folder does not exist: /srv/x')")
-        .execute(&pool)
-        .await
-        .unwrap();
+    // Statistics count the same sources, and never repeat the text of an error.
+    let failing = sources.as_array().unwrap().iter();
+    let failing = failing.filter(|s| s["last_status"] == "error").count();
     let stats = app.ok("GET", "/api/stats", None).await;
-    let err = &stats["imports"]["errors"][0];
-    assert_eq!(err["friendly"]["code"], "folder_missing");
-    assert_eq!(err["error"], "local folder does not exist: /srv/x");
-
-    // The case is read from the whole text, before the returned text is cut.
-    let long = format!("{} no space left on device", "x".repeat(2000));
-    sqlx::query("INSERT INTO sync_runs (source_id, started_at, status, error) VALUES (1, now() + interval '1 minute', 'error', $1)")
-        .bind(&long)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let stats = app.ok("GET", "/api/stats", None).await;
-    let err = &stats["imports"]["errors"][0];
-    assert_eq!(err["friendly"]["code"], "disk_full");
-    assert!(err["error"].as_str().unwrap().chars().count() < 2000);
+    assert_eq!(stats["sources"]["in_error"]["value"], failing);
+    assert!(failing > 0 && !stats.to_string().contains("HTTP"));
 }
 
 fn by_name_of(list: &Value, name: &str) -> Value {

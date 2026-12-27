@@ -1,0 +1,61 @@
+/* Statistiques: three questions, then one line about the sources. Tokens: almanach.css. */
+.stats-questions { align-items: start; gap: var(--space-8); }
+.stats-question { min-width: 0; }
+.stats-question > .stats-subtitle { margin: var(--space-6) 0 0; }
+
+/* ---------- Figures ---------- */
+.stats-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); margin: 0; padding-top: var(--space-3); }
+.stats-fact { min-width: 0; }
+.stats-fact.is-missing { grid-column: 1 / -1; }
+.stats-fact dt { color: var(--ink); font: 500 16px/24px var(--font); }
+.stats-fact dd { display: grid; margin: 0; }
+.stats-value { color: var(--ink); font: 400 16px/24px var(--font); font-variant-numeric: lining-nums; }
+.stats-value > b { font: 500 36px/44px var(--font-display); font-variant-numeric: lining-nums; }
+.stats-hint { color: var(--ink2); font: 14px/20px var(--font); }
+.stats-fact.is-late > dt, .is-late .stats-value { color: var(--rub); }
+
+/* ---------- Finished tasks, also on Aujourd’hui ---------- */
+/* The state is in the texture, never in a colour: a finished task is not late any more. */
+:is(.ink-bar, .ink-key) .after { border: 1px solid var(--ink); background: repeating-linear-gradient(135deg, var(--ink) 0 1px, transparent 1px 4px); }
+:is(.ink-bar, .ink-key) .undated { border: 1px solid var(--ink2); background: none; }
+.ink-key b { color: var(--ink); font-weight: 600; font-variant-numeric: lining-nums tabular-nums; }
+.is-dense .ink-bar i { width: 72%; }
+/* A date can be wider than its bar: it never widens the column. The last one ends with the chart. */
+.is-lead.is-done .ink-day { grid-template-columns: minmax(0, 1fr); }
+.is-dense .ink-day:last-child .ink-name { justify-self: end; }
+
+/* ---------- The days to come ---------- */
+.stats-days { width: 100%; margin-top: var(--space-6); border-collapse: collapse; table-layout: fixed; }
+.stats-days caption { padding-bottom: var(--space-2); color: var(--ink); font: var(--h3); text-align: start; }
+.stats-days :is(th, td) { padding: var(--space-2) var(--space-3) var(--space-2) 0; border-top: 1px solid var(--line); color: var(--ink); font: 400 16px/24px var(--font); text-align: start; vertical-align: top; }
+.stats-days thead th { border-top: 0; color: var(--ink2); font: 13px/18px var(--font); vertical-align: bottom; }
+.stats-days tfoot :is(th, td) { border-top-color: var(--ink); font-weight: 600; }
+.stats-days td { font-variant-numeric: lining-nums tabular-nums; }
+.stats-cell { display: grid; gap: var(--space-1); }
+
+/* ---------- The sources ---------- */
+.stats-sources { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); margin: var(--space-7) 0 0; border-top: 1px solid var(--ink); padding-top: var(--space-3); color: var(--ink2); font: 16px/24px var(--font); }
+.stats-sources > span { flex: 0 1 auto; }
+.stats-sources > svg + span { max-width: calc(100% - 32px); }
+.stats-sources > .btn { margin-inline-start: calc(-1 * (var(--space-2) + 1px)); }
+.stats-sources > svg { flex: none; width: 20px; height: 20px; color: var(--ink); }
+
+@media (max-width: 767px) {
+  .page-head:has([data-period]) { flex-wrap: wrap; gap: var(--space-2); }
+  .page-head:has([data-period]) > div:first-child { flex: 1 0 100%; }
+  .page-head:has([data-period]) > div > .page-subtitle { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .page-head:has([data-period]) .page-actions { width: 100%; }
+  .page-head:has([data-period]) .segmented { display: flex; width: 100%; }
+  .page-head:has([data-period]) .segmented button { flex: 1 1 auto; padding-inline: var(--space-2); }
+  .is-lead.is-done:not(.is-dense) .is-minor .ink-name { visibility: hidden; }
+}
+@media (min-width: 768px) {
+  .stats-grid.stats-questions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #statPunctuality { grid-column: 1 / -1; }
+  #statPunctuality .stats-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #statPunctuality .is-missing { grid-column: span 2; }
+}
+@media (min-width: 1800px) {
+  .stats-grid.stats-questions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #statPunctuality { grid-column: span 2; }
+}

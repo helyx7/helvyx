@@ -493,8 +493,8 @@ try {
   // ---------- shell: the page takes the whole width, on both sides of every limit ----------
   if (!only || only === "shell") {
     // Texts of the page whose English is different: seen as they are in English mode, they were missed.
-    const source = readFileSync(join(ROOT, "crates/server/assets/js/i18n.js"), "utf8");
-    const FRENCH = Object.entries(new Function(`${source.match(/const EN = \{[\s\S]*?\n  \};/)[0]} return EN;`)()).filter(([fr, en]) => fr.trim() !== en.trim()).map(([fr]) => fr.trim());
+    const source = ["i18n", "i18n-notes", "i18n-stats"].map((name) => readFileSync(join(ROOT, `crates/server/assets/js/${name}.js`), "utf8")).join("");
+    const FRENCH = Object.entries(new Function("readPref", `${source} return EN;`)()).filter(([fr, en]) => fr.trim() !== en.trim()).map(([fr]) => fr.trim());
     const widths = picked("UX_WIDTHS", ["320", "360", "390", "768", "820", "1024", "1199", "1200", "1280", "1440", "1799", "1800", "1920", "2399", "2400", "2560", "3840"]).map(Number);
     for (const theme of picked("UX_THEMES", ["noir"])) for (const lang of picked("UX_LANGS", ["fr", "en"])) {
       await size(1280, 900); await go(`${BASE}/`); await login();
