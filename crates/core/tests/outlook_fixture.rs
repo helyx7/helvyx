@@ -51,6 +51,8 @@ fn series_master_keeps_rrule_and_windows_zone_time() {
     assert_eq!(master.start, utc(2026, 11, 2, 9, 0));
     assert_eq!(master.end, Some(utc(2026, 11, 2, 10, 0)));
     assert_eq!(master.rrule.as_deref(), Some("FREQ=WEEKLY;COUNT=6"));
+    // The Windows name is kept as its IANA name.
+    assert_eq!(master.rrule_tz, Some(chrono_tz::Europe::Berlin));
     assert!(!master.all_day);
 }
 

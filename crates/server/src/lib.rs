@@ -2258,6 +2258,8 @@ async fn calendar_feed(
             end: e.end_at.map(|d| d.at()),
             all_day: e.all_day != 0,
             rrule: e.rrule,
+            rrule_tz: e.rrule_tz.and_then(|zone| zone.parse().ok()),
+            has_rdate: e.has_rdate,
             cancelled: false,
             recurrence_id: None,
             recurrence_is_date: false,

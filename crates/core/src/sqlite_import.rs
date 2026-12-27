@@ -100,6 +100,12 @@ pub async fn import(file: &Path, pool: &PgPool, tz: &str, apply: bool) -> Result
             bad.copied
         );
     }
+    // The old file has no zone for its series (#142): read the calendars again in full.
+    sqlx::query(
+        "UPDATE sources SET http_etag = NULL, http_last_modified = NULL WHERE kind IN ('ics', 'caldav')",
+    )
+    .execute(&mut *tx)
+    .await?;
     if apply {
         tx.commit().await?;
     } else {
@@ -628,6 +634,38 @@ mod tests {
             let stored: Vec<String> = sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap();
             assert_eq!(stored, expected, "{sql}");
         }
+        let _ = std::fs::remove_file(&file);
+    }
+
+    /// The old file has no zone for its series: a « 304 Not Modified » would leave them without one (#142).
+    #[tokio::test]
+    async fn imported_calendars_are_read_again_in_full() {
+        let (file, mut old) = old_database("etag").await;
+        sqlx::raw_sql(
+            "INSERT INTO sources (kind, name, config, http_etag, http_last_modified) VALUES
+                 ('ics', 'agenda', '{}', 'v', 'lm'), ('rss', 'blog', '{}', 'v', 'lm');",
+        )
+        .execute(&mut old)
+        .await
+        .unwrap();
+        old.close().await.unwrap();
+        let pool = sqlx::PgPool::connect(&crate::testdb::url().await)
+            .await
+            .unwrap();
+        let report = import(&file, &pool, "Europe/Zurich", true).await.unwrap();
+        assert!(report.iter().all(|t| t.identical));
+        let cached: Vec<(String, Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT name, http_etag, http_last_modified FROM sources ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            cached,
+            [
+                ("agenda".into(), None, None),
+                ("blog".into(), Some("v".into()), Some("lm".into()))
+            ]
+        );
         let _ = std::fs::remove_file(&file);
     }
 

@@ -315,6 +315,29 @@ async fn delete_for_good_removes_manual_rows_and_keeps_tombstones_for_synced_one
     );
 }
 
+/// The calendar gives this event more dates (`RDATE`), which Helvyx does not read (#143): it may not be over.
+#[tokio::test]
+async fn an_event_with_extra_dates_is_never_past() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    insert_event(&app, 1, "Une fois", Duration::days(3)).await;
+    insert_event(&app, 2, "Avec d'autres dates", Duration::days(3)).await;
+    sqlx::query("UPDATE events SET has_rdate = true WHERE id = 2")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(ids(&app.ok("GET", "/api/events/past", None).await), [1]);
+    helvyx_core::trash::archive_past_events(pool, chrono::Utc::now(), 2)
+        .await
+        .unwrap();
+    let archived: Vec<i64> = sqlx::query_scalar("SELECT id FROM events WHERE archived = 1")
+        .fetch_all(pool)
+        .await
+        .unwrap();
+    assert_eq!(archived, [1]);
+}
+
 #[tokio::test]
 async fn past_events_inbox_excludes_linked_decided_recurring_and_old_ones() {
     let temp = TestDir::new();

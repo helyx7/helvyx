@@ -25,8 +25,16 @@ ou `BYMONTHDAY` doit l'avoir.
 
 - La base garde une ligne par série ; `GET /api/events` calcule les occurrences
   (`occurrence_start`, `occurrence_end`).
-- Une règle synchronisée hors de ce sous-ensemble n'affiche que sa première date
-  (`rrule_supported = false`) et n'envoie aucun rappel.
+- Une règle synchronisée hors de ce sous-ensemble n'affiche que sa première date, la seule qui a un
+  rappel (`rrule_supported = false`).
+- Les dates ajoutées une à une par l'agenda (`RDATE`, `events.has_rdate`) ne sont pas lues : `rrule_supported`
+  vaut aussi `false`, et les dates de la règle restent affichées. `GET /api/sources` donne le nombre de ces
+  événements par source (`unsupported_repeats`).
+- Une synchronisation qui change le début, la règle, le fuseau ou les dates retirées d'un événement
+  efface ses rappels en attente ; ils sont recalculés.
+- Une série synchronisée se répète dans le fuseau que nomme son calendrier (`events.rrule_tz` ; `UTC`
+  pour un début en `…Z`). Vide : le fuseau de l'utilisateur, comme pour un événement créé dans Helvyx.
+  L'affichage et les rappels restent dans le fuseau de l'utilisateur.
 - Une série mensuelle **saute** les mois sans ce jour. Une tâche mensuelle, elle, prend le
   dernier jour du mois.
 - `exdates` retire des occurrences. Une occurrence déplacée par la source est une ligne à part,
@@ -65,8 +73,8 @@ chevauche jamais, ni deux événements qui se touchent seulement.
 
 ## Événement passé
 
-Il entre dans « À décider » s'il est terminé et n'est ni répété, ni masqué, ni archivé, ni à la
-corbeille, sans décision ni tâche liée. Choix possibles (`POST /api/events/{id}/decide`) : `task`
+Il entre dans « À décider » s'il est terminé et n'est ni répété (dates `RDATE` comprises), ni masqué,
+ni archivé, ni à la corbeille, sans décision ni tâche liée. Choix possibles (`POST /api/events/{id}/decide`) : `task`
 crée une tâche manuelle liée, `archive` archive, `trash` met à la corbeille.
 
 Sans décision, il est archivé après `past_event_days` (2 jours par défaut, de 1 à 30, réglable dans
@@ -78,4 +86,5 @@ Filtre unique : `PAST_EVENT_FILTER` (`crates/core/src/trash.rs`).
 ## Flux ICS exporté
 
 `GET /cal/{token}/helvyx.ics` contient les événements manuels et synchronisés, archivés compris ;
-pas les masqués ni ceux de la corbeille. Les tâches n'y sont pas.
+pas les masqués ni ceux de la corbeille. Les tâches n'y sont pas. Une série y est écrite dans le
+fuseau où elle se répète.

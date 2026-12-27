@@ -51,12 +51,13 @@ type SnoozedRow = (
 );
 /// A task due soon: id, item id, title, due, description, all-day flag.
 type DueRow = (i64, Option<i64>, String, DateTime<Utc>, Option<String>, i64);
-/// An event for the digest: title, start, end, all-day flag, place, rule, deleted occurrences.
+/// An event for the digest: title, start, end, all-day flag, place, rule and its zone, deleted occurrences.
 type DigestEventRow = (
     String,
     DateTime<Utc>,
     Option<DateTime<Utc>>,
     i64,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -742,8 +743,8 @@ pub async fn skip_missed_all_day_reminder(
 }
 
 /// Starts (UTC) of the occurrences of an all-day event or series that fall on
-/// today's local date, EXDATE'd ones left out. An unsupported RRULE gives none,
-/// as it gives no reminder either.
+/// today's local date, EXDATE'd ones left out. An unsupported RRULE gives its first
+/// date only, as for the reminders.
 pub fn todays_all_day_occurrences(
     tz: Tz,
     start: DateTime<Utc>,
@@ -784,8 +785,7 @@ fn occurrences_today(
             to,
             64,
         ),
-        Some(Err(_)) => Vec::new(),
-        None => vec![start],
+        Some(Err(_)) | None => vec![start],
     };
     let excluded = helvyx_core::recurrence::parse_exdates(exdates);
     starts
@@ -873,7 +873,7 @@ pub async fn build_digest(
 
     let from = local_to_utc(tz, today.and_time(NaiveTime::MIN)).unwrap_or(now);
     let rows: Vec<DigestEventRow> = sqlx::query_as(
-        "SELECT title, start_at, end_at, all_day, location, rrule, exdates FROM events
+        "SELECT title, start_at, end_at, all_day, location, rrule, rrule_tz, exdates FROM events
          WHERE hidden = 0 AND trashed_at IS NULL AND archived = 0 AND $3
            AND start_at < $2 AND (rrule IS NOT NULL OR span && tstzrange($1, $2, '[)'))
          ORDER BY start_at, id",
@@ -884,16 +884,17 @@ pub async fn build_digest(
     .fetch_all(pool)
     .await?;
     let mut events = Vec::new();
-    for (title, start_at, end_at, all_day, location, rrule, exdates) in rows {
+    for (title, start_at, end_at, all_day, location, rrule, rrule_tz, exdates) in rows {
         let all_day = all_day != 0;
-        let end_of = |at| occurrence_end(tz, start_at, end_at, all_day, at);
+        let own_tz = helvyx_core::recurrence::series_tz(rrule_tz.as_deref(), tz);
+        let end_of = |at| occurrence_end(own_tz, start_at, end_at, all_day, at);
         // As in the Agenda: a rule Helvyx cannot read shows its first date only.
-        let starts = match rrule.map(|r| helvyx_core::recurrence::RRule::parse(&r, tz)) {
+        let starts = match rrule.map(|r| helvyx_core::recurrence::RRule::parse(&r, own_tz)) {
             // Two hours further back: a clock change can make an occurrence longer than the first.
             Some(Ok(rule)) => rule.occurrences(
                 start_at,
                 end_of(start_at) - start_at,
-                tz,
+                own_tz,
                 from - Duration::hours(2),
                 end,
                 usize::MAX,
@@ -905,7 +906,7 @@ pub async fn build_digest(
             let until = end_of(at);
             if at >= end
                 || (at < from && until <= from)
-                || helvyx_core::recurrence::is_excluded(at, all_day, &excluded, tz)
+                || helvyx_core::recurrence::is_excluded(at, all_day, &excluded, own_tz)
             {
                 continue;
             }
@@ -1455,7 +1456,7 @@ pub async fn enqueue_event_reminders_at(
     // The all-day reminder hour is a setting (default 07:00).
     let morning = settings.morning_hour.clamp(0, 23) as u32;
     let rows: Vec<EventReminderRow> = sqlx::query_as(
-        "SELECT e.id, e.uid, e.item_id, e.title, e.start_at, e.location, e.rrule, e.all_day,
+        "SELECT e.id, e.uid, e.item_id, e.title, e.start_at, e.location, e.rrule, e.rrule_tz, e.all_day,
                 coalesce(e.reminders, CASE WHEN e.reminder_minutes IS NOT NULL THEN ARRAY[e.reminder_minutes] END) AS reminders,
                 coalesce(NULLIF(e.description, ''), i.body_md) AS description, e.exdates
          FROM events e LEFT JOIN items i ON i.id = e.item_id
@@ -1472,23 +1473,24 @@ pub async fn enqueue_event_reminders_at(
         let from = now - Duration::days(1);
         // Far enough for the longest reminder (7 days), at any hour of the day.
         let to = now + Duration::days(9);
+        let own_tz = helvyx_core::recurrence::series_tz(row.rrule_tz.as_deref(), tz);
         let starts: Vec<DateTime<Utc>> = match row
             .rrule
             .as_deref()
-            .map(|r| helvyx_core::recurrence::RRule::parse(r, tz))
+            .map(|r| helvyx_core::recurrence::RRule::parse(r, own_tz))
         {
-            Some(Ok(rule)) => rule.occurrences(start, Duration::zero(), tz, from, to, 64),
-            // Unsupported rule: no reminder rather than a misleading one.
+            Some(Ok(rule)) => rule.occurrences(start, Duration::zero(), own_tz, from, to, 64),
+            // Unsupported rule: the first date alone is certain (#143).
             Some(Err(e)) => {
                 helvyx_core::recurrence::warn_unsupported_once(row.id, &e);
-                continue;
+                vec![start]
             }
             None => vec![start],
         };
         let excluded = helvyx_core::recurrence::parse_exdates(row.exdates.as_deref());
         for occ in starts {
             // A deleted occurrence (EXDATE) gets no reminder.
-            if helvyx_core::recurrence::is_excluded(occ, all_day, &excluded, tz) {
+            if helvyx_core::recurrence::is_excluded(occ, all_day, &excluded, own_tz) {
                 continue;
             }
             let own = row.reminders.as_deref();
@@ -1576,6 +1578,7 @@ struct EventReminderRow {
     start_at: DateTime<Utc>,
     location: Option<String>,
     rrule: Option<String>,
+    rrule_tz: Option<String>,
     all_day: i64,
     reminders: Option<Vec<i64>>,
     description: Option<String>,
@@ -1638,11 +1641,11 @@ pub async fn ignore_event_occurrence(
     Ok(())
 }
 
-/// Drop pending reminders of an event (edited, hidden or deleted).
-pub async fn cancel_event_reminders(pool: &PgPool, event_id: i64) -> Result<()> {
+/// Drop pending reminders of an event (edited, moved by its source, hidden or deleted).
+pub async fn cancel_event_reminders(db: impl sqlx::PgExecutor<'_>, event_id: i64) -> Result<()> {
     sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE $1")
         .bind(format!("event:{event_id}:%"))
-        .execute(pool)
+        .execute(db)
         .await?;
     Ok(())
 }

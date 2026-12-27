@@ -11,6 +11,11 @@ pub struct IcsEvent {
     pub end: Option<DateTime<Utc>>,
     pub all_day: bool,
     pub rrule: Option<String>,
+    /// Zone of DTSTART, which the series is repeated in: its `TZID`, or UTC for a `…Z` time.
+    /// `None` (whole day, no known zone): the user's.
+    pub rrule_tz: Option<Tz>,
+    /// `RDATE`: extra dates given one by one. They are not read, only reported (#143).
+    pub has_rdate: bool,
     /// `STATUS:CANCELLED`: the organiser cancelled it.
     pub cancelled: bool,
     /// `RECURRENCE-ID`: this VEVENT moves or cancels the occurrence of the series
@@ -36,6 +41,7 @@ struct Raw {
     dtend: Option<(String, Vec<String>)>,
     duration: Option<String>,
     rrule: Option<String>,
+    has_rdate: bool,
     status: Option<String>,
     recurrence_id: Option<(String, Vec<String>)>,
     exdates: Vec<(String, Vec<String>)>,
@@ -56,6 +62,7 @@ impl Raw {
             "DTEND" => self.dtend = Some((value.to_string(), params)),
             "DURATION" => self.duration = Some(value.trim().to_string()),
             "RRULE" => self.rrule = Some(value.to_string()),
+            "RDATE" => self.has_rdate |= !value.trim().is_empty(),
             "SEQUENCE" => self.sequence = value.trim().parse().ok(),
             "STATUS" => self.status = Some(value.trim().to_ascii_uppercase()),
             "RECURRENCE-ID" => {
@@ -103,6 +110,10 @@ impl Raw {
             end,
             all_day,
             rrule: self.rrule,
+            rrule_tz: (!all_day)
+                .then(|| named_zone(&raw_start, &start_params))
+                .flatten(),
+            has_rdate: self.has_rdate,
             cancelled: self.status.as_deref() == Some("CANCELLED"),
             recurrence_id,
             recurrence_is_date,
@@ -324,6 +335,16 @@ fn is_date_value(value: &str, params: &[String]) -> bool {
     params.iter().any(|p| p.eq_ignore_ascii_case("VALUE=DATE")) || value.trim().len() == 8
 }
 
+/// The zone a date-time names: UTC for `…Z`, else its `TZID` when it is known.
+fn named_zone(value: &str, params: &[String]) -> Option<Tz> {
+    if value.trim().ends_with('Z') {
+        return Some(chrono_tz::UTC);
+    }
+    let name = params.iter().find_map(|p| p.strip_prefix("TZID="))?;
+    let name = name.trim().trim_matches('"');
+    name.parse().ok().or_else(|| windows_tz(name))
+}
+
 fn parse_dt(value: &str, params: &[String], default_tz: Tz) -> Option<(DateTime<Utc>, bool)> {
     let value = value.trim();
     let is_date = params.iter().any(|p| p.eq_ignore_ascii_case("VALUE=DATE")) || value.len() == 8;
@@ -340,14 +361,7 @@ fn parse_dt(value: &str, params: &[String], default_tz: Tz) -> Option<(DateTime<
     let naive = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S")
         .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M"))
         .ok()?;
-    let tz = params
-        .iter()
-        .find_map(|p| p.strip_prefix("TZID="))
-        .and_then(|name| {
-            let name = name.trim().trim_matches('"');
-            name.parse::<Tz>().ok().or_else(|| windows_tz(name))
-        })
-        .unwrap_or(default_tz);
+    let tz = named_zone(value, params).unwrap_or(default_tz);
     // shortcut: a time inside a DST gap (02:30 on spring day) is read one hour later, upgrade if an exact offset is needed
     let local = tz.from_local_datetime(&naive).earliest().or_else(|| {
         tz.from_local_datetime(&(naive + chrono::Duration::hours(1)))
@@ -652,7 +666,7 @@ fn vtimezone(tz: Tz, year: i32) -> String {
     s
 }
 
-/// Write a calendar. Repeated timed events are written in `tz`, so they keep their time across clock changes. All-day dates are written in `tz` (they are stored as
+/// Write a calendar. Repeated timed events are written in their own zone (`rrule_tz`, else `tz`), so they keep their time across clock changes. All-day dates are written in `tz` (they are stored as
 /// local midnight in UTC, which is the previous day east of Greenwich).
 pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
     let mut s = String::new();
@@ -662,11 +676,29 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
     let zone_of = |e: &IcsEvent| {
         let repeats =
             e.rrule.is_some() || e.recurrence_id.is_some() || split_moved_uid(&e.uid).1.is_some();
-        (repeats && !e.all_day && tz != chrono_tz::UTC).then_some(tz)
+        let zone = e.rrule_tz.unwrap_or(tz);
+        (repeats && !e.all_day && zone != chrono_tz::UTC).then_some(zone)
     };
-    if events.iter().any(|e| zone_of(e).is_some()) {
-        s.push_str(&vtimezone(tz, Utc::now().year()));
+    let mut zones: Vec<Tz> = events.iter().filter_map(zone_of).collect();
+    zones.sort_by_key(|z| z.name());
+    zones.dedup();
+    for zone in zones {
+        s.push_str(&vtimezone(zone, Utc::now().year()));
     }
+    // A move given by date sits at the series' start time that day, or no instance matches it. The date was read
+    // as midnight in `tz`; a slot the series excludes as an instant was not given by date.
+    let dated_slot = |master: &str, original: DateTime<Utc>| {
+        let day = original.with_timezone(&tz).date_naive();
+        events
+            .iter()
+            .find(|m| {
+                m.uid == master
+                    && !m.all_day
+                    && m.exdate_days.contains(&day)
+                    && !m.exdates.contains(&original)
+            })
+            .and_then(|m| local_start_on(m.start, day, m.rrule_tz.unwrap_or(tz)))
+    };
     // Slots written as a moved row. Excluding them too would hide the row in some readers. A slot is the instant;
     // the day is kept as well, for all-day series and for exclusions given by date.
     let moved_slots: Vec<(&str, DateTime<Utc>, NaiveDate)> = events
@@ -675,16 +707,16 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
             let (master, moved_from) = split_moved_uid(&e.uid);
             let original = e.recurrence_id.or(moved_from)?;
             let day = original.with_timezone(&tz).date_naive();
-            // A move given by date sits at the series' start time (see RECURRENCE-ID below).
-            let series_time = events
-                .iter()
-                .find(|m| m.uid == master && !m.all_day && m.exdate_days.contains(&day))
-                .and_then(|m| local_start_on(m.start, day, tz));
-            Some((master, series_time.unwrap_or(original), day))
+            Some((
+                master,
+                dated_slot(master, original).unwrap_or(original),
+                day,
+            ))
         })
         .collect();
     for e in events {
         let zone = zone_of(e);
+        let own_tz = e.rrule_tz.unwrap_or(tz);
         s.push_str("BEGIN:VEVENT\r\n");
         let (master, moved_from) = split_moved_uid(&e.uid);
         let uid = sanitize_token(master, |c| {
@@ -721,23 +753,16 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
         }
         // A moved occurrence is linked to its series: same UID, plus the slot it moved from.
         if let Some(original) = e.recurrence_id.or(moved_from) {
-            // A moved row on a day its timed series excludes sits at the series' start time, or no instance matches it.
-            let day = original.with_timezone(&tz).date_naive();
-            let timed_slot = events
-                .iter()
-                .find(|m| m.uid == master && !m.all_day && m.exdate_days.contains(&day))
-                .and_then(|m| local_start_on(m.start, day, tz));
-            match timed_slot {
-                // The moved row may be all-day while its series is timed: the slot follows the series.
-                Some(at) => {
-                    let series_zone = (tz != chrono_tz::UTC).then_some(tz);
-                    s.push_str(&timed("RECURRENCE-ID", at, series_zone))
-                }
-                None if e.all_day => s.push_str(&fold(&format!(
+            // The moved row may be all-day while its series is timed: the slot follows the series, zone included.
+            let series = events.iter().find(|m| m.uid == master);
+            if series.map_or(e.all_day, |m| m.all_day) {
+                s.push_str(&fold(&format!(
                     "RECURRENCE-ID;VALUE=DATE:{}",
                     original.with_timezone(&tz).format("%Y%m%d")
-                ))),
-                None => s.push_str(&timed("RECURRENCE-ID", original, zone)),
+                )));
+            } else {
+                let at = dated_slot(master, original).unwrap_or(original);
+                s.push_str(&timed("RECURRENCE-ID", at, series.map_or(zone, zone_of)));
             }
         }
         s.push_str(&fold(&format!("SUMMARY:{}", escape(&e.title))));
@@ -781,12 +806,12 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
             }
         }
         for d in &e.exdate_days {
-            if moved(local_start_on(e.start, *d, tz), *d) {
+            if moved(local_start_on(e.start, *d, own_tz), *d) {
                 continue;
             }
             if e.all_day {
                 s.push_str(&fold(&format!("EXDATE;VALUE=DATE:{}", d.format("%Y%m%d"))));
-            } else if let Some(at) = local_start_on(e.start, *d, tz) {
+            } else if let Some(at) = local_start_on(e.start, *d, own_tz) {
                 // RFC 5545: the EXDATE value type matches DTSTART, so a timed series excludes the day at its start time.
                 s.push_str(&timed("EXDATE", at, zone));
             }
@@ -817,6 +842,8 @@ mod tests {
             end: None,
             all_day: true,
             rrule: Some("FREQ=DAILY\r\nATTENDEE:x".into()),
+            rrule_tz: None,
+            has_rdate: false,
             cancelled: false,
             recurrence_id: None,
             recurrence_is_date: false,
@@ -872,6 +899,43 @@ mod tests {
         }
     }
 
+    /// Events of `input` as Helvyx stores its own: without a zone, so repeated in the user's.
+    fn in_user_zone(input: &str, tz: Tz) -> Vec<IcsEvent> {
+        let mut events = parse(input, tz).events;
+        events.iter_mut().for_each(|e| e.rrule_tz = None);
+        events
+    }
+
+    /// 20:00 in New York is the next day in Zurich: each slot is named on the clock of the series.
+    #[test]
+    fn slots_of_a_series_from_another_zone_are_exported_in_its_zone() {
+        let input = "BEGIN:VCALENDAR\r\n\
+BEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,TU\r\nDTSTART;TZID=America/New_York:20270104T200000\r\nEXDATE;VALUE=DATE:20270119\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=America/New_York:20270118T200000\r\nDTSTART;VALUE=DATE:20270121\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;VALUE=DATE:20270125\r\nDTSTART:20270126T150000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let tz = chrono_tz::Europe::Zurich;
+        let out = calendar("Test", &parse(input, tz).events, tz);
+        let named =
+            |name: &str| -> Vec<&str> { out.lines().filter(|l| l.starts_with(name)).collect() };
+        assert_eq!(
+            named("RECURRENCE-ID"),
+            [
+                "RECURRENCE-ID;TZID=America/New_York:20270118T200000",
+                "RECURRENCE-ID;TZID=America/New_York:20270125T200000"
+            ],
+            "{out}"
+        );
+        assert_eq!(
+            named("EXDATE"),
+            ["EXDATE;TZID=America/New_York:20270119T200000"],
+            "{out}"
+        );
+        // A subscriber in another zone reads the same slots.
+        let back = parse(&out, chrono_tz::Asia::Tokyo).events;
+        let at = |day| Utc.with_ymd_and_hms(2027, 1, day, 1, 0, 0).unwrap();
+        assert_eq!(back[0].exdates, [at(20), at(19), at(26)]);
+    }
+
     #[test]
     fn a_repeated_timed_event_is_exported_in_its_time_zone() {
         let tz = chrono_tz::Europe::Zurich;
@@ -881,7 +945,7 @@ BEGIN:VEVENT\r\nUID:s\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20270204T223000Z\r\nDTEND:
 BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20271104T223000Z\r\nDTSTART:20271105T080000Z\r\nEND:VEVENT\r\n\
 BEGIN:VEVENT\r\nUID:m\r\nRRULE:FREQ=WEEKLY;BYDAY=MO\r\nDTSTART:20270131T233000Z\r\nEND:VEVENT\r\n\
 BEGIN:VEVENT\r\nUID:once\r\nDTSTART:20270204T223000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let events = parse(input, tz).events;
+        let events = in_user_zone(input, tz);
         let out = calendar("Test", &events, tz);
         for line in [
             "DTSTART;TZID=Europe/Zurich:20270204T233000",
@@ -933,7 +997,7 @@ BEGIN:VEVENT\r\nUID:d\r\nRRULE:FREQ=WEEKLY\r\nDTSTART;VALUE=DATE:20270307\r\nEXD
 BEGIN:VEVENT\r\nUID:d\r\nRECURRENCE-ID;VALUE=DATE:20270404\r\nDTSTART;VALUE=DATE:20270406\r\nEND:VEVENT\r\n\
 BEGIN:VEVENT\r\nUID:p\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20270301T070000Z\r\nEND:VEVENT\r\n\
 BEGIN:VEVENT\r\nUID:p\r\nRECURRENCE-ID;VALUE=DATE:20270405\r\nDTSTART:20270406T120000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let events = parse(input, tz).events;
+        let events = in_user_zone(input, tz);
         let out = calendar("Test", &events, tz);
         let excluded: Vec<&str> = out.lines().filter(|l| l.starts_with("EXDATE")).collect();
         assert_eq!(
@@ -960,7 +1024,7 @@ BEGIN:VEVENT\r\nUID:p\r\nRECURRENCE-ID;VALUE=DATE:20270405\r\nDTSTART:20270406T1
         let input = "BEGIN:VCALENDAR\r\n\
 BEGIN:VEVENT\r\nUID:h\r\nRRULE:FREQ=DAILY;BYHOUR=9,17\r\nDTSTART:20270201T080000Z\r\nEXDATE:20270202T160000Z\r\nEND:VEVENT\r\n\
 BEGIN:VEVENT\r\nUID:h\r\nRECURRENCE-ID:20270202T080000Z\r\nDTSTART:20270202T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let out = calendar("Test", &parse(input, tz).events, tz);
+        let out = calendar("Test", &in_user_zone(input, tz), tz);
         let excluded: Vec<&str> = out.lines().filter(|l| l.starts_with("EXDATE")).collect();
         assert_eq!(
             excluded,
@@ -1177,6 +1241,8 @@ BEGIN:VEVENT\r\nUID:h\r\nRECURRENCE-ID:20270202T080000Z\r\nDTSTART:20270202T1000
             end: None,
             all_day: false,
             rrule: Some("FREQ=WEEKLY".into()),
+            rrule_tz: None,
+            has_rdate: false,
             cancelled: false,
             recurrence_id: None,
             recurrence_is_date: false,
@@ -1225,6 +1291,8 @@ BEGIN:VEVENT\r\nUID:h\r\nRECURRENCE-ID:20270202T080000Z\r\nDTSTART:20270202T1000
             end: None,
             all_day: true,
             rrule: Some("FREQ=WEEKLY".into()),
+            rrule_tz: None,
+            has_rdate: false,
             cancelled: false,
             recurrence_id: None,
             recurrence_is_date: false,
@@ -1250,6 +1318,8 @@ BEGIN:VEVENT\r\nUID:h\r\nRECURRENCE-ID:20270202T080000Z\r\nDTSTART:20270202T1000
             end: None,
             all_day: false,
             rrule: None,
+            rrule_tz: None,
+            has_rdate: false,
             cancelled: false,
             recurrence_id: None,
             recurrence_is_date: false,
@@ -1399,6 +1469,8 @@ BEGIN:VEVENT\r\nUID:h\r\nRECURRENCE-ID:20270202T080000Z\r\nDTSTART:20270202T1000
             end: Some(at(1, 9)),
             all_day: false,
             rrule: Some("FREQ=WEEKLY".into()),
+            rrule_tz: None,
+            has_rdate: false,
             cancelled: false,
             recurrence_id: None,
             recurrence_is_date: false,
@@ -1451,6 +1523,8 @@ BEGIN:VEVENT\r\nUID:h\r\nRECURRENCE-ID:20270202T080000Z\r\nDTSTART:20270202T1000
             end: None,
             all_day: false,
             rrule: Some("FREQ=WEEKLY".into()),
+            rrule_tz: None,
+            has_rdate: false,
             cancelled: false,
             recurrence_id: None,
             recurrence_is_date: false,
@@ -1479,6 +1553,8 @@ BEGIN:VEVENT\r\nUID:h\r\nRECURRENCE-ID:20270202T080000Z\r\nDTSTART:20270202T1000
             end: None,
             all_day: false,
             rrule: Some("FREQ=WEEKLY".into()),
+            rrule_tz: None,
+            has_rdate: false,
             cancelled: false,
             recurrence_id: None,
             exdate_days: vec![],
@@ -1505,7 +1581,7 @@ BEGIN:VEVENT\r\nUID:h\r\nRECURRENCE-ID:20270202T080000Z\r\nDTSTART:20270202T1000
     fn date_override_of_a_timed_series_is_exported_at_the_series_time() {
         let tz = chrono_tz::Europe::Zurich;
         let input = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:series\r\nRRULE:FREQ=WEEKLY\r\nDTSTART:20261130T070000Z\r\nDTEND:20261130T080000Z\r\nSUMMARY:Cours\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:series\r\nRECURRENCE-ID;VALUE=DATE:20261207\r\nDTSTART:20261207T100000Z\r\nDTEND:20261207T110000Z\r\nSUMMARY:Déplacé\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let events = parse(input, tz).events;
+        let events = in_user_zone(input, tz);
         let out = calendar("Test", &events, tz);
         // 08:00 CET on 7 Dec is 07:00 UTC: the moved row's slot must match an instance of the series.
         assert!(

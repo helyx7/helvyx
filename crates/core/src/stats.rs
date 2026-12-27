@@ -12,7 +12,7 @@ use chrono_tz::Tz;
 use serde::Serialize;
 use sqlx::PgPool;
 
-use crate::recurrence::{RRule, is_excluded, parse_exdates, to_utc};
+use crate::recurrence::{RRule, is_excluded, parse_exdates, series_tz, to_utc};
 use crate::stamp::Stamp;
 use crate::task::TaskStatus;
 
@@ -41,11 +41,12 @@ pub const HEATMAP_DAYS: i64 = 84;
 /// Look-back for the streak.
 pub const STREAK_WINDOW: i64 = 366;
 
-/// title, start, end, rrule, category, exdates.
+/// title, start, end, rrule, its zone, category, exdates.
 type CourseRow = (
     String,
     DateTime<Utc>,
     Option<DateTime<Utc>>,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -324,7 +325,7 @@ async fn courses(
 
     // Recurring series can start long before the window: they are expanded below.
     let rows: Vec<CourseRow> = sqlx::query_as(
-        "SELECT title, start_at, end_at, rrule, category, exdates FROM events
+        "SELECT title, start_at, end_at, rrule, rrule_tz, category, exdates FROM events
              WHERE hidden = 0 AND archived = 0 AND trashed_at IS NULL AND purged = 0 AND all_day = 0
                AND start_at < $1
                AND (rrule IS NOT NULL OR start_at >= $2)",
@@ -337,7 +338,8 @@ async fn courses(
     let mut weeks = vec![0f64; total];
     let mut modules: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     let mut unparsed_series = 0i64;
-    for (title, start, end, rrule, category, exdates) in rows {
+    for (title, start, end, rrule, rrule_tz, category, exdates) in rows {
+        let own_tz = series_tz(rrule_tz.as_deref(), tz);
         let duration = end
             .map(|end| end - start)
             .filter(|d| *d > Duration::zero())
@@ -345,8 +347,8 @@ async fn courses(
         let module = module_of(&title)
             .or_else(|| category.filter(|c| !c.trim().is_empty()))
             .unwrap_or_else(|| NO_MODULE.to_string());
-        let starts = match rrule.as_deref().map(|r| RRule::parse(r, tz)) {
-            Some(Ok(rule)) => rule.occurrences(start, duration, tz, from, to, MAX_OCCURRENCES),
+        let starts = match rrule.as_deref().map(|r| RRule::parse(r, own_tz)) {
+            Some(Ok(rule)) => rule.occurrences(start, duration, own_tz, from, to, MAX_OCCURRENCES),
             // An unsupported rule: the first instance only, and the page says so.
             Some(Err(_)) => {
                 unparsed_series += 1;
@@ -359,7 +361,7 @@ async fn courses(
         for occurrence in starts {
             if occurrence < from
                 || occurrence >= to
-                || is_excluded(occurrence, false, &excluded, tz)
+                || is_excluded(occurrence, false, &excluded, own_tz)
             {
                 continue;
             }

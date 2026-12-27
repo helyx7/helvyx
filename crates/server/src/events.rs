@@ -12,7 +12,7 @@ use helvyx_core::config::{MAX_REMINDERS, sorted_leads};
 use helvyx_core::ics::{all_day_end, whole_days_end};
 use helvyx_core::models::Event;
 use helvyx_core::notifications::{ACTION_IGNORE, ACTION_REMIND_AGAIN};
-use helvyx_core::recurrence::{RRule, is_excluded, parse_exdates, to_utc};
+use helvyx_core::recurrence::{RRule, is_excluded, parse_exdates, series_tz, to_utc};
 use helvyx_core::stamp::Stamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,8 +35,8 @@ pub struct EventView {
     pub color: Option<String>,
     pub rrule: Option<String>,
     pub recurring: bool,
-    /// False when a synced RRULE is outside the supported subset: only the
-    /// first instance is listed and no reminder is sent.
+    /// False when a synced RRULE is outside the supported subset (only the first
+    /// instance is listed and reminded), or when the calendar adds dates by `RDATE`.
     pub rrule_supported: bool,
     pub occurrence_start: String,
     pub occurrence_end: Option<String>,
@@ -97,10 +97,10 @@ fn view(
         Some(end) if e.all_day != 0 => Some(snap(e.start_at.at(), end.at()).into()),
         _ => e.end_at.clone(),
     };
-    let rrule_supported = e
-        .rrule
-        .as_deref()
-        .is_none_or(|r| RRule::parse(r, chrono_tz::UTC).is_ok());
+    let rrule_supported = !e.has_rdate
+        && e.rrule
+            .as_deref()
+            .is_none_or(|r| RRule::parse(r, chrono_tz::UTC).is_ok());
     EventView {
         id: e.id,
         uid: e.uid.clone(),
@@ -183,8 +183,10 @@ pub fn expand(
         .unwrap_or_else(Duration::zero);
     let in_range = |s: DateTime<Utc>| s < to && s + duration.max(Duration::seconds(1)) > from;
     let excluded = parse_exdates(e.exdates.as_deref());
-    let deleted = |s: DateTime<Utc>| is_excluded(s, e.all_day != 0, &excluded, tz);
-    match e.rrule.as_deref().map(|r| RRule::parse(r, tz)) {
+    // The repeat is computed in the zone of the series, and shown in `tz`.
+    let own_tz = series_tz(e.rrule_tz.as_deref(), tz);
+    let deleted = |s: DateTime<Utc>| is_excluded(s, e.all_day != 0, &excluded, own_tz);
+    match e.rrule.as_deref().map(|r| RRule::parse(r, own_tz)) {
         Some(Ok(rule)) => rule
             // An occurrence may last an hour or two longer than the first (clock change): search a little further
             // back, then keep those whose own end is after `from`.
@@ -192,14 +194,14 @@ pub fn expand(
             .occurrences(
                 start,
                 duration,
-                tz,
+                own_tz,
                 from - Duration::hours(2),
                 to,
                 usize::MAX,
             )
             .into_iter()
             .filter(|s| !deleted(*s))
-            .map(|s| view(e, s, end.map(|end| end_of(start, end, s, tz)), true, tz))
+            .map(|s| view(e, s, end.map(|end| end_of(start, end, s, own_tz)), true, tz))
             .filter(|v| {
                 // As `in_range`: an occurrence lasts at least one second.
                 let end = v.occurrence_end.as_deref().and_then(utc);
@@ -270,12 +272,12 @@ pub(crate) fn enrich(state: &AppState, out: &mut [EventView]) {
 
 /// The stored columns of [`Event`]. Not `*`: `span` is for the database only.
 pub(crate) const EVENT_COLUMNS: &str =
-    "id, item_id, uid, title, start_at, end_at, all_day, location, rrule,
+    "id, item_id, uid, title, start_at, end_at, all_day, location, rrule, rrule_tz, has_rdate,
         category, labels, created_at, description, color, reminder_minutes, hidden, note, manual,
         updated_at, trashed_at, archived, exdates, reminders, url";
 
 /// Event columns; a synced event without its own description shows its item's body.
-pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at, end_at, all_day, location, rrule,
+pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at, end_at, all_day, location, rrule, rrule_tz, has_rdate,
         category, labels, created_at, color, reminder_minutes, hidden, note, manual, updated_at,
         trashed_at, archived, exdates, reminders, url,
         coalesce(description, (SELECT body_md FROM items WHERE items.id = item_id)) AS description,

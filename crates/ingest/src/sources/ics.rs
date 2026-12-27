@@ -419,7 +419,13 @@ pub(super) fn event_items(body: &str, tz: Tz, category: Option<&str>) -> Fetched
                     .map(|d| d.format("%Y-%m-%d").to_string()),
             )
             .collect();
-        item.raw = Some(serde_json::json!({ "rrule": ev.rrule, "exdates": exdates }).to_string());
+        item.raw = Some(
+            serde_json::json!({
+                "rrule": ev.rrule, "rrule_tz": ev.rrule_tz.map(|z| z.name()), "exdates": exdates,
+                "has_rdate": ev.has_rdate
+            })
+            .to_string(),
+        );
         out.push(item);
     }
     Fetched {

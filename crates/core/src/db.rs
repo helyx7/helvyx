@@ -567,6 +567,87 @@ mod tests {
         );
     }
 
+    /// 0013 on a database in use: the events stay, and only the calendars are read again in full.
+    #[tokio::test]
+    async fn event_timezone_migration_reads_the_calendars_again() {
+        let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
+        let before = Migrator {
+            migrations: MIGRATOR
+                .iter()
+                .filter(|m| m.version < 13)
+                .cloned()
+                .collect(),
+            ..Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO sources (kind, name, config, http_etag, http_last_modified) VALUES
+                 ('ics', 'agenda', '{}', 'v', 'lm'), ('rss', 'blog', '{}', 'v', 'lm');
+             INSERT INTO events (uid, title, start_at, rrule)
+                 VALUES ('s', 'Cours', '2027-01-05T01:00:00Z', 'FREQ=WEEKLY');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        MIGRATOR.run(&pool).await.unwrap();
+        let cached: Vec<(String, bool, bool)> = sqlx::query_as(
+            "SELECT name, http_etag IS NOT NULL, http_last_modified IS NOT NULL FROM sources ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            cached,
+            [("agenda".into(), false, false), ("blog".into(), true, true)]
+        );
+        let event: (String, Option<String>) =
+            sqlx::query_as("SELECT rrule, to_jsonb(e)->>'rrule_tz' FROM events e")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(event, ("FREQ=WEEKLY".into(), None));
+    }
+
+    /// 0014 on a database that already synced with 0013: `RDATE` is only known once the calendars are read again.
+    #[tokio::test]
+    async fn rdate_migration_reads_the_calendars_again() {
+        let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
+        let before = Migrator {
+            migrations: MIGRATOR
+                .iter()
+                .filter(|m| m.version < 14)
+                .cloned()
+                .collect(),
+            ..Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO sources (kind, name, config, http_etag, http_last_modified) VALUES
+                 ('ics', 'agenda', '{}', 'v', 'lm'), ('rss', 'blog', '{}', 'v', 'lm');
+             INSERT INTO events (uid, title, start_at) VALUES ('s', 'Cours', '2027-01-05T01:00:00Z');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        MIGRATOR.run(&pool).await.unwrap();
+        let cached: Vec<(String, bool, bool)> = sqlx::query_as(
+            "SELECT name, http_etag IS NOT NULL, http_last_modified IS NOT NULL FROM sources ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            cached,
+            [("agenda".into(), false, false), ("blog".into(), true, true)]
+        );
+        let event: (String, Option<String>) =
+            sqlx::query_as("SELECT title, to_jsonb(e)->>'has_rdate' FROM events e")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(event, ("Cours".into(), Some("false".into())));
+    }
+
     /// 0010 on a database in use, with or without `pg_trgm`: same rows, and the vectors have the new fields.
     #[tokio::test]
     async fn search_upgrade_migration_keeps_old_data() {
