@@ -235,7 +235,49 @@ try {
   await page.key("Escape");
   await page.closed();
 
+  // ---------- The same text twice ----------
+  const same = await add("Deux fois", ["un", "deux"]);
+  await page.go("notes", `.note-row[data-id="${same}"]`);
+  await page.show(same);
+  for (const [said, count] of [["Celui d’avant est devenu une version", 2], ["Rien à changer", 2]]) {
+    await page.history();
+    await page.js(`document.querySelector(".note-version:last-child > summary").click()`); // « un », the oldest
+    await page.press(".note-version[open] [data-restore]");
+    check(`bring back « un »: the page says « ${said} »`, await page.said(said) && (await note(same)).body_md === "un" && (await versions(same)).length === count, [await page.text("#helvyxToast"), await oldTexts(same)]);
+    await page.closed();
+  }
+
+  // ---------- Deleting a note whose words are not saved ----------
+  const clash = await add("Conflit", ["base"]);
+  for (const tab of [page, other]) { await tab.go("notes", `.note-row[data-id="${clash}"]`); await tab.show(clash); }
+  await page.js("window.hold = /^PATCH/");
+  await page.type(" ici");
+  await until(() => page.js("Boolean(window.held)"));
+  await other.type(" ailleurs");
+  await has(clash, "base ailleurs");
+  await page.press("#noteDelete");
+  await page.confirm();
+  await page.js("window.release()");
+  check("a conflict, then a deletion: a sentence, and the note stays", await page.said("La note est gardée") && (await note(clash))?.body_md === "base ailleurs", [await page.text("#helvyxToast"), await note(clash)]);
+  check("the words stay in the editor, with the choice", await until(() => page.seen("#noteConflict [data-keep-both]")) && await page.body() === "base ici" && await page.js(`Object.values(localStorage).some((text) => text.includes("base ici"))`), await page.body());
+  if (await page.seen("#noteConflict [data-keep-both]")) await page.press("[data-keep-both]");
+  check("keep both still works after it", await until(async () => (await all()).some((entry) => entry.body_md === "base ici")));
+
+  const late = await add("Trop tard", ["avant"]);
+  await page.go("notes", `.note-row[data-id="${late}"]`);
+  await page.show(late);
+  await page.js("window.hold = /^DELETE/");
+  await page.press("#noteDelete");
+  await page.confirm();
+  await until(() => page.js("window.held?.startsWith('DELETE')"));
+  await page.closed();
+  await page.type(" après");
+  await page.js("window.release()");
+  check("words typed while the note is being deleted: they are in a new note", await until(async () => (await all()).some((entry) => entry.body_md === "avant après" && entry.id !== late)) && !await note(late), (await all()).map((entry) => entry.body_md.slice(0, 30)));
+  await api(`/api/notes/${late}/versions`, "DELETE"); // the Trash is empty again for the checks below
+
   // ---------- Empty, waiting, failed ----------
+  await page.go("notes", `.note-row[data-id="${empty}"]`);
   await page.show(empty);
   await page.press("#noteHistory");
   check("no history: a sentence says what will come", await until(async () => /Pas encore d’ancien texte/.test(await page.text(".note-history .dialog-body"))) && !await page.seen("[data-purge-all]"));

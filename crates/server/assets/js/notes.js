@@ -379,14 +379,17 @@
 
   // Takes its turn in the queue of the saves: what is typed goes first, and no save of this page runs meanwhile. The server
   // makes a version of the text it replaces. Words typed during the request get a 409 at their save, with the usual choice.
+  // Answers whether the note changed: the server makes no version of a note that is already like the one asked for.
   function restoreNoteVersion(id, versionId) {
     const restored = notesUI.inflight.then(async () => {
       await runNoteSave();
       if (notesUI.drafts.has(id) || notesUI.tagError) throw new Error(t("Rien n’a été remplacé : ce que tu as écrit n’est pas encore enregistré."));
+      const before = notesUI.notes.find((entry) => entry.id === id);
       const note = await api(`/api/notes/versions/${versionId}/restore`, { method: "POST" });
       notesUI.server.set(id, noteBase(note));
       notesUI.saves.set(id, { at: ++notesUI.clock, note });
       notesUI.notes = notesUI.notes.map((entry) => (entry.id === id ? withDraft({ ...entry, ...note }) : entry));
+      return !before || ["title", "body_md", "tags", "category"].some((key) => before[key] !== note[key]);
     });
     notesUI.inflight = restored.catch(() => {}); // the caller says why; the next save runs
     return restored;
@@ -485,8 +488,8 @@
       if (target === dialog || target.closest("[data-close]")) return dialog.close();
       const version = versions.find((entry) => entry.id === Number(target.closest("[data-version]")?.dataset.version));
       if (target.closest("[data-restore]")) act(async () => {
-        await restoreNoteVersion(id, version.id);
-        toast(t("L’ancien texte est de retour. Celui d’avant est devenu une version."));
+        const changed = await restoreNoteVersion(id, version.id);
+        toast(changed ? t("L’ancien texte est de retour. Celui d’avant est devenu une version.") : t("Rien à changer : la note a déjà ce texte."));
         dialog.close();
         if (!document.getElementById("knowledgeView")) return;
         if (notesUI.active === id && !notesUI.drafts.has(id)) notesUI.paint(id);
