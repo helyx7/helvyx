@@ -1512,6 +1512,83 @@ try {
         await evaluate(`fetch("/api/notifications/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: '{"event_lead_minutes":[30]}' })`);
         record(`create-panel-${width}`, { ok: !faults.length, faults });
       });
+
+      // From here on the mouse, the keys and the finger are real ones: the finger on the phone, the mouse elsewhere.
+      const phone = width < 768;
+      const finger = (type, points) => send("Input.dispatchTouchEvent", { type, touchPoints: points });
+      const pressAt = async (x, y) => {
+        if (phone) { await finger("touchStart", [{ x, y }]); await finger("touchEnd", []); }
+        else for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+        await sleep(500);
+      };
+      const middle = (selector) => evaluate(`(async () => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "center", behavior: "instant" }); let r, top; do { top = r?.top; await new Promise((done) => setTimeout(done, 100)); r = el.getBoundingClientRect(); } while (r.top !== top); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      const tap = async (selector) => { const at = await middle(selector); if (at) await pressAt(...at); };
+      const KEYS = { n: ["KeyN", 78], Enter: ["Enter", 13], Escape: ["Escape", 27] };
+      const hit = async (name) => { const text = { n: "n", Enter: "\r" }[name]; for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, code: KEYS[name][0], windowsVirtualKeyCode: KEYS[name][1], ...(text && type === "keyDown" ? { text } : {}) }); await sleep(400); };
+      const write = async (text) => { await send("Input.insertText", { text }); await sleep(100); };
+      const opened = () => evaluate(`Boolean(document.querySelector("#eventDialog[open]"))`);
+      const newPanel = async () => { await hit("n"); await until('document.querySelector("#eventDialog[open]")'); await sleep(300); };
+      const words = () => evaluate(`(() => { const form = document.querySelector("#eventDialog[open] form"), empty = form?.querySelector("[data-empty]"); return form && [form.elements.title.value, form.elements.description.value, Boolean(empty?.getClientRects().length)]; })()`);
+      const begin = async (view) => { await size(width, height(width)); await send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: 5 }); await go(`${BASE}/`); await login(); await go(`${BASE}/?view=${view}`); };
+
+      await step(`create-panel-kept-${width}`, async () => {
+        await begin("tasks");
+        const faults = [];
+        const same = (what, seen, wanted) => { if (JSON.stringify(seen) !== JSON.stringify(wanted)) faults.push([what, seen, wanted]); };
+        const titled = async (title) => (await get("/api/tasks?view=all")).filter((task) => task.title === title).length;
+        const typed = [`Idée ${width} demain`, "Deux lignes", true];
+        await newPanel();
+        same("a new panel has nothing to empty", await words(), ["", "", false]);
+        await write(typed[0]);
+        await tap('#eventDialog [name="description"]'); await write(typed[1]);
+        const beside = async () => pressAt(...await evaluate(`(() => { const r = document.querySelector("#eventDialog").getBoundingClientRect(); return r.top > 12 ? [innerWidth / 2, r.top / 2] : r.left > 12 ? [r.left / 2, innerHeight / 2] : [innerWidth / 2, (r.bottom + innerHeight) / 2]; })()`));
+        for (const [how, close] of Object.entries({ "a click beside": beside, Escape: () => hit("Escape"), Back: async () => { await evaluate("history.back()"); await sleep(600); } })) {
+          await close();
+          same(`${how} closes`, await opened(), false);
+          await newPanel();
+          same(`the words are back after ${how}`, await words(), typed);
+        }
+        same("the button is large enough", await small("#eventDialog [data-empty]"), []);
+        await shot(`create-panel-kept-${width}`);
+        // Saving an event that exists leaves them alone.
+        await hit("Escape");
+        const other = await evaluate(`fetch("/api/events", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Autre ${width}", start_at: "2031-01-10T10:00:00Z", end_at: "2031-01-10T11:00:00Z" }) }).then((r) => r.json()).then((made) => made.id)`);
+        await evaluate(`HelvyxUI.openEventDialog(${other})`); await until('document.querySelector("#eventDialog[open]")');
+        await tap('#eventDialog [type="submit"]'); await until('!document.querySelector("#eventDialog[open]")');
+        await newPanel();
+        same("still there after another event is saved", await words(), typed);
+        await tap("#eventDialog [data-empty]");
+        await until('document.querySelector("#eventDialog[open]")');
+        same("emptied", await words(), ["", "", false]);
+        await hit("Escape"); await newPanel();
+        same("an empty panel leaves nothing", await words(), ["", "", false]);
+        // Added after a way out and back: nothing comes back.
+        await write(`Gardé ${width}`); await hit("Escape"); await newPanel(); await hit("Enter");
+        await until('!document.querySelector("#eventDialog[open]")');
+        await newPanel();
+        same("nothing after Ajouter", [await words(), await titled(`Gardé ${width}`)], [["", "", false], 1]);
+        // Closed while the server saves: added once, and nothing comes back.
+        await evaluate(`(() => { window.realFetch = fetch; window.fetch = async (url, options) => { const answer = await realFetch(url, options); if (url === "/api/tasks" && options?.method === "POST") await new Promise((done) => setTimeout(done, 2500)); return answer; }; })()`);
+        await write(`Parti ${width}`); await hit("Enter");
+        for (let i = 0; i < 40 && !await titled(`Parti ${width}`); i++) await sleep(100);
+        await hit("Escape"); await sleep(3000);
+        await evaluate("window.fetch = realFetch");
+        await newPanel();
+        same("nothing after an answer that comes late", [await words(), await titled(`Parti ${width}`)], [["", "", false], 1]);
+        await hit("Escape");
+        // The quick line of Today opens the same panel.
+        await go(`${BASE}/?view=today`);
+        await tap("#quickLineText"); await write(`Ligne ${width}`); await hit("Enter");
+        await until('document.querySelector("#eventDialog[open]")'); await sleep(300);
+        await write("Bis "); await hit("Escape"); // the caret is before the words of the line
+        await evaluate("document.activeElement.blur()"); await newPanel();
+        same("from the quick line", (await words())?.[0], `Bis Ligne ${width}`);
+        await hit("Enter"); await until('!document.querySelector("#eventDialog[open]")');
+        same("the quick line is empty once added", await evaluate(`document.querySelector("#quickLineText").value`), "");
+        await evaluate(`Promise.all([fetch("/api/events/${other}", { method: "DELETE" }), fetch("/api/tasks?view=all").then((r) => r.json()).then((tasks) => Promise.all(tasks.filter((task) => /^(Gardé|Parti|Bis Ligne) ${width}/.test(task.title)).map((task) => fetch("/api/tasks/" + task.id, { method: "DELETE" }))))]).then(() => 0)`);
+        record(`create-panel-kept-${width}`, { ok: !faults.length, faults });
+      });
+      await send("Emulation.setTouchEmulationEnabled", { enabled: false });
     }
   }
 

@@ -89,8 +89,18 @@
     return id ? openEditor({ id }) : openEditor();
   }
 
+  // New panels closed with words in them, by what they were opened from: the panel itself is kept, with all that was picked in it.
+  // shortcut: they live in this page only, a reload empties them; keep them on the device (as note drafts) if that is missed.
+  const keptPanels = new Map();
+  let keptFor = null; // the user they belong to
+
   // `kind` is the type shown first when creating; `seed` fills a new task (title, due_at, category, item_id, decide_event); `saved` runs once it is created.
   async function openEditor({ id = null, kind = "event", seed = {} } = {}) {
+    if (keptFor !== state.user?.username) { keptPanels.clear(); keptFor = state.user?.username; }
+    const from = JSON.stringify(seed);
+    const blank = !seed.title && !seed.item_id && !seed.decide_event;
+    const kept = id ? null : blank ? [...keptPanels.values()].at(-1) : keptPanels.get(from);
+    if (kept) return kept({ kind, seed });
     let event = id ? (state.events || []).find((entry) => Number(entry.id) === Number(id)) : null;
     if (id) {
       const series = await optionalApi(`/api/events/${Number(id)}`);
@@ -196,6 +206,7 @@
       foot: `
         <div class="sheet-foot-main">
           <button class="btn btn-primary" type="submit" title="${t("Ctrl+Entrée")}">${icons.check}<span data-submit-label>${creating ? t("Ajouter") : t("Enregistrer")}</span></button>
+          ${creating ? `<button class="btn btn-quiet" type="button" data-empty hidden>${t("Vider le formulaire")}</button>` : ""}
           ${event && !linked ? `<button class="btn" type="button" data-event-task>${icons.add}<span>${t("Créer une tâche")}</span></button>` : ""}
         </div>
         ${editorDanger(event ? `${editable ? "" : `<button type="button" class="task-dismiss" data-event-hide>${event.hidden ? t("Ne plus masquer") : t("Masquer")}<small>${t("Reste dans la source, caché dans Helvyx.")}</small></button>`}
@@ -254,6 +265,39 @@
       kind = radio.value;
       showKind();
     }));
+    // Saved: nothing comes back, also when the panel was closed before the answer.
+    const saved = (message) => {
+      delete form.dataset.dirty;
+      if (creating) keptPanels.delete(from);
+      dialog.close();
+      // The quick line is emptied only while it still says what this panel was opened with.
+      if (document.getElementById("quickLineText")?.value.trim() === seed.title) seed.saved?.();
+      toast(message);
+      refresh({ quiet: true });
+    };
+    const reopen = (asked) => {
+      Object.assign(seed, asked.seed);
+      form.querySelector("[data-empty]").hidden = false;
+      form.querySelector("[data-empty]").onclick = () => {
+        delete form.dataset.dirty;
+        keptPanels.delete(from); // "close" is only heard after this click
+        dialog.close();
+        openEditor(asked);
+      };
+      document.body.append(dialog);
+      removeDialogOnClose(dialog);
+      dialog.showModal();
+      dialog.dispatchEvent(new Event("editor-shown"));
+      const title = form.elements.title;
+      title.dispatchEvent(new Event("input", { bubbles: true })); // read again: "demain" may be another day by now
+      title.focus();
+      title.setSelectionRange(title.value.length, title.value.length);
+    };
+    if (creating) dialog.addEventListener("close", () => {
+      keptPanels.delete(from);
+      const written = ["title", "description", "location", "url", "category", "note"].some((name) => form.elements[name].value.trim());
+      if (form.dataset.dirty && written) keptPanels.set(from, reopen); // last, so the next "Nouveau" shows this one
+    });
     let busy = false;
     const send = async (path, options, message) => {
       if (busy) return;
@@ -261,11 +305,7 @@
       errorBox.textContent = "";
       try {
         await api(path, options);
-        delete form.dataset.dirty;
-        dialog.close();
-        seed.saved?.();
-        toast(message);
-        refresh({ quiet: true });
+        saved(message);
       } catch (failure) {
         errorBox.textContent = failure.message;
       } finally {
@@ -306,7 +346,7 @@
         const day = body.due_date ? formatDate(`${body.due_date}T12:00`, { weekday: "long", dateOnly: true }) : body.due_at ? formatDate(body.due_at, { weekday: "long" }) : "";
         const message = day ? t("Tâche ajoutée : {0}.", [day]) : t("Tâche ajoutée.");
         if (!seed.decide_event) return send("/api/tasks", { method: "POST", body: JSON.stringify(body) }, message);
-        return decideWithTask(seed.decide_event, body, errorBox, () => { delete form.dataset.dirty; dialog.close(); toast(message); refresh({ quiet: true }); });
+        return decideWithTask(seed.decide_event, body, errorBox, () => saved(message));
       }
       const own = {
         note: text("note"),

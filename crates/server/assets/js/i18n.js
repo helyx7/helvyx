@@ -449,6 +449,7 @@
     "Ex. rapport lundi 14h !2 #stage": "E.g. read chapter 5 tomorrow 14:00 !2 #reading",
     "Ex. Révision avec Léa": "E.g. Study with Léa",
     "Ajouter la tâche": "Add the task",
+    "Vider le formulaire": "Clear the form",
     "Ajouter l’événement": "Add the event",
     "Événement de nouveau visible.": "Event visible again.",
     "Événement masqué. Tu peux le réafficher depuis l’agenda.": "Event hidden. You can show it again from the calendar.",

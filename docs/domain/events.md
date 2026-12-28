@@ -53,6 +53,13 @@ Le titre d'un nouvel événement est lu comme celui d'une tâche ([tasks.md](tas
   dans le titre : « Sport tous les lundis » avec un mercredi choisi à la main, « Loyer 3 mars le 12 du mois »,
   « le 31 du mois » dans un mois de 30 jours. La ligne rapide de l'API refuse la phrase avec un message.
 
+## Panneau « Nouveau »
+
+- Fermé sans « Ajouter » (clic à côté, Échap, Retour), le panneau garde ce qui y est écrit : le prochain « Nouveau » le
+  montre tel qu'il était, avec son type, et « Vider le formulaire ». Un panneau sans texte ne garde rien ; un ajout réussi non plus.
+- Ouvert depuis un élément, un événement passé ou la ligne rapide, il revient aussi quand on repart du même endroit.
+- Ces textes restent dans la page ouverte : la recharger ou changer d'utilisateur les efface.
+
 ## Chevauchement
 
 `GET /api/events` marque `conflict = true` deux événements avec une heure qui partagent du temps. L'autre
