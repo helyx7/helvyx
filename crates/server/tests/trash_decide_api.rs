@@ -1332,3 +1332,111 @@ async fn an_overlap_outside_the_period_is_marked() {
         assert_eq!(marked, expected, "{from}");
     }
 }
+
+/// Every flag of an answer, as the API sends it: `true` and `1` are not the same for a client.
+fn flags(v: &Value, found: &mut Vec<String>) {
+    match v {
+        Value::Array(rows) => rows.iter().for_each(|row| flags(row, found)),
+        Value::Object(row) => {
+            let sent: Vec<String> = row
+                .iter()
+                .filter(|(key, _)| {
+                    [
+                        "all_day",
+                        "archived",
+                        "due_all_day",
+                        "hidden",
+                        "managed_by_source",
+                        "manual",
+                        "purged",
+                    ]
+                    .contains(&key.as_str())
+                })
+                .filter(|(_, value)| !value.is_array())
+                .map(|(key, value)| format!("{key}={value}"))
+                .collect();
+            if !sent.is_empty() {
+                found.push(format!("{}: {}", row["id"], sent.join(" ")));
+            }
+            row.values().for_each(|value| flags(value, found));
+        }
+        _ => {}
+    }
+}
+
+/// #135: the columns are booleans since 0018, and no answer changed. Passed on the 0/1 columns too:
+/// the quoted values fit both types.
+#[tokio::test]
+async fn the_flags_of_the_answers_keep_their_type() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    sqlx::raw_sql(
+        "INSERT INTO items (id, external_id, title, status) VALUES (1, 'x', 'Élément', 'sorted');
+         INSERT INTO events (id, item_id, uid, title, start_at, all_day, hidden, manual, archived, purged) VALUES
+             (1, 1, 'on', 'On', '2027-03-01T23:00:00Z', '1', '1', '1', '1', '0'),
+             (2, 1, 'off', 'Off', '2027-03-02T09:00:00Z', '0', '0', '0', '0', '0'),
+             (3, NULL, 'gone', 'Gone', '2027-03-02T09:00:00Z', '0', '0', '1', '0', '1'),
+             (4, NULL, 'past', 'Past', now() - interval '2 days', '0', '0', '1', '0', '0'),
+             (5, NULL, 'bin', 'Bin', '2027-03-02T09:00:00Z', '1', '0', '0', '0', '0');
+         INSERT INTO tasks (id, item_id, event_id, title, due_at, managed_by_source, due_all_day, purged) VALUES
+             (1, 1, 2, 'On', '2027-03-01T22:59:00Z', '1', '1', '0'),
+             (2, 1, NULL, 'Off', '2027-03-02T09:00:00Z', '0', '0', '0'),
+             (3, NULL, NULL, 'Gone', '2027-03-02T09:00:00Z', '1', '1', '1'),
+             (4, NULL, NULL, 'Bin', '2027-03-02T09:00:00Z', '1', '0', '0');
+         UPDATE events SET trashed_at = now() WHERE id = 5;
+         UPDATE tasks SET trashed_at = now() WHERE id = 4;",
+    )
+    .execute(&app.state.pool)
+    .await
+    .unwrap();
+    let event_on = "1: all_day=true archived=true hidden=true manual=true";
+    let event_off = "2: all_day=false archived=false hidden=false manual=false";
+    let task_on = "1: due_all_day=true managed_by_source=1";
+    let task_off = "2: due_all_day=false managed_by_source=0";
+    let march = "/api/events?from=2027-03-01&to=2027-03-10";
+    for (uri, expected) in [
+        // The rows as they are stored: numbers.
+        (
+            "/api/items/1",
+            vec![
+                "1: all_day=1 archived=1 hidden=1 manual=1",
+                "2: all_day=0 archived=0 hidden=0 manual=0",
+                "1: due_all_day=1 managed_by_source=1",
+                "2: due_all_day=0 managed_by_source=0",
+            ],
+        ),
+        (march, vec![event_off]),
+        (
+            &format!("{march}&include_hidden=true"),
+            vec![event_on, event_off],
+        ),
+        ("/api/events/1", vec![event_on]),
+        ("/api/events/2", vec![event_off]),
+        (
+            "/api/events/past",
+            vec!["4: all_day=false archived=false hidden=false manual=true"],
+        ),
+        ("/api/events/2/tasks", vec![task_on]),
+        ("/api/tasks", vec![task_on, task_off]),
+        ("/api/tasks/1", vec![task_on]),
+        (
+            "/api/trash",
+            vec![
+                event_on,
+                "5: all_day=true archived=false hidden=false manual=false",
+                "4: due_all_day=false managed_by_source=1",
+            ],
+        ),
+    ] {
+        let mut found = Vec::new();
+        flags(&app.ok("GET", uri, None).await, &mut found);
+        assert_eq!(found, expected, "{uri}");
+    }
+    let done = json!({"action": "complete"});
+    let mut found = Vec::new();
+    flags(
+        &app.ok("POST", "/api/tasks/2/action", Some(done)).await,
+        &mut found,
+    );
+    assert_eq!(found, [task_off]);
+}
