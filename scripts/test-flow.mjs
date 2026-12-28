@@ -287,6 +287,39 @@ try {
       await shot(`stats-${width}`);
     }
   });
+
+  // ---------- 4. By keyboard, a decision leads to the next one ----------
+  await part("next", async () => {
+    await open(1440, 900, "today");
+    const late = await js(`[...document.querySelectorAll("#pageView .review-row .task-title")].map((title) => title.textContent)`);
+    const handler = "HelvyxUI.taskAction(,'complete',this,'review')";
+    // Tab, as a hand does it: the focus must be one of the keyboard.
+    await js(`document.querySelector("#pageView .review-row .task-title").focus()`);
+    for (let i = 0; i < 6 && !(await focused()).includes("'complete'"); i++) await page.press("Tab");
+    const trail = [await focused()];
+    for (let i = 0; i < 3; i++) { await page.press("Enter"); await sleep(600); trail.push(await focused()); }
+    check("Enter, Enter, Enter: three late tasks, and the focus on the fourth", trail.join() === late.slice(0, 4).map((title) => `${title} | ${handler}`).join(), trail);
+    const bar = await js(`document.querySelector("#helvyxToast .toast-msg")?.textContent ?? ""`);
+    check("one bar takes the three back", bar.startsWith("3 "), bar);
+    await shot("next");
+    await js(`document.querySelector("#helvyxToast .toast-action")?.click()`);
+    await sleep(300);
+    // Held down, the key decides one task, not the whole list.
+    await js(`document.querySelector("#pageView .review-row .btn-complete").focus()`);
+    await page.hold("Enter", 6);
+    await sleep(600);
+    const held = await js(`JSON.parse(localStorage.getItem("helvyx-unsent-action") || "[]").length`);
+    check("Enter held down decides one task", held === 1, held);
+    await js(`document.querySelector("#helvyxToast .toast-action")?.click()`);
+    await sleep(300);
+    await js(`document.querySelector("[data-past-event-id] button[onclick*=archive]").focus()`);
+    const events = await js(`[...document.querySelectorAll("[data-past-event-id] .type-h3")].map((title) => title.textContent)`);
+    await page.press("Enter");
+    check("a past event leads to the next one", await until(async () => await focused() === `${events[1]} | HelvyxUI.decideEvent(,'archive',this)`, 5000), await focused());
+    await click("#pageView .review-row .btn-complete");
+    await sleep(600);
+    check("after a click of the mouse the focus stays away from the next button", !(await focused()).includes("'complete'"), await focused());
+  });
 } catch (error) {
   console.log(`FAIL ${error.stack}`);
   failed.push("crash");

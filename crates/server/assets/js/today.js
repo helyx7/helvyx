@@ -252,10 +252,12 @@
   async function decideEvent(id, action, button) {
     const event = (state.pastEvents || []).find((entry) => Number(entry.id) === Number(id));
     const title = event?.title || t("L’événement");
+    const next = nextDecision(button)?.getAttribute("onclick");
     if (button) button.disabled = true;
     try {
       await api(`/api/events/${id}/decide`, { method: "POST", body: JSON.stringify({ action }) });
       await refresh({ quiet: true });
+      if (next) document.querySelector(`#pageView button[onclick="${next}"]`)?.focus();
       const undo = { label: t("Annuler|undo"), run: () => restoreEvents([id]) };
       if (action === "trash") toast(t("Mis à la corbeille."), undo);
       else toast(t("« {0} » archivé.", [title]), undo);
