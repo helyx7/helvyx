@@ -271,21 +271,21 @@ async fn delete_for_good_removes_manual_rows_and_keeps_tombstones_for_synced_one
     .await
     .unwrap();
     assert!(gone.is_empty());
-    let (task_status, task_purged, task_trashed): (String, i64, Option<Stamp>) =
+    let (task_status, task_purged, task_trashed): (String, bool, Option<Stamp>) =
         sqlx::query_as("SELECT status, purged, trashed_at FROM tasks WHERE id = 600")
             .fetch_one(pool)
             .await
             .unwrap();
     assert_eq!(
         (task_status.as_str(), task_purged, task_trashed),
-        ("dismissed", 1, None)
+        ("dismissed", true, None)
     );
-    let (hidden, purged, trashed): (i64, i64, Option<Stamp>) =
+    let (hidden, purged, trashed): (bool, bool, Option<Stamp>) =
         sqlx::query_as("SELECT hidden, purged, trashed_at FROM events WHERE id = 601")
             .fetch_one(pool)
             .await
             .unwrap();
-    assert_eq!((hidden, purged, trashed), (1, 1, None));
+    assert_eq!((hidden, purged, trashed), (true, true, None));
 
     // Never listed again, whatever the filter.
     let trash = app.ok("GET", "/api/trash", None).await;
@@ -336,7 +336,7 @@ async fn an_event_with_extra_dates_is_never_past() {
     helvyx_core::trash::archive_past_events(pool, chrono::Utc::now(), 2)
         .await
         .unwrap();
-    let archived: Vec<i64> = sqlx::query_scalar("SELECT id FROM events WHERE archived = 1")
+    let archived: Vec<i64> = sqlx::query_scalar("SELECT id FROM events WHERE archived")
         .fetch_all(pool)
         .await
         .unwrap();
@@ -367,12 +367,12 @@ async fn past_events_inbox_excludes_linked_decided_recurring_and_old_ones() {
         .await
         .unwrap();
     insert_event(&app, 5, "Caché", day * 2).await;
-    sqlx::query("UPDATE events SET hidden = 1 WHERE id = 5")
+    sqlx::query("UPDATE events SET hidden = true WHERE id = 5")
         .execute(pool)
         .await
         .unwrap();
     insert_event(&app, 6, "Archivé", day * 2).await;
-    sqlx::query("UPDATE events SET archived = 1 WHERE id = 6")
+    sqlx::query("UPDATE events SET archived = true WHERE id = 6")
         .execute(pool)
         .await
         .unwrap();
@@ -439,7 +439,7 @@ async fn archive_all(app: &App, body: Value) -> Value {
 /// Every event left to decide, whatever its age: the API never shows those older than 60 days.
 async fn undecided(app: &App) -> Vec<i64> {
     sqlx::query_scalar(
-        "SELECT id FROM events WHERE archived = 0 AND decided_at IS NULL ORDER BY id",
+        "SELECT id FROM events WHERE NOT archived AND decided_at IS NULL ORDER BY id",
     )
     .fetch_all(&app.state.pool)
     .await
@@ -759,11 +759,11 @@ async fn empty_trash_and_the_30_day_purge() {
         .await
         .unwrap();
     assert_eq!(left, 0);
-    let (purged,): (i64,) = sqlx::query_as("SELECT purged FROM events WHERE id = 700")
+    let (purged,): (bool,) = sqlx::query_as("SELECT purged FROM events WHERE id = 700")
         .fetch_one(pool)
         .await
         .unwrap();
-    assert_eq!(purged, 1, "synced events keep a tombstone");
+    assert!(purged, "synced events keep a tombstone");
     assert_eq!(
         ids(&app.ok("GET", "/api/trash", None).await["tasks"]),
         vec![new_task]
@@ -959,7 +959,7 @@ async fn all_day_event_without_end_is_not_past_until_its_day_is_over() {
     // (today) = still running; started 30 h ago = over.
     for (id, started) in [(21, Duration::hours(2)), (22, Duration::hours(30))] {
         sqlx::query(
-            "INSERT INTO events (id, uid, title, start_at, all_day) VALUES ($1, $2, 'Jour', $3, 1)",
+            "INSERT INTO events (id, uid, title, start_at, all_day) VALUES ($1, $2, 'Jour', $3, true)",
         )
         .bind(id)
         .bind(format!("uid-{id}"))
@@ -1187,7 +1187,7 @@ async fn a_whole_day_without_an_end_stays_listed_until_local_midnight() {
             "2027-10-31T23:00:00Z",
         ),
     ] {
-        sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES ($1, $1, $1::timestamptz, 1)")
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES ($1, $1, $1::timestamptz, true)")
             .bind(start)
             .execute(&app.state.pool)
             .await
@@ -1209,16 +1209,16 @@ async fn the_agenda_lists_what_shares_time_with_the_range() {
     let app = App::new(&temp).await;
     sqlx::raw_sql(
         "INSERT INTO events (uid, title, start_at, end_at, all_day, rrule) VALUES
-             ('1', 'dure encore', '2026-10-20T08:00Z', '2026-10-25T10:00Z', 0, NULL),
-             ('2', 'finit au début', '2026-10-25T08:00Z', '2026-10-25T09:00Z', 0, NULL),
-             ('3', 'commence à la fin', '2026-10-25T18:00Z', '2026-10-25T19:00Z', 0, NULL),
-             ('4', 'à l''envers', '2026-10-25T12:00Z', '2026-10-25T11:00Z', 0, NULL),
-             ('5', 'instant', '2026-10-25T09:00Z', NULL, 0, NULL),
-             ('6', 'fini hier', '2026-10-24T08:00Z', NULL, 0, NULL),
-             ('7', 'jour entier', '2026-10-24T22:00Z', '2026-10-25T23:00Z', 1, NULL),
-             ('8', 'série', '2024-10-27T13:00Z', '2024-10-27T14:00Z', 0, 'FREQ=WEEKLY'),
-             ('9', 'série future', '2026-10-26T13:00Z', NULL, 0, 'FREQ=WEEKLY'),
-             ('10', 'hier entier', '2026-10-23T22:00Z', NULL, 1, NULL)",
+             ('1', 'dure encore', '2026-10-20T08:00Z', '2026-10-25T10:00Z', false, NULL),
+             ('2', 'finit au début', '2026-10-25T08:00Z', '2026-10-25T09:00Z', false, NULL),
+             ('3', 'commence à la fin', '2026-10-25T18:00Z', '2026-10-25T19:00Z', false, NULL),
+             ('4', 'à l''envers', '2026-10-25T12:00Z', '2026-10-25T11:00Z', false, NULL),
+             ('5', 'instant', '2026-10-25T09:00Z', NULL, false, NULL),
+             ('6', 'fini hier', '2026-10-24T08:00Z', NULL, false, NULL),
+             ('7', 'jour entier', '2026-10-24T22:00Z', '2026-10-25T23:00Z', true, NULL),
+             ('8', 'série', '2024-10-27T13:00Z', '2024-10-27T14:00Z', false, 'FREQ=WEEKLY'),
+             ('9', 'série future', '2026-10-26T13:00Z', NULL, false, 'FREQ=WEEKLY'),
+             ('10', 'hier entier', '2026-10-23T22:00Z', NULL, true, NULL)",
     )
     .execute(&app.state.pool)
     .await
@@ -1241,16 +1241,16 @@ async fn events_that_share_time_are_marked() {
     let app = App::new(&temp).await;
     sqlx::raw_sql(
         "INSERT INTO events (uid, title, start_at, end_at, all_day, rrule, hidden) VALUES
-             ('1', 'cours', '2026-10-05T08:00Z', '2026-10-05T10:00Z', 0, NULL, 0),
-             ('2', 'dentiste', '2026-10-05T09:00Z', '2026-10-05T09:30Z', 0, NULL, 0),
-             ('3', 'juste après', '2026-10-05T10:00Z', '2026-10-05T11:00Z', 0, NULL, 0),
-             ('4', 'jour entier', '2026-10-04T22:00Z', '2026-10-05T22:00Z', 1, NULL, 0),
-             ('5', 'instant', '2026-10-05T10:30Z', NULL, 0, NULL, 0),
-             ('6', 'caché', '2026-10-05T10:15Z', '2026-10-05T10:45Z', 0, NULL, 1),
-             ('7', 'série', '2026-09-22T12:00Z', '2026-09-22T13:00Z', 0, 'FREQ=WEEKLY', 0),
-             ('8', 'visite', '2026-10-06T12:59Z', '2026-10-06T15:00Z', 0, NULL, 0),
-             ('9', 'archivé', '2026-10-13T12:30Z', '2026-10-13T13:30Z', 0, NULL, 0);
-         UPDATE events SET archived = 1 WHERE uid = '9'",
+             ('1', 'cours', '2026-10-05T08:00Z', '2026-10-05T10:00Z', false, NULL, false),
+             ('2', 'dentiste', '2026-10-05T09:00Z', '2026-10-05T09:30Z', false, NULL, false),
+             ('3', 'juste après', '2026-10-05T10:00Z', '2026-10-05T11:00Z', false, NULL, false),
+             ('4', 'jour entier', '2026-10-04T22:00Z', '2026-10-05T22:00Z', true, NULL, false),
+             ('5', 'instant', '2026-10-05T10:30Z', NULL, false, NULL, false),
+             ('6', 'caché', '2026-10-05T10:15Z', '2026-10-05T10:45Z', false, NULL, true),
+             ('7', 'série', '2026-09-22T12:00Z', '2026-09-22T13:00Z', false, 'FREQ=WEEKLY', false),
+             ('8', 'visite', '2026-10-06T12:59Z', '2026-10-06T15:00Z', false, NULL, false),
+             ('9', 'archivé', '2026-10-13T12:30Z', '2026-10-13T13:30Z', false, NULL, false);
+         UPDATE events SET archived = true WHERE uid = '9'",
     )
     .execute(&app.state.pool)
     .await
@@ -1287,15 +1287,15 @@ async fn an_overlap_outside_the_period_is_marked() {
     // Zurich, UTC+2 until 25 October.
     sqlx::raw_sql(
         "INSERT INTO events (uid, title, start_at, end_at, all_day, rrule) VALUES
-             ('1', 'vendredi soir', '2026-10-09T20:00Z', '2026-10-10T00:00Z', 0, NULL),
-             ('2', 'samedi 1 h', '2026-10-09T23:00Z', '2026-10-10T01:00Z', 0, NULL),
-             ('3', 'dimanche soir', '2026-10-11T20:00Z', '2026-10-12T00:00Z', 0, NULL),
-             ('4', 'lundi 1 h', '2026-09-27T23:00Z', '2026-09-28T01:00Z', 0, 'FREQ=WEEKLY'),
-             ('5', 'mercredi soir', '2026-10-14T20:00Z', '2026-10-14T23:00Z', 0, NULL),
-             ('6', 'juste après', '2026-10-14T23:00Z', '2026-10-15T00:00Z', 0, NULL),
-             ('7', 'mardi soir', '2026-10-20T18:00Z', '2026-10-21T00:00Z', 0, NULL),
-             ('8', 'fini mardi', '2026-10-20T19:00Z', '2026-10-20T20:00Z', 0, NULL),
-             ('9', 'veillée', '2026-10-27T20:00Z', '2026-10-28T01:00Z', 0, 'FREQ=WEEKLY')",
+             ('1', 'vendredi soir', '2026-10-09T20:00Z', '2026-10-10T00:00Z', false, NULL),
+             ('2', 'samedi 1 h', '2026-10-09T23:00Z', '2026-10-10T01:00Z', false, NULL),
+             ('3', 'dimanche soir', '2026-10-11T20:00Z', '2026-10-12T00:00Z', false, NULL),
+             ('4', 'lundi 1 h', '2026-09-27T23:00Z', '2026-09-28T01:00Z', false, 'FREQ=WEEKLY'),
+             ('5', 'mercredi soir', '2026-10-14T20:00Z', '2026-10-14T23:00Z', false, NULL),
+             ('6', 'juste après', '2026-10-14T23:00Z', '2026-10-15T00:00Z', false, NULL),
+             ('7', 'mardi soir', '2026-10-20T18:00Z', '2026-10-21T00:00Z', false, NULL),
+             ('8', 'fini mardi', '2026-10-20T19:00Z', '2026-10-20T20:00Z', false, NULL),
+             ('9', 'veillée', '2026-10-27T20:00Z', '2026-10-28T01:00Z', false, 'FREQ=WEEKLY')",
     )
     .execute(&app.state.pool)
     .await

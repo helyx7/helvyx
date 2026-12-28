@@ -175,11 +175,11 @@ async fn the_dashboard_keeps_its_shape_and_counts() {
              ('Faite', 'done', now() - interval '1 day', NULL, NULL),
              ('Jetée', 'open', now() - interval '1 day', NULL, now());
          INSERT INTO events (uid, title, start_at, end_at, hidden, trashed_at) VALUES
-             ('next', 'Demain', now() + interval '1 day', NULL, 0, NULL),
-             ('hidden', 'Masqué', now() + interval '1 day', NULL, 1, NULL),
-             ('trashed', 'Jeté', now() + interval '1 day', NULL, 0, now()),
-             ('past', 'Il y a cinq jours', now() - interval '5 days', NULL, 0, NULL),
-             ('old', 'Il y a vingt jours', now() - interval '20 days', NULL, 0, NULL);
+             ('next', 'Demain', now() + interval '1 day', NULL, false, NULL),
+             ('hidden', 'Masqué', now() + interval '1 day', NULL, true, NULL),
+             ('trashed', 'Jeté', now() + interval '1 day', NULL, false, now()),
+             ('past', 'Il y a cinq jours', now() - interval '5 days', NULL, false, NULL),
+             ('old', 'Il y a vingt jours', now() - interval '20 days', NULL, false, NULL);
          INSERT INTO sync_runs (source_id, status, items_new) VALUES (1, 'ok', 5);",
     )
     .await;

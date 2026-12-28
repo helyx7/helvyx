@@ -61,7 +61,7 @@ sql(`INSERT INTO sources (id, kind, name, config) VALUES (50, 'ics', 'Mail écol
   INSERT INTO tasks (title, due_at, origin, category, priority) VALUES ('Réviser le chapitre 4 de mathématiques avec un titre volontairement très long pour tester la coupure', now() + interval '3 hours', 'manual', 'Études', 2);
   INSERT INTO items (id, source_id, external_id, kind, title) VALUES (501, 50, 'e1', 'event', 'Cours réseau');
   INSERT INTO events (item_id, uid, title, start_at, end_at, location, category) VALUES (501, 'e1', 'Cours réseau', date_trunc('hour', now()) + interval '2 hours', date_trunc('hour', now()) + interval '4 hours', 'Salle B204', 'Études');
-  INSERT INTO events (uid, title, start_at, manual) VALUES ('m2', 'Dentiste', date_trunc('hour', now()) + interval '1 day', 1);`);
+  INSERT INTO events (uid, title, start_at, manual) VALUES ('m2', 'Dentiste', date_trunc('hour', now()) + interval '1 day', true);`);
 const MAIL_TASK = 900;
 const server = spawn(BIN, ["serve", "--port", String(PORT)], { env, stdio: "ignore", detached: true });
 const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--remote-debugging-port=${CDP_PORT}`, "--no-first-run",
@@ -766,13 +766,13 @@ try {
   if (!only || ["month", "day", "agenda-look", "agenda-cards"].includes(only)) {
     const at = (day, hour = 0, minute = 0) => `'${new Date(2030, 5, day, hour, minute).toISOString()}'`;
     sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual, rrule) VALUES
-      ('a1', 'Camp', ${at(6)}, ${at(12)}, 1, 1, NULL), ('a2', 'Voyage', ${at(7, 9)}, ${at(9, 17)}, 0, 1, NULL),
-      ('a3', 'Fête', ${at(20, 22)}, ${at(21, 2)}, 0, 1, NULL), ('a4', 'Congé', ${at(18)}, ${at(19)}, 1, 1, NULL),
-      ('a5', 'Chorale', ${at(4, 18)}, ${at(4, 19)}, 0, 1, 'FREQ=WEEKLY'),
-      ('b2', 'Stage', ${at(14, 9)}, ${at(17, 0)}, 0, 1, NULL), ('b1', 'Minuit', ${at(13, 22)}, ${at(14, 0)}, 0, 1, NULL), ('a6', '<b>R&D</b>', ${at(26, 9)}, ${at(26, 10)}, 0, 1, NULL), ('a7', 'B', ${at(26, 10)}, ${at(26, 11)}, 0, 1, NULL),
-      ('a8', 'C', ${at(26, 11)}, ${at(26, 12)}, 0, 1, NULL), ('a9', 'D', ${at(26, 12)}, ${at(26, 13)}, 0, 1, NULL);
-      INSERT INTO events (uid, title, start_at, all_day, manual) VALUES ('c1', 'Rameaux', '${new Date(2027, 2, 28).toISOString()}', 1, 1);
-      INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Rendre le dossier', ${at(28, 23, 59)}, 1, 'manual'), ('Relire', ${at(26, 14)}, 0, 'manual');`);
+      ('a1', 'Camp', ${at(6)}, ${at(12)}, true, true, NULL), ('a2', 'Voyage', ${at(7, 9)}, ${at(9, 17)}, false, true, NULL),
+      ('a3', 'Fête', ${at(20, 22)}, ${at(21, 2)}, false, true, NULL), ('a4', 'Congé', ${at(18)}, ${at(19)}, true, true, NULL),
+      ('a5', 'Chorale', ${at(4, 18)}, ${at(4, 19)}, false, true, 'FREQ=WEEKLY'),
+      ('b2', 'Stage', ${at(14, 9)}, ${at(17, 0)}, false, true, NULL), ('b1', 'Minuit', ${at(13, 22)}, ${at(14, 0)}, false, true, NULL), ('a6', '<b>R&D</b>', ${at(26, 9)}, ${at(26, 10)}, false, true, NULL), ('a7', 'B', ${at(26, 10)}, ${at(26, 11)}, false, true, NULL),
+      ('a8', 'C', ${at(26, 11)}, ${at(26, 12)}, false, true, NULL), ('a9', 'D', ${at(26, 12)}, ${at(26, 13)}, false, true, NULL);
+      INSERT INTO events (uid, title, start_at, all_day, manual) VALUES ('c1', 'Rameaux', '${new Date(2027, 2, 28).toISOString()}', true, true);
+      INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Rendre le dossier', ${at(28, 23, 59)}, true, 'manual'), ('Relire', ${at(26, 14)}, false, 'manual');`);
     const month = async (day) => { await evaluate(`localStorage.setItem("helvyx-agenda-mode", "month")`); await go(`${BASE}/?view=calendar`); await evaluate(`HelvyxUI.openAgendaDay("${day}").then(() => HelvyxUI.backToMonth())`); await until(`document.activeElement?.dataset.day === "${day}"`); await sleep(200); };
     const pressed = () => evaluate(`document.querySelector('.agenda-views [aria-pressed="true"]')?.textContent.trim()`);
     const heading = () => evaluate(`document.querySelector(".agenda-title")?.textContent`);
@@ -782,11 +782,11 @@ try {
     // Mid-July: a full day, with an evening that ends after midnight.
     const on = (day, hour = 0, minute = 0) => `'${new Date(2030, 6, day, hour, minute).toISOString()}'`;
     sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual, location) VALUES
-      ('d1', 'Foire', ${on(10)}, ${on(11)}, 1, 1, NULL), ('d2', 'Atelier', ${on(10, 9)}, ${on(10, 11)}, 0, 1, 'Salle B204'),
-      ('d3', 'Réunion', ${on(10, 10)}, ${on(10, 12)}, 0, 1, NULL), ('d4', 'Point', ${on(10, 10, 30)}, ${on(10, 10, 45)}, 0, 1, NULL),
-      ('d5', 'Repas', ${on(10, 12)}, ${on(10, 13)}, 0, 1, NULL), ('d6', 'Concert', ${on(10, 22)}, ${on(11, 2)}, 0, 1, NULL),
-      ('d7', 'Bref', ${on(11, 23, 50)}, ${on(12)}, 0, 1, NULL);
-      INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Envoyer la facture', ${on(10, 16)}, 0, 'manual');`);
+      ('d1', 'Foire', ${on(10)}, ${on(11)}, true, true, NULL), ('d2', 'Atelier', ${on(10, 9)}, ${on(10, 11)}, false, true, 'Salle B204'),
+      ('d3', 'Réunion', ${on(10, 10)}, ${on(10, 12)}, false, true, NULL), ('d4', 'Point', ${on(10, 10, 30)}, ${on(10, 10, 45)}, false, true, NULL),
+      ('d5', 'Repas', ${on(10, 12)}, ${on(10, 13)}, false, true, NULL), ('d6', 'Concert', ${on(10, 22)}, ${on(11, 2)}, false, true, NULL),
+      ('d7', 'Bref', ${on(11, 23, 50)}, ${on(12)}, false, true, NULL);
+      INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Envoyer la facture', ${on(10, 16)}, false, 'manual');`);
     const day = async (value) => { await evaluate(`localStorage.setItem("helvyx-agenda-mode", "day")`); await go(`${BASE}/?view=calendar`); await evaluate(`HelvyxUI.openAgendaDay("${value}")`); await until(`document.querySelector("[data-hours]")?.dataset.hours === "${value}"`); await sleep(300); };
     // Each block of the hour grid: title, hours from midnight as drawn, column / width in tenths.
     const blocks = () => evaluate(`(() => { const grid = document.querySelector("[data-hours]"); const zero = Number(grid.dataset.from); const box = grid.querySelector("ul").getBoundingClientRect(); return [...grid.querySelectorAll(".day-event")].map((b) => { const r = b.parentElement.getBoundingClientRect(); const hour = (y) => Math.round(((y - box.top) / 56 + zero) * 100) / 100; return { title: b.querySelector(".day-event-title").textContent, from: hour(r.top), to: hour(r.bottom), left: Math.round(100 * (r.left - box.left) / box.width), width: Math.round(100 * r.width / box.width), text: b.innerText.replace(/\\s+/g, " ") }; }); })()`);
@@ -795,19 +795,19 @@ try {
     const sept = (day, hour = 0) => `'${new Date(2030, 8, day, hour).toISOString()}'`;
     sql(`INSERT INTO sources (id, kind, name, config, color) VALUES (61, 'ics', 'Cours', '{"n":61}', NULL), (67, 'ics', 'Sport', '{"n":67}', NULL), (62, 'ics', 'Famille', '{"n":62}', NULL), (63, 'ics', 'Travail', '{"n":63}', '285');
       INSERT INTO items (id, source_id, kind, external_id, title) VALUES (961, 61, 'event', 'k61', 'Mathématiques'), (967, 67, 'event', 'k67', 'Course à pied'), (962, 62, 'event', 'k62', 'Souper'), (963, 63, 'event', 'k63', 'Réunion de projet');
-      INSERT INTO events (uid, item_id, title, start_at, end_at, all_day, location) VALUES ('k61', 961, 'Mathématiques', ${sept(9, 8)}, ${sept(9, 10)}, 0, 'Salle B204'), ('k67', 967, 'Course à pied', ${sept(10, 12)}, ${sept(10, 13)}, 0, 'Bord du lac'),
-        ('k62', 962, 'Souper', ${sept(13, 19)}, ${sept(13, 22)}, 0, NULL), ('k63', 963, 'Réunion de projet', ${sept(11, 10)}, ${sept(11, 12)}, 0, 'Salle 12');
-      INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('k1', 'Marché', ${sept(13)}, ${sept(15)}, 1, 1);
-      INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Réserver le train', ${sept(13, 16)}, 0, 'manual');
-      INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Payer le loyer', '${new Date(new Date().setHours(0, 1, 0, 0)).toISOString()}', 0, 'manual');`);
+      INSERT INTO events (uid, item_id, title, start_at, end_at, all_day, location) VALUES ('k61', 961, 'Mathématiques', ${sept(9, 8)}, ${sept(9, 10)}, false, 'Salle B204'), ('k67', 967, 'Course à pied', ${sept(10, 12)}, ${sept(10, 13)}, false, 'Bord du lac'),
+        ('k62', 962, 'Souper', ${sept(13, 19)}, ${sept(13, 22)}, false, NULL), ('k63', 963, 'Réunion de projet', ${sept(11, 10)}, ${sept(11, 12)}, false, 'Salle 12');
+      INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('k1', 'Marché', ${sept(13)}, ${sept(15)}, true, true);
+      INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Réserver le train', ${sept(13, 16)}, false, 'manual');
+      INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Payer le loyer', '${new Date(new Date().setHours(0, 1, 0, 0)).toISOString()}', false, 'manual');`);
     const view = async (mode, value) => { await evaluate(`localStorage.setItem("helvyx-agenda-mode", "${mode}")`); await go(`${BASE}/?view=calendar`); if (value) { await evaluate(`HelvyxUI.openAgendaDay("${value}").then(() => HelvyxUI.setAgendaMode("${mode}"))`); await until(`document.querySelector(".agenda-${mode}") && document.querySelector("#pageView").innerText.includes("Mathématiques")`); } await sleep(300); };
     // Overlapping timed events say so, in words, in Jour, Semaine and Liste; the others stay quiet. Mois under 1200 px drops task times.
     if (!only || only === "day" || only === "month" || only === "agenda-look") await step("agenda-conflicts", async () => {
       const oct = (day, hour, minute = 0) => `'${new Date(2030, 9, day, hour, minute).toISOString()}'`;
-      sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('x1', 'Examen de réseau', ${oct(7, 9)}, ${oct(7, 11)}, 0, 1),
-        ('x2', 'Entretien de stage', ${oct(7, 10)}, ${oct(7, 12)}, 0, 1), ('x3', 'Repas', ${oct(7, 12)}, ${oct(7, 13)}, 0, 1),
-        ('x4', 'Appel', ${oct(8, 14)}, ${oct(8, 14, 30)}, 0, 1), ('x5', 'Point rapide', ${oct(8, 14, 15)}, ${oct(8, 14, 45)}, 0, 1);
-        INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Rendre la maquette', ${oct(9, 18)}, 0, 'manual');`);
+      sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('x1', 'Examen de réseau', ${oct(7, 9)}, ${oct(7, 11)}, false, true),
+        ('x2', 'Entretien de stage', ${oct(7, 10)}, ${oct(7, 12)}, false, true), ('x3', 'Repas', ${oct(7, 12)}, ${oct(7, 13)}, false, true),
+        ('x4', 'Appel', ${oct(8, 14)}, ${oct(8, 14, 30)}, false, true), ('x5', 'Point rapide', ${oct(8, 14, 15)}, ${oct(8, 14, 45)}, false, true);
+        INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Rendre la maquette', ${oct(9, 18)}, false, 'manual');`);
       const faults = [];
       const show = async (mode) => { await evaluate(`localStorage.setItem("helvyx-agenda-mode", "${mode}")`); await go(`${BASE}/?view=calendar`); await evaluate(`HelvyxUI.openAgendaDay("2030-10-07").then(() => HelvyxUI.setAgendaMode("${mode}"))`); await until(`document.querySelector("#pageView").innerText.includes("Examen")`); await sleep(400); };
       for (const lang of ["fr", "en"]) for (const theme of ["noir", "blanc"]) for (const width of [390, 820, 1280, 1920]) {
@@ -998,7 +998,7 @@ try {
     await step("agenda-day-now-and-dense", async () => {
       const now = new Date(), midnight = new Date(now).setHours(0, 0, 0, 0);
       const at = (ms) => new Date(ms).toISOString();
-      sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('w1', 'En ce moment', '${at(Math.max(midnight, now.getTime() - 900000))}', '${at(now.getTime() + 3600000)}', 0, 1)`);
+      sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('w1', 'En ce moment', '${at(Math.max(midnight, now.getTime() - 900000))}', '${at(now.getTime() + 3600000)}', false, true)`);
       const seen = {};
       for (const width of [320, 1280]) {
         await size(width, height(width));
@@ -1008,7 +1008,7 @@ try {
       }
       sql("DELETE FROM events WHERE uid = 'w1'");
       const july = (hour, minute) => `'${new Date(2030, 6, 20, hour, minute).toISOString()}'`;
-      sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ${[...Array(41)].map((_, n) => `('w${n + 2}', 'Séance ${n + 1}', ${july(8 + Math.floor(n / 4), (n % 4) * 15)}, ${july(10 + Math.floor(n / 4), (n % 4) * 15)}, 0, 1)`).join()}`);
+      sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ${[...Array(41)].map((_, n) => `('w${n + 2}', 'Séance ${n + 1}', ${july(8 + Math.floor(n / 4), (n % 4) * 15)}, ${july(10 + Math.floor(n / 4), (n % 4) * 15)}, false, true)`).join()}`);
       await size(320, height(320)); await day("2030-07-20");
       const dense = await evaluate(`(async () => { const list = document.querySelector("[data-hours] ul"), blocks = [...list.querySelectorAll(".day-event")]; const room = Math.min(...blocks.map((b) => b.querySelector(".day-event-title").getBoundingClientRect().width)); const last = blocks.reduce((a, b) => (a.getBoundingClientRect().right > b.getBoundingClientRect().right ? a : b)); last.scrollIntoView({ inline: "end", block: "center" }); const r = last.getBoundingClientRect(); const seen = { sideways: list.scrollHeight <= list.clientHeight, narrow: Math.min(...blocks.map((b) => b.getBoundingClientRect().width)), page: document.documentElement.scrollWidth }; const kept = list.scrollLeft; await HelvyxUI.refresh({ quiet: true }); await new Promise((done) => setTimeout(done, 300)); return { kept: kept > 0 && document.querySelector("[data-hours] ul").scrollLeft === kept, count: blocks.length, room, reached: r.right <= innerWidth && r.left >= 0, ...seen }; })()`);
       // Tab from block to block: the focused one is whole, not cut at the side of the list.
@@ -1060,8 +1060,8 @@ try {
     // Today: beside the hours what is due and what comes next. On the phone what is due is above them, the rest is in the grid. The present time covers no hour.
     await step("agenda-day-beside", async () => {
       const now = new Date(), later = new Date(Math.min(now.getTime() + 60000, new Date(now).setHours(23, 59, 0, 0)));
-      sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('n1', 'Tout à l’heure', '${new Date(later.getTime() + 59000).toISOString()}', '${new Date(later.getTime() + 3600000).toISOString()}', 0, 1)`);
-      sql(`INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Sans heure', '${new Date(new Date().setHours(0, 0, 0, 0)).toISOString()}', 1, 'manual')`);
+      sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('n1', 'Tout à l’heure', '${new Date(later.getTime() + 59000).toISOString()}', '${new Date(later.getTime() + 3600000).toISOString()}', false, true)`);
+      sql(`INSERT INTO tasks (title, due_at, due_all_day, origin) VALUES ('Sans heure', '${new Date(new Date().setHours(0, 0, 0, 0)).toISOString()}', true, 'manual')`);
       const seen = [];
       for (const width of [1280, 390]) {
         await size(width, height(width));
@@ -1830,7 +1830,7 @@ try {
       const desktop = await evaluate(`({ reach: Boolean(document.querySelector('[data-task-filter="priority"]').getClientRects().length), first: document.querySelector('[data-task-filter="priority"] option').textContent })`);
       await evaluate(`(() => { const field = document.getElementById("taskSearch"); field.value = "zzz-rien"; field.dispatchEvent(new Event("input", { bubbles: true })); })()`);
       const counts = await evaluate(`[...document.querySelectorAll(".task-filters .filter-tab span")].map((s) => s.textContent.trim()).join("")`);
-      sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('y1', 'Depuis hier', now() - interval '1 day', now() + interval '1 hour', 0, 1)`);
+      sql(`INSERT INTO events (uid, title, start_at, end_at, all_day, manual) VALUES ('y1', 'Depuis hier', now() - interval '1 day', now() + interval '1 hour', false, true)`);
       await go(`${BASE}/?view=today`);
       const today = await evaluate(`/jusqu’à \\d\\d:\\d\\d\\s+Depuis hier/.test(document.querySelector("#pageView").innerText)`);
       sql("DELETE FROM events WHERE uid = 'y1'");

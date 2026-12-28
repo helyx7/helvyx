@@ -920,10 +920,10 @@ const VIEW_SQL: &str = "SELECT s.id, s.kind, s.name, s.config, s.enabled, s.last
         (SELECT count(*) FROM items i WHERE i.source_id = s.id AND i.status NOT IN ('trashed', 'purged')) AS items,
         (SELECT count(*) FROM events e JOIN items i ON e.item_id = i.id WHERE i.source_id = s.id) AS events,
         (SELECT count(*) FROM events e JOIN items i ON e.item_id = i.id
-         WHERE i.source_id = s.id AND e.has_rdate AND e.trashed_at IS NULL AND e.purged = 0) AS rdate_events,
+         WHERE i.source_id = s.id AND e.has_rdate AND e.trashed_at IS NULL AND NOT e.purged) AS rdate_events,
         ARRAY(SELECT e.rrule FROM events e JOIN items i ON e.item_id = i.id
               WHERE i.source_id = s.id AND e.rrule IS NOT NULL AND NOT e.has_rdate
-                AND e.trashed_at IS NULL AND e.purged = 0) AS rules,
+                AND e.trashed_at IS NULL AND NOT e.purged) AS rules,
         (SELECT count(*) FROM documents d JOIN items i ON d.item_id = i.id WHERE i.source_id = s.id) AS documents,
         s.color
      FROM sources s";

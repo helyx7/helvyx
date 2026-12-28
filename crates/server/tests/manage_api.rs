@@ -1178,9 +1178,9 @@ async fn reopen_restores_source_management_only_when_the_item_exists() {
     // Source task, item present; source task without item; manual task.
     sqlx::query(
         "INSERT INTO tasks (id, item_id, title, status, origin, managed_by_source) VALUES
-         (1, 10, 'Avec item', 'done', 'source', 0),
-         (2, NULL, 'Item supprimé', 'dismissed', 'source', 0),
-         (3, NULL, 'Manuelle', 'done', 'manual', 0)",
+         (1, 10, 'Avec item', 'done', 'source', false),
+         (2, NULL, 'Item supprimé', 'dismissed', 'source', false),
+         (3, NULL, 'Manuelle', 'done', 'manual', false)",
     )
     .execute(pool)
     .await
@@ -1195,12 +1195,12 @@ async fn reopen_restores_source_management_only_when_the_item_exists() {
             .await;
         assert_eq!(t["status"], "open");
     }
-    let managed: Vec<(i64, i64)> =
+    let managed: Vec<(i64, bool)> =
         sqlx::query_as("SELECT id, managed_by_source FROM tasks ORDER BY id")
             .fetch_all(pool)
             .await
             .unwrap();
-    assert_eq!(managed, vec![(1, 1), (2, 0), (3, 0)]);
+    assert_eq!(managed, vec![(1, true), (2, false), (3, false)]);
 }
 
 #[tokio::test]
@@ -1533,14 +1533,14 @@ async fn delete_for_good_only_accepts_items_in_the_trash_archive_or_done() {
         .unwrap();
     sqlx::query(
         "INSERT INTO events (id, uid, title, start_at, end_at, manual) VALUES
-         (810, 'manual-810', 'Active', '2026-12-01T08:00:00Z', '2026-12-01T09:00:00Z', 1),
-         (811, 'manual-811', 'Archived', '2026-12-01T08:00:00Z', '2026-12-01T09:00:00Z', 1),
-         (812, 'manual-812', 'Trashed', '2026-12-01T08:00:00Z', '2026-12-01T09:00:00Z', 1)",
+         (810, 'manual-810', 'Active', '2026-12-01T08:00:00Z', '2026-12-01T09:00:00Z', true),
+         (811, 'manual-811', 'Archived', '2026-12-01T08:00:00Z', '2026-12-01T09:00:00Z', true),
+         (812, 'manual-812', 'Trashed', '2026-12-01T08:00:00Z', '2026-12-01T09:00:00Z', true)",
     )
     .execute(pool)
     .await
     .unwrap();
-    sqlx::query("UPDATE events SET archived = 1 WHERE id = 811")
+    sqlx::query("UPDATE events SET archived = true WHERE id = 811")
         .execute(pool)
         .await
         .unwrap();
@@ -1787,11 +1787,11 @@ async fn retired_tasks_leave_the_lists_after_their_window_and_can_be_deleted_for
         .fetch_one(&pool)
         .await
         .unwrap();
-    let (tomb,): (i64,) = sqlx::query_as("SELECT purged FROM tasks WHERE id = 953")
+    let (tomb,): (bool,) = sqlx::query_as("SELECT purged FROM tasks WHERE id = 953")
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!((manual, tomb), (0, 1));
+    assert_eq!((manual, tomb), (0, true));
 
     // An active task is not deletable for good (guard from #18).
     assert_eq!(
@@ -1901,11 +1901,10 @@ async fn inbox_holds_only_unsorted_items_and_sorting_takes_them_out() {
         Some(json!({"ids": [6], "action": "plan", "due_date": "2026-12-20"})),
     )
     .await;
-    let (due_all_day,): (bool,) =
-        sqlx::query_as("SELECT due_all_day = 1 FROM tasks WHERE item_id = 6")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (due_all_day,): (bool,) = sqlx::query_as("SELECT due_all_day FROM tasks WHERE item_id = 6")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert!(due_all_day);
     let (status,): (String,) = sqlx::query_as("SELECT status FROM items WHERE id = 6")
         .fetch_one(&pool)
@@ -2079,7 +2078,7 @@ async fn inbox_task_action_keeps_the_existing_task_and_restore_clears_the_decisi
         .unwrap();
     let (existing,): (i64,) = sqlx::query_as(
         "INSERT INTO tasks (item_id, title, managed_by_source, origin, position)
-         VALUES (1, 'Déjà là', 0, 'manual', 1) RETURNING id",
+         VALUES (1, 'Déjà là', false, 'manual', 1) RETURNING id",
     )
     .fetch_one(&pool)
     .await

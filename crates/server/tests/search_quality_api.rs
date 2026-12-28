@@ -180,9 +180,9 @@ async fn a_name_with_a_sign_stays_whole_in_the_lists() {
 const TYPOS: &str = "
     INSERT INTO notes (title) VALUES ('Photosynthèse'), ('Photos de vacances'), ('Cours de mathématiques'), ('Courses');
     INSERT INTO events (uid, title, start_at, archived, hidden, trashed_at) VALUES
-        ('a', 'Réunion du labo', now(), 0, 0, NULL), ('b', 'Réunion archivée', now(), 1, 0, NULL),
-        ('c', 'Réunion cachée', now(), 0, 1, NULL), ('d', 'Réunion jetée', now(), 0, 0, now());
-    INSERT INTO tasks (title, trashed_at, purged) VALUES ('Réunion jetée', now(), 0), ('Réunion purgée', NULL, 1);
+        ('a', 'Réunion du labo', now(), false, false, NULL), ('b', 'Réunion archivée', now(), true, false, NULL),
+        ('c', 'Réunion cachée', now(), false, true, NULL), ('d', 'Réunion jetée', now(), false, false, now());
+    INSERT INTO tasks (title, trashed_at, purged) VALUES ('Réunion jetée', now(), false), ('Réunion purgée', NULL, true);
     INSERT INTO items (id, external_id, kind, title, status) VALUES
         (1, 'a', 'document', 'Réunion', 'trashed'), (2, 'b', 'mail', 'Réunion', 'new');
     INSERT INTO documents (item_id, title, path, sha256) VALUES (1, 'Réunion.pdf', 'p', 'h');

@@ -91,12 +91,12 @@ fn view(
 ) -> EventView {
     // All-day events count in calendar days, whatever the hours stored.
     let snap = |start: DateTime<Utc>, end: DateTime<Utc>| match e.all_day {
-        0 => end,
-        _ => whole_days_end(start, end, tz),
+        false => end,
+        true => whole_days_end(start, end, tz),
     };
     let occ_end = occ_end.map(|end| snap(occ_start, end));
     let end_at = match &e.end_at {
-        Some(end) if e.all_day != 0 => Some(snap(e.start_at.at(), end.at()).into()),
+        Some(end) if e.all_day => Some(snap(e.start_at.at(), end.at()).into()),
         _ => e.end_at.clone(),
     };
     let rrule_supported = !e.has_rdate
@@ -110,7 +110,7 @@ fn view(
         title: e.title.clone(),
         start_at: e.start_at.clone(),
         end_at,
-        all_day: e.all_day != 0,
+        all_day: e.all_day,
         location: e.location.clone(),
         description: e.description.clone(),
         category: e.category.clone(),
@@ -125,14 +125,14 @@ fn view(
         reminder_minutes: e.reminder_minutes,
         reminders: e.reminders.clone().or(e.reminder_minutes.map(|m| vec![m])),
         url: e.url.clone(),
-        hidden: e.hidden != 0,
+        hidden: e.hidden,
         note: e.note.clone(),
-        manual: e.manual != 0,
-        editable: e.manual != 0,
+        manual: e.manual,
+        editable: e.manual,
         created_at: e.created_at.clone(),
         updated_at: e.updated_at.clone(),
         trashed_at: e.trashed_at.clone(),
-        archived: e.archived != 0,
+        archived: e.archived,
         note_title: None,
         note_excerpt: None,
         module: None,
@@ -182,7 +182,7 @@ pub fn expand(
     let start = e.start_at.at();
     let end = e.end_at.as_ref().map(Stamp::at);
     // Without an end, a whole-day occurrence still lasts until midnight.
-    let midnight = |s: DateTime<Utc>| (e.all_day != 0).then(|| all_day_end(s, 1, tz)).flatten();
+    let midnight = |s: DateTime<Utc>| (e.all_day).then(|| all_day_end(s, 1, tz)).flatten();
     let duration = end
         .or_else(|| midnight(start))
         .map(|x| x - start)
@@ -195,7 +195,7 @@ pub fn expand(
         exdates: e.exdates.as_deref(),
     };
     // The repeat is computed in the zone of the series, and shown in `tz`.
-    let series = Series::new(start, e.all_day != 0, stored, tz);
+    let series = Series::new(start, e.all_day, stored, tz);
     // A rule that cannot be read: its first date only, flagged, with the extra ones.
     if let Some(error) = &series.unread {
         helvyx_core::recurrence::warn_unsupported_once(e.id, error);
@@ -316,14 +316,14 @@ fn mark_conflicts(out: &mut [EventView], around: &[EventView]) {
 fn in_range_sql() -> String {
     format!(
         "{EVENT_SELECT}
-         WHERE purged = 0 AND ($1 OR hidden = 0)
-           AND trashed_at IS NULL AND ($2 OR archived = 0)
+         WHERE NOT purged AND ($1 OR NOT hidden)
+           AND trashed_at IS NULL AND ($2 OR NOT archived)
            AND ((rrule IS NOT NULL AND start_at < $3)
                 -- An extra date may come before the start.
                 OR rdates IS NOT NULL
                 OR span && tstzrange($4, $3, '[)')
                 -- A whole day without an end is one instant here: `expand` knows its midnight.
-                OR (all_day <> 0 AND end_at IS NULL AND start_at < $3 AND start_at > $4 - interval '2 days'))
+                OR (all_day AND end_at IS NULL AND start_at < $3 AND start_at > $4 - interval '2 days'))
          ORDER BY start_at, id"
     )
 }
@@ -403,7 +403,7 @@ async fn matching(
     let found = search_sql("$1", "search", columns);
     let ids: Vec<i64> = sqlx::query_scalar(&format!(
         "SELECT id FROM events
-         WHERE purged = 0 AND trashed_at IS NULL AND ($2 OR archived = 0) AND {found}"
+         WHERE NOT purged AND trashed_at IS NULL AND ($2 OR NOT archived) AND {found}"
     ))
     .bind(text)
     .bind(include_archived)
@@ -509,7 +509,7 @@ struct LinkedDocument {
 
 /// An event that was not deleted for good.
 pub(crate) async fn exists(pool: &PgPool, id: i64) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE id = $1 AND purged = 0)")
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM events WHERE id = $1 AND NOT purged)")
         .bind(id)
         .fetch_one(pool)
         .await
@@ -790,14 +790,14 @@ pub async fn create(
         "INSERT INTO events
          (uid, title, start_at, end_at, all_day, location, description, category, color, rrule,
           reminder_minutes, reminders, url, note, manual, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 1, now())
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, true, now())
          RETURNING id",
     )
     .bind(uid)
     .bind(title)
     .bind(start)
     .bind(end)
-    .bind(all_day as i64)
+    .bind(all_day)
     .bind(clean_text(req.location, 200, "lieu")?)
     .bind(clean_text(req.description, 20_000, "description")?)
     .bind(clean_category(req.category)?)
@@ -904,7 +904,7 @@ pub async fn update(
         ))
     })?;
     let current = fetch(&state.pool, id).await?;
-    if current.manual == 0 && p.touches_synced_fields() {
+    if !current.manual && p.touches_synced_fields() {
         return Err(AppError::bad(tr(
             "synced event: only hide, note, reminder, and color can be edited",
             "événement synchronisé : seuls masquer, note, rappel et couleur sont modifiables",
@@ -914,7 +914,7 @@ pub async fn update(
 
     // Recompute the span from the merged values so all-day stays coherent.
     let span = if p.start_at.is_some() || p.end_at.is_some() || p.all_day.is_some() {
-        let all_day = p.all_day.unwrap_or(current.all_day != 0);
+        let all_day = p.all_day.unwrap_or(current.all_day);
         let start_raw = match (&p.start_at, all_day) {
             (Some(s), _) => s.clone(),
             (None, true) => current
@@ -943,7 +943,7 @@ pub async fn update(
     if let Some((s, e, all_day)) = span {
         qb.push(", start_at = ").push_bind(s);
         qb.push(", end_at = ").push_bind(e);
-        qb.push(", all_day = ").push_bind(all_day as i64);
+        qb.push(", all_day = ").push_bind(all_day);
     }
     if let Some(v) = p.location {
         qb.push(", location = ")
@@ -974,7 +974,7 @@ pub async fn update(
             .push_bind(clean_reminder(v)?);
     }
     if let Some(v) = p.hidden {
-        qb.push(", hidden = ").push_bind(v as i64);
+        qb.push(", hidden = ").push_bind(v);
     }
     if let Some(v) = p.note {
         qb.push(", note = ")
@@ -1015,7 +1015,7 @@ pub async fn delete(
     for id in with_moved(&state.pool, id).await? {
         helvyx_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
         sqlx::query(
-            "UPDATE events SET trashed_at = coalesce(trashed_at, now()) WHERE id = $1 AND purged = 0",
+            "UPDATE events SET trashed_at = coalesce(trashed_at, now()) WHERE id = $1 AND NOT purged",
         )
         .bind(id)
         .execute(&state.pool)
@@ -1154,7 +1154,7 @@ pub async fn decide(
             let mut tx = pool.begin().await?;
             let (task_id,): (i64,) = sqlx::query_as(
                 "INSERT INTO tasks (title, due_at, due_all_day, event_id, origin, managed_by_source, position, updated_at)
-                 VALUES ($1, $2, 0, $3, 'manual', 0, (SELECT coalesce(max(position), 0) + 1 FROM tasks),
+                 VALUES ($1, $2, false, $3, 'manual', false, (SELECT coalesce(max(position), 0) + 1 FROM tasks),
                          now())
                  RETURNING id",
             )
@@ -1176,7 +1176,7 @@ pub async fn decide(
         "archive" => {
             for id in with_moved(pool, id).await? {
                 sqlx::query(&format!(
-                    "UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = $1"
+                    "UPDATE events SET archived = true, decided_at = {NOW_SQL} WHERE id = $1"
                 ))
                 .bind(id)
                 .execute(pool)
@@ -1248,7 +1248,7 @@ pub async fn decide_all(
         .await?;
     for id in &ids {
         sqlx::query(&format!(
-            "UPDATE events SET archived = 1, decided_at = {NOW_SQL} WHERE id = $1"
+            "UPDATE events SET archived = true, decided_at = {NOW_SQL} WHERE id = $1"
         ))
         .bind(id)
         .execute(&mut *tx)
@@ -1352,7 +1352,7 @@ mod tests {
             ),
         ] {
             let mut e = series("FREQ=DAILY", start, "[]");
-            e.all_day = 1;
+            e.all_day = true;
             e.end_at = Stamp::parse(stored);
             e.rrule = rrule.map(Into::into);
             let out = expand(
@@ -1461,7 +1461,7 @@ mod tests {
             ),
         ] {
             let mut e = series("FREQ=WEEKLY;COUNT=2", first, "[]");
-            e.all_day = 1;
+            e.all_day = true;
             let listed = |from: DateTime<Utc>| -> Vec<String> {
                 let out = expand(&e, TZ, from, from + Duration::days(1), 100);
                 assert!(out.iter().all(|v| v.occurrence_end.is_none()));

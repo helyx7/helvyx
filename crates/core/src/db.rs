@@ -148,15 +148,15 @@ async fn set_time_zone(pool: &PgPool, tz: Tz) -> Result<()> {
         .await?;
     for sql in [
         "UPDATE tasks SET due_at = (due_at AT TIME ZONE $1) AT TIME ZONE $2,
-             source_due_at = (source_due_at AT TIME ZONE $1) AT TIME ZONE $2 WHERE due_all_day = 1",
+             source_due_at = (source_due_at AT TIME ZONE $1) AT TIME ZONE $2 WHERE due_all_day",
         "UPDATE events SET start_at = (start_at AT TIME ZONE $1) AT TIME ZONE $2,
-             end_at = (end_at AT TIME ZONE $1) AT TIME ZONE $2 WHERE all_day = 1",
+             end_at = (end_at AT TIME ZONE $1) AT TIME ZONE $2 WHERE all_day",
         // The extra dates of whole days, in the text the sync writes.
         r#"UPDATE events SET rdates = (
                SELECT '["' || string_agg(to_char(((at::timestamptz AT TIME ZONE $1) AT TIME ZONE $2) AT TIME ZONE 'UTC',
                                                  'YYYY-MM-DD"T"HH24:MI:SS"+00:00"'), '","' ORDER BY n) || '"]'
                FROM json_array_elements_text(rdates::json) WITH ORDINALITY AS extra (at, n))
-           WHERE all_day = 1 AND rdates IS NOT NULL"#,
+           WHERE all_day AND rdates IS NOT NULL"#,
     ] {
         sqlx::query(sql)
             .bind(&old)
@@ -309,9 +309,9 @@ mod tests {
         let pool = crate::testdb::pool().await;
         sqlx::raw_sql(
             "INSERT INTO tasks (title, due_at, due_all_day) VALUES
-                 ('jour', '2026-12-24T22:59:00Z', 1), ('heure', '2026-12-24T09:00:00Z', 0);
+                 ('jour', '2026-12-24T22:59:00Z', true), ('heure', '2026-12-24T09:00:00Z', false);
              INSERT INTO events (uid, title, start_at, end_at, all_day) VALUES
-                 ('noel', 'Noël', '2026-12-24T23:00:00Z', '2026-12-25T23:00:00Z', 1);",
+                 ('noel', 'Noël', '2026-12-24T23:00:00Z', '2026-12-25T23:00:00Z', true);",
         )
         .execute(&pool)
         .await
@@ -351,10 +351,10 @@ mod tests {
         let pool = crate::testdb::pool().await;
         sqlx::raw_sql(
             r#"INSERT INTO events (uid, title, start_at, all_day, rdates) VALUES
-                 ('jours', 'Congé', '2027-04-30T22:00:00Z', 1,
+                 ('jours', 'Congé', '2027-04-30T22:00:00Z', true,
                   '["2027-02-28T23:00:00+00:00","2027-05-01T22:00:00+00:00"]'),
-                 ('heure', 'Cours', '2027-04-30T08:00:00Z', 0, '["2027-05-01T22:00:00+00:00"]'),
-                 ('seul', 'Fête', '2027-04-30T22:00:00Z', 1, NULL);"#,
+                 ('heure', 'Cours', '2027-04-30T08:00:00Z', false, '["2027-05-01T22:00:00+00:00"]'),
+                 ('seul', 'Fête', '2027-04-30T22:00:00Z', true, NULL);"#,
         )
         .execute(&pool)
         .await
@@ -839,5 +839,113 @@ mod tests {
                          WHERE indexname IN ('events_title_trgm', 'notes_title_trgm')";
             assert_eq!(text(index).await.len(), if trigrams { 2 } else { 0 });
         }
+    }
+
+    /// 0018 on a database in use, with an empty search_path as in a restore: every mix of flags keeps its meaning.
+    #[tokio::test]
+    async fn task_and_event_booleans_migration_keeps_each_row() {
+        let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
+        let before = Migrator {
+            migrations: MIGRATOR
+                .iter()
+                .filter(|m| m.version < 18)
+                .cloned()
+                .collect(),
+            ..Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO events (uid, title, start_at, end_at, all_day, hidden, manual, archived, purged)
+                 SELECT 'e' || n, 'Congé ' || n, '2026-12-24T23:00Z', '2026-12-25T23:00Z',
+                        n & 1, n >> 1 & 1, n >> 2 & 1, n >> 3 & 1, n >> 4 & 1 FROM generate_series(0, 31) n;
+             INSERT INTO tasks (title, due_at, managed_by_source, due_all_day, purged)
+                 SELECT 'Tâche ' || n, '2026-12-24T22:59Z', n & 1, n >> 1 & 1, n >> 2 & 1
+                 FROM generate_series(0, 7) n;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let text = async |sql: &str| -> Vec<String> {
+            sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap()
+        };
+        let rows = |event_flags: &str, task_flags: &str| {
+            format!(
+                "SELECT (to_jsonb(e) || {event_flags})::text FROM events e
+                 UNION ALL SELECT (to_jsonb(t) || {task_flags})::text FROM tasks t ORDER BY 1"
+            )
+        };
+        let expected = text(&rows(
+            "jsonb_build_object('all_day', all_day <> 0, 'hidden', hidden <> 0, 'manual', manual <> 0,
+                                'archived', archived <> 0, 'purged', purged <> 0)",
+            "jsonb_build_object('managed_by_source', managed_by_source <> 0, 'due_all_day', due_all_day <> 0,
+                                'purged', purged <> 0)",
+        ))
+        .await;
+        assert_eq!(expected.len(), 40);
+        let schema = "SELECT indexdef FROM pg_indexes WHERE tablename IN ('events', 'tasks')
+                      UNION ALL SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal
+                      UNION ALL SELECT conname || pg_get_constraintdef(oid) FROM pg_constraint
+                                WHERE conrelid IN ('events'::regclass, 'tasks'::regclass) AND contype <> 'n'
+                      ORDER BY 1";
+        let schema_before = text(schema).await;
+        // Accepted by the old columns, never written by Helvyx: any other number is a yes.
+        sqlx::raw_sql(
+            "INSERT INTO events (uid, title, start_at, end_at, all_day, hidden, manual, archived, purged)
+                 VALUES ('odd', 'x', '2026-12-24T23:00Z', '2026-12-25T23:00Z', 2, -1, 3, 4, 5);
+             INSERT INTO tasks (title, due_at, managed_by_source, due_all_day, purged)
+                 VALUES ('odd', '2026-12-24T22:59Z', 2, -1, 3);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let migration = MIGRATOR.iter().find(|m| m.version == 18).unwrap();
+        sqlx::raw_sql(&format!(
+            "BEGIN; SET LOCAL search_path = ''; {} COMMIT;",
+            migration.sql
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let odd =
+            "SELECT concat_ws(' ', all_day, hidden, manual, archived, purged, start_date, end_date)
+                       FROM events WHERE uid = 'odd'
+                   UNION ALL SELECT concat_ws(' ', managed_by_source, due_all_day, purged, due_date)
+                       FROM tasks WHERE title = 'odd'";
+        assert_eq!(
+            text(odd).await,
+            ["t t t t t 2026-12-25 2026-12-26", "t t t 2026-12-24"]
+        );
+        sqlx::raw_sql(
+            "DELETE FROM events WHERE uid = 'odd'; DELETE FROM tasks WHERE title = 'odd'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(text(&rows("'{}'", "'{}'")).await, expected);
+        assert_eq!(text(schema).await, schema_before);
+
+        // The defaults, and the triggers that follow a flag.
+        sqlx::raw_sql(
+            "INSERT INTO events (uid, title, start_at) VALUES ('new', 'x', '2026-12-24T23:00Z');
+             INSERT INTO tasks (title, due_at) VALUES ('new', '2026-12-24T22:59Z');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let new = "SELECT concat_ws(' ', all_day, hidden, manual, archived, purged, start_date)
+                       FROM events WHERE uid = 'new'
+                   UNION ALL SELECT concat_ws(' ', managed_by_source, due_all_day, purged, due_date)
+                       FROM tasks WHERE title = 'new'";
+        assert_eq!(text(new).await, ["f f f f f", "t f f"]);
+        sqlx::raw_sql("UPDATE events SET all_day = true; UPDATE tasks SET due_all_day = true")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            text(new).await,
+            ["t f f f f 2026-12-25", "t t f 2026-12-24"]
+        );
     }
 }

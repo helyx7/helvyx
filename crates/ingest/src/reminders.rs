@@ -49,7 +49,7 @@ type SnoozedRow = (
     Option<DateTime<Utc>>,
     Stamp,
     Option<String>,
-    i64,
+    bool,
     String,
     String,
 );
@@ -60,7 +60,7 @@ type DueRow = (
     String,
     DateTime<Utc>,
     Option<String>,
-    i64,
+    bool,
     String,
     String,
 );
@@ -69,7 +69,7 @@ type DigestEventRow = (
     String,
     DateTime<Utc>,
     Option<DateTime<Utc>>,
-    i64,
+    bool,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -90,15 +90,17 @@ const EVENT_DESCRIPTION_SQL: &str = "coalesce(NULLIF(e.description, ''),
     (SELECT body_md FROM items WHERE items.id = e.item_id))";
 
 /// Fingerprint of what a push shows of its task: kept in `notifications.actions`, a column nothing else
-/// uses, and compared again before the send.
+/// uses, and compared again before the send. The flag stays 0 or 1 here, as in the pushes that already wait.
 fn task_shown() -> String {
-    format!("md5(ROW(tasks.title, tasks.due_at, tasks.due_all_day, {TASK_DESCRIPTION_SQL})::text)")
+    format!(
+        "md5(ROW(tasks.title, tasks.due_at, tasks.due_all_day::int, {TASK_DESCRIPTION_SQL})::text)"
+    )
 }
 
 /// The same for an event `e`. Without its deleted and extra dates: whoever writes them drops the waiting pushes.
 fn event_shown() -> String {
     format!(
-        "md5(ROW(e.title, e.location, e.start_at, e.all_day, e.rrule, e.rrule_tz, {EVENT_DESCRIPTION_SQL})::text)"
+        "md5(ROW(e.title, e.location, e.start_at, e.all_day::int, e.rrule, e.rrule_tz, {EVENT_DESCRIPTION_SQL})::text)"
     )
 }
 
@@ -109,12 +111,12 @@ fn still_true() -> String {
     format!(
         "CASE
          WHEN n.dedupe_key LIKE 'task:%' THEN EXISTS (
-             SELECT 1 FROM tasks WHERE tasks.id = n.task_id AND tasks.trashed_at IS NULL AND tasks.purged = 0
+             SELECT 1 FROM tasks WHERE tasks.id = n.task_id AND tasks.trashed_at IS NULL AND NOT tasks.purged
                AND (tasks.status = 'open' OR (tasks.status = 'late' AND n.dedupe_key LIKE 'task:%:remind:%'))
                AND coalesce(n.actions = {}, true))
          WHEN n.dedupe_key LIKE 'event:%' THEN EXISTS (
              SELECT 1 FROM events e WHERE e.id = n.event_id
-               AND e.hidden = 0 AND e.trashed_at IS NULL AND e.archived = 0
+               AND NOT e.hidden AND e.trashed_at IS NULL AND NOT e.archived
                AND coalesce(n.actions = {}, true))
          ELSE true END",
         task_shown(),
@@ -148,7 +150,7 @@ async fn drop_outdated(pool: &PgPool) -> Result<()> {
              UPDATE tasks t SET remind_at = split_part(o.dedupe_key, ':remind:', 2)::timestamptz
              FROM outdated o
              WHERE t.id = o.task_id AND o.dedupe_key LIKE 'task:%:remind:%' AND t.remind_at IS NULL
-               AND t.status IN ('open', 'late') AND t.trashed_at IS NULL AND t.purged = 0)
+               AND t.status IN ('open', 'late') AND t.trashed_at IS NULL AND NOT t.purged)
          DELETE FROM notifications
          WHERE status = 'pending' AND id IN (SELECT id FROM outdated)"
     ))
@@ -526,7 +528,7 @@ pub async fn enqueue_due_reminders_at(
     let snoozed: Vec<SnoozedRow> = sqlx::query_as(
         &format!(
             "SELECT id, item_id, title, due_at, remind_at, {TASK_DESCRIPTION_SQL}, due_all_day, xmin::text, {shown_sql} FROM tasks
-             WHERE status IN ('open', 'late') AND remind_at IS NOT NULL AND trashed_at IS NULL AND purged = 0
+             WHERE status IN ('open', 'late') AND remind_at IS NOT NULL AND trashed_at IS NULL AND NOT purged
                AND remind_at <= $1
              ORDER BY remind_at LIMIT 100"
         ),
@@ -538,7 +540,7 @@ pub async fn enqueue_due_reminders_at(
     for (task_id, item_id, title, due_at, remind_at, description, due_all_day, version, shown) in
         snoozed
     {
-        let format = if due_all_day != 0 {
+        let format = if due_all_day {
             tr("%-d %b", "%d.%m")
         } else {
             tr("%-d %b %H:%M", "%d.%m %H:%M")
@@ -579,7 +581,7 @@ pub async fn enqueue_due_reminders_at(
 
     let rows: Vec<DueRow> = sqlx::query_as(&format!(
         "SELECT id, item_id, title, due_at, {TASK_DESCRIPTION_SQL}, due_all_day, xmin::text, {shown_sql} FROM tasks
-             WHERE status = 'open' AND due_at IS NOT NULL AND trashed_at IS NULL AND purged = 0
+             WHERE status = 'open' AND due_at IS NOT NULL AND trashed_at IS NULL AND NOT purged
                AND due_at >= $1
                AND due_at <= $2
              ORDER BY due_at"
@@ -595,7 +597,7 @@ pub async fn enqueue_due_reminders_at(
         let click = task_link(base_url, task_id);
 
         if due_utc < now {
-            let when = due_local.format(if due_all_day != 0 {
+            let when = due_local.format(if due_all_day {
                 tr("%-d %b", "%d.%m")
             } else {
                 tr("%-d %b at %H:%M", "%d.%m à %H:%M")
@@ -629,7 +631,7 @@ pub async fn enqueue_due_reminders_at(
         // Timed task: one push per chosen lead (#9). Several open at once: only the closest one.
         let lead = minutes_before
             .iter()
-            .filter(|m| due_all_day == 0 && due_utc - now <= Duration::minutes(**m))
+            .filter(|m| !due_all_day && due_utc - now <= Duration::minutes(**m))
             .min();
         if let Some(lead) = lead {
             let left = duration_words((due_utc - now).num_minutes().max(1));
@@ -665,7 +667,7 @@ pub async fn enqueue_due_reminders_at(
         if !reminder_due(days, &leads) {
             continue;
         }
-        let (title, body, priority, tag) = reminder_text(&title, days, due_local, due_all_day != 0);
+        let (title, body, priority, tag) = reminder_text(&title, days, due_local, due_all_day);
         let body = with_description(body, description.as_deref());
         let result = sqlx::query(&format!(
             "INSERT INTO notifications
@@ -943,7 +945,7 @@ pub async fn build_digest(
     let end = local_to_utc(tz, (today + Duration::days(1)).and_time(NaiveTime::MIN))
         .unwrap_or(now + Duration::days(1));
 
-    let due_today: Vec<(String, DateTime<Utc>, i64)> = sqlx::query_as(
+    let due_today: Vec<(String, DateTime<Utc>, bool)> = sqlx::query_as(
         "SELECT title, due_at, due_all_day FROM tasks
          WHERE status IN ('open', 'late') AND due_at IS NOT NULL AND trashed_at IS NULL
            AND due_at >= $1 AND due_at < $2 AND $3
@@ -969,7 +971,7 @@ pub async fn build_digest(
     let from = local_to_utc(tz, today.and_time(NaiveTime::MIN)).unwrap_or(now);
     let rows: Vec<DigestEventRow> = sqlx::query_as(
         "SELECT title, start_at, end_at, all_day, location, rrule, rrule_tz, rdates, exdates FROM events
-         WHERE hidden = 0 AND trashed_at IS NULL AND archived = 0 AND $3
+         WHERE NOT hidden AND trashed_at IS NULL AND NOT archived AND $3
            AND (rdates IS NOT NULL OR (rrule IS NOT NULL AND start_at < $2) OR span && tstzrange($1, $2, '[)'))
          ORDER BY start_at, id",
     )
@@ -980,7 +982,6 @@ pub async fn build_digest(
     .await?;
     let mut events = Vec::new();
     for (title, start_at, end_at, all_day, location, rrule, rrule_tz, rdates, exdates) in rows {
-        let all_day = all_day != 0;
         let stored = Stored {
             rrule: rrule.as_deref(),
             rrule_tz: rrule_tz.as_deref(),
@@ -1022,7 +1023,7 @@ pub async fn build_digest(
     if !due_today.is_empty() {
         lines.push(tr("Due today:", "À rendre aujourd'hui :").to_string());
         for (title, due, all_day) in due_today.iter().take(6) {
-            if *all_day != 0 {
+            if *all_day {
                 lines.push(format!("• {title}"));
             } else {
                 let hour = due.with_timezone(&tz).format("%H:%M");
@@ -1586,7 +1587,7 @@ pub async fn enqueue_event_reminders_at(
                 coalesce(e.reminders, CASE WHEN e.reminder_minutes IS NOT NULL THEN ARRAY[e.reminder_minutes] END) AS reminders,
                 {EVENT_DESCRIPTION_SQL} AS description, e.rdates, e.exdates, e.xmin::text AS version, {} AS shown
          FROM events e
-         WHERE e.hidden = 0 AND e.trashed_at IS NULL AND e.archived = 0 AND (e.rrule IS NOT NULL OR e.rdates IS NOT NULL OR e.start_at > $1 - interval '1 day')",
+         WHERE NOT e.hidden AND e.trashed_at IS NULL AND NOT e.archived AND (e.rrule IS NOT NULL OR e.rdates IS NOT NULL OR e.start_at > $1 - interval '1 day')",
         event_shown()
     ))
     .bind(now)
@@ -1596,7 +1597,7 @@ pub async fn enqueue_event_reminders_at(
     let mut created = 0usize;
     for row in rows {
         let start = row.start_at;
-        let all_day = row.all_day != 0;
+        let all_day = row.all_day;
         let from = now - Duration::days(1);
         // Far enough for the longest reminder (7 days), at any hour of the day.
         let to = now + Duration::days(9);
@@ -1723,7 +1724,7 @@ struct EventReminderRow {
     location: Option<String>,
     rrule: Option<String>,
     rrule_tz: Option<String>,
-    all_day: i64,
+    all_day: bool,
     reminders: Option<Vec<i64>>,
     description: Option<String>,
     rdates: Option<String>,
@@ -1747,7 +1748,7 @@ pub async fn remind_event_again(
          SELECT n.item_id, n.event_id, 'event', n.title, n.body, 'ntfy', n.priority, n.tags, n.click, $3, 'pending', $4, $5, $2, n.actions
          FROM notifications n JOIN events e ON e.id = n.event_id
          WHERE n.event_id = $1 AND n.occurrence_start = $2
-           AND e.hidden = 0 AND e.trashed_at IS NULL AND e.archived = 0
+           AND NOT e.hidden AND e.trashed_at IS NULL AND NOT e.archived
          ORDER BY n.id DESC LIMIT 1
          ON CONFLICT DO NOTHING",
     )
@@ -1830,6 +1831,7 @@ mod tests {
     use crate::{Engine, IncomingItem};
     use chrono::{SubsecRound, TimeZone};
     use helvyx_core::config::NotificationsConfig;
+    use helvyx_core::db::MIGRATOR;
     use helvyx_core::models::Source;
     use serde_json::Value;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -2022,7 +2024,7 @@ mod tests {
     ) -> usize {
         let (id,): (i64,) = sqlx::query_as(
             "INSERT INTO tasks (title, due_at, due_all_day, status, origin, managed_by_source)
-             VALUES ($1, $2, 1, 'open', 'source', 1) RETURNING id",
+             VALUES ($1, $2, true, 'open', 'source', true) RETURNING id",
         )
         .bind(title)
         .bind(due)
@@ -2065,7 +2067,7 @@ mod tests {
              INSERT INTO tasks (title, remind_at) VALUES
                  ('Effacée', now() - interval '2 minutes'), ('Gardée', now() - interval '1 minute');
              INSERT INTO events (uid, title, start_at, manual) VALUES
-                 ('a', 'Effacé', now() + interval '5 minutes', 1), ('b', 'Gardé', now() + interval '6 minutes', 1);",
+                 ('a', 'Effacé', now() + interval '5 minutes', true), ('b', 'Gardé', now() + interval '6 minutes', true);",
         )
         .execute(&pool)
         .await
@@ -2234,7 +2236,7 @@ mod tests {
             "DELETE FROM tasks",
             "UPDATE events SET start_at = start_at + interval '1 minute'",
             "UPDATE events SET trashed_at = now()",
-            "UPDATE events SET archived = 1",
+            "UPDATE events SET archived = true",
             "DELETE FROM events",
         ] {
             let (url, seen) = fake_ntfy(vec!["200 OK"; 2]);
@@ -2454,7 +2456,7 @@ mod tests {
         for (n, (rrule, rdates)) in repeats.iter().enumerate() {
             sqlx::query(
                 "INSERT INTO events (uid, title, start_at, all_day, rrule, rrule_tz, rdates)
-                 VALUES ($1, 'Cours', '2027-02-26T14:00:00Z', 0, $2, 'UTC', $3)",
+                 VALUES ($1, 'Cours', '2027-02-26T14:00:00Z', false, $2, 'UTC', $3)",
             )
             .bind(format!("s{n}"))
             .bind(rrule)
@@ -2830,7 +2832,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         let (id,): (i64,) = sqlx::query_as(
-            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('today', 'Congé', $1, 1) RETURNING id",
+            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('today', 'Congé', $1, true) RETURNING id",
         )
         .bind(midnight)
         .fetch_one(&pool)
@@ -2867,7 +2869,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         let (id,): (i64,) = sqlx::query_as(
-            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('early', 'Congé', $1, 1) RETURNING id",
+            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('early', 'Congé', $1, true) RETURNING id",
         )
         .bind(midnight)
         .fetch_one(&pool)
@@ -2917,7 +2919,7 @@ mod tests {
             .with_timezone(&Utc);
         let (id,): (i64,) = sqlx::query_as(
             "INSERT INTO events (uid, title, start_at, all_day, rrule)
-             VALUES ('weekly', 'Congé', $1, 1, 'FREQ=WEEKLY') RETURNING id",
+             VALUES ('weekly', 'Congé', $1, true, 'FREQ=WEEKLY') RETURNING id",
         )
         .bind(series_start)
         .fetch_one(&pool)
@@ -3005,7 +3007,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         sqlx::query(
-            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('hour', 'Congé', $1, 1)",
+            "INSERT INTO events (uid, title, start_at, all_day) VALUES ('hour', 'Congé', $1, true)",
         )
         .bind(midnight)
         .execute(&pool)
@@ -3077,7 +3079,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        insert_event(&pool, "e", Utc::now() + Duration::minutes(20), 0).await;
+        insert_event(&pool, "e", Utc::now() + Duration::minutes(20), false).await;
         enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap();
         enqueue_event_reminders_at(&pool, &notifier, BASE, Utc::now())
             .await
@@ -3103,7 +3105,7 @@ mod tests {
         let now = Utc::now();
         let later = now + Duration::hours(1);
         let task = add_task(&pool, "T", now + Duration::minutes(20)).await;
-        insert_event(&pool, "e", now + Duration::minutes(20), 0).await;
+        insert_event(&pool, "e", now + Duration::minutes(20), false).await;
         enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap();
         enqueue_event_reminders_at(&pool, &notifier, BASE, now)
             .await
@@ -3168,7 +3170,7 @@ mod tests {
     async fn each_kind_has_its_own_switch_leads_and_digest() {
         let (pool, notifier) = setup("http://127.0.0.1:9".into()).await;
         let now = Utc.with_ymd_and_hms(2030, 3, 12, 8, 0, 0).unwrap();
-        insert_event(&pool, "e", now + Duration::minutes(50), 0).await;
+        insert_event(&pool, "e", now + Duration::minutes(50), false).await;
         add_task(&pool, "T", Utc::now() + Duration::minutes(50)).await;
         let mut s = notifier.settings();
         s.lead_days.clear();
@@ -3252,7 +3254,7 @@ mod tests {
         let (url, seen) = fake_ntfy(vec!["200 OK"]);
         let (pool, notifier) = setup(url).await;
         let start = Utc::now() + Duration::minutes(20);
-        insert_event(&pool, "e", start, 0).await;
+        insert_event(&pool, "e", start, false).await;
         sqlx::query("UPDATE events SET rrule = 'FREQ=WEEKLY', url = 'https://meet.example.test/x'")
             .execute(&pool)
             .await
@@ -3469,13 +3471,13 @@ mod tests {
         // Tuesday 17 March 2026, 07:00 in Zurich. The series started on Tuesday 6 January.
         let now = Utc.with_ymd_and_hms(2026, 3, 17, 6, 0, 0).unwrap();
         for (uid, start, all_day, exdates) in [
-            ("Cours", "2026-01-06T09:00:00+00:00", 0, None),
-            ("Ménage", "2026-01-05T23:00:00+00:00", 1, None),
-            ("Piscine", "2026-01-07T09:00:00+00:00", 0, None),
+            ("Cours", "2026-01-06T09:00:00+00:00", false, None),
+            ("Ménage", "2026-01-05T23:00:00+00:00", true, None),
+            ("Piscine", "2026-01-07T09:00:00+00:00", false, None),
             (
                 "Annulé",
                 "2026-01-06T13:00:00+00:00",
-                0,
+                false,
                 Some(r#"["2026-03-17T13:00:00+00:00"]"#),
             ),
         ] {
@@ -3485,7 +3487,7 @@ mod tests {
             )
             .bind(uid)
             .bind(Stamp::parse(start))
-            .bind(all_day as i64)
+            .bind(all_day)
             .bind(exdates)
             .execute(&pool)
             .await
@@ -3581,7 +3583,39 @@ mod tests {
         );
     }
 
-    async fn insert_event(pool: &PgPool, uid: &str, start: DateTime<Utc>, all_day: i64) {
+    /// #135: a push queued before 0018 is still true after it. Otherwise it is dropped or sent again.
+    #[tokio::test]
+    async fn a_waiting_push_outlives_the_boolean_flags() {
+        let pool = PgPool::connect(&helvyx_core::testdb::url().await)
+            .await
+            .unwrap();
+        for migration in MIGRATOR.iter().filter(|m| m.version < 18) {
+            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        }
+        // As the version before 0018 wrote them: the flag without a cast.
+        let old = |shown: String| shown.replace("::int", "");
+        sqlx::raw_sql(&format!(
+            "INSERT INTO tasks (id, title, due_at, due_all_day) VALUES (1, 'T', '2027-01-05T22:59Z', 1), (2, 'U', '2027-01-05T09:00Z', 0);
+             INSERT INTO events (id, uid, title, start_at, all_day) VALUES (1, 'a', 'E', '2027-01-04T23:00Z', 1), (2, 'b', 'F', '2027-01-05T09:00Z', 0);
+             INSERT INTO notifications (task_id, title, dedupe_key, actions) SELECT id, title, 'task:' || id, {} FROM tasks;
+             INSERT INTO notifications (event_id, title, dedupe_key, actions) SELECT id, title, 'event:' || id, {} FROM events e;",
+            old(task_shown()),
+            old(event_shown()),
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let migration = MIGRATOR.iter().find(|m| m.version == 18).unwrap();
+        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        let still: Vec<bool> =
+            sqlx::query_scalar(&format!("SELECT {} FROM notifications n", still_true()))
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(still, [true; 4]);
+    }
+
+    async fn insert_event(pool: &PgPool, uid: &str, start: DateTime<Utc>, all_day: bool) {
         sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES ($1, $2, $3, $4)")
             .bind(uid)
             .bind(uid)
@@ -3596,11 +3630,11 @@ mod tests {
     async fn event_reminder_is_one_push_inside_the_30_minute_window_only() {
         let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
         let now = Utc.with_ymd_and_hms(2026, 3, 10, 11, 0, 0).unwrap();
-        insert_event(&pool, "in-window", now + Duration::minutes(10), 0).await;
-        insert_event(&pool, "edge", now + Duration::minutes(30), 0).await;
-        insert_event(&pool, "too-far", now + Duration::minutes(31), 0).await;
-        insert_event(&pool, "starts-now", now, 0).await;
-        insert_event(&pool, "past", now - Duration::minutes(5), 0).await;
+        insert_event(&pool, "in-window", now + Duration::minutes(10), false).await;
+        insert_event(&pool, "edge", now + Duration::minutes(30), false).await;
+        insert_event(&pool, "too-far", now + Duration::minutes(31), false).await;
+        insert_event(&pool, "starts-now", now, false).await;
+        insert_event(&pool, "past", now - Duration::minutes(5), false).await;
 
         assert_eq!(
             enqueue_event_reminders_at(&pool, &notifier, BASE, now)
@@ -3635,13 +3669,13 @@ mod tests {
         let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
         // Weekly 10:00 Zurich (09:00Z); the 17 March occurrence moved to 11:00 Zurich
         // (10:00Z) and its original slot is in the series' exdates, as the parser writes it.
-        sqlx::query("INSERT INTO events (uid, title, start_at, all_day, rrule, exdates) VALUES ('s', 'Cours', $1, 0, 'FREQ=WEEKLY;COUNT=3', $2)")
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day, rrule, exdates) VALUES ('s', 'Cours', $1, false, 'FREQ=WEEKLY;COUNT=3', $2)")
             .bind(Stamp::parse("2026-03-10T09:00:00+00:00"))
             .bind(r#"["2026-03-17T09:00:00+00:00"]"#)
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES ('s#20260317T090000Z', 'Cours (déplacé)', $1, 0)")
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day) VALUES ('s#20260317T090000Z', 'Cours (déplacé)', $1, false)")
             .bind(Stamp::parse("2026-03-17T10:00:00+00:00"))
             .execute(&pool)
             .await
@@ -3674,7 +3708,7 @@ mod tests {
     async fn deleted_occurrence_of_a_series_gets_no_reminder() {
         let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
         // Weekly 10:00 Zurich (09:00Z), the 17 March occurrence deleted.
-        sqlx::query("INSERT INTO events (uid, title, start_at, all_day, rrule, exdates) VALUES ('series', 'Cours', $1, 0, 'FREQ=WEEKLY;COUNT=3', $2)")
+        sqlx::query("INSERT INTO events (uid, title, start_at, all_day, rrule, exdates) VALUES ('series', 'Cours', $1, false, 'FREQ=WEEKLY;COUNT=3', $2)")
             .bind(Stamp::parse("2026-03-10T09:00:00+00:00"))
             .bind(r#"["2026-03-17T09:00:00+00:00"]"#)
             .execute(&pool)
@@ -3703,7 +3737,7 @@ mod tests {
         let (pool, notifier) = setup("http://127.0.0.1:1".into()).await;
         // Europe/Zurich, winter: local midnight of 2026-03-10 = 23:00Z the day before.
         let midnight = Utc.with_ymd_and_hms(2026, 3, 9, 23, 0, 0).unwrap();
-        insert_event(&pool, "all-day", midnight, 1).await;
+        insert_event(&pool, "all-day", midnight, true).await;
 
         let at = |h, m| Utc.with_ymd_and_hms(2026, 3, 10, h, m, 0).unwrap();
         // 06:59 local: too early. The day before: too early.
@@ -3865,7 +3899,7 @@ mod tests {
                 .with_timezone(&Utc)
         };
         let now = at(10, 8, 0);
-        for (all_day, name) in [(1i64, "date"), (0, "heure")] {
+        for (all_day, name) in [(true, "date"), (false, "heure")] {
             for (day, remind) in [
                 (9, None),
                 (10, None),
@@ -3954,14 +3988,14 @@ mod tests {
                 .with_timezone(&Utc)
         };
         for (title, start, end, all_day, rrule, exdates) in [
-            ("Voyage", at(16, 0), at(19, 0), 1i64, None, None),
-            ("Nuit", at(20, 22), at(21, 9), 0, None, None),
-            ("Soirée", at(22, 20), at(23, 0), 0, None, None),
+            ("Voyage", at(16, 0), at(19, 0), true, None, None),
+            ("Nuit", at(20, 22), at(21, 9), false, None, None),
+            ("Soirée", at(22, 20), at(23, 0), false, None, None),
             (
                 "Stage",
                 at(3, 0),
                 at(5, 0),
-                1,
+                true,
                 Some("FREQ=WEEKLY;UNTIL=20260331T000000Z"),
                 Some(r#"["2026-03-10","2026-03-17"]"#),
             ),
@@ -3969,7 +4003,7 @@ mod tests {
                 "Garde",
                 at(7, 22),
                 at(8, 9),
-                0,
+                false,
                 Some("FREQ=WEEKLY;INTERVAL=3"),
                 None,
             ),
@@ -4032,7 +4066,7 @@ mod tests {
             .await
             .unwrap();
         }
-        insert_event(&pool, "Examen", now + Duration::hours(3), 0).await;
+        insert_event(&pool, "Examen", now + Duration::hours(3), false).await;
         let digest = build_digest(&pool, notifier.timezone(), &KindSettings::default(), now)
             .await
             .unwrap()
