@@ -53,7 +53,8 @@ Code : `crates/server/src/notes.rs`. Les tâches et les événements n'ont pas d
 
 - **Une version** est le texte d'**avant** une séance d'écriture : titre, texte, étiquettes et catégorie.
   Une modification en crée une au plus toutes les 10 minutes, une suppression en crée toujours une.
-  Épingler ou lier une note n'en crée pas.
+  Épingler ou lier une note n'en crée pas. Une restauration termine la séance : la modification suivante
+  garde toujours le texte restauré, car le nettoyage peut effacer la version d'où il vient.
 - `saved_at` est le moment où ce texte a été remplacé ou supprimé. `deleted` dit que la version vient
   d'une suppression ; elle le garde après le retour de la note.
 - **Restaurer une note vivante** : elle reprend titre, texte, étiquettes et catégorie de la version. Le texte

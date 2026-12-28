@@ -377,6 +377,72 @@ async fn a_text_saved_during_a_restore_is_kept() {
     assert_eq!(app.texts(id).await, ["typed meanwhile", "one"]);
 }
 
+/// Restores a version that the next cleanup removes, edits at once, then cleans up.
+/// `drop_newest`: the user also deletes the version that the restore made; an older one must not hold back the next.
+async fn restored_text_survives(fill: &str, was_deleted: bool, drop_newest: bool) -> bool {
+    let app = App::new().await;
+    let (id, _) = app.note(json!({"title": "T", "body_md": "precious"})).await;
+    app.write(id, "two").await;
+    sqlx::raw_sql(fill).execute(app.pool()).await.unwrap();
+    let oldest = app.versions(id).await.pop().unwrap();
+    if was_deleted {
+        app.delete(id).await;
+    }
+    let (status, note) = app.restore(&oldest).await;
+    assert_eq!(
+        (status, &note["body_md"]),
+        (StatusCode::OK, &json!("precious"))
+    );
+    if drop_newest {
+        let newest = app.versions(id).await.remove(0);
+        let uri = format!("/api/notes/versions/{}", newest["id"]);
+        app.ok("DELETE", &uri, json!(null)).await;
+    }
+    for text in ["edited", "edited again"] {
+        app.write(id, text).await;
+    }
+    sqlx::query("UPDATE note_versions SET saved_at = saved_at - interval '2 days' WHERE id = $1")
+        .bind(oldest["id"].as_i64())
+        .execute(app.pool())
+        .await
+        .unwrap();
+    helvyx_ingest::scheduler::cleanup_pass(&app.state.engine).await;
+    let left = format!(
+        "SELECT count(*) FROM note_versions WHERE id = {}",
+        oldest["id"]
+    );
+    assert_eq!(app.scalar(&left).await, 0, "the restored version is gone");
+    let texts = app.texts(id).await;
+    // The rule of 10 minutes holds again after the first edit.
+    assert!(!texts.contains(&"edited".to_string()), "{texts:?}");
+    texts[0] == "precious"
+}
+
+async fn assert_restored_text_survives(fill: &str) {
+    let mut lost = Vec::new();
+    for case in [(false, false), (false, true), (true, false), (true, true)] {
+        if !restored_text_survives(fill, case.0, case.1).await {
+            lost.push(case);
+        }
+    }
+    assert!(lost.is_empty(), "lost (was_deleted, drop_newest): {lost:?}");
+}
+
+#[tokio::test]
+async fn a_restored_text_survives_the_limit_of_versions() {
+    let fill = "INSERT INTO note_versions (note_id, title, body_md, tags, category, pinned, created_at)
+                SELECT id, title, i::text, tags, category, pinned, created_at FROM notes, generate_series(1, 51) i";
+    assert_restored_text_survives(fill).await;
+}
+
+#[tokio::test]
+async fn a_restored_text_survives_the_limit_of_days() {
+    let fill = "UPDATE note_versions SET saved_at = now() - interval '179 days';
+                INSERT INTO note_versions (note_id, title, body_md, tags, category, pinned, created_at)
+                SELECT id, title, 'recent', tags, category, pinned, created_at FROM notes";
+    assert_restored_text_survives(fill).await;
+}
+
 #[tokio::test]
 async fn delete_for_ever_leaves_no_row_with_the_text() {
     let app = App::new().await;
