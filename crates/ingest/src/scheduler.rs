@@ -66,11 +66,14 @@ async fn health_alerts(engine: &Engine) {
 
 /// Retention rules (#22, #23, #54): trash past its days is deleted for good,
 /// undecided past events are archived. Both use the saved cleanup settings.
-/// Sessions past their date are deleted too.
+/// Sessions past their date and old versions of the notes are deleted too.
 pub async fn cleanup_pass(engine: &Engine) {
     let now = Utc::now();
     if let Err(e) = helvyx_core::auth::purge_expired_sessions(&engine.pool).await {
         tracing::warn!("expired sessions purge failed: {e}");
+    }
+    if let Err(e) = helvyx_core::trash::purge_note_versions(&engine.pool).await {
+        tracing::warn!("note versions purge failed: {e}");
     }
     let settings = match helvyx_core::cleanup::load(&engine.pool, &engine.cfg.cleanup).await {
         Ok(s) => s,
