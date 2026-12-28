@@ -13,6 +13,10 @@ use sqlx::{PgConnection, PgPool};
 
 /// Trashed rows older than this are deleted for good by the worker.
 pub const PURGE_DAYS: i64 = 30;
+/// History of the notes: a version older than this goes for good.
+pub const NOTE_VERSION_DAYS: i32 = 180;
+/// History of the notes: only the newest ones of each note stay.
+pub const NOTE_VERSIONS_MAX: i64 = 50;
 /// Default window of the past-events inbox.
 pub const INBOX_DEFAULT_DAYS: i64 = 14;
 /// Maximum window of the past-events inbox.
@@ -180,6 +184,20 @@ pub async fn purge_expired_after(pool: &PgPool, days: i64) -> Result<usize> {
         &format!("trashed_at < now() - interval '{days} days'"),
     )
     .await
+}
+
+/// Worker tick: note versions past [`NOTE_VERSION_DAYS`] or beyond [`NOTE_VERSIONS_MAX`] go for good.
+pub async fn purge_note_versions(pool: &PgPool) -> Result<u64> {
+    let done = sqlx::query(
+        "DELETE FROM note_versions WHERE saved_at < now() - make_interval(days => $1)
+         OR id IN (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY note_id ORDER BY id DESC) AS place
+                                   FROM note_versions) AS ranked WHERE place > $2)",
+    )
+    .bind(NOTE_VERSION_DAYS)
+    .bind(NOTE_VERSIONS_MAX)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
 }
 
 async fn purge_older_than(pool: &PgPool, cond: &str) -> Result<usize> {

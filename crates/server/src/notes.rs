@@ -12,7 +12,8 @@ use axum::response::{IntoResponse, Response};
 use helvyx_core::db;
 use helvyx_core::lang::tr;
 use helvyx_core::models::Note;
-use serde::Deserialize;
+use helvyx_core::stamp::Stamp;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -387,6 +388,171 @@ pub async fn delete(
         .bind(id)
         .execute(&state.pool)
         .await?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// A line of the history of a note, without its text.
+#[derive(Serialize, sqlx::FromRow)]
+pub struct Version {
+    id: i64,
+    note_id: i64,
+    title: String,
+    /// When this text was replaced or deleted.
+    saved_at: Stamp,
+    /// Kept by the deletion of the note, not by an edit.
+    deleted: bool,
+    chars: i32,
+}
+
+const VERSION_COLUMNS: &str =
+    "v.id, v.note_id, v.title, v.saved_at, v.deleted, char_length(v.body_md) AS chars";
+
+pub async fn versions(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<Version>>, AppError> {
+    let found = sqlx::query_as(&format!(
+        "SELECT {VERSION_COLUMNS} FROM note_versions v WHERE v.note_id = $1 ORDER BY v.id DESC"
+    ))
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(found))
+}
+
+/// The deleted notes that can come back: the newest version of each, last deleted first.
+pub async fn deleted(State(state): State<AppState>) -> Result<Json<Vec<Version>>, AppError> {
+    let found = sqlx::query_as(&format!(
+        "SELECT {VERSION_COLUMNS} FROM note_versions v
+         WHERE v.id IN (SELECT max(id) FROM note_versions GROUP BY note_id)
+           AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.id = v.note_id)
+         ORDER BY v.id DESC"
+    ))
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(found))
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct VersionText {
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    version: Version,
+    body_md: String,
+    /// JSON array of tags, as in a note.
+    tags: String,
+    category: String,
+}
+
+pub async fn version(
+    State(state): State<AppState>,
+    Path(version_id): Path<i64>,
+) -> Result<Json<VersionText>, AppError> {
+    sqlx::query_as(&format!(
+        "SELECT {VERSION_COLUMNS}, v.body_md, v.tags, v.category FROM note_versions v WHERE v.id = $1"
+    ))
+    .bind(version_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .map(Json)
+    .ok_or_else(AppError::not_found)
+}
+
+/// Until the end of the transaction, no other restore or deletion of this history, and no write to the
+/// note. True when the note exists. A deleted note has no row to lock, hence the advisory lock.
+async fn lock_history(db: &mut sqlx::PgConnection, note_id: i64) -> Result<bool, AppError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('note_versions', $1))")
+        .bind(note_id)
+        .execute(&mut *db)
+        .await?;
+    let living = sqlx::query("SELECT 1 FROM notes WHERE id = $1 FOR UPDATE")
+        .bind(note_id)
+        .fetch_optional(&mut *db)
+        .await?;
+    Ok(living.is_some())
+}
+
+pub async fn restore(
+    State(state): State<AppState>,
+    Path(version_id): Path<i64>,
+) -> Result<Json<Note>, AppError> {
+    let mut tx = state.pool.begin().await?;
+    let id: i64 = sqlx::query_scalar("SELECT note_id FROM note_versions WHERE id = $1")
+        .bind(version_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(AppError::not_found)?;
+    let living = lock_history(&mut tx, id).await?;
+    // Read again under the lock: it may have been deleted for ever, and must stay until the end.
+    sqlx::query("SELECT 1 FROM note_versions WHERE id = $1 FOR UPDATE")
+        .bind(version_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(AppError::not_found)?;
+    let steps: &[&str] = if living {
+        &[
+            // Always keeps the replaced text; the trigger then finds this version and adds none.
+            "INSERT INTO note_versions
+                 (note_id, title, body_md, tags, category, pinned, item_id, document_id, event_id, created_at)
+             SELECT n.id, n.title, n.body_md, n.tags, n.category, n.pinned, n.item_id, n.document_id,
+                 n.event_id, n.created_at
+             FROM notes n JOIN note_versions v ON v.note_id = n.id
+             WHERE v.id = $1 AND (n.title, n.body_md, n.tags, n.category)
+                 IS DISTINCT FROM (v.title, v.body_md, v.tags, v.category)",
+            "UPDATE notes n SET title = v.title, body_md = v.body_md, tags = v.tags,
+                 category = v.category, updated_at = now()
+             FROM note_versions v WHERE v.id = $1 AND n.id = v.note_id",
+        ]
+    } else {
+        // A link comes back only if its target exists. KEY SHARE: the target cannot go before the commit.
+        &[
+            "INSERT INTO notes
+                 (id, title, body_md, tags, category, pinned, created_at, item_id, document_id, event_id)
+             SELECT v.note_id, v.title, v.body_md, v.tags, v.category, v.pinned, v.created_at,
+                 (SELECT i.id FROM items i WHERE i.id = v.item_id FOR KEY SHARE),
+                 (SELECT d.id FROM documents d WHERE d.id = v.document_id FOR KEY SHARE),
+                 (SELECT e.id FROM events e WHERE e.id = v.event_id AND e.purged = 0 FOR KEY SHARE)
+             FROM note_versions v WHERE v.id = $1",
+        ]
+    };
+    for sql in steps {
+        sqlx::query(sql).bind(version_id).execute(&mut *tx).await?;
+    }
+    let note = load(&mut *tx, id).await?;
+    tx.commit().await?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(note))
+}
+
+/// Removes the whole history of a note for ever; a deleted note can then no longer come back.
+pub async fn delete_versions(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
+    let mut tx = state.pool.begin().await?;
+    // An edit or a deletion under way ends first: its version goes too.
+    lock_history(&mut tx, id).await?;
+    sqlx::query("DELETE FROM note_versions WHERE note_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let _ = state.tx.send("refresh".into());
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn delete_version(
+    State(state): State<AppState>,
+    Path(version_id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
+    let done = sqlx::query("DELETE FROM note_versions WHERE id = $1")
+        .bind(version_id)
+        .execute(&state.pool)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(AppError::not_found());
+    }
     let _ = state.tx.send("refresh".into());
     Ok(Json(json!({ "ok": true })))
 }

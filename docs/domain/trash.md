@@ -16,8 +16,8 @@ Une tâche de source peut aussi y aller.
 
 L'écran Corbeille montre aussi toutes les tâches terminées et retirées, dès que leur délai « Annuler » est
 passé : les récentes viennent de `GET /api/tasks`, les plus anciennes de `GET /api/trash` (clés `done` et
-`dismissed`). « Rouvrir » les ramène dans les listes. Une note supprimée ne passe pas par la corbeille :
-elle est effacée pour de bon, après une question.
+`dismissed`). « Rouvrir » les ramène dans les listes. Une note supprimée n'est pas dans
+la corbeille : elle revient par son [historique](#historique-des-notes).
 
 ## Restaurer
 
@@ -45,6 +45,32 @@ elle écrit `decided_at` dans trois cas :
   revient en `new`, sans `decided_at` ;
 - la ligne d'une tâche active disparaît d'une note : l'élément revient en `new`, sans `decided_at` ;
 - un ticket GitHub ou GitLab sans date est fermé : l'élément, s'il est `new` ou `read`, est archivé.
+
+## Historique des notes
+
+Un déclencheur PostgreSQL garde l'ancien texte d'une note dans `note_versions` (migration `0015`, ADR-023).
+Code : `crates/server/src/notes.rs`. Les tâches et les événements n'ont pas d'historique.
+
+- **Une version** est le texte d'**avant** une séance d'écriture : titre, texte, étiquettes et catégorie.
+  Une modification en crée une au plus toutes les 10 minutes, une suppression en crée toujours une.
+  Épingler ou lier une note n'en crée pas.
+- `saved_at` est le moment où ce texte a été remplacé ou supprimé. `deleted` dit que la version vient
+  d'une suppression ; elle le garde après le retour de la note.
+- **Restaurer une note vivante** : elle reprend titre, texte, étiquettes et catégorie de la version. Le texte
+  remplacé devient d'abord une version, même si la dernière a moins de 10 minutes. Épingle et liens ne changent pas.
+- **Restaurer une note supprimée** : elle revient avec le même `id`, sa date de création et son épingle. Un lien
+  vers un événement, un document ou un élément ne revient que si celui-ci existe encore.
+- **Effacer pour de bon** : une version, ou tout l'historique d'une note. Sans historique, une note
+  supprimée ne peut plus revenir. Effacer l'historique d'une note vivante ne touche pas la note.
+
+**Limites** : une version reste 180 jours, et une note garde ses 50 versions les plus récentes. Le nettoyage
+efface le reste (`NOTE_VERSION_DAYS` et `NOTE_VERSIONS_MAX`, `crates/core/src/trash.rs`). Ces deux
+nombres ne se règlent pas.
+
+**Vie privée** : un texte effacé d'une note, ou une note supprimée, reste donc lisible dans la base jusqu'à
+180 jours, aussi avec le jeton agent en lecture seule. Pour l'enlever tout de suite, effacer l'historique de la
+note. Les sauvegardes contiennent aussi l'historique : effacer pour de bon ne change pas celles
+qui existent déjà.
 
 ## Délais
 
