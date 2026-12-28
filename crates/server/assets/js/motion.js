@@ -370,7 +370,8 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
     }
     return false;
   }
-  function closeStretch() {
+  // `now`: without the fade.
+  function closeStretch(now = false) {
     clearTimeout(stretchOpenTimer);
     clearTimeout(stretchCloseTimer);
     stretchOpenTimer = stretchCloseTimer = null;
@@ -382,7 +383,7 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
         stretchEl.hidePopover();
       }
     };
-    if (prefersReduced()) hide();
+    if (now || prefersReduced()) hide();
     else onMotionEnd(stretchEl, hide);
   }
   function showStretch(button, { touch = false } = {}) {
@@ -397,7 +398,7 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
     if (pill.showPopover && !pill.matches(":popover-open")) pill.showPopover();
     if (!positionStretch(pill, button)) {
       button.title = text; // no free room: the browser shows the name, as on every other control
-      return closeStretch();
+      return closeStretch(true); // the label of the button before may still fade: it never shows this name at its old place
     }
     if (button.title === text) button.removeAttribute("title");
     // Flush layout once so the transition plays from closed state.

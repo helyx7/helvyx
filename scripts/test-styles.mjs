@@ -359,6 +359,20 @@ try {
         if (await pillAt()) faults.push(`"${label}" lies over a neighbour under its ${side} edge`);
       }
     }
+    // With motion on: from a button with room to one without. The label that still fades never shows the second name.
+    await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+    await tab.js(`(() => {
+      document.documentElement.classList.remove("reduce-motion");
+      edge.firstChild.setAttribute("aria-label", "Previous month"); Object.assign(edgeNext.style, { left: "1200px", top: "400px" });
+      edge.insertAdjacentHTML("beforeend", '<button class="btn btn-icon" type="button" aria-label="No room" style="position: absolute; left: 400px; top: 600px; width: 40px; min-height: 0; height: 40px"></button><button type="button" style="position: absolute; left: 0; top: 580px; width: 396px; height: 80px"></button><button type="button" style="position: absolute; left: 444px; top: 580px; width: 396px; height: 80px"></button>');
+      window.seen = new Set();
+      const look = () => { const pill = document.querySelector(".stretch-pill:popover-open"); if (pill) seen.add(pill.textContent); if (window.edge) requestAnimationFrame(look); }; look();
+    })()`);
+    await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 420, y: 420 }); await sleep(500);
+    await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 420, y: 620 }); await sleep(500);
+    const names = await tab.js(`[...seen]`);
+    if (!names.includes("Previous month")) faults.push("with motion, the label does not open");
+    if (names.includes("No room")) faults.push("a label that fades shows the name of the next button");
     await tab.js(`edge.remove()`);
     if (!tried) faults.push("no button was tried");
     for (const [width, labels] of Object.entries(shown)) if (width >= 768 && !labels) faults.push(`${lang} ${width}: no label opens at all`);
