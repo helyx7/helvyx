@@ -219,5 +219,6 @@
   {"text": "Envoyer aujourd'hui le rapport de lundi", "title": "Envoyer le rapport de lundi", "date": "2026-12-14", "time": null, "repeat": null},
   {"text": "Acheter le vin à 14h pour ce soir", "title": "Acheter le vin pour ce soir", "date": "2026-12-14", "time": "14:00", "repeat": null},
   {"text": "A 14h dentiste", "title": "dentiste", "date": "2026-12-14", "time": "14:00", "repeat": null},
-  {"text": "Groupe A 14h-16h", "title": "Groupe A", "date": "2026-12-14", "time": "14:00", "end": "16:00", "repeat": null}
+  {"text": "Groupe A 14h-16h", "title": "Groupe A", "date": "2026-12-14", "time": "14:00", "end": "16:00", "repeat": null},
+  {"text": "Réunion groupe A, 14h", "title": "Réunion groupe A,", "date": "2026-12-14", "time": "14:00", "repeat": null}
 ]

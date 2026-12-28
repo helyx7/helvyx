@@ -162,7 +162,7 @@ Le panneau, lui, enregistre l'heure dans le fuseau du navigateur : seul le jour 
   « ce soir », si l'heure enregistrée est à partir de 18 h ; un « A » majuscule avant une heure, au début du titre seulement.
   Une tâche n'a qu'une heure : la fin d'une plage est dite dans son titre, « (jusqu’à 16 h) ».
 - Une date qui n'existe pas (« 31 février ») reste dans le titre : la tâche n'a ni date, ni heure, ni répétition.
-- Dans le panneau, ce qui est choisi à la main gagne sur le titre. Ajouter attend que le titre du moment soit lu.
+- Dans le panneau, ce qui est choisi à la main gagne sur le titre : les mots du champ remplacé restent alors dans le titre. Ajouter attend que le titre du moment soit lu.
 
 ## Notifications d'une tâche
 

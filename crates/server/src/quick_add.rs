@@ -42,6 +42,8 @@ pub struct Quick {
     pub task_title: String,
     /// The same for an event, which has no tag and no level: those words stay too, at their place.
     pub event_title: String,
+    /// For the panel: each typed word, and the fields it was read into; none for a word of both titles.
+    pub words: Vec<(String, &'static [&'static str])>,
     /// Task: due date or time. Event: start.
     pub when: Option<When>,
     /// The text names a day or a repeat, not only an hour.
@@ -236,6 +238,20 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         words.join(" ")
     };
     let (task_title, event_title) = (title(Kind::Task), title(Kind::Event));
+    let mut words = Vec::new();
+    for (i, (group, piece)) in read.iter().enumerate() {
+        let fields: &[&str] = match piece.as_ref().filter(|p| saved(i, group, p)) {
+            None => &[],
+            Some(Piece::Day(_)) => &["day"],
+            Some(Piece::Time(_)) => &["time"],
+            Some(Piece::Evening) => &["day", "time"],
+            Some(Piece::Range(..)) => &["time", "end"],
+            Some(Piece::Tag(_)) => &["tag"],
+            Some(Piece::Priority(_)) => &["level"],
+            Some(Piece::Repeat(..)) => &["repeat"],
+        };
+        words.extend(group.iter().map(|t| (t.orig.to_string(), fields)));
+    }
     // A repeat without a date starts on its first occurrence (next matching day), or today.
     let explicit_day = day.is_some();
     let day_named = explicit_day || repeat.is_some();
@@ -261,6 +277,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         },
         task_title,
         event_title,
+        words,
         when: match start {
             Some(s) => Some(When::At(date.and_time(s))),
             None => day.map(When::Day),
@@ -538,16 +555,13 @@ fn filler_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
     if !matches!(word, "le" | "de" | "vers" | "a") {
         return None;
     }
-    // A capital A names something ("groupe A 14h"), except as the first word ("A 14h dentiste").
-    if i > 0 && toks[i].orig == "A" {
+    // "a" without its accent is a filler only before an hour: "groupe a demain" keeps its a. A capital A names
+    // something ("groupe A 14h"), except as the first word ("A 14h dentiste").
+    let bare = toks[i].orig.trim_end_matches([',', ';', ':', '?', '.']);
+    if i > 0 && bare == "A" {
         return None;
     }
-    // "a" without its accent is a filler only before an hour: "groupe a demain" keeps its a.
-    let bare_a = toks[i]
-        .orig
-        .trim_end_matches([',', ';', ':', '?', '.'])
-        .to_lowercase()
-        == "a";
+    let bare_a = bare.eq_ignore_ascii_case("a");
     if let Some((used, piece)) = piece_at(toks, i + 1, today)
         && (!bare_a || matches!(piece, Piece::Time(_) | Piece::Range(..)))
     {
@@ -1038,11 +1052,12 @@ fn read(
 #[derive(Serialize)]
 pub struct Preview {
     kind: Kind,
-    /// The title for `kind`; the two others because the page may have the type picked by hand. A task title is
-    /// without the end of a range: the page says it in its own language.
+    /// The title for `kind`. That of a task is without the end of a range: the page says it in its own language.
     title: String,
-    task_title: String,
+    /// The title when the panel is on "Event".
     event_title: String,
+    /// `[word, fields]`: the panel keeps in its title the words of a field that was picked by hand.
+    words: Vec<(String, &'static [&'static str])>,
     date: Option<NaiveDate>,
     day_named: bool,
     time: Option<String>,
@@ -1070,11 +1085,11 @@ pub async fn preview(
     Ok(Json(Preview {
         kind: read.kind,
         title: match read.kind {
-            Kind::Task => read.task_title.clone(),
+            Kind::Task => read.task_title,
             Kind::Event => read.event_title.clone(),
         },
-        task_title: read.task_title,
         event_title: read.event_title,
+        words: read.words,
         date,
         day_named: read.day_named,
         time,
