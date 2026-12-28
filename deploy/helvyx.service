@@ -12,9 +12,9 @@ Group=helvyx
 Environment=HELVYX_CONFIG=/srv/helvyx/config.toml
 Environment=HELVYX_DATA_DIR=/srv/helvyx/data
 Environment=RUST_LOG=helvyx=info,tower_http=warn
-# Jeton ntfy (HELVYX_NTFY_TOKEN), géré par scripts/ntfy-token.sh. Le « - » ignore le fichier s'il manque.
+# Jeton ntfy (HELVYX_NTFY_TOKEN), géré par « helvyx token ntfy ». Le « - » ignore le fichier s'il manque.
 EnvironmentFile=-/srv/helvyx/secrets/ntfy.env
-# Jeton de l'URL ICS (HELVYX_CALENDAR_TOKEN), géré par scripts/calendar-token.sh.
+# Jeton de l'URL ICS (HELVYX_CALENDAR_TOKEN), géré par « helvyx token calendar ».
 EnvironmentFile=-/srv/helvyx/secrets/calendar.env
 # Adresse de la base (HELVYX_DATABASE_URL).
 EnvironmentFile=-/srv/helvyx/secrets/database.env
