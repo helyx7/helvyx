@@ -89,19 +89,20 @@
     return id ? openEditor({ id }) : openEditor();
   }
 
-  // New panels closed with words in them, by what they were opened from: the panel itself is kept, with all that was picked in it.
+  // New panels closed with words in them, the last one last: the panel itself is kept, with all that was picked in it.
+  // One made from an item or a past event (`tied`) comes back only there; the others come back with the next "Nouveau" too.
   // shortcut: they live in this page only, a reload empties them; keep them on the device (as note drafts) if that is missed.
-  const keptPanels = new Map();
+  const keptPanels = new Set(); // { from, tied, reopen }
   let keptFor = null; // the user they belong to
 
-  // `kind` is the type shown first when creating; `seed` fills a new task (title, due_at, category, item_id, decide_event); `saved` runs once it is created.
-  // `at`: { date, time } picked in the Agenda, for an event of one hour; without a time, the usual one.
-  async function openEditor({ id = null, kind = "event", seed = {}, at = null } = {}) {
+  // `kind` is the type shown first when creating; `seed` fills a new task (title, due_at, category, item_id, decide_event), `typed` when its title was typed by hand; `saved` runs once it is created.
+  // `at`: { date, time } picked in the Agenda, for an event of one hour; without a time, the usual one. `fresh`: no kept panel.
+  async function openEditor({ id = null, kind = "event", seed = {}, at = null, fresh = false } = {}) {
     if (keptFor !== state.user?.username) { keptPanels.clear(); keptFor = state.user?.username; }
     const from = JSON.stringify(seed);
-    const blank = !seed.title && !seed.item_id && !seed.decide_event;
-    const kept = id ? null : blank ? [...keptPanels.values()].at(-1) : keptPanels.get(from);
-    if (kept) return kept({ kind, seed, at });
+    const tied = Boolean(seed.item_id || seed.decide_event);
+    const kept = !id && !fresh && [...keptPanels].reverse().find((panel) => panel.from === from || (!panel.tied && !tied && !seed.title));
+    if (kept) return kept.reopen({ kind, seed, at });
     let event = id ? (state.events || []).find((entry) => Number(entry.id) === Number(id)) : null;
     if (id) {
       const series = await optionalApi(`/api/events/${Number(id)}`);
@@ -111,7 +112,7 @@
     const [, shared] = await Promise.all([loadCategories(), optionalApi("/api/notifications/settings").catch(() => null)]);
     const creating = !event;
     // A task made from an item or a past event stays a task.
-    const switchable = creating && !seed.item_id && !seed.decide_event;
+    const switchable = creating && !tied;
     const editable = creating || event.editable === true;
     const linked = event && event.item_id && (state.allTasks || []).some((task) => task.item_id === event.item_id);
     const base = at ? new Date(`${at.date}T00:00`) : state.agendaDay && creating ? new Date(state.agendaDay) : startOfDay(0);
@@ -266,10 +267,8 @@
       kind = radio.value;
       showKind();
     }));
-    // Saved: nothing comes back, also when the panel was closed before the answer.
     const saved = (message) => {
       delete form.dataset.dirty;
-      if (creating) keptPanels.delete(from);
       dialog.close();
       // The quick line is emptied only while it still says what this panel was opened with.
       if (document.getElementById("quickLineText")?.value.trim() === seed.title) seed.saved?.();
@@ -281,9 +280,8 @@
       form.querySelector("[data-empty]").hidden = false;
       form.querySelector("[data-empty]").onclick = () => {
         delete form.dataset.dirty;
-        keptPanels.delete(from); // "close" is only heard after this click
         dialog.close();
-        openEditor(asked);
+        openEditor({ ...asked, fresh: true });
       };
       document.body.append(dialog);
       removeDialogOnClose(dialog);
@@ -300,12 +298,24 @@
       title.focus();
       title.setSelectionRange(title.value.length, title.value.length);
     };
-    if (creating) dialog.addEventListener("close", () => {
-      keptPanels.delete(from);
-      const written = ["title", "description", "location", "url", "category", "note"].some((name) => form.elements[name].value.trim());
-      if (form.dataset.dirty && written) keptPanels.set(from, reopen); // last, so the next "Nouveau" shows this one
-    });
+    if (seed.typed) form.dataset.dirty = "1";
     let busy = false;
+    let left = false; // closed since the last "Ajouter"
+    const panel = { from, tied, reopen };
+    const keep = () => {
+      if (!creating) return;
+      keptPanels.delete(panel);
+      const written = ["title", "description", "location", "url", "category", "note"].some((name) => form.elements[name].value.trim());
+      // On its way to the server, it is not offered again: the answer would close it on newer words.
+      if (!busy && form.dataset.dirty && written) keptPanels.add(panel);
+    };
+    dialog.addEventListener("close", () => { left = true; keep(); });
+    const answered = () => {
+      busy = false;
+      if (dialog.open) return;
+      keep();
+      if (errorBox.textContent) toast(errorBox.textContent); // refused after the panel was closed
+    };
     const send = async (path, options, message) => {
       if (busy) return;
       busy = true;
@@ -316,7 +326,7 @@
       } catch (failure) {
         errorBox.textContent = failure.message;
       } finally {
-        busy = false;
+        answered();
       }
     };
     form.querySelector("[data-event-task]")?.addEventListener("click", () => { dialog.close(); createTaskFromEvent(event.id); });
@@ -342,9 +352,10 @@
         // Never saved half read: the answer about the words of now comes first.
         if (waiting) return;
         waiting = true;
+        left = false;
         errorBox.textContent = "";
         try { await reader.ready(); } catch (failure) { errorBox.textContent = failure.message; return; } finally { waiting = false; }
-        if (!dialog.open) return; // closed in the meantime
+        if (left || !dialog.open) return; // closed in the meantime, even if opened again
       }
       const text = (name) => String(form.elements[name]?.value || "").trim() || null;
       if (kind === "task") {
@@ -353,7 +364,9 @@
         const day = body.due_date ? formatDate(`${body.due_date}T12:00`, { weekday: "long", dateOnly: true }) : body.due_at ? formatDate(body.due_at, { weekday: "long" }) : "";
         const message = day ? t("Tâche ajoutée : {0}.", [day]) : t("Tâche ajoutée.");
         if (!seed.decide_event) return send("/api/tasks", { method: "POST", body: JSON.stringify(body) }, message);
-        return decideWithTask(seed.decide_event, body, errorBox, () => saved(message));
+        if (busy) return;
+        busy = true;
+        return decideWithTask(seed.decide_event, body, errorBox, () => saved(message)).finally(answered);
       }
       const own = {
         note: text("note"),

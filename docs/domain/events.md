@@ -57,7 +57,9 @@ Le titre d'un nouvel événement est lu comme celui d'une tâche ([tasks.md](tas
 
 - Fermé sans « Ajouter » (clic à côté, Échap, Retour), le panneau garde ce qui y est écrit : le prochain « Nouveau » le
   montre tel qu'il était, avec son type, et « Vider le formulaire ». Un panneau sans texte ne garde rien ; un ajout réussi non plus.
-- Ouvert depuis un élément, un événement passé ou la ligne rapide, il revient aussi quand on repart du même endroit.
+- Un panneau ouvert depuis un élément ou un événement passé ne revient que là, avec son lien. Les autres reviennent au
+  prochain « Nouveau », le dernier fermé d'abord. « Vider le formulaire » donne toujours un panneau vide.
+- Fermé pendant l'enregistrement, il ne revient que si le serveur refuse ; le refus est alors affiché.
 - Ces textes restent dans la page ouverte : la recharger ou changer d'utilisateur les efface.
 - Dans l'Agenda, « Nouveau » et la touche `n` l'ouvrent sur « Événement » ; ailleurs, sur « Tâche ». Un texte gardé revient avec son type.
 - Un clic sur une heure vide de Jour l'ouvre sur « Événement », ce jour, à cette heure, pour une heure. Semaine n'affiche pas

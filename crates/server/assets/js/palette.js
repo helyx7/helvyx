@@ -192,7 +192,7 @@
         .flatMap((kind) => shown.filter((hit) => hit.kind === kind).map((hit) => hitItem(hit, typed)));
       const views = !shows("views") ? [] : PALETTE_VIEWS.filter(([, label]) => matches(label))
         .map(([view, label]) => recordItem(t("Aller à"), { kind: "view", view, label }));
-      const newTask = { group: t("Actions"), label: typed ? t("Nouvelle tâche : « {0} »", [typed]) : t("Nouvelle tâche"), hint: "Action", icon: "add", run: () => openTaskComposer({ title: typed }) };
+      const newTask = { group: t("Actions"), label: typed ? t("Nouvelle tâche : « {0} »", [typed]) : t("Nouvelle tâche"), hint: "Action", icon: "add", run: () => openTaskComposer({ title: typed, typed: true }) };
       const otherActions = [
         { group: t("Actions"), label: t("Nouvelle note"), hint: "Action", icon: "notes", run: async () => { await navigate("notes"); document.getElementById("noteNew")?.click(); } },
         { group: t("Actions"), label: t("Nouvel événement"), hint: "Action", icon: "calendar", run: async () => { await navigate("calendar"); openEventDialog(); } },
@@ -418,7 +418,7 @@
           <dl class="shortcut-list">
             <div><dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>${t("Rechercher ou aller à une page")}</dd></div>
             <div><dt><kbd>/</kbd></dt><dd>${t("Rechercher")}</dd></div>
-            <div><dt><kbd>n</kbd></dt><dd>${t("Nouvelle tâche")}</dd></div>
+            <div><dt><kbd>n</kbd></dt><dd>${t("Nouvelle tâche, ou nouvel événement dans l’Agenda")}</dd></div>
             <div><dt><kbd>Ctrl</kbd> <kbd>R</kbd> ${t("ou")} <kbd>F5</kbd></dt><dd>${t("Synchroniser les sources")}</dd></div>
             <div><dt><kbd>?</kbd></dt><dd>${t("Afficher cette aide")}</dd></div>
             <div><dt><kbd>${t("Échap")}</kbd></dt><dd>${t("Fermer la fenêtre en cours")}</dd></div>

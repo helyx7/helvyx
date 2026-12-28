@@ -247,6 +247,7 @@
     "Liste": "List",
     "Tableau": "Board",
     "Nouvelle tâche": "New task",
+    "Nouvelle tâche, ou nouvel événement dans l’Agenda": "New task, or new event in the Calendar",
     "Filtrer par état": "Filter by state",
     "Terminées": "Done",
     "Retirées": "Removed",
