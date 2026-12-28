@@ -762,6 +762,20 @@ mod tests {
         assert!(items[0].body_md.as_deref().unwrap().contains("Home.md"));
     }
 
+    #[test]
+    fn a_french_server_gives_french_words() {
+        with_lang(Lang::Fr, || {
+            assert_eq!(default_category(), "École");
+            let items = lines(
+                "Home.md",
+                "- [ ] A #due 📅 2099-12-08\n- [ ] B 📅 2099-12-09",
+            );
+            let labels: Vec<_> = items.iter().map(|item| item.labels.clone()).collect();
+            assert_eq!(labels, [["obsidian", "échéance"], ["obsidian", "échéance"]]);
+        });
+        assert_eq!(in_both(default_category), ["School", "École"]);
+    }
+
     fn days(found: &[Deadline]) -> Vec<(String, String)> {
         let day = |d: &Deadline| d.day.map_or("-".into(), |d| d.format("%d.%m").to_string());
         let mut out: Vec<_> = found.iter().map(|d| (day(d), d.key.clone())).collect();
