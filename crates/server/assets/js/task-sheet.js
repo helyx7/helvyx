@@ -179,7 +179,38 @@
       });
       return saving;
     };
-    const saveDue = () => patch(duePatch(form.elements.due_date.value, form.elements.due_time.value));
+    // The browser sends "change" at each digit of a typed date: year 0002, 0020… A typed date or hour is saved when the field
+    // is left, on Enter, or when the sheet closes; a picked one at once.
+    const { due_date: dueDate, due_time: dueTime } = form.elements;
+    const kept = new Map([dueDate, dueTime].map((field) => [field, field.value]));
+    let typing = null; // the field being typed in
+    let typed = false; // it holds a change that is not saved yet
+    const saveDue = () => {
+      typed = false;
+      [dueDate, dueTime].forEach((field) => kept.set(field, field.value));
+      return patch(duePatch(dueDate.value, dueTime.value));
+    };
+    const dueReady = (field) => !field.validity.badInput && (field !== dueDate || !field.value || /^2[01]\d\d-/.test(field.value));
+    const settleDue = () => {
+      const field = typing;
+      if (!field) return;
+      if (!dueReady(field)) {
+        error.textContent = t("Date ou heure incomplète : elle n’est pas enregistrée.");
+        if (sheet.open && document.activeElement === field) return; // Enter, or another window came in front: the user may go on
+        field.value = ""; // half a date shows an empty value: without this, the same value again changes nothing
+        field.value = kept.get(field);
+        typed = false;
+      } else if (typed) saveDue();
+      typing = null;
+    };
+    for (const field of [dueDate, dueTime]) {
+      field.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") settleDue();
+        else if (!["Tab", "Escape", "Shift"].includes(event.key)) typing = field;
+      });
+      field.addEventListener("pointerdown", settleDue);
+      field.addEventListener("focusout", settleDue);
+    }
     const title = form.elements.title;
     form.addEventListener("change", (event) => {
       const field = event.target;
@@ -188,7 +219,8 @@
         if (!value) { error.textContent = t("Le titre ne peut pas être vide."); field.value = task.title; return; }
         if (value !== task.title) patch({ title: value });
       } else if (field.name === "due_date" || field.name === "due_time") {
-        saveDue();
+        if (typing === field) typed = true;
+        else if (dueReady(field)) saveDue();
       } else if (field.name === "priority") {
         patch({ priority: Number(field.value) });
       } else if (field.name === "category") {
@@ -377,6 +409,7 @@
       taskAction(task.id, action, null, "list");
     }));
     sheet.addEventListener("close", async () => {
+      settleDue();
       await saving;
       if (changed) refresh({ quiet: true });
     }, { once: true });

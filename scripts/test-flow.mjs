@@ -5,7 +5,7 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-flow.mjs
 //
 // Throwaway server, database and browser profile. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks another binary.
-// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next runs some parts.
+// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,date runs some parts.
 // SHOTS=/some/folder writes screenshots there.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -319,6 +319,73 @@ try {
     await click("#pageView .review-row .btn-complete");
     await sleep(600);
     check("after a click of the mouse the focus stays away from the next button", !(await focused()).includes("'complete'"), await focused());
+  });
+  // ---------- 5. A date typed by keyboard is saved once, when it is complete ----------
+  await part("date", async () => {
+    const year = new Date().getFullYear() + 1;
+    const sent = () => js(`window.sent.length`);
+    const due = async (id) => { const { due_at } = await read(id); return due_at && new Date(due_at).toLocaleString("sv").slice(0, 16); };
+    const into = async (name) => {
+      await place(`#taskSheet [name="${name}"]`);
+      const [left, middle] = await js(`(() => { const box = document.querySelector('#taskSheet [name="${name}"]').getBoundingClientRect(); return [box.left, box.top + box.height / 2]; })()`);
+      await page.click(left + 20, middle);
+    };
+    const type = async (text) => { for (const key of text) { await page.type(key); await sleep(60); } await sleep(300); };
+    const closed = () => wait("the sheet closed", `!document.querySelector("#taskSheet[open]")`);
+    await open(1440, 900, "tasks");
+    await js(`(() => { window.sent = []; const real = window.fetch; window.fetch = (url, options) => { if (options?.method === "PATCH") window.sent.push(options.body); return real(url, options); }; })()`);
+    const sheet = async (title) => {
+      const id = await add(title);
+      await js(`HelvyxUI.openTaskDetail(${id})`);
+      await wait("the sheet", `document.querySelector("#taskSheet[open] #taskSheetTitle")?.value === ${JSON.stringify(title)}`);
+      await js(`window.sent = []`);
+      return [id, await due(id)];
+    };
+
+    let [id, before] = await sheet("Left");
+    await into("due_date");
+    await type(`0122${year}`);
+    check("nothing is saved while a date is typed", await sent() === 0 && await due(id) === before, await js(`window.sent`));
+    await click("#taskSheetTitle");
+    check("the date is saved once, when the field is left", await until(async () => (await due(id))?.startsWith(`${year}-01-22`), 4000) && await sent() === 1, [await due(id), await js(`window.sent`)]);
+    await into("due_time");
+    await type("1147");
+    const hour = await sent();
+    await click("#taskSheetTitle");
+    check("the hour too", hour === 1 && await until(async () => /(11|23):47$/.test(await due(id)), 4000) && await sent() === 2, [hour, await due(id), await js(`window.sent`)]);
+    // The calendar of the browser cannot be driven here: like it, a change without a key.
+    await js(`(() => { const field = document.querySelector('#taskSheet [name="due_date"]'); field.value = "${year}-03-05"; field.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+    check("a picked date is saved at once", await until(async () => (await due(id)).startsWith(`${year}-03-05`), 4000), await due(id));
+    await page.press("Escape");
+    await closed();
+
+    [id, before] = await sheet("Half");
+    await into("due_date");
+    await type("012220");
+    await page.press("Escape");
+    await closed();
+    await sleep(500);
+    check("closed in the middle of the year: the old date stays", await due(id) === before && await sent() === 0, [await due(id), before, await js(`window.sent`)]);
+
+    [id, before] = await sheet("Back in place");
+    await into("due_date");
+    await type("012220");
+    await click("#taskSheetTitle");
+    const back = await js(`[document.querySelector('#taskSheet [name="due_date"]').value, document.querySelector("#taskSheetError").textContent]`);
+    check("left in the middle: the old date is back, and the sheet says why", back[0] === before.slice(0, 10) && Boolean(back[1]) && await sent() === 0, back);
+    await into("due_date");
+    await type(`0122${year}`);
+    await page.press("Enter");
+    check("Enter saves the date", await until(async () => (await due(id)).startsWith(`${year}-01-22`), 4000) && await sent() === 1, [await due(id), await js(`window.sent`)]);
+    await page.press("Escape");
+    await closed();
+
+    [id, before] = await sheet("Closed");
+    await into("due_date");
+    await type(`0122${year}`);
+    await page.press("Escape");
+    await closed();
+    check("closed on a complete date: it is saved", await until(async () => (await due(id)).startsWith(`${year}-01-22`), 4000) && await sent() === 1, [await due(id), await js(`window.sent`)]);
   });
 } catch (error) {
   console.log(`FAIL ${error.stack}`);
