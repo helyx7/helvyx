@@ -135,12 +135,17 @@ mod tests {
         assert!(holds(&file().await), "the check below can see it");
         assert_eq!(move_out_of_database(&pool, &dir).await.unwrap(), 1);
         // Other tests open sessions all the time: vacuum again until none protects the old row.
-        for attempt in 0.. {
+        // A write transaction of any database of this server does, so the wait is long.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
             sqlx::query("CHECKPOINT").execute(&pool).await.unwrap();
             if !holds(&file().await) {
                 break;
             }
-            assert!(attempt < 50, "a dead row keeps the password");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "a dead row keeps the password"
+            );
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             sqlx::query("VACUUM FULL sources")
                 .execute(&pool)
