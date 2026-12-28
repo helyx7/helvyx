@@ -263,6 +263,8 @@ for line in run:lines() do
 end
 assert(run:close() and #real == 2, "helvyx widget --panel gave no output")
 local today, wrong = real[1], real[2]
+-- The plugin does not read these two; they are part of the output all the same.
+assert(today.state == "late" and wrong.state == "config" and today.date:match("^%u%l+day %d"))
 
 config.url, config.theme = "https://helvyx.example.org", "noir"
 update()
