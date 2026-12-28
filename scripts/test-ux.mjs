@@ -1561,6 +1561,7 @@ try {
           await newPanel();
           same(`the words are back after ${how}`, await words(), typed);
         }
+        if (faults.length) return record(`create-panel-kept-${width}`, { ok: false, faults }); // the rest needs the words back
         same("the button is large enough", await small("#eventDialog [data-empty]"), []);
         await shot(`create-panel-kept-${width}`);
         // Saving an event that exists leaves them alone.
