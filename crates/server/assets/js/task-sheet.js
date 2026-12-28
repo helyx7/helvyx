@@ -160,6 +160,8 @@
     let saving = Promise.resolve();
     let pending = 0;
     let changed = false;
+    const refuse = (message) => { if (sheet.open) error.textContent = message; else toast(message); };
+    // Returns why it was not saved, or nothing.
     const patch = (body, { label = t("Enregistré."), keepalive = false } = {}) => {
       error.textContent = "";
       status.textContent = t("Enregistrement…");
@@ -170,15 +172,18 @@
           if (updated && updated.id) Object.assign(task, updated);
           changed = true;
           if (pending === 1) status.textContent = label;
+          return "";
         } catch (failure) {
           status.textContent = "";
-          error.textContent = failure.message;
+          refuse(failure.message);
+          return failure.message;
         } finally {
           pending -= 1;
         }
       };
-      saving = keepalive ? Promise.all([saving, send()]) : saving.then(send); // a page that goes away cannot wait its turn
-      return saving;
+      const sent = keepalive ? send() : saving.then(send); // a page that goes away cannot wait its turn
+      saving = Promise.all([saving, sent]);
+      return sent;
     };
     // The browser sends "change" at each digit of a typed date: year 0002, 0020… A typed date or hour is saved when the field
     // is left, on Enter, or when the sheet or the page closes; a picked one at once, unless the field was typed in before.
@@ -186,21 +191,23 @@
     const kept = new Map([dueDate, dueTime].map((field) => [field, field.value]));
     let typing = null; // the field being typed in
     let typed = false; // it holds a change that is not saved yet
+    let notSaved = ""; // why the last date was not saved
     let unsaved = 0; // requests that the end of the page would stop
     const saveDue = ({ keepalive = false } = {}) => {
       typed = false;
       [dueDate, dueTime].forEach((field) => kept.set(field, field.value));
-      const saved = patch(duePatch(dueDate.value, dueTime.value), { keepalive });
-      if (keepalive) return;
-      unsaved += 1;
-      saved.then(() => { unsaved -= 1; });
+      if (!keepalive) unsaved += 1;
+      patch(duePatch(dueDate.value, dueTime.value), { keepalive }).then((reason) => {
+        notSaved = reason;
+        if (!keepalive) unsaved -= 1;
+      });
     };
     const dueReady = (field) => !field.validity.badInput && (field !== dueDate || !field.value || /^2[01]\d\d-/.test(field.value));
     const settleDue = ({ keepalive = false } = {}) => {
       const field = typing;
       if (!field) return;
       if (!dueReady(field)) {
-        error.textContent = t("Date ou heure incomplète : elle n’est pas enregistrée.");
+        notSaved = error.textContent = t("Date ou heure incomplète : elle n’est pas enregistrée.");
         if (sheet.open && document.activeElement === field) return; // another window came in front: the user may go on
         field.value = ""; // half a date shows an empty value: without this, the same value again changes nothing
         field.value = kept.get(field);
@@ -380,6 +387,11 @@
     sheet.querySelectorAll("[data-snooze]").forEach((button) => button.addEventListener("click", async () => {
       error.textContent = "";
       await saving; // a date that is saved after the reminder erases it
+      if (notSaved) { // said once: the next press sets the reminder without that date
+        refuse(notSaved);
+        notSaved = "";
+        return;
+      }
       try {
         const updated = await api(`/api/tasks/${task.id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset: button.dataset.snooze }) });
         sheet.close();

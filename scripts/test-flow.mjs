@@ -5,7 +5,7 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-flow.mjs
 //
 // Throwaway server, database and browser profile. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks another binary.
-// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,lead,date runs some parts.
+// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,lead,typing,date runs some parts.
 // SHOTS=/some/folder writes screenshots there.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -410,7 +410,107 @@ try {
     check("an answer that comes late leaves the focus in the field", events.length > 1 && line.join() === "read this,quickLineText", [events, line]);
   });
 
-  // ---------- 6. A date typed by keyboard is saved once, when it is complete ----------
+  // ---------- 6. Words typed while the answers of a refresh travel stay ----------
+  await part("typing", async () => {
+    // Counts what the page draws and the decisions it sends.
+    const watch = () => js(`(() => { window.draws = 0; window.decisions = 0; new MutationObserver(() => { window.draws += 1; }).observe(document.getElementById("pageView"), { childList: true }); const real = window.fetch; window.fetch = (url, options) => { if (/\\/(decide|action)$/.test(url)) window.decisions += 1; return real(url, options); }; })()`);
+    // A refresh from elsewhere starts; `calm` says that it has ended.
+    const sync = () => js(`(() => { window.calm = false; window.draws = 0; HelvyxUI.refresh({ quiet: true }).then(() => { window.calm = true; }); })()`);
+    const calm = async () => { await wait("the end of the refresh", "window.calm"); await sleep(200); };
+    const field = (selector) => js(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return [el?.value, document.activeElement === el, window.draws, window.decisions]; })()`);
+    const year = new Date().getFullYear() + 1;
+    const typeDate = async () => { for (const key of `0122${year}`) { await page.type(key); await sleep(20); } };
+
+    // Archive, then the quick line: the page would be drawn again under the words.
+    await open(1440, 900, "today");
+    await watch();
+    await slow("/api/dashboard", 1200);
+    const archive = `document.querySelector("[data-past-event-id] button[onclick*=archive]").focus()`;
+    await js(archive);
+    await page.press("Tab");
+    await js(archive);
+    const events = await js(`document.querySelectorAll("[data-past-event-id]").length`);
+    await page.press("Enter");
+    await wait("the decision", "window.decisions === 1");
+    await sleep(200); // the refresh that follows is on its way
+    await click("#quickLineText");
+    await page.type("read ");
+    await sleep(1600);
+    await page.type("this ");
+    const line = await field("#quickLineText");
+    check("Today: the words typed during a refresh stay, and Space decides nothing", events > 1 && line.join() === "read this ,true,0,1", [events, line]);
+    await page.press("Tab");
+    check("Today: the refresh comes when the field is left, and the words are still there", await until(async () => (await js(`document.querySelectorAll("[data-past-event-id]").length`)) === events - 1, 5000) && (await field("#quickLineText"))[0] === "read this ", [events, await field("#quickLineText")]);
+    await sleep(300);
+
+    // The date of a "Reschedule" form that is opened meanwhile.
+    await sync();
+    await click("#pageView .review-row [onclick*=toggleReschedule]");
+    await typeDate();
+    await calm();
+    await page.press("Enter");
+    const form = await field("#pageView .review-row .reschedule-form input");
+    check("Today: a date typed in Reschedule during a refresh stays", form[0]?.startsWith(`${year}-01-22`) && form.slice(1).join() === "true,0,1", form);
+    await click("#pageView .review-row [onclick*=toggleReschedule]");
+    check("Today: the refresh comes when the form is closed", await until(() => js("window.draws > 0"), 5000), await js("window.draws"));
+
+    await open(1440, 900, "tasks");
+    await watch();
+    await slow("/api/tasks", 900);
+    await sync();
+    await click("#taskSearch");
+    await page.type("So");
+    await calm();
+    await page.type("on");
+    const search = await field("#taskSearch");
+    check("Tasks: the words of the search stay", search.join() === "Soon,true,0,0", search);
+    await page.press("Tab");
+    await until(() => js("window.draws > 0"), 5000);
+    await sleep(300);
+    await sync();
+    await click("#taskInspector [onclick*=toggleReschedule]");
+    await typeDate();
+    await calm();
+    await page.press("Enter");
+    const pane = await field("#taskInspector .reschedule-form input");
+    check("Tasks: a date typed beside the list during a refresh stays", pane[0]?.startsWith(`${year}-01-22`) && pane.slice(1).join() === "true,0,0", pane);
+    await click("#taskInspector [onclick*=toggleReschedule]");
+    await until(() => js("window.draws > 0"), 5000);
+
+    const id = await add("From the Agenda");
+    await open(1440, 900, "calendar");
+    await watch();
+    await slow("/api/events", 1500);
+    await sync();
+    await js(`HelvyxUI.openTaskDetail(${id})`);
+    await wait("the sheet", `document.querySelector("#taskSheet[open] #taskSheetTitle")?.value === "From the Agenda"`);
+    await place('#taskSheet [name="due_date"]');
+    const [left, middle] = await js(`(() => { const box = document.querySelector('#taskSheet [name="due_date"]').getBoundingClientRect(); return [box.left, box.top + box.height / 2]; })()`);
+    await page.click(left + 20, middle);
+    await typeDate();
+    await calm();
+    const date = await field('#taskSheet [name="due_date"]');
+    check("Agenda: nothing is drawn under a date being typed", date.join() === `${year}-01-22,true,0,0`, date);
+    await page.press("Escape");
+    check("Agenda: the refresh comes when the sheet is closed", await until(() => js("window.draws > 0"), 6000), await js("window.draws"));
+
+    // The user is on another page when the answer to a decision comes: no focus waits for the next drawing of Today.
+    await open(1440, 900, "today");
+    await slow("/decide", 500);
+    await js(archive);
+    await page.press("Tab");
+    await js(archive);
+    await page.press("Enter");
+    await js(`HelvyxUI.navigate("inbox")`);
+    await wait("the answer", `/archived/.test(document.querySelector("#helvyxToast.is-visible .toast-msg")?.textContent)`);
+    await js(`document.activeElement.blur()`);
+    await js(`HelvyxUI.navigate("today")`);
+    await wait("Today", `${view} === "today" && Boolean(document.querySelector("#quickLine"))`);
+    await sleep(500);
+    check("a focus asked before leaving the page is forgotten", !(await focused()).includes("decideEvent"), await focused());
+  });
+
+  // ---------- 7. A date typed by keyboard is saved once, when it is complete ----------
   await part("date", async () => {
     const year = new Date().getFullYear() + 1;
     const sent = () => js(`window.sent.length`);
@@ -494,7 +594,26 @@ try {
     const reminded = await read(id);
     check("a reminder asked after the date stays", Boolean(reminded.remind_at) && (await due(id)).startsWith(`${year}-01-22`), [reminded.remind_at, await due(id)]);
 
+    // The server refuses the date: the reminder waits for another press, and a closed sheet still says it.
+    await open(1440, 900, "tasks");
+    [id, before] = await sheet("Refused late");
+    await js(`(() => { window.reminders = 0; const real = window.fetch; window.fetch = async (url, options) => { if (String(url).endsWith("/action")) window.reminders += 1; return options?.method === "PATCH" ? new Response(JSON.stringify({ error: "Refused by the server" }), { status: 400, headers: { "Content-Type": "application/json" } }) : real(url, options); }; })()`);
+    await into("due_date");
+    await type(`0122${year}`);
+    await page.press("Escape");
+    await closed();
+    check("a date refused after the sheet is closed says so", await until(() => js(`document.querySelector("#helvyxToast.is-visible .toast-msg")?.textContent === "Refused by the server"`), 3000), await js(`document.querySelector("#helvyxToast .toast-msg")?.textContent`));
+    [id, before] = await sheet("Refused");
+    await into("due_date");
+    await type(`0122${year}`);
+    await click('#taskSheet [data-snooze="tomorrow"]');
+    await sleep(700);
+    const stopped = await js(`[Boolean(document.querySelector("#taskSheet[open]")), document.querySelector("#taskSheetError")?.textContent, window.reminders]`);
+    check("a refused date stops the reminder, and says why", stopped.join() === "true,Refused by the server,0", stopped);
+
     // The page goes away while the field still has the focus: first in the middle of the year, then on a complete date.
+    await open(1440, 900, "tasks"); // the real server again
+    await js(`window.sent = []`);
     [id, before] = await sheet("Half gone");
     await into("due_date");
     await type("012220");

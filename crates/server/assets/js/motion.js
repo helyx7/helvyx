@@ -148,10 +148,15 @@
     const short = document.getAnimations().filter((anim) => anim.playState === "running" && Number(anim.effect?.getComputedTiming().endTime) <= 500);
     await Promise.race([Promise.allSettled(short.map((anim) => anim.finished)), new Promise((done) => setTimeout(done, 500))]);
   }
-  // Asked by a page between reading its data and drawing it: does a newer refresh own the page?
+  // Asked by a page between reading its data and drawing it: does a newer refresh own the page, or has the user begun to type
+  // while the answers travelled? A page that is being opened is drawn anyway: the field belongs to the one before.
   async function superseded(seq) {
     if (seq === state.refreshSeq && state.backgroundRefresh) await motionIdle();
-    return seq !== state.refreshSeq;
+    if (seq !== state.refreshSeq) return true;
+    if (!state.quietRefresh || state.pageOpening || !userIsEditing()) return false;
+    state.refreshHeld = seq;
+    state.refreshPending = true; // run once the user is done (flushPendingRefresh)
+    return true;
   }
   // `shell` holds an empty box, `content` gives what goes in it. False when another page took the place in between.
   async function drawInSteps(page, shell, selector, content) {

@@ -96,6 +96,7 @@
     const col = "grid min-w-0 content-start gap-6 max-tablet:contents";
     const foot = "mt-2 flex flex-wrap items-center gap-x-3 gap-y-1";
     const rubric = (id, title, side = "", red = false) => `<header class="panel-header ${red ? "border-0 border-b-3 border-double border-rub" : ""}"><h2 class="panel-title ${red ? "text-rub" : ""}" id="${id}">${title}</h2>${side !== "" ? `<span class="panel-count">${side}</span>` : ""}</header>`;
+    const unsent = document.getElementById("quickLineText")?.value || ""; // words left in the quick line
     page.innerHTML = `<div class="td grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1fr)] grid-rows-[auto_1fr] gap-6 cockpit:grid-cols-4 cockpit:grid-rows-1 tablet:max-wide:grid-rows-none tablet:max-wide:grid-cols-[1fr_1fr] tablet:max-wide:gap-6 max-tablet:flex max-tablet:flex-col max-tablet:gap-4">
       <div class="${col} td-decide row-span-2 cockpit:row-span-1 tablet:max-wide:row-span-1 tablet:max-wide:row-start-2">
         <section class="panel max-tablet:order-2" aria-labelledby="reviewHeading">
@@ -149,6 +150,7 @@
         </section>
       </div>
     </div>`;
+    document.getElementById("quickLineText").value = unsent;
     document.getElementById("quickLine").addEventListener("submit", (event) => {
       event.preventDefault();
       const line = document.getElementById("quickLineText");

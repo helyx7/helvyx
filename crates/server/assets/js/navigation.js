@@ -207,12 +207,17 @@
   // and skipped entirely while the user is typing or has a form open.
   // background: nobody waits for it, so it lets a running movement end before it draws (superseded, in motion.js).
   async function refresh({ quiet = false, background = false } = {}) {
-    if (quiet && !LIVE_VIEWS.includes(state.view) && state.view !== "stats") return;
+    if (quiet && !LIVE_VIEWS.includes(state.view) && state.view !== "stats") {
+      focusNext = null;
+      return;
+    }
     if (quiet && userIsEditing()) {
+      focusNext = null;
       state.refreshPending = true; // run once the user is done (see flushPendingRefresh)
       return;
     }
     state.refreshPending = false;
+    if (!quiet) state.pageOpening = true;
     const seq = ++state.refreshSeq;
     const main = root.querySelector(".app-main");
     let scrollTop = main ? main.scrollTop : 0;
@@ -246,7 +251,8 @@
     };
     try {
       await (loaders[state.view] || viewToday)(seq);
-      if (seq !== state.refreshSeq) return;
+      if (seq !== state.refreshSeq || seq === state.refreshHeld) return;
+      state.pageOpening = false;
       if (!quiet && state.view !== "today") loadTrashCount();
       hidePendingRows();
       if (openDescriptions?.size) {
@@ -263,6 +269,7 @@
       if (quiet) {
         if (!failure.offline && !failure.unauthorized) toast(t("Mise à jour impossible : {0}", [failure.message]));
       } else {
+        state.pageOpening = false;
         renderError(failure);
       }
     } finally {

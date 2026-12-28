@@ -716,7 +716,6 @@
         inView(found)?.focus();
       } : null;
       await refresh({ quiet: true });
-      if (state.refreshPending) focusNext = null; // held back: the user is typing
     };
   }
   // The focus moves on by itself: a key held down must not decide the whole list.

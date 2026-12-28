@@ -34,6 +34,8 @@
     tagList: [],
     apiCaps: {},
     refreshPending: false,
+    refreshHeld: 0, // the last refresh that gave up just before it drew: the user had begun to type
+    pageOpening: false, // a page the user asked for is not drawn yet
     healthProblems: 0, // count from /api/health, drives where Réglages opens
     taskIndex: new Map(), // tasks as last rendered, read by the edit form
     ptrBusy: false,
