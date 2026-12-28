@@ -110,6 +110,17 @@
     return recordItem(HIT_GROUPS[hit.kind], record, extra);
   }
 
+  // A mouse has one wheel: over a row that is too wide it moves the row. At its end the page gets the wheel again.
+  function wheelSideways(row) {
+    row.addEventListener("wheel", (event) => {
+      if (event.deltaX || event.shiftKey || event.ctrlKey) return; // already sideways, or a zoom
+      row.style.scrollSnapType = "none"; // on a narrow screen it would pull a small step back
+      const before = row.scrollLeft;
+      row.scrollLeft += event.deltaY;
+      if (row.scrollLeft !== before) event.preventDefault();
+    }, { passive: false });
+  }
+
   function openPalette() {
     const previous = document.getElementById("palette");
     if (previous?.open) return;
@@ -314,6 +325,7 @@
         limitError.textContent = failure.message;
       }
     };
+    [filters, limitBox.querySelector(".pick-chips")].forEach(wheelSideways);
     limitOpen.addEventListener("click", () => {
       showLimits(limitForm.hidden);
       if (limitForm.hidden) return;

@@ -353,6 +353,8 @@ try {
       await until(() => js(`!document.getElementById("palette")`));
       await js("HelvyxUI.openPalette()");
       await fill("#palette input", "examen");
+      // The answer of the server, not the titles in memory: a list drawn later scrolls the panel and moves the button.
+      const found = await until(async () => await text("#paletteList .palette-label") === "to=null");
       await js(`document.querySelector("[data-limit-open]").click()`);
       await formReady();
       const on = Object.keys(values).length;
@@ -364,7 +366,7 @@ try {
         await js(`document.querySelector("[data-limit-open]").click()`);
         await formReady();
       }
-      await sleep(400); // the window has its place after its entrance motion
+      await js(`Promise.allSettled(document.getElementById("palette").getAnimations({ subtree: true }).filter((motion) => motion.effect.getComputedTiming().iterations !== Infinity).map((motion) => motion.finished)).then(() => true)`); // the window has its place after its entrance motion
       const seen = await js(`(() => {
         const form = document.getElementById("paletteLimits");
         form.scrollTop = form.scrollHeight;
@@ -376,7 +378,7 @@ try {
           screen: box.top >= 0 && box.bottom <= innerHeight, hit: button.contains(top), form: form.clientHeight,
           button: [box.top, box.bottom], panel: [panel.top, panel.bottom] };
       })()`);
-      check(`${width} x ${height} px, ${on} filters: with the form scrolled to its end, « Appliquer » can be touched`, seen.inside && seen.screen && seen.hit, seen);
+      check(`${width} x ${height} px, ${on} filters: with the form scrolled to its end, « Appliquer » can be touched`, found && seen.inside && seen.screen && seen.hit, { found, ...seen });
       await shot(`palette-touch-${width}-${on}`);
     }
   }
