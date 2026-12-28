@@ -373,6 +373,144 @@
     return { tags };
   }
 
+  // ---------- History of a note (#181) ----------
+  const NOTE_KEPT_DAYS = 180; // NOTE_VERSION_DAYS and NOTE_VERSIONS_MAX in crates/core/src/trash.rs
+  const NOTE_KEPT_MAX = 50;
+
+  // Takes its turn in the queue of the saves: what is typed goes first, and no save of this page runs meanwhile. The server
+  // makes a version of the text it replaces. Words typed during the request get a 409 at their save, with the usual choice.
+  function restoreNoteVersion(id, versionId) {
+    const restored = notesUI.inflight.then(async () => {
+      await runNoteSave();
+      if (notesUI.drafts.has(id) || notesUI.tagError) throw new Error(t("Rien n’a été remplacé : ce que tu as écrit n’est pas encore enregistré."));
+      const note = await api(`/api/notes/versions/${versionId}/restore`, { method: "POST" });
+      notesUI.server.set(id, noteBase(note));
+      notesUI.saves.set(id, { at: ++notesUI.clock, note });
+      notesUI.notes = notesUI.notes.map((entry) => (entry.id === id ? withDraft({ ...entry, ...note }) : entry));
+    });
+    notesUI.inflight = restored.catch(() => {}); // the caller says why; the next save runs
+    return restored;
+  }
+
+  // A wait and a failure have their sentence; « Réessayer » starts again.
+  async function fillHistory(box, run) {
+    box.innerHTML = `<p class="panel-description" role="status">${t("Chargement de l’historique…")}</p>`;
+    try {
+      await run();
+    } catch (failure) {
+      box.innerHTML = `<p class="m-0" role="alert">${t("L’historique ne peut pas être lu : {0}", [esc(failure.message)])}</p><button class="btn btn-small" type="button">${t("Réessayer")}</button>`;
+      box.querySelector("button").addEventListener("click", () => { box.focus({ preventScroll: true }); fillHistory(box, run); });
+    }
+  }
+
+  function noteVersionHtml(version, length) {
+    const more = version.chars - length;
+    const size = plural(Math.abs(more), "caractère");
+    const when = esc(formatDate(version.saved_at));
+    return `<details class="note-version" data-version="${Number(version.id)}">
+      <summary><time datetime="${esc(version.saved_at)}">${version.deleted ? t("Supprimé le {0}", [when]) : t("Remplacé le {0}", [when])}</time><span>${more ? (more > 0 ? t("{0} de plus", [size]) : t("{0} de moins", [size])) : t("Même longueur")}</span></summary>
+      <div class="note-version-text" tabindex="-1"></div>
+    </details>`;
+  }
+
+  const oldNoteHtml = (version) => `<p class="m-0"><span class="tag">${t("Ancien texte, lecture seule")}</span></p>
+    <h3>${esc(noteTitle(version.title))}</h3>
+    <p class="note-old" tabindex="0" role="group" aria-label="${t("Ancien texte, lecture seule")}">${esc(version.body_md || t("Note vide"))}</p>
+    ${version.category || version.tags !== "[]" ? `<p class="note-version-tags">${[version.category, ...noteTags(version)].filter(Boolean).map((name) => `<span class="tag">${esc(name)}</span>`).join("")}</p>` : ""}
+    <p class="field-hint">${t("Le texte actuel ne se perd pas : il devient une version.")}</p>
+    <div class="notes-details-actions"><button class="btn btn-small" type="button" data-restore>${t("Restaurer|note")}</button><button class="btn btn-small btn-danger" type="button" data-purge>${t("Supprimer définitivement")}</button></div>`;
+
+  function openNoteHistory(id) {
+    const held = () => notesUI.notes.find((note) => note.id === id);
+    const name = noteTitle(held()?.title);
+    const dialog = document.createElement("dialog");
+    dialog.className = "note-history";
+    dialog.setAttribute("aria-labelledby", "noteHistoryTitle");
+    dialog.innerHTML = `<div class="dialog-panel">
+      <header class="dialog-head"><div><h2 id="noteHistoryTitle">${t("Historique de « {0} »", [esc(name)])}</h2><p>${t("Les anciens textes restent {0} jours, {1} au plus. Leur longueur est comparée au texte actuel.", [NOTE_KEPT_DAYS, NOTE_KEPT_MAX])}</p></div>
+        <button class="btn btn-icon btn-quiet" type="button" data-close aria-label="${t("Fermer")}">${icons.close}<span>${t("Fermer")}</span></button></header>
+      <div class="dialog-body" tabindex="-1"></div>
+      <footer class="dialog-footer" hidden><button class="btn btn-small btn-danger" type="button" data-purge-all>${t("Supprimer tout l’historique")}</button></footer>
+    </div>`;
+    const body = dialog.querySelector(".dialog-body");
+    const footer = dialog.querySelector(".dialog-footer");
+    let versions = [];
+    const load = () => fillHistory(body, async () => {
+      footer.hidden = true;
+      await flushNoteSave();
+      versions = await api(`/api/notes/${id}/versions`);
+      const length = [...(held()?.body_md || "")].length; // the server counts characters, not UTF-16 units
+      body.innerHTML = versions.map((version) => noteVersionHtml(version, length)).join("")
+        || emptyHtml(t("Pas encore d’ancien texte"), t("Quand tu modifies cette note, le texte d’avant arrive ici."));
+      footer.hidden = !versions.length;
+    });
+    // One action at a time; the button keeps the focus while the server answers.
+    let busy = false;
+    const act = async (run) => {
+      if (busy) return;
+      busy = true;
+      try {
+        await run();
+      } catch (failure) {
+        const gone = failure.status === 404; // meanwhile, from another tab
+        toast(gone ? t("Cet ancien texte n’existe plus.") : failure.message);
+        if (gone) await load();
+      } finally { busy = false; }
+    };
+    const show = () => {
+      if (!dialog.isConnected) document.body.appendChild(dialog);
+      removeDialogOnClose(dialog);
+      dialog.showModal();
+    };
+    let asking = false;
+    const purge = (button, path, question) => act(async () => {
+      asking = true; // one dialog at a time (motion.js): the question closes the history, which then comes back as it was
+      const yes = await confirmDialog({ ...question, confirmLabel: t("Supprimer définitivement") });
+      asking = false;
+      show();
+      button.focus();
+      if (!yes) return;
+      await api(path, { method: "DELETE" });
+      toast(t("Supprimé définitivement."));
+      await load();
+      (body.querySelector("summary") || dialog.querySelector("[data-close]")).focus();
+    });
+    body.addEventListener("toggle", ({ target }) => {
+      if (!target.open || target.dataset.read) return;
+      target.dataset.read = "true";
+      const box = target.querySelector(".note-version-text");
+      fillHistory(box, async () => { box.innerHTML = oldNoteHtml(await api(`/api/notes/versions/${target.dataset.version}`)); });
+    }, true); // this event does not bubble
+    dialog.addEventListener("click", ({ target }) => {
+      if (target === dialog || target.closest("[data-close]")) return dialog.close();
+      const version = versions.find((entry) => entry.id === Number(target.closest("[data-version]")?.dataset.version));
+      if (target.closest("[data-restore]")) act(async () => {
+        await restoreNoteVersion(id, version.id);
+        toast(t("L’ancien texte est de retour. Celui d’avant est devenu une version."));
+        dialog.close();
+        if (!document.getElementById("knowledgeView")) return;
+        if (notesUI.active === id && !notesUI.drafts.has(id)) notesUI.paint(id);
+        notesUI.reload().catch(() => {}); // the banner says when the server is away
+      });
+      else if (target.closest("[data-purge]")) purge(target, `/api/notes/versions/${version.id}`, {
+        title: t("Supprimer définitivement cet ancien texte ?"),
+        message: t("« {0} », {1}. La note et ses autres versions restent.", [noteTitle(version.title), formatDate(version.saved_at)]),
+      });
+      else if (target.closest("[data-purge-all]")) purge(target, `/api/notes/${id}/versions`, {
+        title: t("Supprimer définitivement l’historique de « {0} » ?", [name]),
+        message: t("Ce qui part : {0}. La note garde son texte actuel.", [plural(versions.length, "ancien texte", "anciens textes")]),
+      });
+    });
+    dialog.addEventListener("close", () => {
+      if (asking) return;
+      // By name: after a restore or a question, the button that opened this is no longer the one the browser remembers.
+      if (!document.querySelector("dialog[open]")) document.getElementById("noteHistory")?.focus({ preventScroll: true });
+      freshenNotes(); // an open dialog holds back what other tabs changed
+    });
+    show();
+    load();
+  }
+
   async function renderNotePreview(body) {
     const target = document.getElementById("notePreview");
     if (!target) return;
