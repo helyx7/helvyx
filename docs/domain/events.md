@@ -41,6 +41,14 @@ ou `BYMONTHDAY` doit l'avoir.
   d'UID `<UID>#<instant d'origine>` ; mettre la série à la corbeille, l'archiver ou la
   restaurer l'emporte aussi.
 
+## Ajout rapide
+
+Le titre d'un nouvel événement est lu comme celui d'une tâche ([tasks.md](tasks.md#ajout-rapide)).
+
+- Une plage d'heures fait passer le panneau de « Tâche » à « Événement », avec les deux heures, sauf si le type ou
+  un autre champ a été choisi à la main. Une fin plus tôt que le début, à partir de 18 h, est le lendemain.
+- Un événement n'a ni priorité ni étiquette : `!2` et `#mot` sont retirés du titre et ne sont pas gardés.
+
 ## Chevauchement
 
 `GET /api/events` marque `conflict = true` deux événements avec une heure qui partagent du temps. L'autre

@@ -27,7 +27,7 @@ jobs:
       - run: bash scripts/test-install-key.sh
       - run: bash scripts/test-install-log.sh
 
-  # The web page without a browser: compiled CSS up to date, searches, quick add dates. Uses the Node of the runner.
+  # The web page without a browser: compiled CSS up to date, searches. Uses the Node of the runner.
   web:
     runs-on: ubuntu-latest
     steps:
@@ -37,7 +37,6 @@ jobs:
       - run: node scripts/test-i18n.mjs
       - run: node scripts/test-pr-rules.mjs
       - run: node scripts/test-filters.mjs
-      - run: node scripts/test-quick-add.mjs
       - run: node scripts/test-spacing.mjs
       - run: bash scripts/test-verify-pr.sh
       - run: bash scripts/test-release.sh

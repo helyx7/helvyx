@@ -148,6 +148,17 @@ Règle JSON dans `tasks.recurrence` (`crates/core/src/recurrence.rs`) : `daily`,
   d'un mois court, puis revient au 31.
 - Rouvrir l'ancienne tâche ne supprime pas la nouvelle.
 
+## Ajout rapide
+
+Le titre est lu comme une phrase, en français ou en anglais, par un seul code : `crates/server/src/quick_add.rs`.
+`POST /api/quick-add/preview` dit comment il se lit, sans rien enregistrer ; `POST /api/quick-add` enregistre.
+Les dates sont celles de `calendar.timezone`. Phrases et résultats attendus : `scripts/quick-add-cases.json`.
+
+- Une plage d'heures (« 14h-16h ») donne un événement ([events.md](events.md#ajout-rapide)), tout le reste une tâche.
+- `!1`, `!!`, « urgent » et un « ! » seul : très importante ; `!2` : importante ; `!3` : basse. `#mot` : étiquette.
+- Une date qui n'existe pas (« 31 février ») reste dans le titre : la tâche n'a ni date, ni heure, ni répétition.
+- Dans le panneau, ce qui est choisi à la main gagne sur le titre. Ajouter attend que le titre du moment soit lu.
+
 ## Notifications d'une tâche
 
 Seules les tâches `open` reçoivent les rappels automatiques (`lead_days`, 7, 3 et 1 jours par défaut ; jour même,

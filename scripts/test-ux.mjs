@@ -1160,7 +1160,14 @@ try {
   // ---------- one panel for events and tasks, tasks in the Agenda, settings of each kind ----------
   if (!only || only === "create-panel") {
     const press = (selector) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el?.click(); return Boolean(el); })()`);
-    const put = (values) => evaluate(`(() => { const form = document.querySelector("#eventDialog form"); for (const [name, value] of Object.entries(${JSON.stringify(values)})) { const field = form.elements[name]; field.value = value; field.dispatchEvent(new Event("input", { bubbles: true })); } })()`);
+    const type = (values) => evaluate(`(() => { const form = document.querySelector("#eventDialog form"); for (const [name, value] of Object.entries(${JSON.stringify(values)})) { const field = form.elements[name]; field.value = value; field.dispatchEvent(new Event("input", { bubbles: true })); } })()`);
+    // The server reads the title: its answer is waited for.
+    const answers = () => evaluate(`performance.getEntriesByType("resource").filter((entry) => entry.name.endsWith("/api/quick-add/preview")).length`);
+    const put = async (values) => {
+      const before = await answers();
+      await type(values);
+      if (values.title) { await until(`performance.getEntriesByType("resource").filter((entry) => entry.name.endsWith("/api/quick-add/preview")).length > ${before}`); await sleep(100); }
+    };
     const read = (...names) => evaluate(`(() => { const form = document.querySelector("#eventDialog form"); return ${JSON.stringify(names)}.map((name) => form.elements[name].value); })()`);
     const chips = () => evaluate(`[...document.querySelectorAll('#eventDialog [data-reminder][aria-pressed="true"]')].map((chip) => chip.innerText.trim()).join(", ")`);
     const small = (scope) => evaluate(`[...document.querySelectorAll(${JSON.stringify(scope)})].filter((el) => { const r = el.getBoundingClientRect(); return r.width && (r.height < 43.5 || r.width < 43.5); }).map((el) => el.outerHTML.slice(0, 90))`);
@@ -1258,6 +1265,8 @@ try {
         same("the duration picked by hand wins", await when(), [later, "12:30", later, "14:30"]);
         // Typed as a task, saved as an event, and the title is read again after the switch.
         await openNew();
+        await put({ title: `Visite ${width}a #labo !2 demain` });
+        same("no level and no tag shown for an event", /labo|Importante/.test(await preview()), false);
         await press('#eventDialog [name="kind"][value="task"]');
         await put({ title: `Bascule ${width}a demain de 12h30 à 15h` });
         await press('#eventDialog [name="kind"][value="event"]');
@@ -1268,6 +1277,88 @@ try {
         await put({ title: `Sport ${width}a du lundi au vendredi 18h` });
         await enter();
         same("repeat read", (await saved(`Sport ${width}a`))?.[2], "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
+
+        // The answers of the server come late: each one waits as long as the page says, for its own words.
+        const slow = (rules) => evaluate(`(() => { window.askFetch ||= window.fetch; window.asked = []; window.fetch = async (url, options) => {
+          if (!String(url).endsWith("/api/quick-add/preview")) return askFetch(url, options);
+          const { text } = JSON.parse(options.body);
+          const answer = await askFetch(url, options);
+          await new Promise((done) => setTimeout(done, (${JSON.stringify(rules)}).find(([words]) => text.includes(words))[1]));
+          asked.push(text);
+          return answer;
+        }; })()`);
+        const openTask = async () => { await go(`${BASE}/?view=calendar`); await evaluate("HelvyxUI.openTaskComposer()"); await until('document.querySelector("#eventDialog[open]")'); };
+        const shownKind = () => evaluate(`[document.querySelector("#eventDialog").dataset.kind, document.querySelector('#eventDialog [name="kind"]:checked').value].join()`);
+        const taskNamed = async (title) => (await get("/api/tasks?view=all")).find((task) => task.title === title);
+        const drop = async (task) => { if (task) await evaluate(`fetch("/api/tasks/${task.id}", { method: "DELETE" }).then(() => 0)`); };
+        await openTask(); await slow([["", 1200]]);
+        for (const words of ["Vite", `Vite ${width}`, `Vite ${width} dem`, `Vite ${width} demain`]) { await type({ title: words }); await sleep(30); }
+        await enter(); await enter();
+        same("Enter waits for the answer", [await evaluate(`document.querySelector("#eventDialog").open`), Boolean(await taskNamed(`Vite ${width} demain`))], [true, false]);
+        await until('!document.querySelector("#eventDialog[open]")');
+        const quick = (await get("/api/tasks?view=all")).filter((task) => task.title.startsWith("Vite"));
+        same("fast typing then Enter", [quick.map((task) => task.title), await evaluate(`new Date(${JSON.stringify(quick[0]?.due_at)}).toDateString() === new Date("${tomorrow}T12:00").toDateString()`), await evaluate("asked.length")], [[`Vite ${width}`], true, 1]);
+        for (const task of quick) await drop(task);
+        // An older answer that arrives last changes nothing.
+        await openTask(); await slow([["demain", 1500], ["dans 3 jours", 50]]);
+        await type({ title: `Tard ${width} demain` }); await sleep(400);
+        await type({ title: `Tard ${width} dans 3 jours` });
+        await until("asked.length === 1");
+        await sleep(100);
+        same("the newer answer", await read("due_date"), [later]);
+        await until("asked.length === 2"); await sleep(100);
+        same("the older answer changes nothing", [await evaluate("asked"), await read("title", "due_date")], [[`Tard ${width} dans 3 jours`, `Tard ${width} demain`], [`Tard ${width} dans 3 jours`, later]]);
+        // Picked by hand while the answer is on its way, then more typing.
+        await openTask(); await slow([["", 700]]);
+        await type({ title: `Main ${width} demain 9h !1` }); await sleep(300);
+        await type({ due_date: "2031-05-06" });
+        await until("asked.length === 1"); await sleep(100);
+        same("a late answer leaves the date picked by hand", await read("due_date", "due_time"), ["2031-05-06", ""]);
+        await type({ title: `Main ${width} demain 9h !1 encore` });
+        await until("asked.length === 2"); await sleep(100);
+        same("so does more typing", [await read("due_date", "due_time"), await evaluate(`document.querySelector('#eventDialog [name="priority"]:checked').value`)], [["2031-05-06", ""], "3"]);
+        // A range of hours is an event, back to a task without it; never against a choice made by hand.
+        await openTask(); await slow([["", 0]]);
+        await put({ title: `Plage ${width}a demain 14h-16h` });
+        same("a range is an event", [await shownKind(), await when()], ["event,event", [tomorrow, "14:00", tomorrow, "16:00"]]);
+        await shot(`create-panel-range-${width}`);
+        await put({ title: `Plage ${width}a demain 14h` });
+        same("no range, a task again", [await shownKind(), await read("due_date", "due_time")], ["task,task", [tomorrow, "14:00"]]);
+        await press('#eventDialog [name="kind"][value="event"]'); await press('#eventDialog [name="kind"][value="task"]');
+        await put({ title: `Plage ${width}a demain 14h-16h` });
+        same("Task chosen by hand stays", [await shownKind(), await read("due_date", "due_time")], ["task,task", [tomorrow, "14:00"]]);
+        await openTask();
+        await type({ description: "À la main" });
+        await put({ title: `Plage ${width}a demain 14h-16h` });
+        same("another field typed by hand: the type stays", await shownKind(), "task,task");
+        await openTask();
+        await type({ title: `Plage ${width}a demain 14h-16h` });
+        await enter();
+        same("a range saved at once with Enter", await saved(`Plage ${width}a`), [`${number(tomorrow)} 14 0`, `${number(tomorrow)} 16 0`, ""]);
+        // Closed while Enter waits: nothing is saved.
+        await openTask(); await slow([["", 600]]);
+        await type({ title: `Fermé ${width}` }); await enter();
+        await evaluate(`document.querySelector("#eventDialog").close()`); await sleep(1000);
+        same("closed while waiting", Boolean(await taskNamed(`Fermé ${width}`)), false);
+        // No server: the words stay and the panel says it, then saves once the server is back.
+        await openTask();
+        const before = refused; refused = /\b401\b|ERR_INTERNET_DISCONNECTED/; // cut on purpose
+        const offline = (cut) => send("Network.emulateNetworkConditions", { offline: cut, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+        await offline(true);
+        try {
+          await type({ title: `Coupé ${width} demain`, description: "Reste" });
+          await until(`document.querySelector("#quickPreview .form-error")?.textContent.startsWith("Le serveur Helvyx ne répond pas")`);
+          await enter();
+          await until(`document.querySelector("#editorError").textContent.startsWith("Le serveur Helvyx ne répond pas")`);
+          same("nothing typed is lost", [await evaluate(`document.querySelector("#eventDialog").open`), await read("title", "description")], [true, [`Coupé ${width} demain`, "Reste"]]);
+          await shot(`create-panel-offline-${width}`);
+        } finally { await offline(false); }
+        await sleep(200); refused = before;
+        await enter();
+        await until('!document.querySelector("#eventDialog[open]")');
+        const back = await taskNamed(`Coupé ${width}`);
+        same("saved once the server is back", back?.description, "Reste");
+        await drop(back);
         const hub = (await get("/api/categories")).map((category) => category.name);
         await openNew();
         same("categories of the hub only", (await evaluate(`[...document.querySelectorAll("#eventDialog [data-category]")].map((chip) => chip.dataset.category)`)).filter((name) => !hub.includes(name)), []);

@@ -167,7 +167,6 @@ helvyx notify history         # last 20 notifications
 ```bash
 ./scripts/test-db.sh start         # throwaway PostgreSQL (Docker), needed by cargo test
 cargo test --workspace            # Rust unit & integration tests (PG 17/18)
-node scripts/test-quick-add.mjs   # quick add, no browser
 cargo build -p helvyx-cli         # needed by test-ux.mjs, with Chromium installed
 node scripts/test-ux.mjs          # pages in Chromium, throwaway server
 node scripts/test-styles.mjs      # both styles on every page and width

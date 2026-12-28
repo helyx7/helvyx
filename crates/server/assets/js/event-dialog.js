@@ -210,8 +210,19 @@
     const noteTab = bindEventNote(form);
     const span = editable ? bindEventSpan(form, sharedWords) : null;
     const links = event ? void bindEventLinks(dialog, event) : seed.decide_event ? { notes: [], docs: [] } : bindNewLinks(dialog);
-    const task = creating ? bindTaskFields(form, seed) : null;
-    const timed = creating ? bindEventTitle(form, span) : null;
+    const said = () => reader.said();
+    const task = creating ? bindTaskFields(form, seed, said) : null;
+    const timed = creating ? bindEventTitle(form, span, said) : null;
+    // A range of hours is an event, until the type or another field is picked by hand. A task made from an event has its day already.
+    const opened = kind;
+    let settled = !switchable || Boolean(seed.due_at);
+    const settle = (picked) => { if (picked.target !== form.elements.title && (picked.type !== "click" || picked.target.closest("[data-due-target] button, [data-duration]"))) settled = true; };
+    if (switchable) for (const type of ["input", "change", "click"]) form.addEventListener(type, settle);
+    const unread = (failure) => { form.querySelector("#quickPreview").innerHTML = `<span class="form-error" role="alert">${esc(failure.message)}</span>`; };
+    const reader = creating ? titleReader(form.elements.title, () => {
+      if (!settled) kind = said().kind === "event" ? "event" : opened;
+      showKind();
+    }, unread) : null;
     // Enter in the title saves. While an input method composes, Enter belongs to it; held down since the quick line, it is not a second one.
     if (creating) form.addEventListener("keydown", (key) => {
       if (key.key !== "Enter" || key.target !== form.elements.title || key.ctrlKey || key.metaKey) return;
@@ -229,13 +240,14 @@
     // Both types stay in the form: what one of them hides keeps its value until the panel closes.
     const showKind = () => {
       dialog.dataset.kind = kind;
+      form.querySelectorAll('[name="kind"]').forEach((radio) => { radio.checked = radio.value === kind; });
       form.querySelectorAll("[data-only]").forEach((part) => { part.hidden = part.dataset.only !== kind; });
       form.elements.title.placeholder = kind === "task" ? t("Ex. rapport lundi 14h !2 #stage") : t("Ex. Révision avec Léa");
       form.querySelector("[data-submit-label]").textContent = kind === "task" ? t("Ajouter la tâche") : t("Ajouter l’événement");
       task.update();
       timed.update();
     };
-    if (creating) showKind();
+    if (creating) { showKind(); reader.ready().catch(unread); }
     form.querySelectorAll('[name="kind"]').forEach((radio) => radio.addEventListener("change", () => {
       errorBox.textContent = "";
       // Only what was picked by hand crosses over: each type reads the rest in the title.
@@ -277,8 +289,17 @@
         errorBox.textContent = failure.message;
       }
     });
-    form.addEventListener("submit", (submitEvent) => {
+    let waiting = false;
+    form.addEventListener("submit", async (submitEvent) => {
       submitEvent.preventDefault();
+      if (creating) {
+        // Never saved half read: the answer about the words of now comes first.
+        if (waiting) return;
+        waiting = true;
+        errorBox.textContent = "";
+        try { await reader.ready(); } catch (failure) { errorBox.textContent = failure.message; return; } finally { waiting = false; }
+        if (!dialog.open) return; // closed in the meantime
+      }
       const text = (name) => String(form.elements[name]?.value || "").trim() || null;
       if (kind === "task") {
         const body = task.body(links);
@@ -398,14 +419,14 @@
       },
       // What the title says, for all that was not picked by hand; back to the first values once the title says nothing.
       read: (said) => {
-        const time = said.due && said.hasTime ? timeInputValue(said.due) : "";
+        const time = said.time || "";
         // An hour alone keeps the day shown in the calendar; today, a past hour is tomorrow's, as for a task.
-        if (!picked.has("day")) date.value = said.due && (said.hasDay || initial.date === isoDate(new Date())) ? isoDate(said.due) : initial.date;
-        if (!picked.size && !length) setWhole(Boolean(said.due) && !time);
+        if (!picked.has("day")) date.value = said.date && (said.day_named || initial.date === isoDate(new Date())) ? said.date : initial.date;
+        if (!picked.size && !length) setWhole(Boolean(said.date) && !time);
         else if (!picked.has("whole") && time) setWhole(false);
         if (!picked.has("start")) start.value = time || initial.start;
         if (!picked.has("end")) {
-          if (said.end && start.value === time && !length) { end.value = said.end; follows = true; }
+          if (said.end_time && start.value === time && !length) { end.value = said.end_time; follows = true; }
           else if (!picked.has("start")) lasting(length || 60);
         }
         moved();
@@ -424,22 +445,21 @@
   }
 
   // The task side of the panel: the title is read as a sentence, and what the user picks by hand wins over it.
-  function bindTaskFields(form, seed) {
-    const { title, due_date: date, due_time: time, category } = form.elements;
+  function bindTaskFields(form, seed, said) {
+    const { due_date: date, due_time: time, category } = form.elements;
     const touched = new Set(seed.due_at ? ["due"] : []);
     const preview = form.querySelector("#quickPreview");
     const update = () => {
-      const parsed = parseQuickTask(title.value);
+      const parsed = said();
       if (form.closest("dialog").dataset.kind !== "task") return parsed;
       if (!touched.has("due")) {
-        date.value = parsed.due ? dateInputValue(parsed.due) : "";
-        time.value = parsed.due && parsed.hasTime ? timeInputValue(parsed.due) : "";
+        date.value = parsed.date || "";
+        time.value = parsed.time || "";
       }
       if (!touched.has("priority")) form.querySelector(`[name="priority"][value="${parsed.priority ?? 0}"]`).checked = true;
-      preview.innerHTML = `${title.value.trim() ? quickPreview(parsed, null) : ""}${parsed.impossible && !touched.has("due") ? `<span class="form-error">${t("« {0} » n’existe pas. La tâche sera ajoutée sans date.", [esc(parsed.impossible)])}</span>` : ""}`;
+      preview.innerHTML = `${parsed.text.trim() ? quickPreview({ ...parsed, date: date.value, time: time.value }, null) : ""}${parsed.impossible && !touched.has("due") ? `<span class="form-error">${t("« {0} » n’existe pas. La tâche sera ajoutée sans date.", [esc(parsed.impossible)])}</span>` : ""}`;
       return parsed;
     };
-    title.addEventListener("input", update);
     for (const field of [date, time]) field.addEventListener("input", () => { touched.add("due"); update(); });
     form.querySelectorAll('[name="priority"]').forEach((radio) => radio.addEventListener("change", () => touched.add("priority")));
     form.querySelectorAll('[data-due-target="composer"] button').forEach((button) => button.addEventListener("click", () => {
@@ -472,9 +492,8 @@
     };
   }
 
-  // The event side of the same title: day, hours and repeat. What the user picks by hand wins over it.
-  function bindEventTitle(form, span) {
-    const { title } = form.elements;
+  // The event side of the same title: day, hours and repeat; an event has no level and no tag. What the user picks by hand wins over it.
+  function bindEventTitle(form, span, reading) {
     const preview = form.querySelector("#quickPreview");
     const other = form.querySelector("[data-other-repeat]");
     const repeats = [...form.querySelectorAll('[name="rrule"]')];
@@ -484,15 +503,15 @@
     const paint = () => {
       if (!said || !shown()) return;
       const { date, time, end } = span.get();
-      const chips = quickPreview({ ...said, due: date ? new Date(`${date}T${time || "12:00"}`) : null, hasTime: Boolean(time), until: end && timeLabel(`${date}T${end}`), recurrence: repeatPicked ? null : said.recurrence }, null);
-      preview.innerHTML = `${title.value.trim() ? chips : ""}${said.impossible ? `<span class="form-error">${t("« {0} » n’existe pas. Choisis la date plus bas.", [esc(said.impossible)])}</span>` : ""}`;
+      const chips = quickPreview({ ...said, priority: null, tags: [], date, time, until: end && timeLabel(`${date}T${end}`), recurrence: repeatPicked ? null : said.recurrence }, null);
+      preview.innerHTML = `${said.text.trim() ? chips : ""}${said.impossible ? `<span class="form-error">${t("« {0} » n’existe pas. Choisis la date plus bas.", [esc(said.impossible)])}</span>` : ""}`;
     };
     const update = () => {
-      said = parseQuickTask(title.value, new Date(), true);
+      said = reading();
       if (!shown()) return said;
       span.read(said);
       if (!repeatPicked) {
-        const rule = said.recurrence ? eventRule(said.recurrence, said.due) : "";
+        const rule = said.recurrence ? eventRule(said.recurrence, new Date(`${said.date}T12:00`)) : "";
         const known = repeats.find((radio) => radio.value === rule && !other.contains(radio));
         other.hidden = Boolean(known);
         if (!known) other.control.value = rule;
@@ -501,7 +520,6 @@
       paint();
       return said;
     };
-    title.addEventListener("input", update);
     repeats.forEach((radio) => radio.addEventListener("change", () => { repeatPicked = true; }));
     for (const type of ["input", "change", "click"]) form.addEventListener(type, paint); // after a pick by hand
     return { update };

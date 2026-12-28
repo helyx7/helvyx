@@ -320,6 +320,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/items/{id}", get(get_item).patch(patch_item))
         .route("/api/events", get(events::list).post(events::create))
         .route("/api/quick-add", post(quick_add::create))
+        .route("/api/quick-add/preview", post(quick_add::preview))
         .route("/api/events/past", get(events::past))
         .route("/api/events/past/decide-all", post(events::decide_all))
         .route("/api/events/{id}/decide", post(events::decide))
