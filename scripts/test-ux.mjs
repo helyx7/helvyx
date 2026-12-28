@@ -1157,6 +1157,19 @@ try {
     }
   }
 
+  // A synced event without a category: the sentence is in one language.
+  if (!only || only === "event-form") await step("event-form-synced", async () => {
+    await login(); await evaluate(`localStorage.setItem("helvyx-lang", "en")`); await go(`${BASE}/?view=calendar`);
+    sql("UPDATE events SET category = NULL WHERE uid = 'e1'");
+    await evaluate(`fetch("/api/events?from=" + new Date(Date.now() - 864e5).toISOString() + "&to=" + new Date(Date.now() + 2 * 864e5).toISOString()).then((r) => r.json()).then((list) => HelvyxUI.openEventDialog(list.find((event) => event.title === "Cours réseau").id))`);
+    await until('document.querySelector("#eventDialog[open]")');
+    const says = await evaluate(`document.querySelector("#eventDialog .field-hint").textContent`);
+    await evaluate(`document.querySelector("#eventDialog").close()`);
+    sql("UPDATE events SET category = 'Études' WHERE uid = 'e1'");
+    await evaluate(`localStorage.setItem("helvyx-lang", "fr")`);
+    record("event-form-synced", { ok: says.includes("(calendar)") && !says.includes("calendrier"), says });
+  });
+
   // ---------- one panel for events and tasks, tasks in the Agenda, settings of each kind ----------
   if (!only || only === "create-panel") {
     const press = (selector) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el?.click(); return Boolean(el); })()`);

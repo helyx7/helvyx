@@ -450,6 +450,7 @@
     "Ex. Révision avec Léa": "E.g. Study with Léa",
     "Ajouter la tâche": "Add the task",
     "Vider le formulaire": "Clear the form",
+    "calendrier": "calendar",
     "Ajouter l’événement": "Add the event",
     "Événement de nouveau visible.": "Event visible again.",
     "Événement masqué. Tu peux le réafficher depuis l’agenda.": "Event hidden. You can show it again from the calendar.",

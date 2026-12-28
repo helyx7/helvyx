@@ -140,7 +140,7 @@
         : `<h2 class="sheet-title" id="eventDialogTitle">${esc(event.title)}</h2>`,
       body: `
         ${typeSwitch}
-        ${editable ? "" : `<p class="field-hint">${t("Synchronisé ({0}) : la source reste la référence. Tu peux le masquer, l’annoter, choisir des rappels et une couleur.", [esc(event.category || "calendrier")])}</p>`}
+        ${editable ? "" : `<p class="field-hint">${t("Synchronisé ({0}) : la source reste la référence. Tu peux le masquer, l’annoter, choisir des rappels et une couleur.", [esc(event.category || t("calendrier"))])}</p>`}
         ${creating ? `<section class="sheet-section">
           <div class="quick-preview" id="quickPreview"></div>
           <p class="field-hint" data-only="event">${t("Écris librement dans le titre : « demain », « lundi de 14h à 16h ».")}</p>
