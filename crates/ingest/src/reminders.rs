@@ -125,23 +125,35 @@ fn still_true() -> String {
 /// its key), and the pass rewrites a « Rappeler 10 min ».
 async fn drop_outdated(pool: &PgPool) -> Result<()> {
     let still_true = still_true();
-    // `asked` is read by the DELETE, so the task is locked before its push: the order of a snooze.
+    let mut tx = pool.begin().await?;
+    // The tasks to give a time back to, before their pushes: the order of a snooze. The next statement then
+    // sees what the user has just saved, a cancelled reminder too.
+    let locked: Vec<i64> = sqlx::query_scalar(&format!(
+        "SELECT id FROM tasks WHERE id IN (
+             SELECT task_id FROM notifications n
+             WHERE status = 'pending' AND dedupe_key LIKE 'task:%:remind:%' AND NOT ({still_true}))
+         ORDER BY id FOR NO KEY UPDATE"
+    ))
+    .fetch_all(&mut *tx)
+    .await?;
+    // A « Me rappeler » outdated since then waits for the next call: its task is not locked.
     sqlx::query(&format!(
         "WITH outdated AS MATERIALIZED (
              SELECT id, task_id, dedupe_key FROM notifications n
-             WHERE status = 'pending' AND dedupe_key NOT LIKE 'event:%:again%' AND NOT ({still_true})),
+             WHERE status = 'pending' AND dedupe_key NOT LIKE 'event:%:again%' AND NOT ({still_true})
+               AND (dedupe_key NOT LIKE 'task:%:remind:%' OR task_id IS NULL OR task_id = ANY($1))),
          asked AS (
              UPDATE tasks t SET remind_at = split_part(o.dedupe_key, ':remind:', 2)::timestamptz
              FROM outdated o
              WHERE t.id = o.task_id AND o.dedupe_key LIKE 'task:%:remind:%' AND t.remind_at IS NULL
-               AND t.status IN ('open', 'late') AND t.trashed_at IS NULL AND t.purged = 0
-             RETURNING t.id)
+               AND t.status IN ('open', 'late') AND t.trashed_at IS NULL AND t.purged = 0)
          DELETE FROM notifications
-         WHERE status = 'pending' AND id IN (SELECT id FROM outdated)
-           AND (SELECT count(*) FROM asked) >= 0"
+         WHERE status = 'pending' AND id IN (SELECT id FROM outdated)"
     ))
-    .execute(pool)
+    .bind(&locked)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -2245,8 +2257,8 @@ mod tests {
         }
     }
 
-    /// The change is saved, its waiting pushes are not deleted yet: the claim must not send them, and
-    /// must free their keys for the next pass.
+    /// The change is saved, its waiting pushes are not deleted yet: the dispatch must drop them, not send
+    /// them, and free their keys for the next pass.
     #[tokio::test]
     async fn the_claim_drops_a_push_whose_task_or_event_has_changed() {
         for change in [
@@ -2403,7 +2415,7 @@ mod tests {
                     .await
                     .unwrap();
                 quiet_now(&notifier, false);
-                // The send comes before the next pass: the claim alone protects.
+                // The send comes before the next pass: the dispatch cleans the queue itself.
                 dispatch_notifications(&pool, &notifier, BASE)
                     .await
                     .unwrap();
@@ -2505,6 +2517,77 @@ mod tests {
                     .await
                     .unwrap();
             assert_eq!(remind_at.is_some(), change == "snoozed again", "{change}");
+        }
+    }
+
+    /// The user cancels a « Me rappeler » whose outdated push is being dropped: it does not come back.
+    #[tokio::test]
+    async fn a_reminder_cancelled_while_its_push_is_dropped_stays_cancelled() {
+        let (pool, notifier) = setup(String::new()).await;
+        sqlx::raw_sql("INSERT INTO tasks (title, remind_at) VALUES ('Devoir', now())")
+            .execute(&pool)
+            .await
+            .unwrap();
+        enqueue_due_reminders(&pool, &notifier, BASE).await.unwrap();
+        assert_eq!(waiting(&pool).await.len(), 1);
+        sqlx::raw_sql("UPDATE tasks SET title = 'Neuf'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        // The two statements of `cancel_reminder`.
+        let user =
+            "UPDATE tasks SET remind_at = NULL; DELETE FROM notifications WHERE status = 'pending'";
+        helvyx_core::testdb::save_during(&pool, user, drop_outdated(&pool))
+            .await
+            .unwrap();
+        let remind_at: Option<DateTime<Utc>> = sqlx::query_scalar("SELECT remind_at FROM tasks")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!((remind_at, waiting(&pool).await), (None, vec![]));
+    }
+
+    /// The change comes after `drop_outdated` and before the claim: only the claim can refuse the push.
+    #[tokio::test]
+    async fn the_claim_refuses_a_push_changed_since_the_queue_was_cleaned() {
+        for (link, change) in [
+            ("task=", "UPDATE tasks SET title = 'Neuf'"),
+            (
+                "task=",
+                "UPDATE items SET body_md = 'Neuf' WHERE kind = 'assignment'",
+            ),
+            ("event=", "UPDATE events SET location = 'Neuf'"),
+        ] {
+            let (url, seen) = fake_ntfy(vec!["200 OK"; 9]);
+            let (pool, notifier) = setup(url).await;
+            let (engine, source) = engine(&pool, &notifier).await;
+            let (event, task) = synced(Utc::now());
+            for item in [event, task] {
+                engine.upsert(&source, item).await.unwrap();
+            }
+            quiet_now(&notifier, true);
+            run_cycle(&pool, &notifier, BASE).await.unwrap();
+            quiet_now(&notifier, false);
+            // The dispatch cleans the queue, then waits here to skip this expired push.
+            sqlx::raw_sql(
+                "INSERT INTO notifications (title, kind, expires_at) VALUES ('Expirée', 'digest', now())",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            helvyx_core::testdb::save_twice_during(
+                &pool,
+                "SELECT 1 FROM notifications WHERE title = 'Expirée' FOR UPDATE",
+                change,
+                dispatch_notifications(&pool, &notifier, BASE),
+            )
+            .await
+            .unwrap();
+            assert_eq!(received(&seen, link), [""; 0], "{change}");
+            run_cycle(&pool, &notifier, BASE).await.unwrap();
+            let sent = received(&seen, link);
+            assert!(!sent.is_empty(), "{change}");
+            assert!(sent.iter().all(|text| text.contains("Neuf")), "{sent:?}");
         }
     }
 

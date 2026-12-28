@@ -1078,7 +1078,10 @@ impl Engine {
         .execute(&mut *tx)
         .await?;
         sqlx::query(
+            // The title too, by the rule of `upsert`: a push never shows the new date with the old title.
             "UPDATE tasks SET due_at = $1, source_due_at = $2, due_all_day = $3, status = $4,
+             title = CASE WHEN $1 IS NOT NULL AND managed_by_source = 1 AND $4 = 'open'
+                          THEN (SELECT title FROM items WHERE items.id = tasks.item_id) ELSE title END,
              updated_at = now() WHERE id = $5",
         )
         .bind(new_due)
@@ -1593,6 +1596,33 @@ mod trash_sync_tests {
         let (status, due, _) = task_row(&engine.pool).await;
         assert_eq!(status, "open");
         assert!(same(&due, &moved));
+    }
+
+    /// The source changes a title and a date at once: no reminder pass can read one without the other.
+    #[tokio::test]
+    async fn a_new_title_is_saved_with_the_new_date_of_the_source() {
+        let (engine, source) = engine().await;
+        engine.upsert(&source, assignment("Ancien")).await.unwrap();
+        sqlx::raw_sql(
+            "CREATE FUNCTION title_with_date() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+                 IF NEW.due_at <> OLD.due_at AND NEW.title = OLD.title THEN
+                     RAISE EXCEPTION 'new date, old title';
+                 END IF;
+                 RETURN NULL;
+             END $$;
+             CREATE TRIGGER title_with_date AFTER UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION title_with_date();",
+        )
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+        let mut moved = assignment("Nouveau");
+        moved.due_at = moved.due_at.map(|d| d + chrono::Duration::days(1));
+        engine.upsert(&source, moved).await.unwrap();
+        let title: String = sqlx::query_scalar("SELECT title FROM tasks")
+            .fetch_one(&engine.pool)
+            .await
+            .unwrap();
+        assert_eq!(title, "Nouveau");
     }
 
     #[tokio::test]
