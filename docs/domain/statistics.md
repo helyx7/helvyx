@@ -15,7 +15,7 @@ Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/core/s
 4. Les tâches **terminées** (rangées au jour où elles sont finies) et les tâches **à rendre** (rangées au jour de leur
    échéance) sont deux ensembles différents. On ne les soustrait jamais.
 5. Une tâche a un seul état par chiffre : terminées = à l'heure + après l'échéance + sans échéance.
-6. Un chiffre apparaît une seule fois sur la page. Le rouge est réservé à « En retard ».
+6. Un chiffre apparaît une seule fois sur la page. Le rouge est réservé à « En retard » (« Overdue »).
 7. Une tâche à la corbeille, retirée (`dismissed`) ou supprimée pour de bon n'est dans aucun chiffre.
 
 ## Est-ce que je suis à l'heure ?
