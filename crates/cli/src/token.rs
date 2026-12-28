@@ -239,26 +239,23 @@ fn status(secret: Secret, paths: &Paths, config: Result<Option<Stored>>) -> Resu
         (_, Secret::Ntfy) => tr("no token", "aucun jeton").to_string(),
     };
     println!("{line}");
-    let left = tr!(
-        "WARNING: a token is still in {} (run: helvyx token {} migrate)",
-        "ATTENTION : un jeton est encore dans {} (lance : helvyx token {} migrate)",
-        paths.config.display(),
-        secret.name()
-    );
-    if !warn_config(secret, config, &left) && secret == Secret::Calendar {
-        println!("{}", tr("nothing in config.toml", "rien dans config.toml"));
-    }
-    Ok(())
-}
-
-/// The hub falls back to config.toml: print `left` when a token is still there, or why it is not known.
-fn warn_config(secret: Secret, config: Result<Option<Stored>>, left: &str) -> bool {
     match config {
         Err(e) => println!("{}", tr!("WARNING: {e}", "ATTENTION : {e}")),
-        Ok(Some(c)) if c.token(secret).is_some() => println!("{left}"),
-        Ok(_) => return false,
+        Ok(Some(c)) if c.token(secret).is_some() => println!(
+            "{}",
+            tr!(
+                "WARNING: a token is still in {} (run: helvyx token {} migrate)",
+                "ATTENTION : un jeton est encore dans {} (lance : helvyx token {} migrate)",
+                paths.config.display(),
+                secret.name()
+            )
+        ),
+        Ok(_) if secret == Secret::Calendar => {
+            println!("{}", tr("nothing in config.toml", "rien dans config.toml"));
+        }
+        Ok(_) => {}
     }
-    true
+    Ok(())
 }
 
 /// An existing installation keeps its token: any sign of one, or of a doubt, and nothing is written.
@@ -317,23 +314,24 @@ fn migrate(secret: Secret, paths: &Paths, config: Option<Stored>) -> Result<()> 
         ));
     }
     let cleaned = config.without(secret)?;
-    let file = paths.file(secret);
-    // The hub already prefers the file: its token is the one in use, the other is a leftover.
-    let kept = has_value(&file, secret)?;
-    if !kept {
+    // The hub already prefers the files: their token is the one in use, the other is a leftover.
+    let kept = in_use(paths, secret)?;
+    if kept.is_none() {
         write_token(secret, paths, token, secret_owner()?)?;
     }
     replace_config(&paths.config, &cleaned)?;
     restart();
-    let file = file.display();
     println!(
         "{}",
-        if kept {
+        if let Some(file) = kept {
+            let file = file.display();
             tr!(
                 "{file} already had a token: kept. Old one removed from config.toml, helvyx restarted.",
                 "{file} avait déjà un jeton : gardé. L'ancien est retiré de config.toml, helvyx redémarré."
             )
         } else {
+            let file = paths.file(secret);
+            let file = file.display();
             tr!(
                 "Token moved to {file}, config.toml cleaned, helvyx restarted.",
                 "Jeton déplacé vers {file}, config.toml nettoyé, helvyx redémarré."
@@ -408,22 +406,43 @@ fn set(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
+/// Ends every use of the token here, also the value of config.toml that the hub would fall back to.
 fn revoke(paths: &Paths, config: Result<Option<Stored>>) -> Result<()> {
-    let file = paths.file(Secret::Ntfy);
-    match fs::remove_file(&file) {
-        Err(e) if e.kind() != ErrorKind::NotFound => {
-            return Err(e).with_context(|| file.display().to_string());
-        }
-        _ => {}
+    let cleaned = config.and_then(|c| {
+        c.filter(|c| c.token(Secret::Ntfy).is_some())
+            .map(|c| c.without(Secret::Ntfy))
+            .transpose()
+    });
+    match cleaned {
+        Ok(Some(text)) => replace_config(&paths.config, &text)?,
+        Ok(None) => {}
+        Err(e) => println!(
+            "{}",
+            tr!(
+                "WARNING: {e}. Not changed: the hub may still find an ntfy_token there.",
+                "ATTENTION : {e}. Non modifié : Helvyx peut encore y trouver un ntfy_token."
+            )
+        ),
     }
-    // Before the restart: if that fails, the command ends there.
-    // Not `migrate` here: it would put the revoked token back in secrets/.
-    let left = tr!(
-        "WARNING: {} still holds an ntfy_token and the hub will use it: delete that line there by hand",
-        "ATTENTION : {} contient encore un ntfy_token et Helvyx l'utilisera : supprime cette ligne à la main",
-        paths.config.display()
-    );
-    warn_config(Secret::Ntfy, config, &left);
+    let file = paths.file(Secret::Ntfy);
+    let config = fs::canonicalize(&paths.config).unwrap_or_else(|_| paths.config.clone());
+    // A write that was stopped can leave a copy of the token beside each file.
+    for path in [temporary(&config), temporary(&file), file] {
+        remove(&path).with_context(|| path.display().to_string())?;
+    }
+    // Only told: the restart below must happen.
+    match in_use(paths, Secret::Ntfy) {
+        Ok(Some(other)) => println!(
+            "{}",
+            tr!(
+                "WARNING: {} also gives an ntfy token to the hub: not changed",
+                "ATTENTION : {} donne aussi un jeton ntfy à Helvyx : non modifié",
+                other.display()
+            )
+        ),
+        Ok(None) => {}
+        Err(e) => println!("{}", tr!("WARNING: {e:#}", "ATTENTION : {e:#}")),
+    }
     restart();
     println!(
         "{}",
@@ -451,6 +470,17 @@ fn restart() {
         )
     );
     std::process::exit(done.ok().and_then(|s| s.code()).unwrap_or(1));
+}
+
+/// The file that gives the hub this token. The hub reads every variable in each of the three, the last wins.
+fn in_use(paths: &Paths, secret: Secret) -> Result<Option<PathBuf>> {
+    for name in ["database.env", "calendar.env", "ntfy.env"] {
+        let file = paths.secrets.join(name);
+        if has_value(&file, secret)? {
+            return Ok(Some(file));
+        }
+    }
+    Ok(None)
 }
 
 /// Does this file give the hub a value? Same reading as the hub: `KEY=VALUE`, quotes removed.
@@ -642,11 +672,16 @@ fn temporary(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.new"))
 }
 
-fn prepare(new: &Path, text: &str, owner: Option<(u32, u32)>, mode: u32) -> std::io::Result<()> {
-    match fs::remove_file(new) {
-        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
-        _ => {}
+/// A file that is not there is fine.
+fn remove(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
+}
+
+fn prepare(new: &Path, text: &str, owner: Option<(u32, u32)>, mode: u32) -> std::io::Result<()> {
+    remove(new)?;
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)

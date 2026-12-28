@@ -354,6 +354,52 @@ fn migrate_keeps_the_token_the_hub_already_uses() {
 }
 
 #[test]
+fn migrate_keeps_a_token_in_use_from_another_secret_file() {
+    for (command, file, variable, table) in [
+        (
+            "calendar",
+            "ntfy.env",
+            "HELVYX_CALENDAR_TOKEN",
+            "[calendar]\ntoken",
+        ),
+        (
+            "calendar",
+            "database.env",
+            "HELVYX_CALENDAR_TOKEN",
+            "[calendar]\ntoken",
+        ),
+        (
+            "ntfy",
+            "calendar.env",
+            "HELVYX_NTFY_TOKEN",
+            "[notifications]\nntfy_token",
+        ),
+    ] {
+        let hub = Hub::new();
+        hub.put("config.toml", &format!("{table} = 'tk_leftover'\n"));
+        let live = format!("OTHER=1\n{variable}={NTFY}\n");
+        hub.put(&format!("secrets/{file}"), &live);
+        let (code, shown) = hub.run(&format!("{command} migrate"));
+        assert_eq!(code, 0);
+        assert!(
+            shown.contains(&format!("{file} already had a token")),
+            "{shown}"
+        );
+        assert!(!hub.0.join(format!("secrets/{command}.env")).exists());
+        assert_eq!(hub.get(&format!("secrets/{file}")), live);
+        assert_eq!(hub.get("config.toml"), format!("{table} = \"\"\n"));
+    }
+    // A secret file that cannot be read may hold it: nothing is written.
+    let hub = Hub::new();
+    let config = format!("[calendar]\ntoken = '{CAL}'\n");
+    hub.put("config.toml", &config);
+    fs::create_dir_all(hub.0.join("secrets/database.env")).unwrap();
+    assert_eq!(hub.run("calendar migrate").0, 1);
+    assert_eq!(hub.get("config.toml"), config);
+    assert!(!hub.0.join("secrets/calendar.env").exists() && !hub.restarted());
+}
+
+#[test]
 fn rotate_replaces_the_token_and_a_link_is_never_written_through() {
     let hub = Hub::new();
     hub.put("real.toml", &format!("[calendar]\ntoken = '{CAL}'\n"));
@@ -418,39 +464,65 @@ fn ntfy_set_then_revoke() {
 }
 
 #[test]
-fn ntfy_revoke_tells_when_config_toml_still_has_a_token() {
+fn ntfy_revoke_also_empties_config_toml() {
     let hub = Hub::new();
-    let config = format!("[notifications]\nntfy_token = '{NTFY}'\n");
-    hub.put("config.toml", &config);
+    let config = |cal: &str, ntfy: &str| {
+        format!("# mine\n[calendar]\ntoken = {cal}\n[notifications]\nntfy_token = {ntfy} # here\n")
+    };
+    let cal = format!("'{CAL}'");
+    let ntfy = format!("'{NTFY}'");
+    hub.put("config.toml", &config(&cal, &ntfy));
+    fs::set_permissions(hub.0.join("config.toml"), fs::Permissions::from_mode(0o640)).unwrap();
     hub.put("secrets/ntfy.env", &format!("HELVYX_NTFY_TOKEN={NTFY}\n"));
     let (code, shown) = hub.run("ntfy revoke");
     assert_eq!(code, 0);
-    let path = hub.0.join("config.toml").display().to_string();
-    let warning = format!(
-        "WARNING: {path} still holds an ntfy_token and the hub will use it: delete that line there by hand"
-    );
-    assert_eq!(shown.lines().next(), Some(warning.as_str()));
-    assert!(shown.contains("Local token deleted."), "{shown}");
-    // `migrate` would bring the revoked token back: only status proposes it.
-    let (_, french) = hub.run_in("fr", "ntfy revoke", "");
-    assert!(french.starts_with(&format!("ATTENTION : {path} contient encore un ntfy_token")));
-    assert!(!shown.contains("migrate") && !french.contains("migrate"));
-    assert!(
-        hub.run("ntfy status")
-            .1
-            .contains("(run: helvyx token ntfy migrate)")
-    );
-    assert_eq!(hub.get("config.toml"), config);
-    // Told even when the restart fails.
-    hub.put("broken", "");
-    let (code, shown) = hub.run("ntfy revoke");
-    assert_eq!(code, 5);
-    assert!(shown.contains(&warning), "{shown}");
-    fs::remove_file(hub.0.join("broken")).unwrap();
-    hub.put("config.toml", &format!("ntfy_token = \"{NTFY}\n"));
+    assert!(shown.starts_with("Local token deleted."), "{shown}");
+    assert_eq!(hub.get("config.toml"), config(&cal, "\"\""));
+    assert_eq!(hub.mode("config.toml"), 0o640);
+    assert_eq!(hub.run("ntfy status").1, "no token\n");
+    assert!(hub.restarted());
+}
+
+#[test]
+fn ntfy_revoke_with_an_unreadable_config_toml_changes_nothing_there_and_says_so() {
+    let hub = Hub::new();
+    let config = format!("ntfy_token = \"{NTFY}\n");
+    hub.put("config.toml", &config);
+    for (lang, says) in [("en", "Not changed"), ("fr", "Non modifié")] {
+        hub.put("secrets/ntfy.env", &format!("HELVYX_NTFY_TOKEN={NTFY}\n"));
+        let (code, shown) = hub.run_in(lang, "ntfy revoke", "");
+        assert_eq!(code, 0);
+        assert!(shown.contains(says), "{shown}");
+        assert_eq!(hub.get("config.toml"), config);
+        assert!(!hub.0.join("secrets/ntfy.env").exists());
+    }
+}
+
+#[test]
+fn ntfy_revoke_leaves_no_half_written_copy() {
+    let hub = Hub::new();
+    let left = ["secrets/.ntfy.env.new", ".config.toml.new"];
+    for name in left {
+        hub.put(name, &format!("ntfy_token = '{NTFY}'\n"));
+    }
+    assert_eq!(hub.run("ntfy revoke").0, 0);
+    for name in left {
+        assert!(!hub.0.join(name).exists(), "{name}");
+    }
+    // The hub also takes the token from another file of secrets/: told, not changed.
+    let other = format!("HELVYX_NTFY_TOKEN={NTFY}\n");
+    hub.put("secrets/calendar.env", &other);
     let (code, shown) = hub.run("ntfy revoke");
     assert_eq!(code, 0);
-    assert!(shown.starts_with("WARNING: ") && shown.contains("is not valid, see line 1"));
+    assert!(shown.starts_with("WARNING: ") && shown.contains("calendar.env also gives"));
+    assert_eq!(hub.get("secrets/calendar.env"), other);
+    // One that cannot be read does not stop the restart.
+    fs::create_dir(hub.0.join("secrets/database.env")).unwrap();
+    fs::remove_file(hub.0.join("calls")).unwrap();
+    let (code, shown) = hub.run("ntfy revoke");
+    assert_eq!(code, 0);
+    assert!(shown.starts_with("WARNING: ") && shown.contains("database.env"));
+    assert!(hub.restarted());
 }
 
 /// Only root can give a file away. Another account runs this test again as root of a user namespace;
