@@ -471,7 +471,9 @@ try {
     const listed = await add("With a list");
     await api(`/api/tasks/${listed}/checklist`, "POST", { text: "one" });
     await js(`HelvyxUI.openTaskDetail(${listed})`);
+    await wait("the sheet at rest", `Boolean(document.querySelector("#taskSheet[open] [data-check-remove]")) && !document.querySelector("#taskSheet").getAnimations({ subtree: true }).length`);
     await click("#taskSheet [data-check-remove]");
+    await wait("the bar of the removed item", `Boolean(document.querySelector("#helvyxToast.has-action .toast-close"))`);
     await page.press("Escape");
     await wait("the sheet closed", `!document.querySelector("#taskSheet[open]")`);
     await sleep(1500);
