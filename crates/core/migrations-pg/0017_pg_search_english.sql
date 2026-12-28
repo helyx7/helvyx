@@ -11,7 +11,7 @@ ALTER TEXT SEARCH CONFIGURATION public.helvyx_english
 CREATE FUNCTION public.not_english(word text) RETURNS boolean
 LANGUAGE sql IMMUTABLE AS $$
     SELECT lower(word) = ANY ('{evening,during,pied,sied,poing,coing,planning,camping,parking,smoking,pressing,building,
-        casting,standing,living,lifting,parties,amies,manies,maries,caries,pries,lies,
+        casting,standing,living,lifting,training,dressing,footing,putting,oued,lied,seing,parties,amies,manies,maries,caries,pries,lies,
         tire,file,lie,rate,ride,store,gaze,mate,bite,pine,cure,fade,case,tape,plate,rave,rape,bribe}'::text[])
 $$;
 
@@ -65,7 +65,8 @@ BEGIN
         english := public.english_stems(left(word, 200));
         IF english IS NOT NULL THEN
             term := term || plainto_tsquery('public.helvyx_simple', english);
-            -- « running » also finds « run », which has no English stem of its own.
+            -- « running » also finds « run », which has no English stem of its own. Without the mark, it can meet a
+            -- French word: not_english() has the French nouns with this problem.
             IF word ~* '(ed|ing)$' THEN
                 term := term || plainto_tsquery('public.helvyx_simple', ltrim(english, 'ǂ'));
             END IF;

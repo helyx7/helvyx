@@ -470,6 +470,23 @@ async fn a_french_word_does_not_find_another_one() {
     assert_eq!(app.titles("/api/notes?q=r%C3%A9union").await.len(), 1);
 }
 
+/// The other direction: a noun in -ing or -ed does not find the French word that has its English stem.
+#[tokio::test]
+async fn a_noun_in_ing_does_not_find_a_french_word() {
+    let app = App::with(
+        "INSERT INTO notes (title) VALUES ('train'), ('dresser'), ('foot'), ('pute'), ('ou'), ('lie'), ('se'),
+             ('plan'), ('camp'), ('parc'), ('presser'), ('caste'), ('pie');",
+    )
+    .await;
+    for q in [
+        "training", "dressing", "footing", "putting", "oued", "lied", "seing", "planning",
+        "camping", "parking", "pressing", "casting", "pied",
+    ] {
+        let listed = app.titles(&format!("/api/notes?q={q}")).await;
+        assert!(listed.is_empty(), "{q}: {listed:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_snippet_shows_the_other_english_form() {
     let app = App::with(

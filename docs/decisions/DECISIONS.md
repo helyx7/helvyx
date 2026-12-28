@@ -543,10 +543,13 @@ wins.**
 
 - Each word is indexed as written and with its French stem, as before. A word in plain letters that ends in `-y`, `-ies`,
   `-ed` or `-ing` also gets its English stem. The French stem already joins the other plurals.
-- An English stem is stored after the mark `ǂ`, so a French stem never matches it. Without the mark, "petit" finds "petting",
-  "fille" finds "filling" and "événements" finds "evenly": about 4,500 frequent French words gained such a result.
+- An English stem is stored after the mark `ǂ`, so the French stem of a question never matches it. Without the mark, "petit"
+  finds "petting", "fille" finds "filling" and "événements" finds "evenly": about 4,500 frequent French words gained such a
+  result. The mark protects French searches only: a question in `-ing` or `-ed` also looks for its English stem without the
+  mark, because "running" must find "run".
 - `not_english()` lists the words that get no English stem: frequent French words that have another meaning in English
-  ("planning", "camping", "parking", "pied", "tire", "file"), and "evening" and "during", which are no verb forms.
+  ("planning", "camping", "parking", "pied", "tire", "file"), French nouns whose English stem is another French word
+  ("training" and "train", "dressing" and "dresser", "footing" and "foot"), and "evening" and "during", which are no verb forms.
 - Small words of both languages do not filter, unless the question has nothing else. "son", "ton", "pour" and "par" are small,
   as before; "an", "as", "but" and "or", which are nouns in French, still filter. "These" also filters: it is "thèse" typed
   without its accent. The English list has the articles, demonstratives, possessives and common prepositions, "and", "is",
@@ -569,6 +572,10 @@ languages ("jury" and "juries", "colonies" and "colony"). Rarer French words wer
 - English verbs in `-e` whose stem loses the `e` are joined in one direction only or not at all. "managing" finds "manage",
   but "manage" does not find "managing". Neither "organizing" nor "organize" finds the other, and the same is true for many
   verbs in `-ate` and `-ize`: the English stem cuts more than the ending ("organ"). Short verbs work ("write", "writing").
+- An English question in `-ing` or `-ed` can find a French word with the same stem: "filling" finds "fille", "paying" finds "pays", "organizing"
+  finds "organe", "running" finds "rune". Of the 3,316 frequent English words
+  with these endings, 1,255 find at least one French word in this way,
+  often of the same family. The French words themselves do not find the English ones.
 - "tests" does not find "testing"; "test" does.
 - The words of `not_english()` lose their English forms: "building" does not find "build", nor "party" "parties".
 - "Thé" typed without its accent is the English small word: "the vert" also finds a text with only "vert".
