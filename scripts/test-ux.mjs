@@ -24,6 +24,11 @@ const freePort = () => new Promise((done) => { const probe = createServer().list
 const PORT = Number(process.env.PORT) || await freePort();
 const CDP_PORT = Number(process.env.CDP_PORT) || await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
+const PARTS = ["base", "history", "phone", "theme", "look", "shell", "sources", "month", "day", "agenda-cards", "agenda-look", "event-form", "create-panel", "actions"];
+if (process.env.UX_ONLY && !PARTS.includes(process.env.UX_ONLY)) { // it would run nothing, and pass
+  console.error(`UX_ONLY=${process.env.UX_ONLY} is not a part. Parts: ${PARTS.join(", ")}`);
+  process.exit(1);
+}
 const WIDTHS = [[320, 640], [360, 780], [390, 844], [768, 1024], [1024, 768], [1280, 800], [1440, 900], [1920, 1080], [2560, 1440], [3840, 2160]];
 const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -180,7 +185,7 @@ try {
   await size(1280, 800);
   await go(`${BASE}/`);
   await evaluate(`localStorage.setItem("helvyx-lang", "fr"); fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
-  const only = process.env.UX_ONLY; // one part; nothing set runs everything
+  const only = process.env.UX_ONLY; // one of PARTS; nothing set runs everything
   const picked = (name, all) => (process.env[name] ? process.env[name].split(",") : all);
   for (const [w, h] of only && only !== "base" ? [] : WIDTHS.filter(([w]) => picked("UX_WIDTHS", [String(w)]).includes(String(w)))) {
     await step(`${w}-resize`, () => size(w, h));
@@ -1621,8 +1626,12 @@ try {
         };
 
         // A panel made from an item or a past event comes back there, and only there.
-        const places = { "an item": "HelvyxUI.createTaskFromItem(501)", "a past event": `HelvyxUI.createTaskFromPastEvent(${past})` };
-        for (const [what, call] of Object.entries(places)) {
+        // Its title, category and date may change in the meantime: the words still come back.
+        const places = {
+          "an item": ["HelvyxUI.createTaskFromItem(501)", "UPDATE items SET title = 'Cours changé', due_at = now() + interval '9 days' WHERE id = 501"],
+          "a past event": [`HelvyxUI.createTaskFromPastEvent(${past})`, `UPDATE events SET title = 'Fini, changé ${width}', category = 'Admin' WHERE uid = 'gone-${width}'`],
+        };
+        for (const [what, [call, change]] of Object.entries(places)) {
           await go(`${BASE}/?view=today`);
           await evaluate(`(${call}, 0)`); await until('document.querySelector("#eventDialog[open]")'); await sleep(300);
           await tap('#eventDialog [name="description"]'); await write("À garder"); await shut();
@@ -1631,10 +1640,12 @@ try {
           await evaluate(`HelvyxUI.navigate("calendar").then(() => HelvyxUI.openAgendaDay("2031-04-07")).then(() => 0)`); await until('document.querySelector(\'[data-hours="2031-04-07"]\')'); await sleep(400);
           await pressAt(...await evaluate(`(async () => { const grid = document.querySelector("#pageView [data-hours]"); const y = () => grid.getBoundingClientRect().top + (13.5 - Number(grid.dataset.from)) * 56; document.querySelector(".app-main").scrollTop += y() - innerHeight / 2; await new Promise((done) => setTimeout(done, 200)); return [innerWidth / 2, y()]; })()`));
           same(`an empty hour after ${what}`, [await words(), await evaluate(`document.querySelector("#eventDialog[open]")?.dataset.kind`)], [["", "", false], "event"]); await shut();
+          sql(change);
           await evaluate(`HelvyxUI.navigate("today").then(() => 0)`); await sleep(400);
           await evaluate(`(${call}, 0)`); await until('document.querySelector("#eventDialog[open]")'); await sleep(300);
           same(`back from ${what}`, [(await words())?.[1], await evaluate(`document.querySelector("#eventDialog[open]")?.dataset.kind`)], ["À garder", "task"]); await shut();
         }
+        sql(`UPDATE items SET title = 'Cours réseau', due_at = NULL WHERE id = 501`);
         await evaluate(`localStorage.removeItem("helvyx-agenda-mode")`);
 
         // Words typed in the palette are typed words.
@@ -1727,6 +1738,19 @@ try {
         await pressAt(...await hourAt(10));
         same("an event opens itself", await evaluate(`document.querySelector("#eventDialog[open] form")?.elements.title.value`), `Pris ${width}`);
         await shut();
+        // A double click opens one panel and leaves it open, whether the server answers at once or late.
+        const twice = async (x, y) => {
+          if (phone) for (let i = 0; i < 2; i++) { await finger("touchStart", [{ x, y }]); await finger("touchEnd", []); }
+          else for (const clickCount of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount });
+        };
+        for (const wait of [0, 1200]) {
+          await evaluate(`(() => { window.realFetch ||= fetch; window.fetch = async (url, options) => { if (url === "/api/notifications/settings") await new Promise((done) => setTimeout(done, ${wait})); return realFetch(url, options); }; window.panels = 0; window.counting = new MutationObserver((changes) => { panels += changes.flatMap((change) => [...change.addedNodes]).filter((node) => node.id === "eventDialog").length; }); counting.observe(document.body, { childList: true }); })()`);
+          await twice(...await hourAt(13)); await sleep(wait * 2 + 800);
+          same(`a double click, answer after ${wait} ms`, [await evaluate("panels"), await when()], [1, "event 2031-03-10 13:00 2031-03-10 14:00"]);
+          await shut();
+          same(`closed at once, answer after ${wait} ms`, await opened(), false);
+          await evaluate("counting.disconnect(); window.fetch = realFetch");
+        }
         await swipe(await hourAt(13), 0, -120); same("a scroll opens nothing", await opened(), false); await shut();
         await swipe(await hourAt(13), 90, 4); same("a slide opens nothing", await opened(), false); await shut();
         // Words that wait come back at the hour that was picked, as an event.
