@@ -1633,7 +1633,7 @@ try {
 
       // Which kept panel comes back where.
       await step(`create-panel-places-${width}`, async () => {
-        sql(`INSERT INTO events (uid, title, start_at, end_at, manual) VALUES ('gone-${width}', 'Fini ${width}', now() - interval '3 hours', now() - interval '2 hours', 1)`);
+        sql(`INSERT INTO events (uid, title, start_at, end_at, manual) VALUES ('gone-${width}', 'Fini ${width}', now() - interval '3 hours', now() - interval '2 hours', true)`);
         await begin("today");
         const faults = [];
         const same = (what, seen, wanted) => { if (JSON.stringify(seen) !== JSON.stringify(wanted)) faults.push([what, seen, wanted]); };
@@ -1738,7 +1738,7 @@ try {
 
         // Monday 10 March 2031 holds one event, 10:00 to 11:00; the other days are empty.
         const at = (hour) => `'${new Date(2031, 2, 10, hour).toISOString()}'`;
-        sql(`INSERT INTO events (uid, title, start_at, end_at, manual) VALUES ('new-${width}', 'Pris ${width}', ${at(10)}, ${at(11)}, 1)`);
+        sql(`INSERT INTO events (uid, title, start_at, end_at, manual) VALUES ('new-${width}', 'Pris ${width}', ${at(10)}, ${at(11)}, true)`);
         const view = async (mode) => { await evaluate(`HelvyxUI.openAgendaDay("2031-03-10").then(() => HelvyxUI.setAgendaMode("${mode}"))`); await until(`document.querySelector(".agenda-${mode}")?.innerText.includes("Pris ${width}")`); await sleep(400); };
         // The middle of an hour of the grid, once in view.
         const hourAt = (hour) => evaluate(`(async () => { const grid = document.querySelector("[data-hours]"), main = document.querySelector(".app-main"); const y = () => grid.getBoundingClientRect().top + (${hour} - Number(grid.dataset.from) + 0.5) * 56; main.scrollTop += y() - innerHeight / 2; await new Promise((done) => setTimeout(done, 200)); return [innerWidth / 2, y()]; })()`);
