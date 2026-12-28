@@ -550,7 +550,7 @@ pub(crate) fn search_sql(param: &str, search: &str, columns: &[&str]) -> String 
 /// Rows with `text` as written anywhere in one of `columns`. Words alone also find the rows that have every
 /// one of them (start of a word, French or English stem, column `search`), whatever is between them; « 100% » or
 /// « doc-12 » stay literal.
-pub(crate) fn push_search<'a>(qb: &mut QueryBuilder<Postgres>, text: &'a str, columns: &[&str]) {
+pub(crate) fn push_search(qb: &mut QueryBuilder<Postgres>, text: &str, columns: &[&str]) {
     qb.push(" AND (false");
     if separate_words(text) {
         // In a subquery, search_query runs once. Written directly, it runs again for every row.
@@ -570,7 +570,7 @@ pub(crate) fn push_search<'a>(qb: &mut QueryBuilder<Postgres>, text: &'a str, co
 
 /// First sort key of a search: the best match. A row found by a part of a word only has rank 0.
 /// Nothing for a text with a sign: the usual order stays.
-pub(crate) fn push_rank<'a>(qb: &mut QueryBuilder<Postgres>, text: &'a str) {
+pub(crate) fn push_rank(qb: &mut QueryBuilder<Postgres>, text: &str) {
     if separate_words(text) {
         qb.push("ts_rank(search, (SELECT search_query(")
             .push_bind(text)
@@ -595,9 +595,9 @@ pub(crate) fn total_count(total: i64) -> [(&'static str, String); 1] {
 }
 
 /// The `WHERE` of the list: the same for the count and for the page.
-fn push_filters<'a>(
+fn push_filters(
     qb: &mut QueryBuilder<Postgres>,
-    q: &'a TaskQuery,
+    q: &TaskQuery,
     windows: RecentWindows,
 ) -> Result<(), AppError> {
     qb.push(" WHERE trashed_at IS NULL AND NOT purged AND ((")

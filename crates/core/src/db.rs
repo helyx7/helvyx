@@ -2,9 +2,9 @@ use crate::config::Config;
 use crate::lang::tr;
 use anyhow::{Context, Result, bail};
 use chrono_tz::Tz;
+use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{AssertSqlSafe, PgPool};
 use std::str::FromStr;
 use std::time::Duration;
 

@@ -10,7 +10,7 @@ use anyhow::{Result, anyhow};
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use serde::Serialize;
-use sqlx::{AssertSqlSafe, PgPool};
+use sqlx::PgPool;
 
 use crate::recurrence::{Series, Stored, to_utc};
 

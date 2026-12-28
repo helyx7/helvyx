@@ -137,8 +137,10 @@ pub async fn action(
     let mut tasks = Vec::new();
     for id in &body.ids {
         let changed = match body.action.as_str() {
-            "read" => sqlx::query("UPDATE items AS i SET status = 'read', read_at = now(), updated_at = now()
-                 WHERE i.status = 'new' AND i.kind NOT IN ('document', 'note') AND i.id = $1")
+            "read" => sqlx::query(
+                "UPDATE items AS i SET status = 'read', read_at = now(), updated_at = now()
+                 WHERE i.status = 'new' AND i.kind NOT IN ('document', 'note') AND i.id = $1",
+            )
             .bind(id)
             .execute(&mut *tx)
             .await?
@@ -159,9 +161,11 @@ pub async fn action(
             .execute(&mut *tx)
             .await?
             .rows_affected(),
-            "restore" => sqlx::query("UPDATE items SET status = 'new', trashed_at = NULL, decided_at = NULL, updated_at = now()
+            "restore" => sqlx::query(
+                "UPDATE items SET status = 'new', trashed_at = NULL, decided_at = NULL, updated_at = now()
                  WHERE id = $1 AND status IN ('trashed', 'archived', 'sorted')
-                   AND kind NOT IN ('document', 'note')")
+                   AND kind NOT IN ('document', 'note')",
+            )
             .bind(id)
             .execute(&mut *tx)
             .await?

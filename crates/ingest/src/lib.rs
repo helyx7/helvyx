@@ -5,7 +5,7 @@ use helvyx_core::task::{TaskAction, TaskState, TaskStatus, transition};
 use helvyx_core::{config::Config, models::Source, stamp::Stamp};
 use helvyx_notify::Notifier;
 use sha2::{Digest, Sha256};
-use sqlx::{AssertSqlSafe, PgPool};
+use sqlx::PgPool;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
