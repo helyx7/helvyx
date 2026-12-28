@@ -56,7 +56,7 @@ pub struct Engine {
 const HEALTH_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// PDF files read at each sync, and the time after which no other one is started.
-const MAX_PDF_READS: usize = 10;
+const MAX_PDF_READS: usize = 50;
 const MAX_PDF_TIME: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Proof that the caller holds the sync lock: the in-process mutex plus an
@@ -220,7 +220,7 @@ impl Engine {
             out.push((source.name.clone(), outcome));
         }
         // After every source: a slow file makes none of them wait.
-        self.read_pdf_texts(&guard).await;
+        self.read_pdf_texts(&guard, MAX_PDF_READS).await;
         self.forget_health();
         match self.prune_sync_runs().await {
             Ok(0) => {}
@@ -254,7 +254,7 @@ impl Engine {
     pub async fn sync_source_locked(&self, guard: &SyncGuard, source: &Source) -> SyncOutcome {
         let outcome = self.sync_source_inner(guard, source).await;
         if source.kind == "local" {
-            self.read_pdf_texts(guard).await;
+            self.read_pdf_texts(guard, MAX_PDF_READS).await;
         }
         self.forget_health();
         outcome
@@ -269,7 +269,7 @@ impl Engine {
     /// Reads the PDF files of the local folders whose text is not known yet, for the search: a few at each
     /// sync, one at a time. `raw` remembers the content and the reader. Hash and dates of the item stay: to
     /// the user nothing has changed.
-    async fn read_pdf_texts(&self, _guard: &SyncGuard) {
+    async fn read_pdf_texts(&self, _guard: &SyncGuard, most: usize) {
         if !pdf_text::installed() {
             return;
         }
@@ -296,7 +296,7 @@ impl Engine {
         let start = std::time::Instant::now();
         let mut read = 0;
         for (id, name, sha) in waiting {
-            if read == MAX_PDF_READS || start.elapsed() >= MAX_PDF_TIME {
+            if read == most || start.elapsed() >= MAX_PDF_TIME {
                 break;
             }
             let file = match std::fs::File::open(self.cfg.blobs_dir().join(&sha)) {
@@ -3717,7 +3717,7 @@ mod vault_sync_tests {
         let guard = vault.engine.lock_sync().await.unwrap();
         vault.engine.sync_source_inner(&guard, &vault.source).await;
         assert_eq!(vault.texts().await, [text("cours.pdf", None)]);
-        vault.engine.read_pdf_texts(&guard).await;
+        vault.engine.read_pdf_texts(&guard, 10).await;
         assert_eq!(vault.texts().await, [text("cours.pdf", Some("nouveau"))]);
     }
 
@@ -3760,7 +3760,7 @@ mod vault_sync_tests {
                     .unwrap();
                 tx.commit().await.unwrap();
             };
-            tokio::join!(vault.engine.read_pdf_texts(&guard), other);
+            tokio::join!(vault.engine.read_pdf_texts(&guard, 10), other);
             assert_eq!(vault.texts().await, [text("cours.pdf", None)], "{change}");
             assert_eq!(vault.read().await, 0, "{change}");
         }
@@ -3769,19 +3769,21 @@ mod vault_sync_tests {
     #[tokio::test]
     async fn pdf_files_are_read_a_few_at_a_time_and_a_bad_one_only_once() {
         let vault = Vault::new("pdf-many").await;
-        for i in 0..MAX_PDF_READS {
+        for i in 0..10 {
             vault.write_pdf(&format!("{i}.pdf"), "photosynthese");
         }
-        vault.sync().await;
-        // The newest files are read first: these come before the last good one.
         std::fs::write(vault.dir.join("notes/bad.pdf"), "%PDF-1.7 broken").unwrap();
+        let guard = vault.engine.lock_sync().await.unwrap();
+        vault.engine.sync_source_inner(&guard, &vault.source).await;
+        // The newest file is read first: the bad one comes before all the others.
         vault
-            .run("UPDATE items SET body_md = NULL, raw = NULL")
+            .run("UPDATE documents SET id = id + 100 WHERE title = 'bad.pdf'")
             .await;
-        vault.sync().await;
-        assert_eq!(vault.read().await, MAX_PDF_READS as i64);
-        vault.sync().await;
-        assert_eq!(vault.read().await, MAX_PDF_READS as i64 + 1);
+        vault.engine.read_pdf_texts(&guard, 10).await;
+        assert_eq!(vault.read().await, 10);
+        vault.engine.read_pdf_texts(&guard, 10).await;
+        assert_eq!(vault.read().await, 11);
+        drop(guard);
         let texts = vault.texts().await;
         let without: Vec<_> = texts.iter().filter(|(_, body)| body.is_none()).collect();
         assert_eq!(without, [&text("bad.pdf", None)]);

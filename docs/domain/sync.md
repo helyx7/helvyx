@@ -79,7 +79,7 @@ Pour la recherche plein texte (#128), Helvyx extrait aussi le texte des fichiers
 
 Le texte des PDF est lu par `pdftotext` (poppler), un programme à part, une fois toutes les sources synchronisées (ADR-025) :
 
-- 10 fichiers au plus par synchro, un à la fois, les plus récents d'abord ; après 10 secondes, aucun autre n'est commencé.
+- 50 fichiers au plus par synchro, un à la fois, les plus récents d'abord ; après 10 secondes, aucun autre n'est commencé.
   Les PDF importés avant cette fonction reçoivent leur texte de la même façon, sans nouvelle version ni notification.
 - Par fichier : 300 pages, 200 000 caractères, 15 secondes et 512 Mio de mémoire au plus.
 - Un PDF chiffré, abîmé, trop lourd à lire ou sans texte (un scan) reste sans texte. La raison est dans le journal, comme
