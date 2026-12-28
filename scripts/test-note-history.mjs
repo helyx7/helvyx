@@ -311,6 +311,7 @@ try {
   const row = (id) => `[data-trash-kind="note"][data-trash-id="${id}"]`;
   await page.go("trash", row(kept));
   check("Trash: the row says when it was deleted and until when it stays", /Recette\s+Note\s+Supprimée le .+\s+Gardée jusqu’au /.test(await page.text(row(kept))), await page.text(row(kept)));
+  check("Trash: the button has the word of the other rows", await page.text(`${row(kept)} [data-trash-action="restore"]`) === "Restaurer" && await page.js(`fetch("/app.js").then((r) => r.text()).then((code) => (code.match(/data-trash-action="restore">\\$\\{t\\("Restaurer"\\)/g) || []).length)`) === 3);
   await page.tabTo(`${row(kept)} [data-trash-action="restore"]`);
   await page.key("Enter");
   const back = await until(() => note(kept));
