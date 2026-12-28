@@ -63,7 +63,7 @@ La synchro, la restauration et la suppression définitive agissent aussi sur une
 5. Une pierre tombale (`purged`) n'est jamais active.
 
 `dismissed_at` n'est pas un invariant : `reopen` ne l'efface pas, et les tâches retirées avant la
-migration 0018 ou supprimées pour de bon n'en ont pas toujours.
+migration SQLite 0018 ou supprimées pour de bon n'en ont pas toujours.
 
 ## Actions (`POST /api/tasks/{id}/action`)
 
