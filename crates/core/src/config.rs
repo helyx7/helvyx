@@ -196,6 +196,13 @@ pub struct KindSettings {
     pub digest_events: bool,
 }
 
+/// The flattened settings of config.toml, read on their own: only to find the line of a fault ([`Config::read`]).
+#[derive(Deserialize)]
+struct FlattenedSettings {
+    #[serde(rename = "notifications")]
+    _notifications: Option<KindSettings>,
+}
+
 impl Default for KindSettings {
     fn default() -> Self {
         Self {
@@ -546,12 +553,21 @@ impl Config {
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };
         toml::from_str(&text).map(Some).map_err(|e| {
+            // A wrong value in a flattened setting is reported at its section, not at its line: read those
+            // settings again without the flattening, which gives the line.
+            let e = toml::from_str::<FlattenedSettings>(&text).err().unwrap_or(e);
             // Only the place: the TOML error quotes the line, and its message the value. Both may be a token.
-            let before = e.span().map_or("", |at| &text[..at.start.min(text.len())]);
-            let (path, line) = (path.display(), before.matches('\n').count() + 1);
+            let path = path.display();
+            let place = match e.span().and_then(|at| text.get(..at.start)) {
+                Some(before) => {
+                    let line = before.matches('\n').count() + 1;
+                    tr!("{path}: line {line}", "{path} : la ligne {line}")
+                }
+                None => path.to_string(),
+            };
             anyhow!(tr!(
-                "{path}: line {line} cannot be read (quote, bracket, or wrong kind of value). The text is not shown: it may hold a token",
-                "{path} : la ligne {line} est illisible (guillemet, crochet ou mauvais type de valeur). Le texte n'est pas affiché : il peut contenir un jeton"
+                "{place} cannot be read (quote, bracket, or wrong kind of value). The text is not shown: it may hold a token",
+                "{place} est illisible (guillemet, crochet ou mauvais type de valeur). Le texte n'est pas affiché : il peut contenir un jeton"
             ))
         })
     }
@@ -1022,6 +1038,24 @@ mod tests {
             (
                 "[server]\nbind = \"a\"\ncalendar = \"zq7VALEUR\"\n[calendar]\ntoken = [\"zq7VALEUR\"]\n",
                 5,
+            ),
+            // The flattened settings: serde alone gives the line of the section, or of its first key.
+            (
+                "[notifications]\ndesktop = true\ntask_lead_minutes = \"zq7VALEUR\"\n",
+                3,
+            ),
+            (
+                "[notifications]\ntask_lead_minutes = [\n  30,\n  \"zq7VALEUR\",\n]\n",
+                4,
+            ),
+            (
+                "notifications.desktop = true\nnotifications.tasks_enabled = \"zq7VALEUR\"\n",
+                2,
+            ),
+            // The settings beside them keep their own line.
+            (
+                "[notifications]\ntasks_enabled = true\ndesktop = \"zq7VALEUR\"\n",
+                3,
             ),
         ] {
             fs::write(&conf, text).unwrap();
