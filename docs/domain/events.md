@@ -57,8 +57,9 @@ Le titre d'un nouvel événement est lu comme celui d'une tâche ([tasks.md](tas
 
 - Fermé sans « Ajouter » (clic à côté, Échap, Retour), le panneau garde ce qui y est écrit : le prochain « Nouveau » le
   montre tel qu'il était, avec son type, et « Vider le formulaire ». Un panneau sans texte ne garde rien ; un ajout réussi non plus.
-- Un panneau ouvert depuis un élément ou un événement passé ne revient que là, avec son lien. Les autres reviennent au
-  prochain « Nouveau », le dernier fermé d'abord. « Vider le formulaire » donne toujours un panneau vide.
+- Un panneau ouvert depuis un élément ou un événement passé ne revient que là, avec son lien, même si
+  l'élément a changé. Les autres reviennent au prochain « Nouveau », le dernier fermé d'abord. « Vider le formulaire »
+  rend les valeurs avec lesquelles le panneau a été ouvert : vide, ou le titre de l'élément, de l'événement passé ou de la ligne rapide.
 - Fermé pendant l'enregistrement, il ne revient que si le serveur refuse ; le refus est alors affiché.
 - Ces textes restent dans la page ouverte : la recharger ou changer d'utilisateur les efface.
 - Dans l'Agenda, « Nouveau » et la touche `n` l'ouvrent sur « Événement » ; ailleurs, sur « Tâche ». Un texte gardé revient avec son type.

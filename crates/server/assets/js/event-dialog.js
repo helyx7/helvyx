@@ -99,8 +99,9 @@
   // `at`: { date, time } picked in the Agenda, for an event of one hour; without a time, the usual one. `fresh`: no kept panel.
   async function openEditor({ id = null, kind = "event", seed = {}, at = null, fresh = false } = {}) {
     if (keptFor !== state.user?.username) { keptPanels.clear(); keptFor = state.user?.username; }
-    const from = JSON.stringify(seed);
     const tied = Boolean(seed.item_id || seed.decide_event);
+    // The title, date and category of an item or a past event may change while the words wait.
+    const from = JSON.stringify(tied ? [seed.item_id, seed.decide_event] : seed);
     const kept = !id && !fresh && [...keptPanels].reverse().find((panel) => panel.from === from || (!panel.tied && !tied && !seed.title));
     if (kept) return kept.reopen({ kind, seed, at });
     let event = id ? (state.events || []).find((entry) => Number(entry.id) === Number(id)) : null;
