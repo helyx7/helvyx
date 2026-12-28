@@ -191,42 +191,49 @@
     const kept = new Map([dueDate, dueTime].map((field) => [field, field.value]));
     let typing = null; // the field being typed in
     let typed = false; // it holds a change that is not saved yet
+    let digits = 0; // typed one after the other
     let notSaved = ""; // why the last date was not saved
     let unsaved = 0; // requests that the end of the page would stop
     const saveDue = ({ keepalive = false } = {}) => {
-      typed = false;
+      if (!typing) typed = false;
       notSaved = "";
-      [dueDate, dueTime].forEach((field) => kept.set(field, field.value));
+      [dueDate, dueTime].forEach((field) => { if (field !== typing) kept.set(field, field.value); });
       if (!keepalive) unsaved += 1;
-      patch(duePatch(dueDate.value, dueTime.value), { keepalive }).then((reason) => {
+      patch(duePatch(kept.get(dueDate), kept.get(dueTime)), { keepalive }).then((reason) => {
         notSaved = reason;
         if (!keepalive) unsaved -= 1;
       });
     };
     const dueReady = (field) => !field.validity.badInput && (field !== dueDate || !field.value || /^2[01]\d\d-/.test(field.value));
-    const settleDue = ({ keepalive = false } = {}) => {
+    const settleDue = () => {
       const field = typing;
-      if (!field) return;
+      if (!field || (sheet.open && document.activeElement === field)) return; // another window came in front: the user may go on
       if (!dueReady(field)) {
         notSaved = error.textContent = t("Date ou heure incomplète : elle n’est pas enregistrée.");
-        if (sheet.open && document.activeElement === field) return; // another window came in front: the user may go on
         field.value = ""; // half a date shows an empty value: without this, the same value again changes nothing
         field.value = kept.get(field);
         typed = false;
-      } else if (typed) saveDue({ keepalive });
+      }
       typing = null;
+      if (typed) saveDue();
     };
-    // A hidden page may never come back.
+    // A hidden page may never come back. Day and month typed before the old year make a whole date too, and an hour may still
+    // get its minutes: only a date typed in one go, all 8 digits, is known to be finished. Else what was kept before stays.
     const leaving = () => {
-      if (unsaved && !typing) saveDue({ keepalive: true });
-      else settleDue({ keepalive: true });
+      const finished = typed && typing === dueDate && digits === 8 && dueReady(dueDate);
+      if (finished) typing = null;
+      if (finished || unsaved) saveDue({ keepalive: true });
     };
     const hidden = () => { if (document.hidden) leaving(); };
-    const gone = () => { typing?.blur(); leaving(); };
-    window.addEventListener("pagehide", gone);
+    window.addEventListener("pagehide", leaving);
     document.addEventListener("visibilitychange", hidden);
     for (const field of [dueDate, dueTime]) {
+      const restart = () => { digits = 0; }; // another part of the field, or a correction
+      field.addEventListener("focus", restart);
+      field.addEventListener("pointerdown", restart);
       field.addEventListener("keydown", (event) => {
+        const shortcut = event.ctrlKey || event.altKey || event.metaKey || event.key === "Shift"; // they type nothing: Ctrl+1 is another tab
+        if (!shortcut) digits = /^\d$/.test(event.key) ? digits + 1 : 0;
         if (event.key === "Enter" && typing) {
           field.blur(); // Firefox tells a year that is half typed only when the field is left
           field.focus();
@@ -441,7 +448,7 @@
       settleDue();
       if (notSaved && !toastState?.action) toast(notSaved); // never in the place of an "Annuler"
       await saving;
-      window.removeEventListener("pagehide", gone);
+      window.removeEventListener("pagehide", leaving);
       document.removeEventListener("visibilitychange", hidden);
       if (changed) refresh({ quiet: true });
     }, { once: true });

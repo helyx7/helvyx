@@ -667,6 +667,26 @@ try {
     await page.goto("about:blank");
     await sleep(700);
     check("the page is closed in the middle of the year: the old date stays", await due(id) === before, [await due(id), before]);
+    // Day and month are typed and the year is still the old one: for the field this is a whole date.
+    await open(1440, 900, "tasks");
+    [id, before] = await sheet("Old year");
+    await into("due_date");
+    await type("0122");
+    const shown = await js(`document.querySelector('#taskSheet [name="due_date"]').value`);
+    await page.goto("about:blank");
+    await sleep(700);
+    check("the page is closed before the year: the old date stays", await due(id) === before, [await due(id), before, shown]);
+    // The date is left, its answer is late, and the hour is typed by half: the date only.
+    await open(1440, 900, "tasks");
+    [id, before] = await sheet("Half an hour");
+    await slow(`/api/tasks/${id}`, 60000);
+    await js(`(() => { const late = window.fetch; const { fetch: now } = document.body.appendChild(document.createElement("iframe")).contentWindow; window.fetch = (url, options) => options?.keepalive ? now(url, options) : late(url, options); })()`);
+    await into("due_date");
+    await type(`0122${year}`);
+    await into("due_time");
+    await type("03");
+    await page.goto("about:blank");
+    check("the page is closed in the middle of the hour: the date that was left is saved, with the old hour", await until(async () => await due(id) === `${year}-01-22${before.slice(10)}`, 4000), [await due(id), before]);
     await open(1440, 900, "tasks");
     [id, before] = await sheet("Gone");
     await into("due_date");
