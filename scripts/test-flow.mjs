@@ -147,12 +147,13 @@ try {
   const has = (selector) => js(`Boolean(document.querySelector(${JSON.stringify(selector)}))`);
   const wait = async (what, expression, ms) => { if (!await until(() => js(expression), ms)) throw new Error(`never seen: ${what}`); };
   // The middle of what is really on top there, once it has stopped moving: a finger cannot press what is covered.
+  // Two frames lie between two looks: a slow computer draws none in 50 ms, and what still scrolls seems to stand.
   const place = async (selector) => {
     let before = "";
     const spot = await until(async () => {
-      const box = await js(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((entry) => entry.checkVisibility()); if (!el) return null;
+      const box = await js(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))).then(() => { const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((entry) => entry.checkVisibility()); if (!el) return null;
         const r0 = el.getBoundingClientRect(); if (r0.top < 0 || r0.bottom > innerHeight) el.scrollIntoView({ block: "center" });
-        const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y); return el.contains(top) || top?.contains(el) && top.matches("label") ? [x, y] : null; })()`);
+        const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y); return el.contains(top) || top?.contains(el) && top.matches("label") ? [x, y] : null; })`);
       const same = box && String(box) === before;
       before = String(box);
       return same ? box : null;
