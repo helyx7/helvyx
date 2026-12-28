@@ -208,7 +208,10 @@ impl Drop for PrivateFolder {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub(crate) use tests::pdf;
+
+#[cfg(test)]
+mod tests {
     use super::*;
 
     /// A PDF with these objects after the catalog (1), the page list (2) and the page (3). Object 4 is what the

@@ -3642,7 +3642,7 @@ mod vault_sync_tests {
 
     impl Vault {
         fn write_pdf(&self, name: &str, text: &str) {
-            let bytes = pdf_text::tests::pdf(&[(50, 700, text)]);
+            let bytes = pdf_text::pdf(&[(50, 700, text)]);
             std::fs::write(self.dir.join("notes").join(name), bytes).unwrap();
         }
 
