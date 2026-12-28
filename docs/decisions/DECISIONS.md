@@ -511,10 +511,11 @@ queries write `span && tstzrange(…)`. Rust reads events by column name, never 
 were the only text written in Helvyx without a way back (#181).
 
 **Decision** (migration 0015): one table, `note_versions`, filled by triggers on `notes`. An edit keeps the text it replaces, at
-most once per note every 10 minutes; a deletion always keeps the last text. The rules and the limits (180 days, 50 versions per
-note) are in [trash.md](../domain/trash.md#historique-des-notes).
+most once per note every 10 minutes; a deletion always keeps the last text. The rules and the limits are in
+[trash.md](../domain/trash.md#historique-des-notes).
 
-- The triggers see every write, also one that does not come from the API.
+- The triggers see every write, also one that does not come from the API. There are two, with one shared function, because the
+  edit trigger has a condition that compares the old and the new text, and a deletion has no new text.
 - `note_id` has no foreign key, because the versions outlive the note. `GET /api/notes/deleted` lists the versions
   whose note is gone.
 - A restore and a deletion for ever take an advisory lock on the note's id: a deleted note has no row to lock.
@@ -523,8 +524,9 @@ note) are in [trash.md](../domain/trash.md#historique-des-notes).
 
 - A `trashed_at` column on `notes`: every query that reads notes would have to leave the deleted ones out, and an edit would
   still lose the old text.
-- One version per save: the page saves 0.8 s after each pause, so the limit of 50 versions would cover a few minutes.
+- One version per save: the page saves 0.8 s after each pause, so the limit on versions per note would cover a few minutes.
 - The same for tasks and events: their deletion already goes through the trash.
 
-**Consequence**: private text stays in the database for up to 180 days after it is removed from a note, and in the backups made
+**Consequence**: private text stays in the database after it is removed from a note, until the
+[limits](../domain/trash.md#historique-des-notes) apply, and in the backups made
 meanwhile. Deleting the history of a note removes it from the database at once, not from the backups.

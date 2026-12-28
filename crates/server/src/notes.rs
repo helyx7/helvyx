@@ -519,6 +519,11 @@ pub async fn restore(
     for sql in steps {
         sqlx::query(sql).bind(version_id).execute(&mut *tx).await?;
     }
+    // The cleanup may remove the restored version: the next edit must keep this text, whatever the 10 minutes.
+    sqlx::query("UPDATE note_versions SET in_session = false WHERE note_id = $1 AND in_session")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     let note = load(&mut *tx, id).await?;
     tx.commit().await?;
     let _ = state.tx.send("refresh".into());

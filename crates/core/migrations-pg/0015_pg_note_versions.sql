@@ -12,6 +12,8 @@ CREATE TABLE public.note_versions (
     -- When this text was replaced or deleted.
     saved_at    timestamptz NOT NULL DEFAULT now(),
     deleted     boolean NOT NULL DEFAULT false,
+    -- False once a restore ended the writing session: this version no longer holds back the next one.
+    in_session  boolean NOT NULL DEFAULT true,
     -- Only used to bring a deleted note back. No foreign keys: the targets may be gone by then.
     pinned      boolean NOT NULL,
     item_id     bigint,
@@ -27,7 +29,7 @@ BEGIN
     -- The page saves after each pause: one version per 10 minutes, the text from before the first save.
     IF TG_OP = 'DELETE' OR NOT EXISTS (
         SELECT 1 FROM public.note_versions
-        WHERE note_id = OLD.id AND saved_at > now() - interval '10 minutes'
+        WHERE note_id = OLD.id AND in_session AND saved_at > now() - interval '10 minutes'
     ) THEN
         INSERT INTO public.note_versions
             (note_id, title, body_md, tags, category, deleted, pinned, item_id, document_id, event_id, created_at)
