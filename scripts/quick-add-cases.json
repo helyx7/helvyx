@@ -220,5 +220,9 @@
   {"text": "Acheter le vin à 14h pour ce soir", "title": "Acheter le vin pour ce soir", "date": "2026-12-14", "time": "14:00", "repeat": null},
   {"text": "A 14h dentiste", "title": "dentiste", "date": "2026-12-14", "time": "14:00", "repeat": null},
   {"text": "Groupe A 14h-16h", "title": "Groupe A", "date": "2026-12-14", "time": "14:00", "end": "16:00", "repeat": null},
-  {"text": "Réunion groupe A, 14h", "title": "Réunion groupe A,", "date": "2026-12-14", "time": "14:00", "repeat": null}
+  {"text": "Réunion groupe A, 14h", "title": "Réunion groupe A,", "date": "2026-12-14", "time": "14:00", "repeat": null},
+  {"text": "Parler de #budget", "title": "Parler de", "date": null, "time": null, "repeat": null},
+  {"text": "Préparer le #cours demain", "title": "Préparer le", "date": "2026-12-15", "time": null, "repeat": null},
+  {"text": "Passer à !2 demain", "title": "Passer à", "date": "2026-12-15", "time": null, "repeat": null, "priority": 2},
+  {"text": "Aller vers #gare urgent 14h", "title": "Aller vers", "date": "2026-12-14", "time": "14:00", "repeat": null, "priority": 3}
 ]

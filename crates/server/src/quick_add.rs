@@ -563,6 +563,8 @@ fn filler_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
     }
     let bare_a = bare.eq_ignore_ascii_case("a");
     if let Some((used, piece)) = piece_at(toks, i + 1, today)
+        // "Parler de #budget": the tag does not hold the "de".
+        && !matches!(piece, Piece::Tag(_) | Piece::Priority(_))
         && (!bare_a || matches!(piece, Piece::Time(_) | Piece::Range(..)))
     {
         return Some((used + 1, piece));
@@ -1503,6 +1505,14 @@ mod tests {
             let n = normalize(word);
             // The A of "groupe A".
             if word == "A" && at > 0 {
+                return false;
+            }
+            // "de #budget", "le !2": the small word belongs to the title, not to the date elsewhere in the line.
+            if matches!(n.as_str(), "le" | "de" | "a" | "vers")
+                && typed.get(at + 1).is_some_and(|w| {
+                    tag_of(w).is_some() || w.starts_with('!') || normalize(w) == "urgent"
+                })
+            {
                 return false;
             }
             // Without a date beside it, a weekday is the next one, 1 to 7 days from today.
