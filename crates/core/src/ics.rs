@@ -641,6 +641,23 @@ fn timed(name: &str, at: DateTime<Utc>, zone: Option<Tz>) -> String {
     })
 }
 
+/// The slot of a series, as `timed`. In UTC when its local time names another instant: the second 02:30 of an
+/// autumn night, which only an extra date can be.
+fn slot(name: &str, at: DateTime<Utc>, zone: Option<Tz>) -> String {
+    let same =
+        |tz: &Tz| crate::recurrence::to_utc(*tz, at.with_timezone(tz).naive_local()) == Some(at);
+    timed(name, at, zone.filter(same))
+}
+
+/// The slots of a timed series on a day given by date: its extra dates of that day, then its usual time.
+fn slots_on(series: &IcsEvent, day: NaiveDate, tz: Tz) -> Vec<DateTime<Utc>> {
+    let mut slots = series.rdates.clone();
+    slots.retain(|at| at.with_timezone(&tz).date_naive() == day);
+    let usual = local_start_on(series.start, day, tz);
+    slots.extend(usual.filter(|at| !series.rdates.contains(at)));
+    slots
+}
+
 /// The `VTIMEZONE` block: the clock changes of `year`, repeated every year from 1970.
 // shortcut: one yearly rule per change, as the zone does this year; a zone with irregular changes (Morocco) would need
 // each date listed. Calendar apps mostly read the IANA name in TZID and not this block.
@@ -721,8 +738,8 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
     for zone in zones {
         s.push_str(&vtimezone(zone, Utc::now().year()));
     }
-    // A move given by date sits at the series' start time that day, or no instance matches it. The date was read
-    // as midnight in `tz`; a slot the series excludes as an instant was not given by date.
+    // A move given by date sits at the extra date of that day, else at the series' start time, or no instance
+    // matches it. The date was read as midnight in `tz`; a slot the series excludes as an instant was not given by date.
     let dated_slot = |master: &str, original: DateTime<Utc>| {
         let day = original.with_timezone(&tz).date_naive();
         events
@@ -733,7 +750,7 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
                     && m.exdate_days.contains(&day)
                     && !m.exdates.contains(&original)
             })
-            .and_then(|m| local_start_on(m.start, day, m.rrule_tz.unwrap_or(tz)))
+            .and_then(|m| slots_on(m, day, m.rrule_tz.unwrap_or(tz)).first().copied())
     };
     // Slots written as a moved row. Excluding them too would hide the row in some readers. A slot is the instant;
     // the day is kept as well, for all-day series and for exclusions given by date.
@@ -798,7 +815,7 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
                 )));
             } else {
                 let at = dated_slot(master, original).unwrap_or(original);
-                s.push_str(&timed("RECURRENCE-ID", at, series.map_or(zone, zone_of)));
+                s.push_str(&slot("RECURRENCE-ID", at, series.map_or(zone, zone_of)));
             }
         }
         s.push_str(&fold(&format!("SUMMARY:{}", escape(&e.title))));
@@ -823,7 +840,7 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
                     x.with_timezone(&tz).format("%Y%m%d")
                 )));
             } else {
-                s.push_str(&timed("RDATE", *x, zone));
+                s.push_str(&slot("RDATE", *x, zone));
             }
         }
         let is_series = e.recurrence_id.or(moved_from).is_none();
@@ -848,18 +865,21 @@ pub fn calendar(name: &str, events: &[IcsEvent], tz: Tz) -> String {
                     x.with_timezone(&tz).format("%Y%m%d")
                 )));
             } else {
-                s.push_str(&timed("EXDATE", *x, zone));
+                s.push_str(&slot("EXDATE", *x, zone));
             }
         }
         for d in &e.exdate_days {
-            if moved(local_start_on(e.start, *d, own_tz), *d) {
+            if e.all_day {
+                if !moved(None, *d) {
+                    s.push_str(&fold(&format!("EXDATE;VALUE=DATE:{}", d.format("%Y%m%d"))));
+                }
                 continue;
             }
-            if e.all_day {
-                s.push_str(&fold(&format!("EXDATE;VALUE=DATE:{}", d.format("%Y%m%d"))));
-            } else if let Some(at) = local_start_on(e.start, *d, own_tz) {
-                // RFC 5545: the EXDATE value type matches DTSTART, so a timed series excludes the day at its start time.
-                s.push_str(&timed("EXDATE", at, zone));
+            // RFC 5545: the EXDATE value type matches DTSTART, so a timed series excludes each of its times that day.
+            for at in slots_on(e, *d, own_tz) {
+                if !moved(Some(at), *d) {
+                    s.push_str(&slot("EXDATE", at, zone));
+                }
             }
         }
         s.push_str("END:VEVENT\r\n");

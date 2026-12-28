@@ -382,6 +382,83 @@ async fn whole_days_have_extra_dates_too() {
     assert_eq!(again.starts("2027-03-01", "2027-06-01").await, starts);
 }
 
+/// The instants of 2027 the Agenda gives, and those of the exported calendar read again.
+async fn instants_and_again(events: &[&str]) -> (Vec<String>, Vec<String>, String) {
+    let app = App::with(calendar(events)).await;
+    let out = app.export().await;
+    let again = App::with(out.clone()).await;
+    let read = async |app: &App| -> Vec<String> {
+        let events = app.get("/api/events?from=2027-01-01&to=2027-12-31").await;
+        let events = events.as_array().unwrap().iter();
+        events
+            .map(|e| e["occurrence_start"].as_str().unwrap().to_string())
+            .collect()
+    };
+    (read(&app).await, read(&again).await, out)
+}
+
+/// A day deleted or moved by its date takes the extra date of that day, which has its own time.
+#[tokio::test]
+async fn an_extra_date_of_a_deleted_day_does_not_come_back_after_an_export() {
+    // Mondays at 9:00, and Wednesday 3 March at 17:00.
+    let series = "UID:s\r\nSUMMARY:Class\r\nDTSTART;TZID=Europe/Zurich:20270301T090000\r\n\
+        RRULE:FREQ=WEEKLY;COUNT=2\r\nRDATE;TZID=Europe/Zurich:20270303T170000\r\n";
+    let deleted = format!("{series}EXDATE;VALUE=DATE:20270303\r\n");
+    let (first, again, out) = instants_and_again(&[&deleted]).await;
+    assert_eq!(first, ["2027-03-01T08:00:00Z", "2027-03-08T08:00:00Z"]);
+    assert_eq!(again, first, "{out}");
+    assert!(
+        out.contains("EXDATE;TZID=Europe/Zurich:20270303T170000\r\n"),
+        "{out}"
+    );
+
+    let moved = "UID:s\r\nSUMMARY:Moved\r\nRECURRENCE-ID;VALUE=DATE:20270303\r\n\
+        DTSTART;TZID=Europe/Zurich:20270304T100000\r\n";
+    let (first, again, out) = instants_and_again(&[series, moved]).await;
+    assert_eq!(
+        first,
+        [
+            "2027-03-01T08:00:00Z",
+            "2027-03-04T09:00:00Z",
+            "2027-03-08T08:00:00Z"
+        ]
+    );
+    assert_eq!(again, first, "{out}");
+    // The slot is the one of the extra date, or another reader shows both.
+    assert!(
+        out.contains("RECURRENCE-ID;TZID=Europe/Zurich:20270303T170000\r\n"),
+        "{out}"
+    );
+}
+
+/// 02:30 happens twice on 31 October in Zurich: 00:30 UTC, then 01:30 UTC.
+#[tokio::test]
+async fn an_extra_date_in_the_repeated_hour_of_autumn_keeps_its_instant() {
+    let series = "UID:s\r\nSUMMARY:Night\r\nDTSTART;TZID=Europe/Zurich:20271029T023000\r\n\
+        RDATE:20271031T013000Z\r\n";
+    let (first, again, out) = instants_and_again(&[series]).await;
+    assert_eq!(first, ["2027-10-29T00:30:00Z", "2027-10-31T01:30:00Z"]);
+    assert_eq!(again, first, "{out}");
+    // Deleted or moved, the second one leaves the first one alone.
+    let both = format!("{series}RDATE:20271031T003000Z\r\n");
+    let deleted = format!("{both}EXDATE:20271031T013000Z\r\n");
+    let (first, again, out) = instants_and_again(&[&deleted]).await;
+    assert_eq!(first, ["2027-10-29T00:30:00Z", "2027-10-31T00:30:00Z"]);
+    assert_eq!(again, first, "{out}");
+    let moved =
+        "UID:s\r\nSUMMARY:Moved\r\nRECURRENCE-ID:20271031T013000Z\r\nDTSTART:20271101T080000Z\r\n";
+    let (first, again, out) = instants_and_again(&[&both, moved]).await;
+    assert_eq!(
+        first,
+        [
+            "2027-10-29T00:30:00Z",
+            "2027-10-31T00:30:00Z",
+            "2027-11-01T08:00:00Z"
+        ]
+    );
+    assert_eq!(again, first, "{out}");
+}
+
 #[tokio::test]
 async fn what_is_still_unread_keeps_its_mark_and_the_dates_that_are_known() {
     let end = "SUMMARY:Class\r\nDTSTART:20270301T140000Z\r\n";
