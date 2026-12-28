@@ -680,7 +680,11 @@ impl Engine {
         let hash = content_hash(&item);
         type Stored = (i64, Option<String>, Option<String>, Option<String>, String);
         let existing: Option<Stored> = sqlx::query_as(
-            "SELECT id, content_hash, raw, category, labels FROM items
+            "SELECT id, content_hash, raw,
+                    COALESCE((SELECT t.category FROM tasks t WHERE t.item_id = items.id
+                              ORDER BY t.managed_by_source DESC, t.id LIMIT 1), category),
+                    labels
+             FROM items
              WHERE source_id = $1 AND md5(external_id) = md5($2) AND external_id = $2",
         )
         .bind(source.id)
@@ -689,7 +693,8 @@ impl Engine {
         .await?;
         let category = match (&item.category, &existing) {
             (Some(c), _) => Some(c.clone()),
-            // A task of a note keeps its category, whatever the language of the server is now.
+            // A task of a note keeps the category it has. The item may still hold an older one: a new category
+            // of the source reaches the tasks at once, the item only when its text changes.
             (None, Some((_, _, _, Some(stored), _))) if item.vault.is_some() => {
                 Some(stored.clone())
             }
@@ -3469,6 +3474,18 @@ mod vault_sync_tests {
         // The category of the source wins, for every open task.
         vault.source.config =
             serde_json::json!({ "path": vault.dir.join("notes"), "category": "Work" }).to_string();
+        vault.sync().await;
+        assert_eq!(categories(&vault).await, [is("A", "Work"), is("B", "Work")]);
+
+        // The source loses it again: the tasks keep it, with their line as it was and with a new date.
+        vault.source.config = serde_json::json!({ "path": vault.dir.join("notes") }).to_string();
+        vault.sync().await;
+        assert_eq!(categories(&vault).await, [is("A", "Work"), is("B", "Work")]);
+        vault.write(
+            "Home.md",
+            "- [ ] A 📅 2099-12-11\n- [ ] B #échéance 📅 2099-12-10",
+        );
+        vault.sync().await;
         vault.sync().await;
         assert_eq!(categories(&vault).await, [is("A", "Work"), is("B", "Work")]);
 
