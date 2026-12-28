@@ -2,7 +2,7 @@
 
 Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/core/src/stats.rs` (tous les calculs),
 `GET /api/stats` (`crates/server/src/lib.rs`), `crates/server/assets/js/stats.js` (page) et `dayBars` dans
-`today.js` (« Sept derniers jours »). Rien n'est stocké : chaque chiffre est calculé à la demande.
+`today.js` (« Sept derniers jours », « Last seven days »). Rien n'est stocké : chaque chiffre est calculé à la demande.
 
 ## Règles
 
