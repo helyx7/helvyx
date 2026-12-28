@@ -520,7 +520,10 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
             "sync lock unavailable",
             "verrou de synchronisation indisponible",
         ))?;
-        vec![(s.name.clone(), engine.sync_source_locked(&guard, &s).await)]
+        let outcomes = engine
+            .sync_sources_locked(&guard, std::slice::from_ref(&s))
+            .await;
+        outcomes.into_iter().map(|o| (s.name.clone(), o)).collect()
     } else {
         // A manual full sync counts for the schedule like an automatic one.
         let _ = helvyx_core::schedule::mark_full_sync(&pool, chrono::Utc::now()).await;

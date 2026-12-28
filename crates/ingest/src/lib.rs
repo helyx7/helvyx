@@ -190,7 +190,9 @@ impl Engine {
                 };
             }
         };
-        self.sync_source_locked(&guard, source).await
+        self.sync_sources_locked(&guard, std::slice::from_ref(source))
+            .await
+            .remove(0)
     }
 
     pub async fn sync_all(&self) -> Vec<(String, SyncOutcome)> {
@@ -214,14 +216,8 @@ impl Engine {
                 return Vec::new();
             }
         };
-        let mut out = Vec::new();
-        for source in sources {
-            let outcome = self.sync_source_inner(&guard, &source).await;
-            out.push((source.name.clone(), outcome));
-        }
-        // After every source: a slow file makes none of them wait.
-        self.read_pdf_texts(&guard, MAX_PDF_READS).await;
-        self.forget_health();
+        let outcomes = self.sync_sources_locked(&guard, &sources).await;
+        let out = sources.into_iter().map(|s| s.name).zip(outcomes).collect();
         match self.prune_sync_runs().await {
             Ok(0) => {}
             Ok(n) => tracing::info!(
@@ -249,15 +245,23 @@ impl Engine {
         Ok(r.rows_affected())
     }
 
-    /// Sync one source while already holding the lock (see [`Engine::try_lock_sync`]).
-    /// A finished sync changes the facts, so the cached health report is dropped.
-    pub async fn sync_source_locked(&self, guard: &SyncGuard, source: &Source) -> SyncOutcome {
-        let outcome = self.sync_source_inner(guard, source).await;
-        if source.kind == "local" {
+    /// Sync these sources while already holding the lock (see [`Engine::try_lock_sync`]): one outcome for
+    /// each, in the same order. A finished sync changes the facts, so the cached health report is dropped.
+    pub async fn sync_sources_locked(
+        &self,
+        guard: &SyncGuard,
+        sources: &[Source],
+    ) -> Vec<SyncOutcome> {
+        let mut outcomes = Vec::with_capacity(sources.len());
+        for source in sources {
+            outcomes.push(self.sync_source_inner(guard, source).await);
+        }
+        // After every source: a slow file makes none of them wait.
+        if sources.iter().any(|s| s.kind == "local") {
             self.read_pdf_texts(guard, MAX_PDF_READS).await;
         }
         self.forget_health();
-        outcome
+        outcomes
     }
 
     fn forget_health(&self) {
