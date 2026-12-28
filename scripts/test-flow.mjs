@@ -261,6 +261,32 @@ try {
     await sleep(200);
     check("scrolled while a refresh runs: the new place", Math.abs(await js(scroll) - 700) <= 2, await js(scroll));
   });
+
+  // ---------- 3. Statistiques says something at once, and a finger reads every bar ----------
+  await part("stats", async () => {
+    const line = () => js(`document.querySelector("[data-bar-read]")?.textContent ?? ""`);
+    for (const [width, height] of [[1440, 900], [390, 844], [320, 640]]) {
+      await open(width, height, "stats");
+      await wait("the chart", `document.querySelectorAll('[data-chart="days"] .ink-day').length === 30`);
+      const words = await js(`[...document.querySelectorAll('[data-chart="days"] .ink-day')].map((bar) => bar.getAttribute("aria-label"))`);
+      check(`${width} px: the last bar is read at once`, await line() === words.at(-1), await line());
+      const [x, y] = await place('[data-chart="days"]');
+      const bars = await js(`[...document.querySelectorAll('[data-chart="days"] .ink-day')].map((bar) => { const box = bar.getBoundingClientRect(); return box.left + box.width / 2; })`);
+      if (width > 768) {
+        await page.click(bars[3], y);
+        check(`${width} px: the mouse reads the bar under it`, await line() === words[3], await line());
+      } else {
+        await js(`(() => { window.seen = new Set(); new MutationObserver(() => window.seen.add(document.querySelector("[data-bar-read]")?.textContent)).observe(document.getElementById("pageView"), { childList: true, characterData: true, subtree: true }); })()`);
+        await page.slide(bars.toReversed().map((at) => [at, y]));
+        const seen = await js(`[...window.seen]`);
+        check(`${width} px: one slide of a finger reads all 30 days`, words.slice(0, -1).every((text) => seen.includes(text)) && await line() === words[0], [seen.length, await line()]);
+      }
+      // A line that changed its height would move the page under the finger.
+      const heights = await js(`(() => { const line = document.querySelector("[data-bar-read]"); if (!line) return []; const kept = line.textContent; const out = new Set(${JSON.stringify(words)}.map((text) => { line.textContent = text; return line.offsetHeight; })); line.textContent = kept; return [...out]; })()`);
+      check(`${width} px: the line keeps its height`, heights.length === 1, heights);
+      await shot(`stats-${width}`);
+    }
+  });
 } catch (error) {
   console.log(`FAIL ${error.stack}`);
   failed.push("crash");

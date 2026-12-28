@@ -35,6 +35,7 @@
       ${statSources(stats.sources)}`);
     if (!drawn) return;
     drawCharts(page);
+    bindDoneRead(page);
     page.querySelectorAll("[data-period]").forEach((button) => button.addEventListener("click", async () => {
       writePref("stats-period", button.dataset.period);
       await refresh();
@@ -85,7 +86,8 @@
     const every = bars.length > 12 ? 7 : 1; // 30 days: one date a week
     const heading = size > 1 ? t("Tâches terminées par semaine") : t("Tâches terminées par jour");
     return `<h3 class="stats-subtitle" id="doneHeading">${heading}</h3>
-      <div class="ink-days is-lead is-done ${every > 1 ? "is-dense" : ""}" data-chart="days" role="group" aria-labelledby="doneHeading">
+      <p class="stats-note" data-bar-read aria-hidden="true"></p>
+      <div class="ink-days is-lead is-done ${every > 1 ? "is-dense" : ""}" data-chart="days" role="group" aria-labelledby="doneHeading" style="touch-action:pan-y">
         <div class="lead-axis" aria-hidden="true">${ticks.map((n) => `<span style="bottom:${share(n)}">${n}</span>`).join("")}</div>
         ${bars.map((bar, i) => {
           const back = bars.length - 1 - i;
@@ -97,6 +99,27 @@
         }).join("")}
       </div>
       ${doneKey(p)}`;
+  }
+
+  // One bar in words, the last one at first. A mouse, or a finger that slides over the chart, reads the nearest one: at
+  // 390 px a bar is too thin to be tapped. A screen reader has the same words on each bar.
+  function bindDoneRead(page) {
+    const chart = page.querySelector('[data-chart="days"]');
+    if (!chart) return;
+    const line = page.querySelector("[data-bar-read]");
+    const bars = [...chart.querySelectorAll(".ink-day")];
+    const read = (bar) => { line.textContent = bar.getAttribute("aria-label"); };
+    // Room for the longest one: the chart under the finger must not move.
+    read(bars.reduce((longest, bar) => (bar.getAttribute("aria-label").length > longest.getAttribute("aria-label").length ? bar : longest)));
+    line.style.minHeight = `${line.offsetHeight}px`;
+    const follow = (event) => {
+      const [first, last] = [bars[0].getBoundingClientRect().left, bars.at(-1).getBoundingClientRect().right];
+      const at = Math.floor(((event.clientX - first) / (last - first)) * bars.length);
+      read(bars[Math.max(0, Math.min(bars.length - 1, at))]);
+    };
+    chart.addEventListener("pointerdown", follow);
+    chart.addEventListener("pointermove", follow);
+    read(bars.at(-1));
   }
 
   function statComing(coming) {
