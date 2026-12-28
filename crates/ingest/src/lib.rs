@@ -1069,10 +1069,14 @@ impl Engine {
         let state = TaskState::new(status, trashed_at, new_due.map(Into::into));
         // Done or dismissed: the date follows, the status does not move.
         let status = transition(&state, TaskAction::SourceDueChange, Utc::now()).unwrap_or(status);
-        sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE $1")
-            .bind(format!("task:{task_id}:%"))
-            .execute(&mut *tx)
-            .await?;
+        // Not a « Me rappeler » already queued: `drop_outdated` gives it back to the task.
+        sqlx::query(
+            "DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE $1
+             AND dedupe_key NOT LIKE 'task:%:remind:%'",
+        )
+        .bind(format!("task:{task_id}:%"))
+        .execute(&mut *tx)
+        .await?;
         sqlx::query(
             "UPDATE tasks SET due_at = $1, source_due_at = $2, due_all_day = $3, status = $4,
              updated_at = now() WHERE id = $5",

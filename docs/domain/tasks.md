@@ -156,11 +156,14 @@ Seules les tâches `open` reçoivent les rappels automatiques (`lead_days`, 7, 3
 rappel demandé. Une tâche importée avec une échéance déjà passée ne déclenche pas
 « En retard ». « Me rappeler » sur une tâche `open` ne suspend pas ces rappels automatiques.
 
-Un rappel ne parle jamais d'une tâche ou d'un événement d'avant un changement fait au même moment. Il est mis en
-file seulement si la ligne est encore celle que le passage a lue (`xmin`), puis réservé seulement si la tâche est
-toujours active avec la même échéance (gardée dans `notifications.occurrence_start`), ou si l'événement est visible
-et non modifié depuis. Sinon il est retiré de la file et le passage suivant décide de nouveau. Aucun verrou n'est
-gardé pendant l'envoi.
+Un rappel en attente ne montre jamais un ancien titre, une ancienne description, une ancienne salle ou une ancienne
+heure, que le changement vienne de la page, de l'API ou d'une synchro, et même s'il attend la fin des heures calmes ou
+un nouvel essai. Il est mis en file seulement si la ligne est encore celle que le passage a lue (`xmin`), avec une
+empreinte de ce qu'il montre, texte de l'élément source compris (`notifications.actions`). Il est réservé seulement si
+la tâche est toujours active, ou l'événement visible, et si l'empreinte est la même. Sinon il est retiré de la file
+(`drop_outdated()`) et le passage suivant décide de nouveau. Un « Me rappeler » retiré ainsi rend son heure à la tâche
+(`remind_at`) ; un « Rappeler 10 min » est réécrit. Une synchro qui ne change rien de montré ne retire rien. Aucun
+verrou n'est gardé pendant l'envoi.
 
 Clé de dédup du retard : `task:<id>:<AAAA-MM-JJTHH:MM:SS+00:00>:overdue` (`overdue_key()`,
 `crates/ingest/src/reminders.rs`). Ne pas changer ce format : les clés déjà en
