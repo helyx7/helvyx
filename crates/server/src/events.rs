@@ -13,7 +13,7 @@ use helvyx_core::ics::{all_day_end, whole_days_end};
 use helvyx_core::lang::tr;
 use helvyx_core::models::Event;
 use helvyx_core::notifications::{ACTION_IGNORE, ACTION_REMIND_AGAIN};
-use helvyx_core::recurrence::{RRule, is_excluded, parse_exdates, series_tz, to_utc};
+use helvyx_core::recurrence::{RRule, Series, Stored, to_utc};
 use helvyx_core::stamp::Stamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -37,7 +37,8 @@ pub struct EventView {
     pub rrule: Option<String>,
     pub recurring: bool,
     /// False when a synced RRULE is outside the supported subset (only the first
-    /// instance is listed and reminded), or when the calendar adds dates by `RDATE`.
+    /// instance is listed and reminded), or when the calendar adds dates that
+    /// cannot be read (`RDATE` with a period).
     pub rrule_supported: bool,
     pub occurrence_start: String,
     pub occurrence_end: Option<String>,
@@ -144,13 +145,18 @@ fn view(
     }
 }
 
+/// By a rule, read or not, or by extra dates.
+fn repeats(e: &Event) -> bool {
+    e.rrule.is_some() || e.rdates.is_some()
+}
+
 /// The series itself (no expansion).
 pub(crate) fn series_view(e: &Event, tz: Tz) -> EventView {
     view(
         e,
         e.start_at.at(),
         e.end_at.as_ref().map(Stamp::at),
-        e.rrule.is_some(),
+        repeats(e),
         tz,
     )
 }
@@ -182,56 +188,41 @@ pub fn expand(
         .map(|x| x - start)
         .filter(|d| *d >= Duration::zero())
         .unwrap_or_else(Duration::zero);
-    let in_range = |s: DateTime<Utc>| s < to && s + duration.max(Duration::seconds(1)) > from;
-    let excluded = parse_exdates(e.exdates.as_deref());
+    let stored = Stored {
+        rrule: e.rrule.as_deref(),
+        rrule_tz: e.rrule_tz.as_deref(),
+        rdates: e.rdates.as_deref(),
+        exdates: e.exdates.as_deref(),
+    };
     // The repeat is computed in the zone of the series, and shown in `tz`.
-    let own_tz = series_tz(e.rrule_tz.as_deref(), tz);
-    let deleted = |s: DateTime<Utc>| is_excluded(s, e.all_day != 0, &excluded, own_tz);
-    match e.rrule.as_deref().map(|r| RRule::parse(r, own_tz)) {
-        Some(Ok(rule)) => rule
-            // An occurrence may last an hour or two longer than the first (clock change): search a little further
-            // back, then keep those whose own end is after `from`.
-            // No limit here: `max` counts only what passes the filters below.
-            .occurrences(
-                start,
-                duration,
-                own_tz,
-                from - Duration::hours(2),
-                to,
-                usize::MAX,
-            )
-            .into_iter()
-            .filter(|s| !deleted(*s))
-            .map(|s| view(e, s, end.map(|end| end_of(start, end, s, own_tz)), true, tz))
-            .filter(|v| {
-                // As `in_range`: an occurrence lasts at least one second.
-                let end = v.occurrence_end.as_deref().and_then(utc);
-                utc(&v.occurrence_start).is_some_and(|s| {
-                    end.or_else(|| midnight(s))
-                        .unwrap_or(s)
-                        .max(s + Duration::seconds(1))
-                        > from
-                })
-            })
-            .take(max)
-            .collect(),
-        // Unsupported synced rule: show the first instance only, flagged.
-        Some(Err(err)) => {
-            helvyx_core::recurrence::warn_unsupported_once(e.id, &err);
-            if in_range(start) && !deleted(start) {
-                vec![view(e, start, end, true, tz)]
-            } else {
-                Vec::new()
-            }
-        }
-        None => {
-            if in_range(start) {
-                vec![view(e, start, end, e.rrule.is_some(), tz)]
-            } else {
-                Vec::new()
-            }
-        }
+    let series = Series::new(start, e.all_day != 0, stored, tz);
+    // A rule that cannot be read: its first date only, flagged, with the extra ones.
+    if let Some(error) = &series.unread {
+        helvyx_core::recurrence::warn_unsupported_once(e.id, error);
     }
+    let ends_at = |at| {
+        end.map(|end| {
+            if at == start {
+                end
+            } else {
+                end_of(start, end, at, series.tz)
+            }
+        })
+    };
+    // An occurrence may last an hour or two longer than the first (clock change): search a little further
+    // back, then keep those whose own end is after `from`.
+    // No limit here: `max` counts only what passes the filter below.
+    series
+        .starts(duration, from - Duration::hours(2), to)
+        .into_iter()
+        .filter(|at| {
+            // An occurrence lasts at least one second.
+            let until = ends_at(*at).or_else(|| midnight(*at)).unwrap_or(*at);
+            until.max(*at + Duration::seconds(1)) > from
+        })
+        .take(max)
+        .map(|at| view(e, at, ends_at(at), repeats(e), tz))
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -273,12 +264,12 @@ pub(crate) fn enrich(state: &AppState, out: &mut [EventView]) {
 
 /// The stored columns of [`Event`]. Not `*`: `span` is for the database only.
 pub(crate) const EVENT_COLUMNS: &str =
-    "id, item_id, uid, title, start_at, end_at, all_day, location, rrule, rrule_tz, has_rdate,
+    "id, item_id, uid, title, start_at, end_at, all_day, location, rrule, rrule_tz, rdates, has_rdate,
         category, labels, created_at, description, color, reminder_minutes, hidden, note, manual,
         updated_at, trashed_at, archived, exdates, reminders, url";
 
 /// Event columns; a synced event without its own description shows its item's body.
-pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at, end_at, all_day, location, rrule, rrule_tz, has_rdate,
+pub(crate) const EVENT_SELECT: &str = "SELECT id, item_id, uid, title, start_at, end_at, all_day, location, rrule, rrule_tz, rdates, has_rdate,
         category, labels, created_at, color, reminder_minutes, hidden, note, manual, updated_at,
         trashed_at, archived, exdates, reminders, url,
         coalesce(description, (SELECT body_md FROM items WHERE items.id = item_id)) AS description,
@@ -328,6 +319,8 @@ fn in_range_sql() -> String {
          WHERE purged = 0 AND ($1 OR hidden = 0)
            AND trashed_at IS NULL AND ($2 OR archived = 0)
            AND ((rrule IS NOT NULL AND start_at < $3)
+                -- An extra date may come before the start.
+                OR rdates IS NOT NULL
                 OR span && tstzrange($4, $3, '[)')
                 -- A whole day without an end is one instant here: `expand` knows its midnight.
                 OR (all_day <> 0 AND end_at IS NULL AND start_at < $3 AND start_at > $4 - interval '2 days'))

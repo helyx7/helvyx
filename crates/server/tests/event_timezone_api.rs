@@ -489,11 +489,11 @@ async fn an_unread_rule_shows_and_reminds_its_first_date_only() {
 
 #[tokio::test]
 async fn a_source_counts_the_repeats_it_cannot_read() {
-    // Two dates given one by one, without a rule and next to one that is read.
+    // Dates given one by one as periods, without a rule and next to one that is read.
     let dates = "UID:dates\r\nSUMMARY:Dates\r\nDTSTART:20270104T080000Z\r\n\
-        RDATE:20270106T080000Z,20270113T080000Z\r\n";
+        RDATE;VALUE=PERIOD:20270106T080000Z/PT1H,20270113T080000Z/PT1H\r\n";
     let both = "UID:both\r\nSUMMARY:Both\r\nDTSTART:20270104T080000Z\r\n\
-        RRULE:FREQ=WEEKLY;COUNT=2\r\nRDATE;VALUE=DATE:20270106\r\n";
+        RRULE:FREQ=WEEKLY;COUNT=2\r\nRDATE;VALUE=PERIOD:20270106T080000Z/PT2H\r\n";
     let app = App::with(calendar(&[TWICE, dates, both, CALL])).await;
     assert_eq!(app.unsupported_repeats().await, 3);
     let events = app.get("/api/events?from=2027-01-04&to=2027-01-06").await;
@@ -532,8 +532,11 @@ async fn a_source_counts_the_repeats_it_cannot_read() {
 
     // The calendar now writes rules that Helvyx reads.
     let readable = TWICE.replace(";BYHOUR=9,14", "");
-    let dates = dates.replace("RDATE:20270106T080000Z,20270113T080000Z\r\n", "");
-    let both = both.replace("RDATE;VALUE=DATE:20270106\r\n", "");
+    let dates = dates.replace(
+        "RDATE;VALUE=PERIOD:20270106T080000Z/PT1H,20270113T080000Z/PT1H\r\n",
+        "",
+    );
+    let both = both.replace("RDATE;VALUE=PERIOD:20270106T080000Z/PT2H\r\n", "");
     app.resync(calendar(&[&readable, &dates, &both, CALL]))
         .await;
     assert_eq!(app.unsupported_repeats().await, 0);

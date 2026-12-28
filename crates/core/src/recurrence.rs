@@ -267,6 +267,69 @@ fn drops_local_times(tz: Tz, first: NaiveDateTime, last: NaiveDateTime) -> bool 
 // RRULE subset for events: see docs/domain/events.md
 // ---------------------------------------------------------------------------
 
+/// The stored columns that decide the dates of an event, beside its start.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Stored<'a> {
+    pub rrule: Option<&'a str>,
+    pub rrule_tz: Option<&'a str>,
+    pub rdates: Option<&'a str>,
+    pub exdates: Option<&'a str>,
+}
+
+/// Every date of an event, repeated or not: its start, its rule and its extra dates (`RDATE`), without
+/// the deleted ones (`EXDATE`). The Agenda, the reminders, the digest and the statistics all ask here.
+pub struct Series {
+    start: DateTime<Utc>,
+    all_day: bool,
+    rule: Option<RRule>,
+    extra: Vec<DateTime<Utc>>,
+    excluded: Excluded,
+    /// The zone the series is repeated in.
+    pub tz: Tz,
+    /// Why the rule cannot be read. The start stays, and the extra dates.
+    pub unread: Option<String>,
+}
+
+impl Series {
+    pub fn new(start: DateTime<Utc>, all_day: bool, stored: Stored, user: Tz) -> Self {
+        let tz = series_tz(stored.rrule_tz, user);
+        let (rule, unread) = match stored.rrule.map(|r| RRule::parse(r, tz)).transpose() {
+            Ok(rule) => (rule, None),
+            Err(error) => (None, Some(error)),
+        };
+        Series {
+            start,
+            all_day,
+            rule,
+            extra: parse_exdates(stored.rdates).instants,
+            excluded: parse_exdates(stored.exdates),
+            tz,
+            unread,
+        }
+    }
+
+    /// Starts (UTC), in order, of the occurrences that overlap `[from, to)` when each lasts `duration`.
+    pub fn starts(
+        &self,
+        duration: Duration,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> Vec<DateTime<Utc>> {
+        let within = |at: &DateTime<Utc>| *at < to && *at + duration > from;
+        let mut out = match &self.rule {
+            Some(rule) => rule.occurrences(self.start, duration, self.tz, from, to, usize::MAX),
+            None => Some(self.start).filter(within).into_iter().collect(),
+        };
+        if !self.extra.is_empty() {
+            out.extend(self.extra.iter().copied().filter(within));
+            out.sort_unstable();
+            out.dedup();
+        }
+        out.retain(|at| !is_excluded(*at, self.all_day, &self.excluded, self.tz));
+        out
+    }
+}
+
 /// Log once per event (per process) that its synced RRULE is outside the
 /// supported subset, so the worker does not spam the log every minute.
 pub fn warn_unsupported_once(event_id: i64, error: &str) {
@@ -1412,8 +1475,8 @@ mod tests {
     }
 }
 
-/// Deleted occurrences of a series, as stored in `events.exdates`: RFC3339
-/// instants, plus `YYYY-MM-DD` for an EXDATE given as a date.
+/// Deleted occurrences of a series, as stored in `events.exdates` (`events.rdates`: the extra ones,
+/// instants only): RFC3339 instants, plus `YYYY-MM-DD` for an EXDATE given as a date.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Excluded {
     pub instants: Vec<DateTime<Utc>>,

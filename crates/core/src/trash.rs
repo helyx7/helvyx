@@ -25,10 +25,10 @@ pub const INBOX_MAX_DAYS: i64 = 60;
 pub const RECENT_DONE_HOURS: i64 = 24;
 
 /// Events that ended in the window and wait for a decision (an all-day event
-/// without an end lasts one day). One with extra dates (`RDATE`) may not be over. Table alias `e`;
+/// without an end lasts one day). One with extra dates (`RDATE`, read or not) may not be over. Table alias `e`;
 /// `$1` = now, `$2` = the start of the window (RFC 3339).
 pub const PAST_EVENT_FILTER: &str =
-    "e.rrule IS NULL AND NOT e.has_rdate AND e.hidden = 0 AND e.purged = 0
+    "e.rrule IS NULL AND e.rdates IS NULL AND NOT e.has_rdate AND e.hidden = 0 AND e.purged = 0
     AND e.archived = 0 AND e.trashed_at IS NULL AND e.decided_at IS NULL
     AND (CASE WHEN e.end_at IS NULL AND e.all_day = 1 THEN e.start_at + interval '1 day'
               ELSE coalesce(e.end_at, e.start_at) END) < $1

@@ -60,16 +60,16 @@ try {
   server = spawn(BIN, ["serve", "--port", String(port)], { env, stdio: "ignore" });
   if (!await until(() => fetch(`${BASE}/healthz`).then((r) => r.ok, () => false), 20000)) throw new Error("server did not start");
   const today = (hour) => new Date(new Date().setHours(hour, 0, 0, 0)).toISOString();
-  // The sources are off: nothing is read from the network. 972 and 973 have extra dates (RDATE), which only the faked answer marks: 972 has no rule, so it is not « répété »; the rule of 973 is read.
+  // The sources are off: nothing is read from the network. 972 and 973 have extra dates that are not read (RDATE with a period), which only the faked answer marks: 972 has no rule, so it is not « répété »; the rule of 973 is read.
   psql(`\\c ${DB}
     INSERT INTO sources (id, kind, name, config, enabled) VALUES (70, 'ics', 'Horaire', '{"n":70}', false), (71, 'ics', 'Sport', '{"n":71}', false), (72, 'ics', 'Famille', '{"n":72}', false);
     INSERT INTO items (id, source_id, kind, external_id, title) VALUES (970, 70, 'event', 'k70', 'Cours du matin'), (971, 71, 'event', 'k71', 'Natation'), (972, 72, 'event', 'k72', 'Repas'), (973, 72, 'event', 'k73', 'Chorale');
     INSERT INTO events (id, uid, item_id, title, start_at, end_at, all_day, rrule) VALUES
-      (970, 'k70', 970, 'Cours du matin', '2030-01-07T08:00:00Z', '2030-01-07T09:00:00Z', 0, 'FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR'),
+      (970, 'k70', 970, 'Cours du matin', '2030-01-07T08:00:00Z', '2030-01-07T09:00:00Z', 0, 'FREQ=DAILY;BYHOUR=9,14'),
       (971, 'k71', 971, 'Natation', '2030-01-08T08:00:00Z', '2030-01-08T09:00:00Z', 0, 'FREQ=WEEKLY'),
       (972, 'k72', 972, 'Repas', '2030-01-09T10:00:00Z', '2030-01-09T11:00:00Z', 0, NULL),
       (973, 'k73', 973, 'Chorale', '2030-01-10T17:00:00Z', '2030-01-10T18:00:00Z', 0, 'FREQ=WEEKLY'),
-      (980, 'k80', NULL, 'Garde', '${today(12)}', '${today(13)}', 0, 'FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR'),
+      (980, 'k80', NULL, 'Garde', '${today(12)}', '${today(13)}', 0, 'FREQ=DAILY;BYHOUR=9,14'),
       (981, 'k81', NULL, 'Courses', '${today(14)}', '${today(15)}', 0, NULL);`);
   chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--remote-debugging-port=${cdp}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", `--user-data-dir=${join(tmp, "chrome")}`, "about:blank"], { stdio: "ignore", detached: true });
   if (!await until(() => fetch(`http://127.0.0.1:${cdp}/json/version`).then(() => true, () => false), 20000)) throw new Error("chromium did not start");

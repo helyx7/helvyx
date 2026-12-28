@@ -2367,6 +2367,7 @@ async fn calendar_feed(
             all_day: e.all_day != 0,
             rrule: e.rrule,
             rrule_tz: e.rrule_tz.and_then(|zone| zone.parse().ok()),
+            rdates: helvyx_core::recurrence::parse_exdates(e.rdates.as_deref()).instants,
             has_rdate: e.has_rdate,
             cancelled: false,
             recurrence_id: None,

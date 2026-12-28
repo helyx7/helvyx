@@ -15,6 +15,7 @@ use helvyx_core::notifications::{
     self as store, ACTION_COMPLETE, ACTION_IGNORE, ACTION_REMIND_AGAIN, ACTION_SNOOZE_HOUR,
     ACTION_SNOOZE_TOMORROW, ActionTarget,
 };
+use helvyx_core::recurrence::{Series, Stored};
 use helvyx_core::stamp::Stamp;
 use helvyx_notify::{Action, Delivery, Notice, Notifier, local_to_utc, public_text};
 use sqlx::PgPool;
@@ -63,12 +64,13 @@ type DueRow = (
     String,
     String,
 );
-/// An event for the digest: title, start, end, all-day flag, place, rule and its zone, deleted occurrences.
+/// An event for the digest: title, start, end, all-day flag, place, rule and its zone, extra and deleted occurrences.
 type DigestEventRow = (
     String,
     DateTime<Utc>,
     Option<DateTime<Utc>>,
     i64,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -93,7 +95,7 @@ fn task_shown() -> String {
     format!("md5(ROW(tasks.title, tasks.due_at, tasks.due_all_day, {TASK_DESCRIPTION_SQL})::text)")
 }
 
-/// The same for an event `e`. Without its deleted dates: whoever writes them drops the waiting pushes.
+/// The same for an event `e`. Without its deleted and extra dates: whoever writes them drops the waiting pushes.
 fn event_shown() -> String {
     format!(
         "md5(ROW(e.title, e.location, e.start_at, e.all_day, e.rrule, e.rrule_tz, {EVENT_DESCRIPTION_SQL})::text)"
@@ -865,23 +867,11 @@ pub async fn skip_missed_all_day_reminder(
 
 /// Starts (UTC) of the occurrences of an all-day event or series that fall on
 /// today's local date, EXDATE'd ones left out. An unsupported RRULE gives its first
-/// date only, as for the reminders.
+/// date and the extra ones only, as for the reminders.
 pub fn todays_all_day_occurrences(
     tz: Tz,
     start: DateTime<Utc>,
-    rrule: Option<&str>,
-    exdates: Option<&str>,
-    now: DateTime<Utc>,
-) -> Vec<DateTime<Utc>> {
-    occurrences_today(tz, start, rrule, exdates, true, now)
-}
-
-fn occurrences_today(
-    tz: Tz,
-    start: DateTime<Utc>,
-    rrule: Option<&str>,
-    exdates: Option<&str>,
-    all_day: bool,
+    stored: Stored,
     now: DateTime<Utc>,
 ) -> Vec<DateTime<Utc>> {
     let today = now.with_timezone(&tz).date_naive();
@@ -897,22 +887,10 @@ fn occurrences_today(
     ) else {
         return Vec::new();
     };
-    let starts = match rrule.map(|r| helvyx_core::recurrence::RRule::parse(r, tz)) {
-        Some(Ok(rule)) => rule.occurrences(
-            start,
-            Duration::zero(),
-            tz,
-            from - Duration::seconds(1),
-            to,
-            64,
-        ),
-        Some(Err(_)) | None => vec![start],
-    };
-    let excluded = helvyx_core::recurrence::parse_exdates(exdates);
-    starts
+    Series::new(start, true, stored, tz)
+        .starts(Duration::zero(), from - Duration::seconds(1), to)
         .into_iter()
         .filter(|s| s.with_timezone(&tz).date_naive() == today)
-        .filter(|s| !helvyx_core::recurrence::is_excluded(*s, all_day, &excluded, tz))
         .collect()
 }
 
@@ -990,9 +968,9 @@ pub async fn build_digest(
 
     let from = local_to_utc(tz, today.and_time(NaiveTime::MIN)).unwrap_or(now);
     let rows: Vec<DigestEventRow> = sqlx::query_as(
-        "SELECT title, start_at, end_at, all_day, location, rrule, rrule_tz, exdates FROM events
+        "SELECT title, start_at, end_at, all_day, location, rrule, rrule_tz, rdates, exdates FROM events
          WHERE hidden = 0 AND trashed_at IS NULL AND archived = 0 AND $3
-           AND start_at < $2 AND (rrule IS NOT NULL OR span && tstzrange($1, $2, '[)'))
+           AND (rdates IS NOT NULL OR (rrule IS NOT NULL AND start_at < $2) OR span && tstzrange($1, $2, '[)'))
          ORDER BY start_at, id",
     )
     .bind(from)
@@ -1001,30 +979,21 @@ pub async fn build_digest(
     .fetch_all(pool)
     .await?;
     let mut events = Vec::new();
-    for (title, start_at, end_at, all_day, location, rrule, rrule_tz, exdates) in rows {
+    for (title, start_at, end_at, all_day, location, rrule, rrule_tz, rdates, exdates) in rows {
         let all_day = all_day != 0;
-        let own_tz = helvyx_core::recurrence::series_tz(rrule_tz.as_deref(), tz);
-        let end_of = |at| occurrence_end(own_tz, start_at, end_at, all_day, at);
-        // As in the Agenda: a rule Helvyx cannot read shows its first date only.
-        let starts = match rrule.map(|r| helvyx_core::recurrence::RRule::parse(&r, own_tz)) {
-            // Two hours further back: a clock change can make an occurrence longer than the first.
-            Some(Ok(rule)) => rule.occurrences(
-                start_at,
-                end_of(start_at) - start_at,
-                own_tz,
-                from - Duration::hours(2),
-                end,
-                usize::MAX,
-            ),
-            _ => vec![start_at],
+        let stored = Stored {
+            rrule: rrule.as_deref(),
+            rrule_tz: rrule_tz.as_deref(),
+            rdates: rdates.as_deref(),
+            exdates: exdates.as_deref(),
         };
-        let excluded = helvyx_core::recurrence::parse_exdates(exdates.as_deref());
-        for at in starts {
+        let series = Series::new(start_at, all_day, stored, tz);
+        let end_of = |at| occurrence_end(series.tz, start_at, end_at, all_day, at);
+        // Two hours further back: a clock change can make an occurrence longer than the first.
+        let lasts = end_of(start_at) - start_at;
+        for at in series.starts(lasts, from - Duration::hours(2), end) {
             let until = end_of(at);
-            if at >= end
-                || (at < from && until <= from)
-                || helvyx_core::recurrence::is_excluded(at, all_day, &excluded, own_tz)
-            {
+            if at < from && until <= from {
                 continue;
             }
             let until = until.with_timezone(&tz);
@@ -1615,9 +1584,9 @@ pub async fn enqueue_event_reminders_at(
     let rows: Vec<EventReminderRow> = sqlx::query_as(&format!(
         "SELECT e.id, e.uid, e.item_id, e.title, e.start_at, e.location, e.rrule, e.rrule_tz, e.all_day,
                 coalesce(e.reminders, CASE WHEN e.reminder_minutes IS NOT NULL THEN ARRAY[e.reminder_minutes] END) AS reminders,
-                {EVENT_DESCRIPTION_SQL} AS description, e.exdates, e.xmin::text AS version, {} AS shown
+                {EVENT_DESCRIPTION_SQL} AS description, e.rdates, e.exdates, e.xmin::text AS version, {} AS shown
          FROM events e
-         WHERE e.hidden = 0 AND e.trashed_at IS NULL AND e.archived = 0 AND (e.rrule IS NOT NULL OR e.start_at > $1 - interval '1 day')",
+         WHERE e.hidden = 0 AND e.trashed_at IS NULL AND e.archived = 0 AND (e.rrule IS NOT NULL OR e.rdates IS NOT NULL OR e.start_at > $1 - interval '1 day')",
         event_shown()
     ))
     .bind(now)
@@ -1631,26 +1600,21 @@ pub async fn enqueue_event_reminders_at(
         let from = now - Duration::days(1);
         // Far enough for the longest reminder (7 days), at any hour of the day.
         let to = now + Duration::days(9);
-        let own_tz = helvyx_core::recurrence::series_tz(row.rrule_tz.as_deref(), tz);
-        let starts: Vec<DateTime<Utc>> = match row
-            .rrule
-            .as_deref()
-            .map(|r| helvyx_core::recurrence::RRule::parse(r, own_tz))
-        {
-            Some(Ok(rule)) => rule.occurrences(start, Duration::zero(), own_tz, from, to, 64),
-            // Unsupported rule: the first date alone is certain (#143).
-            Some(Err(e)) => {
-                helvyx_core::recurrence::warn_unsupported_once(row.id, &e);
-                vec![start]
-            }
-            None => vec![start],
+        let stored = Stored {
+            rrule: row.rrule.as_deref(),
+            rrule_tz: row.rrule_tz.as_deref(),
+            rdates: row.rdates.as_deref(),
+            exdates: row.exdates.as_deref(),
         };
-        let excluded = helvyx_core::recurrence::parse_exdates(row.exdates.as_deref());
-        for occ in starts {
-            // A deleted occurrence (EXDATE) gets no reminder.
-            if helvyx_core::recurrence::is_excluded(occ, all_day, &excluded, own_tz) {
-                continue;
-            }
+        let series = Series::new(start, all_day, stored, tz);
+        if let Some(error) = &series.unread {
+            helvyx_core::recurrence::warn_unsupported_once(row.id, error);
+        }
+        for occ in series
+            .starts(Duration::zero(), from, to)
+            .into_iter()
+            .take(64)
+        {
             let local = occ.with_timezone(&tz);
             let days = (local.date_naive() - now.with_timezone(&tz).date_naive()).num_days();
             let day = match days {
@@ -1762,6 +1726,7 @@ struct EventReminderRow {
     all_day: i64,
     reminders: Option<Vec<i64>>,
     description: Option<String>,
+    rdates: Option<String>,
     exdates: Option<String>,
     version: String,
     shown: String,
@@ -2472,6 +2437,59 @@ mod tests {
         }
     }
 
+    /// The date of the push is not the start of its event: it comes from the rule or from an extra date.
+    #[tokio::test]
+    async fn a_waiting_push_of_a_repeat_stays_until_its_event_changes() {
+        let (pool, notifier) = setup(String::new()).await;
+        // Wednesday 31 March 2027, the last day of the month, 20 minutes before each one.
+        let occurrence: DateTime<Utc> = "2027-03-31T14:00:00Z".parse().unwrap();
+        let now = occurrence - Duration::minutes(20);
+        let repeats = [
+            (None, Some(r#"["2027-03-31T14:00:00+00:00"]"#)),
+            (Some("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR"), None),
+            (Some("FREQ=MONTHLY;BYMONTHDAY=1,-1"), None),
+            (Some("FREQ=MONTHLY;BYDAY=1MO,-1WE"), None),
+            (Some("FREQ=MONTHLY;BYDAY=WE;BYSETPOS=-1"), None),
+        ];
+        for (n, (rrule, rdates)) in repeats.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO events (uid, title, start_at, all_day, rrule, rrule_tz, rdates)
+                 VALUES ($1, 'Cours', '2027-02-26T14:00:00Z', 0, $2, 'UTC', $3)",
+            )
+            .bind(format!("s{n}"))
+            .bind(rrule)
+            .bind(rdates)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let queued = async || -> Vec<DateTime<Utc>> {
+            sqlx::query_scalar(
+                "SELECT occurrence_start FROM notifications WHERE status = 'pending' ORDER BY event_id",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        };
+        let enqueue = async || {
+            enqueue_event_reminders_at(&pool, &notifier, BASE, now)
+                .await
+                .unwrap()
+        };
+        assert_eq!(enqueue().await, repeats.len());
+        drop_outdated(&pool).await.unwrap();
+        assert_eq!(queued().await, vec![occurrence; repeats.len()]);
+        assert_eq!(enqueue().await, 0);
+
+        sqlx::query("UPDATE events SET title = 'Neuf'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        drop_outdated(&pool).await.unwrap();
+        assert!(queued().await.is_empty());
+        assert_eq!(enqueue().await, repeats.len());
+    }
+
     /// « Me rappeler » has no other trace than its push once queued: dropped for a change, it comes back.
     #[tokio::test]
     async fn a_reminder_asked_for_comes_back_after_a_change() {
@@ -2878,6 +2896,14 @@ mod tests {
         );
     }
 
+    fn weekly(exdates: Option<&str>) -> Stored<'_> {
+        Stored {
+            rrule: Some("FREQ=WEEKLY"),
+            exdates,
+            ..Stored::default()
+        }
+    }
+
     #[tokio::test]
     async fn weekly_all_day_series_first_imported_after_0700_skips_todays_occurrence() {
         use chrono::TimeZone;
@@ -2906,7 +2932,7 @@ mod tests {
             .with_ymd_and_hms(2026, 12, 10, 0, 0, 0)
             .unwrap()
             .with_timezone(&Utc);
-        let today = todays_all_day_occurrences(tz, series_start, Some("FREQ=WEEKLY"), None, now);
+        let today = todays_all_day_occurrences(tz, series_start, weekly(None), now);
         assert_eq!(today, vec![today_midnight]);
         for occ in today {
             assert_eq!(
@@ -2942,8 +2968,7 @@ mod tests {
         // Today's occurrence is deleted by an EXDATE: no skip, and no push either.
         let deleted = r#"["2026-12-10"]"#;
         assert!(
-            todays_all_day_occurrences(tz, series_start, Some("FREQ=WEEKLY"), Some(deleted), now)
-                .is_empty()
+            todays_all_day_occurrences(tz, series_start, weekly(Some(deleted)), now).is_empty()
         );
         assert_eq!(
             enqueue_event_reminders_at(&pool, &notifier, BASE, now)
@@ -2955,8 +2980,7 @@ mod tests {
         // Another day deleted: today's occurrence still counts.
         let other_day = r#"["2026-12-09"]"#;
         assert_eq!(
-            todays_all_day_occurrences(tz, series_start, Some("FREQ=WEEKLY"), Some(other_day), now)
-                .len(),
+            todays_all_day_occurrences(tz, series_start, weekly(Some(other_day)), now).len(),
             1
         );
         // A series on Wednesdays only (9 Dec): today (Thursday) is not an occurrence.
@@ -2964,9 +2988,7 @@ mod tests {
             .with_ymd_and_hms(2026, 9, 9, 0, 0, 0)
             .unwrap()
             .with_timezone(&Utc);
-        assert!(
-            todays_all_day_occurrences(tz, wednesdays, Some("FREQ=WEEKLY"), None, now).is_empty()
-        );
+        assert!(todays_all_day_occurrences(tz, wednesdays, weekly(None), now).is_empty());
     }
 
     #[tokio::test]
