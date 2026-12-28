@@ -3006,3 +3006,108 @@ async fn documents_are_found_by_their_text_after_the_titles() {
         assert_eq!(rows, found, "{query}");
     }
 }
+
+/// A snooze or a new due date, and the removal of the waiting pushes, are saved together: nothing reads
+/// one without the other.
+#[tokio::test]
+async fn a_new_reminder_or_due_date_is_saved_with_the_removal_of_the_waiting_push() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    let id = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Devoir"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    for (method, path, body) in [
+        ("POST", "action", json!({"action":"snooze","preset":"1h"})),
+        (
+            "POST",
+            "action",
+            json!({"action":"reschedule","due_at":"2099-01-01T08:00:00Z"}),
+        ),
+        ("PATCH", "", json!({"due_at":"2099-02-01T08:00:00Z"})),
+        ("POST", "action", json!({"action":"cancel_reminder"})),
+        ("POST", "action", json!({"action":"keep_overdue"})),
+    ] {
+        sqlx::query(
+            "INSERT INTO notifications (task_id, title, dedupe_key) VALUES ($1, 'Ancien', 'task:' || $1 || ':remind:x')",
+        )
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+        // Late, with a reminder at a date no request asks for.
+        sqlx::query(
+            "UPDATE tasks SET status = 'open', due_at = '2020-01-01', remind_at = '2020-01-02'",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        let uri = format!("/api/tasks/{id}/{path}");
+        // The request waits for the push held here: its change of the task must not be saved yet.
+        helvyx_core::testdb::save_twice_during(
+            pool,
+            "SELECT 1 FROM notifications FOR UPDATE",
+            "DO $$ BEGIN
+                 IF EXISTS (SELECT 1 FROM tasks WHERE due_at <> '2020-01-01' OR remind_at IS DISTINCT FROM '2020-01-02') THEN
+                     RAISE EXCEPTION 'the task is saved before its waiting push is removed';
+                 END IF;
+             END $$",
+            app.ok(method, uri.trim_end_matches('/'), Some(body)),
+        )
+        .await;
+        let left: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM notifications WHERE status = 'pending'")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(left, 0);
+    }
+}
+
+/// The title or the description edited in the page while a push waits: only the new words are queued.
+#[tokio::test]
+async fn an_edit_of_a_task_reaches_its_waiting_push() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    let due = (Utc::now() + Duration::minutes(20)).to_rfc3339();
+    let id = app
+        .ok(
+            "POST",
+            "/api/tasks",
+            Some(json!({"title":"Ancien","description":"Avant","due_at":due})),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let mut settings = app.state.notifier.settings();
+    let now = app.state.notifier.local_now().time();
+    settings.quiet_start = (now - Duration::minutes(5)).format("%H:%M").to_string();
+    settings.quiet_end = (now + Duration::minutes(10)).format("%H:%M").to_string();
+    app.state.notifier.apply_settings(&settings);
+    let queued = async || -> Vec<String> {
+        helvyx_ingest::run_cycle(pool, &app.state.notifier, "https://h.test")
+            .await
+            .unwrap();
+        sqlx::query_scalar(
+            "SELECT title || ' ' || body FROM notifications WHERE status = 'pending'",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    };
+    let count = queued().await.len();
+    assert!(count > 0);
+    for (patch, new) in [
+        (json!({"title":"Nouveau"}), "Nouveau"),
+        (json!({"description":"Maintenant"}), "Maintenant"),
+    ] {
+        app.ok("PATCH", &format!("/api/tasks/{id}"), Some(patch))
+            .await;
+        let texts = queued().await;
+        assert_eq!(texts.len(), count);
+        assert!(texts.iter().all(|t| t.contains(new)), "{texts:?}");
+    }
+}

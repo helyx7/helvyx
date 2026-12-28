@@ -1120,13 +1120,16 @@ async fn snooze_until(
     status: TaskStatus,
     remind: DateTime<Utc>,
 ) -> Result<(), AppError> {
+    // Together: a push of before must not go out once the new reminder is saved.
+    let mut tx = pool.begin().await?;
     sqlx::query("UPDATE tasks SET status = $1, remind_at = $2 WHERE id = $3")
         .bind(status)
         .bind(remind)
         .bind(task_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
-    cancel_pending_task_reminders(pool, task_id).await?;
+    cancel_pending_task_reminders(&mut *tx, task_id).await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -1162,12 +1165,14 @@ async fn task_action(
         "keep_overdue" => {
             let status = next_status(TaskAction::KeepOverdue)?;
             if status != current.status {
+                let mut tx = state.pool.begin().await?;
                 sqlx::query("UPDATE tasks SET status = $1, remind_at = NULL WHERE id = $2")
                     .bind(status)
                     .bind(id)
-                    .execute(&state.pool)
+                    .execute(&mut *tx)
                     .await?;
-                cancel_pending_task_reminders(&state.pool, id).await?;
+                cancel_pending_task_reminders(&mut *tx, id).await?;
+                tx.commit().await?;
             }
         }
         "reschedule" => {
@@ -1182,6 +1187,7 @@ async fn task_action(
                     "la nouvelle échéance doit être dans le futur",
                 )));
             }
+            let mut tx = state.pool.begin().await?;
             sqlx::query(
                 "UPDATE tasks SET due_at = $1, due_all_day = 0, status = $2, done_at = NULL,
                  remind_at = NULL, managed_by_source = 0 WHERE id = $3",
@@ -1189,9 +1195,10 @@ async fn task_action(
             .bind(due_at)
             .bind(status)
             .bind(id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
-            cancel_pending_task_reminders(&state.pool, id).await?;
+            cancel_pending_task_reminders(&mut *tx, id).await?;
+            tx.commit().await?;
         }
         "dismiss" => {
             let status = next_status(TaskAction::Dismiss)?;
@@ -1231,11 +1238,13 @@ async fn task_action(
         }
         "cancel_reminder" => {
             next_status(TaskAction::CancelReminder)?;
+            let mut tx = state.pool.begin().await?;
             sqlx::query("UPDATE tasks SET remind_at = NULL WHERE id = $1")
                 .bind(id)
-                .execute(&state.pool)
+                .execute(&mut *tx)
                 .await?;
-            cancel_pending_task_reminders(&state.pool, id).await?;
+            cancel_pending_task_reminders(&mut *tx, id).await?;
+            tx.commit().await?;
         }
         "reopen" => {
             let status = next_status(TaskAction::Reopen)?;
@@ -1284,12 +1293,12 @@ pub(crate) fn parse_task_due(raw: &str) -> Result<Stamp, AppError> {
 }
 
 pub(crate) async fn cancel_pending_task_reminders(
-    pool: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     task_id: i64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE $1")
         .bind(format!("task:{task_id}:%"))
-        .execute(pool)
+        .execute(db)
         .await?;
     Ok(())
 }
