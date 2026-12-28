@@ -1339,6 +1339,7 @@ try {
         await openTask();
         await put({ title: `Garde ${width}a demain 17h-1h` });
         same("17h-1h is a task by itself", [await shownKind(), await read("due_date", "due_time")], ["task,task", [tomorrow, "17:00"]]);
+        same("17h-1h as a task: its title says the end", (await preview()).includes(`Garde ${width}a (jusqu’à 1 h)`), true);
         await press('#eventDialog [name="kind"][value="event"]');
         same("17h-1h, Event picked by hand", await when(), [tomorrow, "17:00", await day(2), "01:00"]);
         await enter();

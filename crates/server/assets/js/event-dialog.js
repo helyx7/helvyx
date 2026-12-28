@@ -493,7 +493,7 @@
     };
   }
 
-  // The event side of the same title: day, hours and repeat; an event has no level and no tag. What the user picks by hand wins over it.
+  // The event side of the same title: day, hours and repeat; an event has no level and no tag, so those words stay in it. What the user picks by hand wins over it.
   function bindEventTitle(form, span, reading) {
     const preview = form.querySelector("#quickPreview");
     const other = form.querySelector("[data-other-repeat]");

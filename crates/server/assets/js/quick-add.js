@@ -2,10 +2,11 @@
   // For comparing text: no accents, no capitals, and the typographic apostrophe is the straight one.
   const fold = (text) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[’‘ʼ]/g, "'").toLowerCase();
 
-  const UNREAD = { kind: "task", title: "", event_title: "", date: null, day_named: false, time: null, end_time: null, rejected_end: null, recurrence: null, priority: null, tags: [], impossible: null };
+  const UNREAD = { kind: "task", task_title: "", event_title: "", date: null, day_named: false, time: null, end_time: null, rejected_end: null, recurrence: null, priority: null, tags: [], impossible: null };
 
   // A range of hours kept as a task: a task has one hour, its title says the other.
-  function taskTitle({ title, end_time: end }) {
+  function taskTitle({ task_title: title, end_time, rejected_end }) {
+    const end = end_time || rejected_end;
     if (!title || !end) return title;
     const [hour, minutes] = end.split(":");
     return `${title} ${t("(jusqu’à {0})", [lang() === "en" ? end : `${Number(hour)} h${minutes === "00" ? "" : ` ${minutes}`}`])}`;
