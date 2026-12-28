@@ -146,8 +146,11 @@ if [ "$MODE" = "system" ]; then
   sudo install -d -o root -g root -m 711 /var/lib/helvyx-backup
   # Root-owned state of the automatic update; the hub only reads status.json in it.
   sudo install -d -o root -g root -m 711 /var/lib/helvyx-update
-  # Read before its file is copied: on a new installation there is no unit yet, and that is not "turned off".
+  # "disabled" is a choice of the user only after this script has turned the timer on once: a first installation
+  # that stopped between the copy of the units and "enable" looks the same.
   restore_timer=$(sudo systemctl is-enabled helvyx-restore-check.timer 2>/dev/null || true)
+  restore_marker=/var/lib/helvyx-update/restore-timer-enabled
+  [ "$restore_timer" != disabled ] || sudo test -e "$restore_marker" || restore_timer=""
   sudo install -m644 deploy/helvyx-backup.service deploy/helvyx-offsite.service deploy/helvyx-backup.timer \
     deploy/helvyx-update.service deploy/helvyx-update.timer deploy/helvyx-alert@.service \
     deploy/helvyx-restore-check.service deploy/helvyx-restore-check.timer \
@@ -164,6 +167,7 @@ if [ "$MODE" = "system" ]; then
     disabled|masked*) echo "==> helvyx-restore-check.timer reste arrêté, comme choisi (le remettre : systemctl enable --now helvyx-restore-check.timer)" ;;
     *)
       sudo systemctl enable --now helvyx-restore-check.timer
+      sudo install -o root -g root -m 644 /dev/null "$restore_marker"
       sudo systemctl is-active --quiet helvyx-restore-check.timer \
         || echo "!! helvyx-restore-check.timer ne tourne pas : systemctl status helvyx-restore-check.timer" >&2 ;;
   esac

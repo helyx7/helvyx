@@ -100,6 +100,7 @@ rm -f "$t/unhealthy"; T="$t/timer"; root=$(cd "$(dirname "$src")/.." && pwd); mk
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$T/stub/$1"; chmod +x "$T/stub/$1"; }
 stub systemctl "units='$T/fs/etc/systemd/system' state='$T/state'"'
 do=$1; shift; now=0; names=()
+[ "$do" != daemon-reload ] || [ ! -e "$state/no-reload" ] || exit 1
 for a in "$@"; do case "$a" in --now) now=1 ;; -*) ;; *.*) names+=("$a") ;; *) names+=("$a.service") ;; esac; done
 for u in "${names[@]}"; do
   case "$do" in
@@ -146,9 +147,14 @@ must update; timer_is "restore timer: still on after an update" enabled on
 ctl stop "$timer"; must update; timer_is "restore timer: enabled but stopped, on again after an update" enabled on
 fresh; must update; timer_is "restore timer: the first update that brings it turns it on" enabled on
 ctl disable --now "$timer"; must update; timer_is "restore timer: turned off by the user, off after an update" disabled off
+must update; timer_is "restore timer: turned off by the user, off after a second update" disabled off
 must direct; timer_is "restore timer: turned off by the user, off after install.sh" disabled off
 grep -q "$timer reste arrêté" "$t/log"; echo "ok  restore timer: install.sh says that it stays off"
 touch "$T/state/$timer.masked"; must update; timer_is "restore timer: masked, the update succeeds and leaves it" masked off
+fresh; touch "$T/state/no-reload"
+if direct; then echo "FAIL a first install without daemon-reload: should exit non-zero"; exit 1; fi
+rm "$T/state/no-reload"; timer_is "restore timer: a first install that stops before enable leaves it disabled" disabled off
+must update; timer_is "restore timer: the next update turns it on" enabled on
 fresh; touch "$T/state/broken"; must direct
 grep -q "!! $timer ne tourne pas" "$t/log"; echo "ok  restore timer: a timer that does not start is said"
 
