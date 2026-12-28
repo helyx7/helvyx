@@ -54,7 +54,7 @@
         <div class="trash-meta"><span class="tag">${t("Note")}</span><time datetime="${esc(version.saved_at)}">${t("Supprimée le {0}", [esc(formatDate(version.saved_at))])}</time><span>${t("Gardée jusqu’au {0}", [esc(formatDate(new Date(version.saved_at).getTime() + NOTE_KEPT_DAYS * 864e5, { dateOnly: true }))])}</span></div>
       </div>
       <div class="trash-actions">
-        <button class="btn btn-small" type="button" data-trash-action="restore">${t("Restaurer|note")}</button>
+        <button class="btn btn-small" type="button" data-trash-action="restore">${t("Restaurer")}</button>
         <button class="btn btn-small btn-danger" type="button" data-trash-action="purge">${t("Supprimer définitivement")}</button>
       </div>
     </article>`;
