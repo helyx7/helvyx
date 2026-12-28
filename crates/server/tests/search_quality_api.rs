@@ -343,7 +343,7 @@ async fn a_snippet_is_not_moved_by_letters_that_fold_to_two() {
 
 const ENGLISH: &str = "
     INSERT INTO notes (title) VALUES ('Notes about companies'), ('Two policies'), ('Studies of running water'),
-        ('Run the test'), ('Database indexes'), ('Courses');
+        ('Run the test'), ('Database indexes'), ('Courses'), ('Writing tips');
 ";
 
 #[tokio::test]
@@ -357,6 +357,9 @@ async fn english_word_forms_are_found() {
         ("running", vec!["Run the test", "Studies of running water"]),
         ("run", vec!["Run the test", "Studies of running water"]),
         ("index", vec!["Database indexes"]),
+        ("write", vec!["Writing tips"]),
+        ("writing", vec!["Writing tips"]),
+        ("you%20write", vec!["Writing tips"]),
     ] {
         let body = app.ok(&format!("/api/search?q={q}")).await;
         assert_eq!(body["approximate"], false, "{q}");
@@ -430,6 +433,8 @@ async fn a_word_small_in_one_language_follows_the_french_meaning() {
 async fn a_french_word_does_not_find_another_one() {
     let app = App::with(
         "INSERT INTO notes (title) VALUES ('moi'), ('pari'), ('foi'), ('mai'), ('repo'), ('international'), ('evening'),
+             ('paying'), ('plan'), ('camp'), ('pie'), ('park'), ('smoke'), ('petting'), ('filling'), ('evenly'),
+             ('muses'), ('tiring'), ('during'), ('party'),
              (E'Re\\u0301unions');",
     )
     .await;
@@ -441,6 +446,21 @@ async fn a_french_word_does_not_find_another_one() {
         "repos",
         "interne",
         "%C3%A9v%C3%A9nement",
+        "evenement",
+        "%C3%A9v%C3%A9nements",
+        "pays",
+        "planning",
+        "camping",
+        "pied",
+        "pieds",
+        "parking",
+        "smoking",
+        "petit",
+        "fille",
+        "mus%C3%A9e",
+        "tire",
+        "dure",
+        "parties",
         "union",
         "unions",
     ] {
@@ -470,20 +490,19 @@ async fn a_snippet_shows_the_other_english_form() {
 async fn the_longest_note_of_different_words_is_saved() {
     let app = App::with("").await;
     let mut body = String::new();
-    // aaaaes, aaabes, …: 7 characters with the space.
-    for n in 0..28_571_u32 {
+    // aaaaies, aaabies, …: 8 characters with the space. No other ending makes a larger vector.
+    for n in 0..25_000_u32 {
         let letter = |power: u32| char::from(b'a' + (n / 26_u32.pow(power) % 26) as u8);
         body.extend([letter(3), letter(2), letter(1), letter(0)]);
-        body.push_str("es ");
+        body.push_str("ies ");
     }
-    body.push_str("end");
     assert_eq!(body.chars().count(), 200_000);
     sqlx::query("INSERT INTO notes (title, body_md) VALUES ('Long', $1)")
         .bind(&body)
         .execute(&app.pool)
         .await
         .unwrap();
-    let word = |at: usize| body[at / 7 * 7..][..6].to_owned();
+    let word = |at: usize| body[at / 8 * 8..][..7].to_owned();
     assert_eq!(
         app.titles(&format!("/api/notes?q={}", word(144_900))).await,
         ["Long"]
@@ -541,5 +560,47 @@ async fn the_english_migration_keeps_every_row() {
         let index =
             format!("SELECT indexname::text FROM pg_indexes WHERE indexname = '{table}_search'");
         assert_eq!(text(&index).await.len(), 1, "{table}");
+    }
+}
+
+/// The locale of the server decides what a letter is for a regular expression: the English rules do not use it.
+#[tokio::test]
+async fn the_english_rules_are_the_same_in_the_c_locale() {
+    let url = helvyx_core::testdb::url().await;
+    let (server, name) = url.rsplit_once('/').unwrap();
+    let admin = sqlx::PgPool::connect(&format!("{server}/postgres"))
+        .await
+        .unwrap();
+    for sql in [
+        format!("DROP DATABASE {name}"),
+        format!(
+            "CREATE DATABASE {name} TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'"
+        ),
+    ] {
+        sqlx::query(&sql).execute(&admin).await.unwrap();
+    }
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    helvyx_core::db::MIGRATOR.run(&pool).await.unwrap();
+    let locale: String =
+        sqlx::query_scalar("SELECT datctype FROM pg_database WHERE datname = current_database()")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(locale, "C");
+    for (text, q, expected) in [
+        ("Les réunions", "union", false),
+        ("Les re\u{301}unions", "union", false),
+        ("Les réunies", "uny", false),
+        ("Les réunions", "réunion", true),
+        ("Two companies", "company", true),
+        ("Run", "running", true),
+    ] {
+        let found: bool = sqlx::query_scalar("SELECT search_vector($1) @@ search_query($2)")
+            .bind(text)
+            .bind(q)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(found, expected, "{text}: {q}");
     }
 }

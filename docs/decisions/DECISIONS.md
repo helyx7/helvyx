@@ -538,38 +538,41 @@ meanwhile. Deleting the history of a note removes it from the database at once, 
 **Context**: words were reduced with the French rules only. "company" did not find "companies", and "the" had to be in the
 text (#163). The hub does not know the language of a text, and one text can have both.
 
-**Decision** (migration 0017):
+**Decision** (migration 0017): both languages are always on, without a setting. **When they disagree, the French meaning
+wins.**
 
-- Each word is indexed as written, with its French stem and, when it can be an English form, with its English stem. A question
-  is built in the same way. No setting, no detection of the language.
-- Only a word in plain letters that ends in `-y`, `-s`, `-ed` or `-ing` gets an English stem. The other forms are found by
-  the word as written or by the French stem. With an English stem for every word, "interne" also found "international".
-- Two exceptions keep French words apart. An `-s` after `a`, `i` or `o` stays: it is often part of the word, and "mois"
-  would find "moi", "Paris" would find "pari". "Evening" has no English stem: it is the French stem of "événement".
-- Small words of both languages do not filter, unless the question has nothing else. **When the two languages disagree, the
-  French meaning wins**: "son", "ton", "pour" and "par" are small, as before; "an", "as", "but" and "or", which are nouns
-  in French, still filter. Reason: French small words work as before, and one rule is enough for both lists.
-- The accent counts for the English list: "thé" is a French noun, "the" is an English small word. "These" is not in the list:
-  it is also "thèse" typed without its accent.
+- Each word is indexed as written and with its French stem, as before. A word in plain letters that ends in `-y`, `-ies`,
+  `-ed` or `-ing` also gets its English stem. The French stem already joins the other plurals.
+- An English stem is stored after the mark `ǂ`, so a French stem never matches it. Without the mark, "petit" finds "petting",
+  "fille" finds "filling" and "événements" finds "evenly": about 4,500 frequent French words gained such a result.
+- `not_english()` lists the words that get no English stem: frequent French words that have another meaning in English
+  ("planning", "camping", "parking", "pied", "tire", "file"), and "evening" and "during", which are no verb forms.
+- Small words of both languages do not filter, unless the question has nothing else. "son", "ton", "pour" and "par" are small,
+  as before; "an", "as", "but" and "or", which are nouns in French, still filter. "These" also filters: it is "thèse" typed
+  without its accent. The English list has the articles, demonstratives, possessives and common prepositions, "and", "is",
+  "be", "it" and "you". Other words, such as "not" or "are", filter.
 - The limits do not change: 1,000 characters of the title, 4,000 of the tags, 145,000 of the text. A note accepts 200,000
   characters: a word that is only after the first 145,000 is not found.
+- The rules name their letters, so they do not depend on the locale of the database.
 
 **Rejected**:
 
-- An English stem for every word: a larger index, and wrong results in French.
+- An English stem for every word, in the same space as the French ones: a French search gains thousands of wrong results.
 - "Small in one language is small in both": "but du jeu" would find every "jeu".
+
+**Checked** on the 50,132 forms, with and without accents, of the frequent French words of Lexique 3.83, against these words
+and 25,000 frequent English ones: no result is lost. 117 forms gain one, and it is the same word or the same family in both
+languages ("jury" and "juries", "colonies" and "colony"). Rarer French words were not checked.
 
 **Known limits**:
 
-- French searches gain a few results. On the 2,949 words of the French docs and page, 63 pairs of words are new and none is
-  lost. Almost all are words of one family ("premiers" and "première", "documents" and "documentation"). Two are looser, and
-  stay because no rule on the ending can tell them from the forms we want: "planning" finds "plan" (as "running" finds
-  "run"), and "sommes", also a form of "être", finds "somme".
-- One spelling can be a word of each language: "pays" also finds "paying".
+- English verbs in `-e` whose stem loses the `e` are joined in one direction only or not at all. "managing" finds "manage",
+  but "manage" does not find "managing". Neither "organizing" nor "organize" finds the other, and the same is true for many
+  verbs in `-ate` and `-ize`: the English stem cuts more than the ending ("organ"). Short verbs work ("write", "writing").
+- "tests" does not find "testing"; "test" does.
+- The words of `not_english()` lose their English forms: "building" does not find "build", nor "party" "parties".
 - "Thé" typed without its accent is the English small word: "the vert" also finds a text with only "vert".
-- "photos" does not find "photo", because of the rule on `-os`; it did not before either. "photo" finds "photos".
 - "an exam" finds only the texts that also have a word starting with "an". Same for "as", "but" and "or".
-- Forms that are not inflections are not joined: "organizing" does not find "organize".
 
 **Consequence**: the migration rewrites `notes`, `tasks`, `documents`, `events` and `items` once, so the first start is longer:
-44 s for 20,000 items and 3,000 notes on a busy development machine. The search columns and their indexes grow by about 5 %.
+55 s for 20,000 items and 3,000 notes on a busy development machine. The search columns and their indexes grow by about 5 %.

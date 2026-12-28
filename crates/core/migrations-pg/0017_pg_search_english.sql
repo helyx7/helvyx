@@ -1,21 +1,30 @@
 -- Search also reduces words with the English rules, and ignores the English small words (ADR-024).
 -- Every name is qualified: a restore computes the stored columns with an empty search_path.
 
--- Words in plain letters only: a word with an accent is not English, and gets no English stem.
+-- For the snippets only: plain English.
 CREATE TEXT SEARCH CONFIGURATION public.helvyx_english (PARSER = pg_catalog."default");
 ALTER TEXT SEARCH CONFIGURATION public.helvyx_english
     ADD MAPPING FOR asciiword, asciihword, hword_asciipart WITH pg_catalog.english_stem;
 
--- The words that can be an English form: companies, company, stopped, running. The other words need no English stem:
--- the word as written and its French stem find them. Without this, « interne » would find « international ».
--- Not after a, i or o: there, the French stemmer also keeps the « s », which is often part of the word (« mois » is not
--- « moi »). Not « evening »: its stem is the one of « événement ».
--- NFC: an accent typed apart would cut the word (« unions » in « réunions »).
-CREATE FUNCTION public.english_forms(words text) RETURNS text
+-- Words that look like an English form and are not one (« evening » has the stem of « événement »), or that are also French
+-- with another meaning: the French one wins (ADR-024). The second line is for the words in -e of search_query.
+CREATE FUNCTION public.not_english(word text) RETURNS boolean
 LANGUAGE sql IMMUTABLE AS $$
-    SELECT string_agg(form[1], ' ')
-    FROM regexp_matches(normalize(words, NFC), '\m[a-z]+(?:y|[^aio\W]s|ed|ing)\M', 'gi') AS form
-    WHERE lower(form[1]) NOT IN ('evening', 'evenings')
+    SELECT lower(word) = ANY ('{evening,during,pied,sied,poing,coing,planning,camping,parking,smoking,pressing,building,
+        casting,standing,living,lifting,parties,amies,manies,maries,caries,pries,lies,
+        tire,file,lie,rate,ride,store,gaze,mate,bite,pine,cure,fade,case,tape,plate,rave,rape,bribe}'::text[])
+$$;
+
+-- The English stems of companies, company, stopped and running, each after the mark « ǂ », a letter that nobody types:
+-- without it, « petit » would find « petting », because the French stem of one is the English stem of the other.
+-- The other words need no English stem: the word as written and its French stem find them.
+-- The letters are written out and the accents composed (NFC): the rule is the same whatever the locale of the database.
+CREATE FUNCTION public.english_stems(words text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT string_agg('ǂ' || (ts_lexize('pg_catalog.english_stem', word[1]))[1], ' ')
+    FROM regexp_matches(normalize(words, NFC), '[0-9A-Za-zÀ-ɏ]+', 'g') AS word
+    WHERE word[1] ~ '^[A-Za-z]*([yY]|[iI][eE][sS]|[eE][dD]|[iI][nN][gG])$'
+      AND NOT public.not_english(word[1])
 $$;
 
 -- As in 0001, with the English stems. OFFSET 0 keeps the subquery apart: otherwise search_words, the slowest part,
@@ -23,7 +32,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.search_vector(raw text) RETURNS tsvector
 LANGUAGE sql IMMUTABLE AS $$
     SELECT to_tsvector('public.helvyx_simple'::regconfig, w) || to_tsvector('public.helvyx_fr'::regconfig, w)
-        || to_tsvector('public.helvyx_english'::regconfig, coalesce(public.english_forms(w), ''))
+        || to_tsvector('public.helvyx_simple'::regconfig, coalesce(public.english_stems(w), ''))
     FROM (SELECT public.search_words(left(raw, 150000)) AS w OFFSET 0) AS t
 $$;
 
@@ -34,28 +43,37 @@ DECLARE
     -- Folded: « à » is « a ».
     small CONSTANT text[] := '{le,la,les,l,de,du,des,d,un,une,au,aux,a,et,ou,en,dans,sur,sous,sans,pour,par,avec,
         ce,cet,cette,ces,mon,ton,son,ma,ta,sa,mes,tes,ses,notre,votre,leur,leurs}';
-    -- Not folded: « thé » is not « the ». « these » is not here: it is also « thèse » without its
-    -- accent. The French meaning wins: « an », « as », « but » and « or » are not here.
+    -- Not folded: « thé » is not « the ». « these » is not here: it is also « thèse » without its accent. The French
+    -- meaning wins: « an », « as », « but » and « or » are not here.
     small_en CONSTANT text[] := '{the,this,that,those,and,of,to,in,on,at,by,for,from,with,without,into,
-        my,your,his,her,its,our,their,s}';
-    word   text;
-    typed  tsquery;
-    term   tsquery;
-    stem   tsquery;
-    every  tsquery;
-    out    tsquery;
+        my,your,his,her,its,our,their,s,is,be,it,you}';
+    word    text;
+    term    tsquery;
+    stem    tsquery;
+    english text;
+    every   tsquery;
+    out     tsquery;
 BEGIN
     FOREACH word IN ARRAY regexp_split_to_array(trim(public.search_words(left(raw, 1000))), '\s+') LOOP
         CONTINUE WHEN word = '';
-        typed := to_tsquery('public.helvyx_simple', quote_literal(left(word, 200)) || ':*');
-        CONTINUE WHEN numnode(typed) = 0;
-        term := typed;
-        FOREACH stem IN ARRAY ARRAY[plainto_tsquery('public.helvyx_fr', left(word, 200)),
-                plainto_tsquery('public.helvyx_english', public.english_forms(left(word, 200)))] LOOP
-            IF numnode(stem) > 0 AND stem::text || ':*' <> typed::text THEN
-                term := term || stem;
+        term := to_tsquery('public.helvyx_simple', quote_literal(left(word, 200)) || ':*');
+        CONTINUE WHEN numnode(term) = 0;
+        stem := plainto_tsquery('public.helvyx_fr', left(word, 200));
+        IF numnode(stem) > 0 AND stem::text || ':*' <> term::text THEN
+            term := term || stem;
+        END IF;
+        english := public.english_stems(left(word, 200));
+        IF english IS NOT NULL THEN
+            term := term || plainto_tsquery('public.helvyx_simple', english);
+            -- « running » also finds « run », which has no English stem of its own.
+            IF word ~* '(ed|ing)$' THEN
+                term := term || plainto_tsquery('public.helvyx_simple', ltrim(english, 'ǂ'));
             END IF;
-        END LOOP;
+        ELSIF word ~* '^[a-z]+e$' AND NOT public.not_english(word)
+            AND ts_lexize('pg_catalog.english_stem', word) = ARRAY[lower(word)] THEN
+            -- « write » also finds « writing ».
+            term := term || plainto_tsquery('public.helvyx_simple', 'ǂ' || word);
+        END IF;
         every := CASE WHEN every IS NULL THEN term ELSE every && term END;
         CONTINUE WHEN public.fold_text(word) = ANY (small) OR lower(word) = ANY (small_en);
         out := CASE WHEN out IS NULL THEN term ELSE out && term END;
