@@ -289,7 +289,7 @@
       const buttons = box.querySelectorAll("button");
       buttons.forEach((button) => { button.disabled = true; });
       try {
-        await draftToNewNote(draft, `${draftText(draft).title.slice(0, 145)} (ma version)`);
+        await draftToNewNote(draft, t("{0} (ma version)", [draftText(draft).title.slice(0, 145)]));
         toast(t("Les deux textes sont gardés. Le tien est dans cette nouvelle note."));
       } catch (failure) {
         buttons.forEach((button) => { button.disabled = false; });
