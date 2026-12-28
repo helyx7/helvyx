@@ -340,3 +340,178 @@ async fn a_snippet_is_not_moved_by_letters_that_fold_to_two() {
         assert!(text(hit, "snippet").contains("cible a+b fin"), "{hit}");
     }
 }
+
+const ENGLISH: &str = "
+    INSERT INTO notes (title) VALUES ('Notes about companies'), ('Two policies'), ('Studies of running water'),
+        ('Run the test'), ('Database indexes'), ('Courses');
+";
+
+#[tokio::test]
+async fn english_word_forms_are_found() {
+    let app = App::with(ENGLISH).await;
+    for (q, titles) in [
+        ("company", vec!["Notes about companies"]),
+        ("the%20companies", vec!["Notes about companies"]),
+        ("policy", vec!["Two policies"]),
+        ("study", vec!["Studies of running water"]),
+        ("running", vec!["Run the test", "Studies of running water"]),
+        ("run", vec!["Run the test", "Studies of running water"]),
+        ("index", vec!["Database indexes"]),
+    ] {
+        let body = app.ok(&format!("/api/search?q={q}")).await;
+        assert_eq!(body["approximate"], false, "{q}");
+        let expected: Vec<String> = titles.iter().map(|t| format!("note {t}")).collect();
+        assert_eq!(app.found(&format!("q={q}")).await, expected, "{q}");
+        let mut listed = app.titles(&format!("/api/notes?q={q}")).await;
+        listed.sort();
+        assert_eq!(listed, titles, "{q}");
+    }
+}
+
+/// Each kind has its own stored column.
+#[tokio::test]
+async fn english_word_forms_are_found_in_every_kind() {
+    let app = App::with(
+        "INSERT INTO tasks (title, labels) VALUES ('Task', '[\"companies\"]');
+         INSERT INTO notes (title, body_md) VALUES ('Note', 'Two companies');
+         INSERT INTO events (uid, title, start_at, description) VALUES ('e', 'Event', now(), 'Two companies');
+         INSERT INTO documents (title, path, sha256) VALUES ('Companies.pdf', 'p', 'h');
+         INSERT INTO items (external_id, kind, title, body_md) VALUES ('i', 'mail', 'Mail', 'Two companies');",
+    )
+    .await;
+    assert_eq!(
+        app.found("q=company").await,
+        [
+            "document Companies.pdf",
+            "event Event",
+            "inbox Mail",
+            "note Note",
+            "task Task"
+        ]
+    );
+}
+
+/// When the two languages disagree on a small word, the French meaning wins (ADR-024).
+#[tokio::test]
+async fn a_word_small_in_one_language_follows_the_french_meaning() {
+    let app = App::with(
+        "INSERT INTO notes (title) VALUES ('Anniversaire'), ('Son du piano'), ('Vert'), ('Le thé vert'),
+             ('Jeu'), ('Le but du jeu'), ('Bague'), ('Bague en or');",
+    )
+    .await;
+    for (q, titles) in [
+        // Small in French, a noun in English: does not filter.
+        ("son%20anniversaire", vec!["Anniversaire"]),
+        ("ton%20anniversaire", vec!["Anniversaire"]),
+        ("pour%20anniversaire", vec!["Anniversaire"]),
+        ("par%20anniversaire", vec!["Anniversaire"]),
+        ("the%20anniversaire", vec!["Anniversaire"]),
+        // Alone, it is searched.
+        ("son", vec!["Son du piano"]),
+        ("the%20son", vec![]),
+        // Small in English, a noun in French: filters.
+        ("but%20jeu", vec!["Le but du jeu"]),
+        ("bague%20or", vec!["Bague en or"]),
+        // The accent makes it French.
+        ("th%C3%A9%20vert", vec!["Le thé vert"]),
+        ("the%20vert", vec!["Le thé vert", "Vert"]),
+    ] {
+        let mut listed = app.titles(&format!("/api/notes?q={q}")).await;
+        listed.sort();
+        assert_eq!(listed, titles, "{q}");
+    }
+}
+
+#[tokio::test]
+async fn a_snippet_shows_the_other_english_form() {
+    let app = App::with(
+        "INSERT INTO notes (title, body_md) VALUES
+             ('A', repeat('mot ', 500) || 'about two companies here'), ('B', repeat('mot ', 500) || 'les examens ici');",
+    )
+    .await;
+    for (q, shown) in [("company", "two companies"), ("examen", "les examens")] {
+        let body = app.ok(&format!("/api/search?q={q}")).await;
+        let snippet = text(&body["results"][0], "snippet");
+        assert!(snippet.contains(shown), "{q}: {snippet}");
+    }
+}
+
+/// The longest accepted note, with different words that have three different forms each. The end of the 145 000
+/// characters indexed is found, what follows is not.
+#[tokio::test]
+async fn the_longest_note_of_different_words_is_saved() {
+    let app = App::with("").await;
+    let mut body = String::new();
+    // aaaaes, aaabes, …: 7 characters with the space.
+    for n in 0..28_571_u32 {
+        let letter = |power: u32| char::from(b'a' + (n / 26_u32.pow(power) % 26) as u8);
+        body.extend([letter(3), letter(2), letter(1), letter(0)]);
+        body.push_str("es ");
+    }
+    body.push_str("end");
+    assert_eq!(body.chars().count(), 200_000);
+    sqlx::query("INSERT INTO notes (title, body_md) VALUES ('Long', $1)")
+        .bind(&body)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let word = |at: usize| body[at / 7 * 7..][..6].to_owned();
+    assert_eq!(
+        app.titles(&format!("/api/notes?q={}", word(144_900))).await,
+        ["Long"]
+    );
+    assert!(
+        app.titles(&format!("/api/notes?q={}", word(145_100)))
+            .await
+            .is_empty()
+    );
+}
+
+/// 0017 on a database in use: same rows, and the vectors know English.
+#[tokio::test]
+async fn the_english_migration_keeps_every_row() {
+    let pool = sqlx::PgPool::connect(&helvyx_core::testdb::url().await)
+        .await
+        .unwrap();
+    let migrations = || helvyx_core::db::MIGRATOR.iter();
+    for migration in migrations().filter(|m| m.version < 17) {
+        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+    }
+    sqlx::raw_sql(
+        "INSERT INTO notes (title, body_md, tags) VALUES ('Companies', 'texte', '[\"cours\"]'), ('Été', '', '[]');
+         INSERT INTO tasks (title, description) VALUES ('Companies', NULL), ('Vide', '');
+         INSERT INTO events (uid, title, start_at) VALUES ('e', 'Companies', now());
+         INSERT INTO items (external_id, kind, title) VALUES ('i', 'mail', 'Companies');
+         INSERT INTO documents (title, path, sha256) VALUES ('Companies', 'p', 'h');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let text = async |sql: &str| -> Vec<String> {
+        sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap()
+    };
+    let tables = ["notes", "tasks", "events", "items", "documents"];
+    let rows = tables
+        .map(|t| format!("SELECT '{t}' || (to_jsonb(r) - 'search')::text FROM {t} r"))
+        .join(" UNION ALL ")
+        + " ORDER BY 1";
+    let before = text(&rows).await;
+    assert_eq!(before.len(), 7);
+    let migration = migrations().find(|m| m.version == 17).unwrap();
+    // As in a restore: every name of the file is qualified.
+    sqlx::raw_sql(&format!(
+        "BEGIN; SET LOCAL search_path = ''; {} COMMIT;",
+        migration.sql
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(text(&rows).await, before);
+    for table in tables {
+        let found = format!("SELECT title FROM {table} WHERE search @@ search_query('company')");
+        assert_eq!(text(&found).await, ["Companies"], "{table}");
+        let index =
+            format!("SELECT indexname::text FROM pg_indexes WHERE indexname = '{table}_search'");
+        assert_eq!(text(&index).await.len(), 1, "{table}");
+    }
+}

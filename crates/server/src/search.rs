@@ -410,9 +410,12 @@ fn search_all_sql(kinds: &[&str], mode: Mode, filters: &Filters) -> String {
         .iter()
         .map(|kind| kind_sql(kind, mode, filters))
         .collect();
+    // The words are marked with one language only: English when the French stems do not find them.
     // No start and stop marks: plain text.
-    let headline =
-        "coalesce(ts_headline('public.helvyx_fr', left(body, 145000), (SELECT search_query($1)),
+    let headline = "coalesce(ts_headline(
+        CASE WHEN to_tsvector('public.helvyx_fr', left(body, 145000)) @@ (SELECT search_query($1))
+             THEN 'public.helvyx_fr'::regconfig ELSE 'public.helvyx_english'::regconfig END,
+        left(body, 145000), (SELECT search_query($1)),
         'StartSel=\"\", StopSel=\"\", MaxWords=30, MinWords=12'), left(body, 300))";
     let snippet = match mode {
         Mode::Words => headline.to_owned(),

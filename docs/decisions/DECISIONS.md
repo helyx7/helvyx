@@ -530,3 +530,36 @@ most once per note every 10 minutes; a deletion always keeps the last text. The 
 **Consequence**: private text stays in the database after it is removed from a note, until the
 [limits](../domain/trash.md#historique-des-notes) apply, and in the backups made
 meanwhile. Deleting the history of a note removes it from the database at once, not from the backups.
+
+## ADR-024 — Search in French and English
+
+**Date:** 2026-12-28. **Status:** accepted. Completes ADR-021.
+
+**Context**: words were reduced with the French rules only. "company" did not find "companies", and "the" had to be in the
+text (#163). The hub does not know the language of a text, and one text can have both.
+
+**Decision** (migration 0017):
+
+- Each word is indexed as written, with its French stem and, when it can be an English form, with its English stem. A question
+  is built in the same way. No setting, no detection of the language.
+- Only a word in plain letters that ends in `-y`, `-s`, `-ed` or `-ing` gets an English stem. The other forms are found by
+  the word as written or by the French stem. With an English stem for every word, "interne" also found "international".
+- Small words of both languages do not filter, unless the question has nothing else. **When the two languages disagree, the
+  French meaning wins**: "son", "ton", "pour" and "par" are small, as before; "an", "as", "but" and "or", which are nouns
+  in French, still filter. Reason: a French search keeps the results it had, and one rule is enough for both lists.
+- The accent counts for the English list: "thé" is a French noun, "the" is an English small word.
+- The limits do not change: 1,000 characters of the title, 4,000 of the tags, 145,000 of the text. A note accepts 200,000
+  characters: a word that is only after the first 145,000 is not found.
+
+**Rejected**:
+
+- An English stem for every word: a larger index, and wrong results in French.
+- "Small in one language is small in both": "but du jeu" would find every "jeu".
+
+**Known limits**:
+
+- One spelling can be a word of each language: "pays" also finds "paying".
+- "an exam" finds only the texts that also have a word starting with "an". Same for "as", "but" and "or".
+- Forms that are not inflections are not joined: "organizing" does not find "organize".
+
+**Consequence**: the migration rewrites `notes`, `tasks`, `documents`, `events` and `items` once, so the first start is longer.
