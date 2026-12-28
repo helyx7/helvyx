@@ -211,8 +211,8 @@ try {
   await openNote(target);
   const middle = await js(`[...document.querySelectorAll("#noteMain :is(input, select, textarea, button)")].map((box) => box.id).join()`);
   check("the middle holds the title and the text only", middle === "noteTitle,noteBody", middle);
-  const inside = await js(`["noteTags", "noteCategory", "noteEvent", "notePin", "noteDelete", "noteBacklinks"].filter((id) => !document.querySelector("#noteDetails #" + id)).join()`);
-  check("the details hold the tags, category, event, pin, delete and mentions", inside === "", inside);
+  const inside = await js(`["noteTags", "noteCategory", "noteEvent", "notePin", "noteHistory", "noteDelete", "noteBacklinks"].filter((id) => !document.querySelector("#noteDetails #" + id)).join()`);
+  check("the details hold the tags, category, event, pin, history, delete and mentions", inside === "", inside);
   check("« Mentionné dans » names the note that links here", await until(() => js(`document.querySelector("#noteDetails .note-backlink")?.textContent === "Bravo"`)));
   const PANELS = [["list", "#notesListToggle", "#notesList", "helvyx-notes-list"], ["details", "#noteDetailsToggle", "#noteDetails", "helvyx-notes-details"]];
   for (const [name, toggle, panel, pref] of PANELS) {

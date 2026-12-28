@@ -96,7 +96,7 @@
     "caractère": "character",
     "caractères": "characters",
     "{0} de plus": "{0} more",
-    "{0} de moins": "{0} less",
+    "{0} de moins": "{0} fewer",
     "Même longueur": "Same length",
     "Ancien texte, lecture seule": "Old text, read only",
     "Le texte actuel ne se perd pas : il devient une version.": "The current text is not lost: it becomes a version.",
