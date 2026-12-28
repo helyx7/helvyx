@@ -425,16 +425,32 @@ fn ntfy_revoke_tells_when_config_toml_still_has_a_token() {
     hub.put("secrets/ntfy.env", &format!("HELVYX_NTFY_TOKEN={NTFY}\n"));
     let (code, shown) = hub.run("ntfy revoke");
     assert_eq!(code, 0);
-    let warning = shown.lines().next().unwrap();
-    assert!(warning.starts_with("WARNING: a token is still in "));
+    let path = hub.0.join("config.toml").display().to_string();
+    let warning = format!(
+        "WARNING: {path} still holds an ntfy_token and the hub will use it: delete that line there by hand"
+    );
+    assert_eq!(shown.lines().next(), Some(warning.as_str()));
     assert!(shown.contains("Local token deleted."), "{shown}");
-    assert_eq!(hub.run("ntfy status").1, format!("no token\n{warning}\n"));
+    // `migrate` would bring the revoked token back: only status proposes it.
+    let (_, french) = hub.run_in("fr", "ntfy revoke", "");
+    assert!(french.starts_with(&format!("ATTENTION : {path} contient encore un ntfy_token")));
+    assert!(!shown.contains("migrate") && !french.contains("migrate"));
+    assert!(
+        hub.run("ntfy status")
+            .1
+            .contains("(run: helvyx token ntfy migrate)")
+    );
     assert_eq!(hub.get("config.toml"), config);
     // Told even when the restart fails.
     hub.put("broken", "");
     let (code, shown) = hub.run("ntfy revoke");
     assert_eq!(code, 5);
-    assert!(shown.contains(warning), "{shown}");
+    assert!(shown.contains(&warning), "{shown}");
+    fs::remove_file(hub.0.join("broken")).unwrap();
+    hub.put("config.toml", &format!("ntfy_token = \"{NTFY}\n"));
+    let (code, shown) = hub.run("ntfy revoke");
+    assert_eq!(code, 0);
+    assert!(shown.starts_with("WARNING: ") && shown.contains("is not valid, see line 1"));
 }
 
 /// Only root can give a file away. Another account runs this test again as root of a user namespace;

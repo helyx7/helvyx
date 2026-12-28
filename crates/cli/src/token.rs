@@ -239,25 +239,23 @@ fn status(secret: Secret, paths: &Paths, config: Result<Option<Stored>>) -> Resu
         (_, Secret::Ntfy) => tr("no token", "aucun jeton").to_string(),
     };
     println!("{line}");
-    if !warn_config(secret, paths, config) && secret == Secret::Calendar {
+    let left = tr!(
+        "WARNING: a token is still in {} (run: helvyx token {} migrate)",
+        "ATTENTION : un jeton est encore dans {} (lance : helvyx token {} migrate)",
+        paths.config.display(),
+        secret.name()
+    );
+    if !warn_config(secret, config, &left) && secret == Secret::Calendar {
         println!("{}", tr("nothing in config.toml", "rien dans config.toml"));
     }
     Ok(())
 }
 
-/// The hub falls back to config.toml: say so when a token is, or may be, still there.
-fn warn_config(secret: Secret, paths: &Paths, config: Result<Option<Stored>>) -> bool {
+/// The hub falls back to config.toml: print `left` when a token is still there, or why it is not known.
+fn warn_config(secret: Secret, config: Result<Option<Stored>>, left: &str) -> bool {
     match config {
         Err(e) => println!("{}", tr!("WARNING: {e}", "ATTENTION : {e}")),
-        Ok(Some(c)) if c.token(secret).is_some() => println!(
-            "{}",
-            tr!(
-                "WARNING: a token is still in {} (run: helvyx token {} migrate)",
-                "ATTENTION : un jeton est encore dans {} (lance : helvyx token {} migrate)",
-                paths.config.display(),
-                secret.name()
-            )
-        ),
+        Ok(Some(c)) if c.token(secret).is_some() => println!("{left}"),
         Ok(_) => return false,
     }
     true
@@ -419,7 +417,13 @@ fn revoke(paths: &Paths, config: Result<Option<Stored>>) -> Result<()> {
         _ => {}
     }
     // Before the restart: if that fails, the command ends there.
-    warn_config(Secret::Ntfy, paths, config);
+    // Not `migrate` here: it would put the revoked token back in secrets/.
+    let left = tr!(
+        "WARNING: {} still holds an ntfy_token and the hub will use it: delete that line there by hand",
+        "ATTENTION : {} contient encore un ntfy_token et Helvyx l'utilisera : supprime cette ligne à la main",
+        paths.config.display()
+    );
+    warn_config(Secret::Ntfy, config, &left);
     restart();
     println!(
         "{}",
