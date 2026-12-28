@@ -75,7 +75,8 @@ async function serve(name, sample) {
 const crossed = `(() => {
   const pill = document.querySelector(".stretch-pill.is-open"), button = document.querySelector("[data-tried]");
   if (!button) return null;
-  if (!pill) return ["no label"];
+  // Without room beside it, below 1024 px, the button gives its name as a tooltip.
+  if (!pill) return innerWidth < 1024 && button.title && button.title === button.getAttribute("aria-label") ? [] : ["no label"];
   const box = pill.getBoundingClientRect(), found = [], top = document.querySelector("dialog[open]") || document.body;
   const hit = (r) => r.width > 1 && r.height > 1 && r.left < box.right - 1 && r.right > box.left + 1 && r.top < box.bottom - 1 && r.bottom > box.top + 1;
   const other = (el) => el && !pill.contains(el) && !button.contains(el) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest(".visually-hidden, .skip-link");
@@ -270,11 +271,11 @@ try {
   };
 
   // Every icon-only button of every page, stretched, in both languages; then the undo bar, the clock, a switch and the week on a wide screen.
-  const room = async (skin) => {
-    const base = await serve(`${DB}_room_${skin}`, true), tab = await browser(`room-${skin}`), faults = [];
-    let tried = 0;
+  const room = async ([skin, lang]) => {
+    const base = await serve(`${DB}_room_${skin}_${lang}`, true), tab = await browser(`room-${skin}-${lang}`), faults = [];
+    let tried = 0, shown = 0;
     await tab.go(`${base}/`); await login(tab);
-    for (const lang of ["en", "fr"]) for (const [width, height] of [[1024, 768], [1440, 900], [2560, 1440]]) {
+    for (const [width, height] of [[390, 844], [768, 1024], [900, 1200], [1024, 768], [1440, 900], [2560, 1440]]) {
       await tab.size(width, height);
       for (const page of ["today", "calendar", "month", "day", "back", "list", "tasks", "board", "inbox", "notes", "documents", "stats", "trash", "settings", "new", "search"]) {
         await keep(tab, { skin, theme: "blanc", lang, "agenda-mode": open[page]?.[1] || null, "task-mode": page === "board" ? "board" : "list", "reduce-motion": "1" });
@@ -289,8 +290,13 @@ try {
         for (let i = 0; i < count; i += 1) {
           const at = await tab.js(`(() => { document.querySelector("[data-tried]")?.removeAttribute("data-tried"); const el = tries[${i}]; el.dataset.tried = ""; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(), span = el.querySelector(":scope > span"); return !el.matches(".btn-icon") && span?.getBoundingClientRect().width > 2 ? null : [r.x + r.width / 2, r.y + r.height / 2, el.getAttribute("aria-label")]; })()`);
           if (!at) continue;
-          await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 }); await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at[0], y: at[1] }); await sleep(30);
+          // A finger on the phone, taken back before it is a click; the mouse on a wider screen.
+          if (width < 768) await tab.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at[0], y: at[1] }] });
+          else { await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 }); await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at[0], y: at[1] }); }
+          await sleep(30);
           const over = await tab.js(crossed);
+          shown += await tab.js(`document.querySelectorAll(".stretch-pill.is-open").length`);
+          if (width < 768) await tab.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
           // The page drew itself again under the pointer: the same button, once more.
           if (!over && again < 5) { again += 1; await sleep(200); await list(); i -= 1; continue; }
           tried += 1;
@@ -305,6 +311,7 @@ try {
         if (page === "tasks" && skin === "retro" && await tab.js(`[...document.querySelectorAll(".page-head .segmented > *")].some((el) => parseFloat(getComputedStyle(el).borderInlineStartWidth))`)) faults.push(`${width}: a line stands inside the round switch`);
         if (page === "calendar" && width === 2560) { const low = await tab.js(`document.querySelector(".agenda-day").getBoundingClientRect().bottom / innerHeight`); if (low < .85 || low > 1) faults.push(`${width}: the week ends at ${Math.round(low * 100)} % of the window`); }
       }
+      if (width < 768) continue; // a phone may end the title with an ellipsis
       await keep(tab, { "task-mode": "list" }); await tab.go(`${base}/?view=tasks`); await ready(tab);
       await tab.js(`[...document.querySelectorAll(".task-row")].find((row) => row.textContent.includes("Book the study room for Saturday")).querySelector(".task-mark").click()`); await sleep(400);
       if (!await tab.js(`(() => { const text = document.querySelector("#helvyxToast .toast-msg"); return text?.textContent.includes("Saturday") && text.scrollWidth <= text.clientWidth; })()`)) faults.push(`${lang} ${width}: the undo bar cuts the title`);
@@ -312,9 +319,9 @@ try {
     }
     if (skin === "retro") for (const file of ["noir", "blanc"]) if (await tab.js(`fetch("/art/retro-hero-${file}.svg").then((r) => r.text()).then((svg) => [...svg.matchAll(/cx="560" cy="(\\d+)" r="(\\d+)"/g)].some(([, y, r]) => +r > +y))`)) faults.push(`${file}: the sun is cut at the top`);
     if (!tried) faults.push("no button was tried");
-    report(`room, ${skin}: a label, the undo bar and the clock cover nothing`, [...new Set(faults), ...tab.errors], `${tried} labels`);
+    report(`room, ${skin}, ${lang}: a label, the undo bar and the clock cover nothing`, [...new Set(faults), ...tab.errors], `${tried} buttons, ${shown} labels`);
   };
 
-  await Promise.all([...(PARTS.includes("room") ? [...new Set(LOOKS.map((look) => look.split("-")[0]))].map(room) : []), ...(PARTS.includes("paint") ? [paint()] : []), ...(PARTS.includes("menu") ? [menu()] : []), ...(PARTS.includes("pages") ? LOOKS.map(pages) : [])]);
+  await Promise.all([...(PARTS.includes("room") ? [...new Set(LOOKS.map((look) => look.split("-")[0]))].flatMap((skin) => [[skin, "en"], [skin, "fr"]]).map(room) : []), ...(PARTS.includes("paint") ? [paint()] : []), ...(PARTS.includes("menu") ? [menu()] : []), ...(PARTS.includes("pages") ? LOOKS.map(pages) : [])]);
 } catch (error) { console.error(error); failed = true; } finally { stop(); }
 process.exit(failed ? 1 : 0);
