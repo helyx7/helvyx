@@ -75,16 +75,23 @@ async function serve(name, sample) {
 const crossed = `(() => {
   const pill = document.querySelector(".stretch-pill.is-open"), button = document.querySelector("[data-tried]");
   if (!button) return null;
-  // Without room beside it, below 1024 px, the button gives its name as a tooltip.
-  if (!pill) return innerWidth < 1024 && button.title && button.title === button.getAttribute("aria-label") ? [] : ["no label"];
-  const box = pill.getBoundingClientRect(), found = [], top = document.querySelector("dialog[open]") || document.body;
+  const top = document.querySelector("dialog[open]") || document.body;
+  const other = (el) => el && !pill?.contains(el) && !button.contains(el) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest(".visually-hidden, .skip-link");
+  const under = (box) => { const found = [];
   const hit = (r) => r.width > 1 && r.height > 1 && r.left < box.right - 1 && r.right > box.left + 1 && r.top < box.bottom - 1 && r.bottom > box.top + 1;
-  const other = (el) => el && !pill.contains(el) && !button.contains(el) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest(".visually-hidden, .skip-link");
   for (const el of top.querySelectorAll("button, a[href], input, select, textarea, summary")) if (other(el) && hit(el.getBoundingClientRect())) found.push(el.getAttribute("aria-label") || el.textContent.trim() || el.id);
   const walk = document.createTreeWalker(top, NodeFilter.SHOW_TEXT), range = document.createRange();
   for (let node; node = walk.nextNode();) if (node.data.trim() && other(node.parentElement)) { range.selectNodeContents(node); if ([...range.getClientRects()].some(hit)) found.push(node.data.trim()); }
   if (box.left < 0 || box.right > innerWidth) found.push("the edge of the window");
-  return [...new Set(found)].map((name) => name.slice(0, 40));
+  return [...new Set(found)].map((name) => name.slice(0, 40)); };
+  if (pill) return under(pill.getBoundingClientRect());
+  if (innerWidth >= 1024 || !button.title || button.title !== button.getAttribute("aria-label")) return ["no label"];
+  // Below 1024 px a tooltip stands for the label, but only when the label has no room: the same pill, tried on both sides.
+  const probe = Object.assign(document.createElement("span"), { className: "stretch-pill", textContent: button.title });
+  probe.style.cssText = "display: inline-flex; visibility: hidden"; top.append(probe);
+  const wide = probe.offsetWidth, r = button.getBoundingClientRect(), high = Math.max(36, r.height), y = r.top + (r.height - high) / 2;
+  probe.remove();
+  return [["left", r.left - 8 - wide], ["right", r.right + 8]].filter(([, x]) => x >= 8 && x + wide <= innerWidth - 8 && !under({ left: x, right: x + wide, top: y, bottom: y + high }).length).map(([side]) => "nothing: a tooltip, with free room at the " + side);
 })()`;
 
 async function browser(name) {
@@ -273,7 +280,8 @@ try {
   // Every icon-only button of every page, stretched, in both languages; then the undo bar, the clock, a switch and the week on a wide screen.
   const room = async ([skin, lang]) => {
     const base = await serve(`${DB}_room_${skin}_${lang}`, true), tab = await browser(`room-${skin}-${lang}`), faults = [];
-    let tried = 0, shown = 0;
+    let tried = 0;
+    const shown = {};
     await tab.go(`${base}/`); await login(tab);
     for (const [width, height] of [[390, 844], [768, 1024], [900, 1200], [1024, 768], [1440, 900], [2560, 1440]]) {
       await tab.size(width, height);
@@ -295,7 +303,7 @@ try {
           else { await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 }); await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at[0], y: at[1] }); }
           await sleep(30);
           const over = await tab.js(crossed);
-          shown += await tab.js(`document.querySelectorAll(".stretch-pill.is-open").length`);
+          shown[width] = (shown[width] || 0) + await tab.js(`document.querySelectorAll(".stretch-pill.is-open").length`);
           if (width < 768) await tab.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
           // The page drew itself again under the pointer: the same button, once more.
           if (!over && again < 5) { again += 1; await sleep(200); await list(); i -= 1; continue; }
@@ -318,8 +326,23 @@ try {
       await tab.js(`document.querySelector("#helvyxToast .toast-action")?.click()`); await sleep(300);
     }
     if (skin === "retro") for (const file of ["noir", "blanc"]) if (await tab.js(`fetch("/art/retro-hero-${file}.svg").then((r) => r.text()).then((svg) => [...svg.matchAll(/cx="560" cy="(\\d+)" r="(\\d+)"/g)].some(([, y, r]) => +r > +y))`)) faults.push(`${file}: the sun is cut at the top`);
+    // A neighbour under the last 2 px of the label, at its right or its lower edge, is a neighbour too.
+    await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+    await tab.js(`document.body.insertAdjacentHTML("beforeend", '<div id="edge" style="position: fixed; inset: 0; z-index: 9999; background: #fff"><button class="btn btn-icon" type="button" aria-label="Previous month" style="position: absolute; left: 400px; top: 400px; width: 40px; min-height: 0; height: 40px"></button><button type="button" style="position: absolute; left: 0; top: 380px; width: 396px; height: 80px"></button><button type="button" id="edgeNext" style="position: absolute; width: 80px; height: 80px; min-height: 0; padding: 0; left: 1200px; top: 400px"></button></div>')`);
+    const pillAt = async () => { await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 }); await sleep(250); await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 420, y: 420 }); await sleep(250); return tab.js(`(() => { const r = document.querySelector(".stretch-pill.is-open")?.getBoundingClientRect(); return r ? [r.left, r.top, r.right, r.bottom] : null; })()`); };
+    for (const label of ["Close", "Next month", "Previous month"]) {
+      await tab.js(`edge.firstChild.setAttribute("aria-label", "${label}"); Object.assign(edgeNext.style, { left: "1200px", top: "400px" })`);
+      const free = await pillAt();
+      if (!free) { faults.push(`"${label}" does not open beside free room`); continue; }
+      for (const [side, x, y] of [["right", free[2] - 2, free[1]], ["lower", free[0], free[3] - 2]]) {
+        await tab.js(`Object.assign(edgeNext.style, { left: "${x}px", top: "${y}px" })`);
+        if (await pillAt()) faults.push(`"${label}" lies over a neighbour under its ${side} edge`);
+      }
+    }
+    await tab.js(`edge.remove()`);
     if (!tried) faults.push("no button was tried");
-    report(`room, ${skin}, ${lang}: a label, the undo bar and the clock cover nothing`, [...new Set(faults), ...tab.errors], `${tried} buttons, ${shown} labels`);
+    for (const [width, labels] of Object.entries(shown)) if (width >= 768 && !labels) faults.push(`${lang} ${width}: no label opens at all`);
+    report(`room, ${skin}, ${lang}: a label, the undo bar and the clock cover nothing`, [...new Set(faults), ...tab.errors], `${tried} buttons, labels ${Object.entries(shown).map((entry) => entry.join(": ")).join(", ")}`);
   };
 
   await Promise.all([...(PARTS.includes("room") ? [...new Set(LOOKS.map((look) => look.split("-")[0]))].flatMap((skin) => [[skin, "en"], [skin, "fr"]]).map(room) : []), ...(PARTS.includes("paint") ? [paint()] : []), ...(PARTS.includes("menu") ? [menu()] : []), ...(PARTS.includes("pages") ? LOOKS.map(pages) : [])]);

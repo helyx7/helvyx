@@ -338,8 +338,10 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
   // Does the label lie over a control or a text? The pill takes no pointer, so the page answers for what is under it.
   function stretchCovers(box) {
     const seen = new Set(), range = document.createRange();
+    // Every 8 px, and the last pixel of each side.
+    const points = (from, to) => [...Array(Math.ceil((to - from) / 8)).keys()].map((n) => from + 1 + n * 8).concat(to - 1);
     const crosses = (r) => r.width > 1 && r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top;
-    for (let y = box.top + 2; y < box.bottom; y += 8) for (let x = box.left + 2; x < box.right; x += 8) {
+    for (const y of points(box.top, box.bottom)) for (const x of points(box.left, box.right)) {
       const el = document.elementFromPoint(x, y);
       if (!el || seen.has(el)) continue;
       seen.add(el);
