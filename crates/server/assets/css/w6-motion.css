@@ -281,7 +281,7 @@ dialog { overscroll-behavior: contain; }
   border-radius: var(--r-ctl);
   background: var(--ink);
   color: var(--leaf);
-  font: 500 15px/20px var(--font);
+  font: 500 calc(15px + var(--fs-up))/calc(20px + var(--fs-up)) var(--font);
   overflow: hidden;
   opacity: 0;
   pointer-events: none;

@@ -140,7 +140,7 @@
 .pick-list > div { display: flex; align-items: center; gap: var(--space-3); min-height: var(--tap); padding: 8px 12px; border-inline-start: 3px solid transparent; font: var(--fs-xs)/var(--lh-xs) var(--font); cursor: pointer; }
 .pick-list > div > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pick-list svg { flex: none; width: 16px; height: 16px; }
-.pick-list small { color: var(--ink2); font-size: 13px; }
+.pick-list small { color: var(--ink2); font-size: var(--fs-2xs); }
 .pick-list > div:hover { background: var(--hover); }
 .pick-list > [aria-selected="true"] { border-inline-start-color: var(--ink); background: var(--hover); }
 .pick-list .field-hint { margin: 0; padding: 12px; }

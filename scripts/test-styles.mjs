@@ -166,8 +166,23 @@ const sideways = `(() => {
   return faults;
 })()`;
 
+// Size of every text and field that is read, by what it is and says. Left out: the titles of the styles (--h1, --h2, --h3), the name of the app, and the day drawn on plates.
+const typeSizes = `(() => {
+  const top = document.querySelector("dialog[open]") || document.body, sizes = {}, roles = ["--h1", "--h2", "--h3"].map((role) => { const probe = document.createElement("i"); probe.style.font = "var(" + role + ")"; document.body.append(probe); const font = getComputedStyle(probe).font; probe.remove(); return font; });
+  const add = (el, text) => {
+    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || el.closest(".visually-hidden, .skip-link, svg, script, style, option, .brand, .digit")) return;
+    const style = getComputedStyle(el); if (roles.includes(style.font)) return;
+    const name = el.tagName.toLowerCase() + "." + String(el.className).split(" ").filter((part) => !part.startsWith("is-")).slice(0, 2).join(".") + " in " + String(el.parentElement.className).split(" ")[0] + ' "' + text.trim().slice(0, 24) + '"';
+    sizes[name] = Math.min(sizes[name] || 999, parseFloat(style.fontSize));
+  };
+  const walk = document.createTreeWalker(top, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) if (walk.currentNode.data.trim()) add(walk.currentNode.parentElement, walk.currentNode.data);
+  for (const el of top.querySelectorAll("input:not([type=checkbox], [type=radio], [type=hidden], [type=color]), select, textarea")) add(el, el.id || el.name);
+  return sizes;
+})()`;
+
 let failed = false;
-const report = (name, faults, extra = "") => { failed ||= faults.length > 0; console.log(`${faults.length ? "FAIL" : "ok  "} ${name}${extra ? ` (${extra})` : ""}`); for (const fault of faults.slice(0, 40)) console.log(`     ${fault}`); };
+const report = (name, faults, extra = "") => { failed ||= faults.length > 0; console.log(`${faults.length ? "FAIL" : "ok  "} ${name}${extra ? ` (${extra})` : ""}`); for (const fault of faults.slice(0, Number(process.env.FAULTS) || 40)) console.log(`     ${fault}`); };
 
 try {
   const [base, first] = await Promise.all([PARTS.some((part) => part !== "pages") ? serve(DB, true) : "", PARTS.includes("pages") && PAGES.includes("setup") ? serve(`${DB}_first`, false) : ""]);
@@ -246,7 +261,8 @@ try {
   const pages = async (look) => {
     const base = await serve(`${DB}_${look.replace("-", "_")}`, true);
     const tab = await browser(look), [skin, theme] = look.split("-"), faults = [];
-    let texts = 0, lowest = 99, states = 0;
+    let texts = 0, lowest = 99, states = 0, compared = 0;
+    const sizes = {};
     await tab.go(`${base}/`); await login(tab);
     for (const width of WIDTHS) {
       await tab.size(width);
@@ -268,13 +284,17 @@ try {
         faults.push(...found.faults.map((fault) => `${where}: contrast ${fault}`), ...(await tab.js(sideways)).map((fault) => `${where}: sideways, ${fault}`));
         if (await tab.js(`/\\bundefined\\b|\\[object |\\bNaN\\b/.test(document.body.innerText)`)) faults.push(`${where}: "undefined" on the page`);
         if (await tab.js(`document.documentElement.dataset.skin + "-" + document.documentElement.dataset.theme`) !== look) faults.push(`${where}: another style is on`);
+        if (width === 1440) sizes[page] = await tab.js(typeSizes);
+        // On a very wide screen every text is larger than on a desktop.
+        if (width === 2560 && sizes[page]) for (const [name, size] of Object.entries(await tab.js(typeSizes))) if (sizes[page][name]) { compared += 1; if (size <= sizes[page][name]) faults.push(`2560 ${page}: ${name} stays at ${size} px`); }
         if (SHOTS) await tab.shot(`${look}-${page}-${width}.png`);
         if (page === "offline") await tab.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
         if (page === "login") await login(tab);
         if (page === "undo") { await tab.js(`document.querySelector("#helvyxToast .toast-action").click()`); await sleep(200); }
       }
     }
-    report(look, [...new Set(faults), ...tab.errors.map((error) => `script: ${error}`)], `${states} states, ${texts} texts, lowest ${lowest.toFixed(2)}`);
+    if (WIDTHS.includes(1440) && WIDTHS.includes(2560) && compared < PAGES.length * 10) faults.push(`only ${compared} sizes compared`);
+    report(look, [...new Set(faults), ...tab.errors.map((error) => `script: ${error}`)], `${states} states, ${texts} texts, lowest ${lowest.toFixed(2)}, ${compared} sizes compared`);
   };
 
   // Every icon-only button of every page, stretched, in both languages; then the undo bar, the clock, a switch and the week on a wide screen.

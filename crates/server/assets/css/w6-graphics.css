@@ -6,7 +6,7 @@
 .band-cell { display: grid; align-content: start; min-width: 0; padding: var(--space-3) var(--space-3) var(--space-3) 0; border-top: 1px solid var(--line); }
 .band-part:first-child > .band-cell:nth-child(-n + 2) { border-top: 0; }
 .band-cell > strong { color: var(--ink); font: 500 var(--fs-md)/var(--lh-md) var(--font); }
-.band-value { color: var(--ink); font: 500 36px/44px var(--font-display); font-variant-numeric: lining-nums; white-space: nowrap; }
+.band-value { color: var(--ink); font: 500 calc(36px + var(--fs-up))/calc(44px + var(--fs-up)) var(--font-display); font-variant-numeric: lining-nums; white-space: nowrap; }
 .band-value > small { font: var(--h3); }
 .band-hint { color: var(--ink2); font: var(--fs-2xs)/var(--lh-2xs) var(--font); }
 .band-cell.is-late > :is(strong, .band-value) { color: var(--rub); }
@@ -53,7 +53,7 @@
   .stats-band { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .band-part + .band-part { border-top: 0; border-inline-start: 1px solid var(--line); }
   .band-part + .band-part > .band-cell:first-child { padding-inline-start: var(--space-4); }
-  .band-value { font-size: 40px; line-height: 48px; }
+  .band-value { font-size: calc(40px + var(--fs-up)); line-height: calc(48px + var(--fs-up)); }
   .stats-page { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .stats-page > :is(.stats-lead, :nth-last-child(2)) { grid-column: span 2; } /* Imports closes the last row of three */
 }

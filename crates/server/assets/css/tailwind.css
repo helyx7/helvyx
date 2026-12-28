@@ -45,7 +45,7 @@
 
 /* Type roles of DESIGN.md, section 3. One shorthand each, as in base.css: it also resets the figures to those of the font.
    A leading-* or font-* weight utility beside a role changes its line height or weight. */
-@utility type-h3 { font: var(--tw-font-weight, 500) 20px/var(--tw-leading, 24px) var(--font-display); }
+@utility type-h3 { font: var(--tw-font-weight, 500) var(--fs-lg)/var(--tw-leading, calc(24px + var(--fs-up))) var(--font-display); }
 @utility type-title { font: var(--tw-font-weight, 500) var(--fs-md)/var(--tw-leading, var(--lh-md)) var(--font); }
 @utility type-body { font: var(--tw-font-weight, 400) var(--fs-md)/var(--tw-leading, var(--lh-md)) var(--font); }
 @utility type-small { font: var(--tw-font-weight, 400) var(--fs-xs)/var(--tw-leading, var(--lh-xs)) var(--font); }

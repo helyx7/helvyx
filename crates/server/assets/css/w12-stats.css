@@ -10,7 +10,7 @@
 .stats-fact dt { color: var(--ink); font: 500 var(--fs-md)/var(--lh-md) var(--font); }
 .stats-fact dd { display: grid; margin: 0; }
 .stats-value { color: var(--ink); font: 400 var(--fs-md)/var(--lh-md) var(--font); font-variant-numeric: lining-nums; }
-.stats-value > b { font: 500 36px/44px var(--font-display); font-variant-numeric: lining-nums; }
+.stats-value > b { font: 500 calc(36px + var(--fs-up))/calc(44px + var(--fs-up)) var(--font-display); font-variant-numeric: lining-nums; }
 .stats-hint { color: var(--ink2); font: var(--fs-xs)/var(--lh-xs) var(--font); }
 .stats-fact.is-late > dt, .is-late .stats-value { color: var(--rub); }
 
