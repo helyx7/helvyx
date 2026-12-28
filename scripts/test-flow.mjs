@@ -1,0 +1,240 @@
+#!/usr/bin/env node
+// The everyday path, with a real mouse, keyboard and finger: no click is lost after typing, no typed text either, Back
+// finds the place again, Statistiques speaks at once, a decision leads to the next.
+//
+//   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-flow.mjs
+//
+// Throwaway server, database and browser profile. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks another binary.
+// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next runs some parts.
+// SHOTS=/some/folder writes screenshots there.
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const BIN = process.env.HELVYX_BIN || resolve(import.meta.dirname, "../target/debug/helvyx");
+const FIREFOX = process.env.BROWSER === "firefox";
+const only = process.env.UX_ONLY?.split(",");
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const freePort = () => new Promise((done) => { const probe = createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => done(port)); }); });
+const until = async (test, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) { const value = await test(); if (value) return value; } return null; };
+const tmp = mkdtempSync(join(tmpdir(), "helvyx-flow-"));
+const [port, remote] = [await freePort(), await freePort()];
+const BASE = `http://127.0.0.1:${port}`;
+const DB = `helvyx_flow_${process.pid}`;
+const psql = (query) => execFileSync("docker", ["exec", "-i", "helvyx-pg-test", "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "postgres"], { input: query });
+
+let server, browser;
+const stop = (code) => {
+  try { process.kill(-browser.pid, "SIGKILL"); } catch { /* not started, or gone */ }
+  server?.kill();
+  setTimeout(() => {
+    try { psql(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`); } catch { /* container already stopped */ }
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+    process.exit(code);
+  }, 500);
+};
+process.on("SIGTERM", () => stop(2));
+setTimeout(() => { console.log("FAIL timeout"); stop(2); }, 240000).unref();
+
+const failed = [];
+const check = (name, ok, seen = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ` ${JSON.stringify(seen)}`}`); if (!ok) failed.push(name); };
+
+// A date field follows the language of the computer: here month, day, year.
+const AMERICAN = { ...process.env, LC_ALL: "C.UTF-8", LANGUAGE: "en_US" };
+// ---------- One hand for two browsers: DevTools in Chromium, WebDriver BiDi in Firefox ----------
+const KEYS = { Enter: ["\uE007", 13, "\r"], Escape: ["\uE00C", 27], Tab: ["\uE004", 9], ArrowLeft: ["\uE012", 37], ArrowRight: ["\uE014", 39], End: ["\uE010", 35], Home: ["\uE011", 36] };
+async function connect(url) {
+  const socket = new WebSocket(url);
+  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = () => fail(new Error(`no answer at ${url}`)); });
+  const waiting = new Map();
+  let last = 0;
+  socket.onmessage = (message) => { const data = JSON.parse(message.data); waiting.get(data.id)?.(data); waiting.delete(data.id); };
+  return (method, params = {}) => new Promise((done, fail) => {
+    const limit = setTimeout(() => fail(new Error(`the browser gave no answer to ${method} in 30 s`)), 30000);
+    waiting.set(++last, (data) => { clearTimeout(limit); if (data.error) fail(new Error(`${method}: ${JSON.stringify(data.error)} ${data.message ?? ""}`)); else done(data.result); });
+    socket.send(JSON.stringify({ id: last, method, params }));
+  });
+}
+async function chromium() {
+  browser = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--remote-debugging-port=${remote}`, "--no-first-run", "--disable-gpu", `--user-data-dir=${join(tmp, "profile")}`, "about:blank"], { stdio: "ignore", detached: true, env: AMERICAN });
+  if (!await until(() => fetch(`http://127.0.0.1:${remote}/json/version`).then(() => true, () => false), 30000)) throw new Error("chromium did not start");
+  const target = await (await fetch(`http://127.0.0.1:${remote}/json/new?about:blank`, { method: "PUT" })).json();
+  const send = await connect(target.webSocketDebuggerUrl);
+  await send("Page.enable");
+  const mouse = (type, x, y, button = "left") => send("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : button, buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+  const touch = (type, points) => send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y]) => ({ x, y })) });
+  return {
+    js: async (expression) => {
+      const answer = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+      if (answer.exceptionDetails) throw new Error(`${expression.slice(0, 160)}: ${answer.exceptionDetails.exception?.description}`);
+      return answer.result.value;
+    },
+    goto: (url) => send("Page.navigate", { url }),
+    size: async (width, height) => {
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 768 });
+      await send("Emulation.setTouchEmulationEnabled", { enabled: width < 768, maxTouchPoints: 1 });
+    },
+    // A hand holds the button for a moment: what is drawn again meanwhile loses the click.
+    click: async (x, y, hold = 90) => { await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y); await sleep(hold); await mouse("mouseReleased", x, y); },
+    slide: async (points, hold = 30) => { await touch("touchStart", [points[0]]); for (const point of points.slice(1)) { await sleep(hold); await touch("touchMove", [point]); } await sleep(hold); await touch("touchEnd", []); },
+    back: async () => { await mouse("mousePressed", 5, 300, "back"); await mouse("mouseReleased", 5, 300, "back"); },
+    type: async (text) => { for (const key of text) await send("Input.dispatchKeyEvent", { type: "keyDown", key, text: key }).then(() => send("Input.dispatchKeyEvent", { type: "keyUp", key })); },
+    press: async (key) => { const [, code, text] = KEYS[key]; const event = { key, code: key, windowsVirtualKeyCode: code }; await send("Input.dispatchKeyEvent", { type: "keyDown", ...event, text }); await send("Input.dispatchKeyEvent", { type: "keyUp", ...event }); },
+    hold: async (key, times) => { const [, code, text] = KEYS[key]; const event = { key, code: key, windowsVirtualKeyCode: code }; for (let i = 0; i < times; i++) { await send("Input.dispatchKeyEvent", { type: "keyDown", ...event, text, autoRepeat: i > 0 }); await sleep(40); } await send("Input.dispatchKeyEvent", { type: "keyUp", ...event }); },
+    picture: async () => (await send("Page.captureScreenshot")).data,
+  };
+}
+async function firefox() {
+  const profile = join(tmp, "profile");
+  mkdirSync(profile);
+  browser = spawn(process.env.FIREFOX || "firefox", ["--headless", "--no-remote", `--remote-debugging-port=${remote}`, "--profile", profile, "about:blank"], { stdio: "ignore", detached: true, env: AMERICAN });
+  let send;
+  if (!await until(async () => { try { send = await connect(`ws://127.0.0.1:${remote}/session`); return true; } catch { return false; } }, 60000)) throw new Error("firefox did not start");
+  await send("session.new", { capabilities: {} });
+  // A new tab: the one Firefox starts with never gets the focus of the window, and there Enter presses nothing.
+  const { context } = await send("browsingContext.create", { type: "tab" });
+  await send("browsingContext.activate", { context });
+  const act = (type, id, actions, parameters) => send("input.performActions", { context, actions: [{ type, id, actions, ...(parameters ? { parameters } : {}) }] });
+  const keys = (list) => act("key", "keyboard", list.flatMap((value) => [{ type: "keyDown", value }, { type: "keyUp", value }]));
+  return {
+    js: async (expression) => {
+      const answer = await send("script.evaluate", { expression: `(async () => JSON.stringify([await (${expression})]))()`, target: { context }, awaitPromise: true, userActivation: false });
+      if (answer.type === "exception") throw new Error(`${expression.slice(0, 160)}: ${answer.exceptionDetails.text}`);
+      return JSON.parse(answer.result.value)[0];
+    },
+    goto: (url) => send("browsingContext.navigate", { context, url, wait: "none" }),
+    size: (width, height) => send("browsingContext.setViewport", { context, viewport: { width, height } }),
+    click: (x, y, hold = 90) => act("pointer", "mouse", [{ type: "pointerMove", x: Math.round(x), y: Math.round(y) }, { type: "pointerDown", button: 0 }, { type: "pause", duration: hold }, { type: "pointerUp", button: 0 }]),
+    slide: ([[x, y], ...rest], hold = 30) => act("pointer", "finger", [{ type: "pointerMove", x: Math.round(x), y: Math.round(y) }, { type: "pointerDown", button: 0 },
+      ...rest.map(([left, top]) => ({ type: "pointerMove", x: Math.round(left), y: Math.round(top), duration: hold })), { type: "pause", duration: hold }, { type: "pointerUp", button: 0 }], { pointerType: "touch" }),
+    back: () => send("browsingContext.traverseHistory", { context, delta: -1 }),
+    type: (text) => keys([...text]),
+    press: (key) => keys([KEYS[key][0]]),
+    // A second keyDown of a key that is still down is a repeat.
+    hold: (key, times) => act("key", "keyboard", [...Array.from({ length: times }, () => [{ type: "keyDown", value: KEYS[key][0] }, { type: "pause", duration: 40 }]).flat(), { type: "keyUp", value: KEYS[key][0] }]),
+    picture: async () => (await send("browsingContext.captureScreenshot", { context })).data,
+  };
+}
+
+const PASSWORD = "ux-check-password";
+const DATA = `
+  INSERT INTO tasks (title, due_at, origin) SELECT 'Late ' || n, now() - n * interval '1 day', 'manual' FROM generate_series(1, 6) n;
+  INSERT INTO events (uid, title, start_at, end_at) SELECT 'past' || n, 'Past ' || n, now() - n * interval '1 day', now() - n * interval '1 day' + interval '1 hour' FROM generate_series(1, 3) n;
+  INSERT INTO tasks (title, due_at, origin) SELECT 'Soon ' || n, now() + interval '2 days' + n * interval '1 hour', 'manual' FROM generate_series(1, 30) n;
+  INSERT INTO tasks (title, status, done_at, due_at, origin) SELECT 'Done', 'done', now() - d * interval '1 day', now() - d * interval '1 day', 'manual' FROM generate_series(0, 28) d, generate_series(0, d % 4) x WHERE d % 5 > 0 OR d = 0;`;
+
+try {
+  psql(`CREATE DATABASE ${DB}`);
+  const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data"), HELVYX_LANG: "en", HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
+  writeFileSync(env.HELVYX_CONFIG, `[server]\nbind = "127.0.0.1"\nport = ${port}\n`);
+  execFileSync(BIN, ["user", "add", "ux", "--password-stdin"], { env, input: `${PASSWORD}\n`, stdio: ["pipe", "ignore", "inherit"] });
+  psql(`\\c ${DB}\n${DATA}`);
+  server = spawn(BIN, ["serve", "--port", String(port)], { env, stdio: "ignore" });
+  if (!await until(() => fetch(`${BASE}/healthz`).then((r) => r.ok, () => false), 30000)) throw new Error("server did not start");
+  // A second session, as another device: it makes tasks, changes them "elsewhere" and reads the truth.
+  const LOGIN = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: PASSWORD }) };
+  const cookie = (await fetch(`${BASE}/api/login`, LOGIN)).headers.get("set-cookie").split(";")[0];
+  const api = async (path, method = "GET", body) => { const response = await fetch(BASE + path, { method, headers: { cookie, Origin: BASE, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body && JSON.stringify(body) }); if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${await response.text()}`); return response.json(); };
+  const read = (id) => api(`/api/tasks/${id}`).then((answer) => answer.task || answer);
+  const inDays = (days) => new Date(Date.now() + days * 86400000).toISOString();
+  const add = async (title, more = {}) => { const answer = await api("/api/tasks", "POST", { title, due_at: inDays(1), ...more }); return (answer.task || answer).id; };
+
+  const page = await (FIREFOX ? firefox() : chromium());
+  const { js } = page;
+  const has = (selector) => js(`Boolean(document.querySelector(${JSON.stringify(selector)}))`);
+  const wait = async (what, expression, ms) => { if (!await until(() => js(expression), ms)) throw new Error(`never seen: ${what}`); };
+  // The middle of what is really on top there, once it has stopped moving: a finger cannot press what is covered.
+  const place = async (selector) => {
+    let before = "";
+    const spot = await until(async () => {
+      const box = await js(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((entry) => entry.checkVisibility()); if (!el) return null;
+        const r0 = el.getBoundingClientRect(); if (r0.top < 0 || r0.bottom > innerHeight) el.scrollIntoView({ block: "center" });
+        const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y); return el.contains(top) || top?.contains(el) && top.matches("label") ? [x, y] : null; })()`);
+      const same = box && String(box) === before;
+      before = String(box);
+      return same ? box : null;
+    });
+    if (!spot) throw new Error(`cannot be pressed: ${selector}`);
+    return spot;
+  };
+  const click = async (selector) => page.click(...await place(selector));
+  const tap = async (selector) => page.slide([await place(selector)]);
+  const view = `document.getElementById("root").dataset.shownView`;
+  const scroll = `document.querySelector(".app-main").scrollTop`;
+  const quiet = () => wait("a page at rest", `!document.querySelector("#pageView [aria-busy], #pageView.view-enter-left, #pageView.view-enter-right")`);
+  const open = async (width, height, start) => {
+    await page.size(width, height);
+    await page.goto(`${BASE}/?view=${start}`);
+    await wait(`${start} at ${width} px`, `window.HelvyxUI && document.readyState === "complete" && innerWidth === ${width} && ${view} === "${start}" && !location.search && Boolean(document.querySelector("#pageView h1")) && !document.querySelector("#pageView [aria-busy]")`);
+    await sleep(300);
+  };
+  const shot = async (name) => { if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, `${name}.png`), Buffer.from(await page.picture(), "base64")); };
+  const part = async (name, run) => {
+    if (only && !only.includes(name)) return;
+    const from = Date.now();
+    try { await run(); } catch (error) { check(`${name}: ${error.message}`, false); await shot(`failed-${name}`).catch(() => {}); }
+    console.log(`     ${name}: ${((Date.now() - from) / 1000).toFixed(1)} s`);
+  };
+
+  await page.goto(BASE);
+  await wait("the login page", `location.origin === ${JSON.stringify(BASE)} && document.readyState === "complete"`);
+  await js(`fetch("/api/login", ${JSON.stringify(LOGIN)}).then((r) => { localStorage.setItem("helvyx-lang", "en"); return r.status; })`);
+  // The answers of the server come late, as on a phone far from home: what they draw again shows.
+  const slow = (path, ms) => js(`(() => { const real = window.fetch; window.fetch = async (url, options) => { if (String(url).includes(${JSON.stringify(path)})) await new Promise((done) => setTimeout(done, ${ms})); return real(url, options); }; })()`);
+  const focused = () => js(`(() => { const el = document.activeElement, row = el.closest("[data-task-id], [data-past-event-id]"); return [row?.querySelector(".task-title, .type-h3")?.textContent ?? el.tagName, el.getAttribute("onclick")?.replace(/\\d+/, "") ?? el.tagName].join(" | "); })()`);
+
+  // ---------- 1. In a sheet, a click after typing counts, and the words being typed stay ----------
+  await part("click", async () => {
+    const id = await add("Essay");
+    for (const text of ["one", "two", "three"]) await api(`/api/tasks/${id}/checklist`, "POST", { text });
+    const ticked = async () => (await read(id)).checklist.filter((entry) => entry.done).map((entry) => entry.text).join();
+    const sheet = async () => { await js(`HelvyxUI.openTaskDetail(${id})`); await wait("the sheet", `Boolean(document.querySelector("#taskSheet[open]"))`); };
+    const box = (row) => `#taskSheet #checklistItems li:nth-child(${row}) [data-check-toggle]`;
+    const typed = () => js(`document.querySelector("#checklistNew").value`);
+    await open(1440, 900, "tasks");
+    await sheet();
+    await slow("/checklist", 300);
+    await place(box(1)); // both in view, so that nothing scrolls between the two
+    const third = await place(box(3));
+    await click(box(1));
+    await page.click(...third, 700); // the answer to the first tick arrives while this one is pressed
+    check("a tick pressed while an answer arrives counts", await until(async () => await ticked() === "one,three", 4000), await ticked());
+    await click("#checklistNew");
+    await page.type("four");
+    await click(box(2));
+    await until(async () => await ticked() === "one,two,three", 4000);
+    await sleep(500);
+    check("the words of the next item stay when a tick is saved", await typed() === "four", await typed());
+    await js(`document.querySelector("#checklistNew").value = ""`);
+    await click("#checklistNew");
+    await page.type("four");
+    await page.press("Enter");
+    await page.type("five");
+    await until(async () => (await read(id)).checklist.length > 3, 4000);
+    await sleep(500);
+    check("the words typed after Enter stay when the item is saved", await typed() === "five", await typed());
+    await add("Made elsewhere");
+    await sleep(800);
+    check("a change made elsewhere leaves them alone", await typed() === "five", await typed());
+    // The date digit by digit, then a title, then one click on Done.
+    const year = new Date().getFullYear() + 1;
+    await place('#taskSheet [name="due_date"]');
+    const [left, middle] = await js(`(() => { const box = document.querySelector('#taskSheet [name="due_date"]').getBoundingClientRect(); return [box.left, box.top + box.height / 2]; })()`);
+    await page.click(left + 20, middle);
+    await page.type(`0122${year}`);
+    await click("#taskSheetTitle");
+    await page.press("End");
+    await page.type(" done");
+    await click('#taskSheet [data-sheet-action="complete"]');
+    check("after typing, one click on Done is enough", await until(() => js(`!document.querySelector("#taskSheet[open]") && document.querySelector("#helvyxToast").matches(".is-visible.has-action")`), 3000));
+    const saved = await until(async () => { const task = await read(id); return task.title === "Essay done" && task; }, 4000);
+    check("the title and the date are the ones typed", Boolean(saved) && new Date(saved.due_at).toLocaleDateString("sv") === `${year}-01-22`, [saved?.title, saved?.due_at]);
+  });
+} catch (error) {
+  console.log(`FAIL ${error.stack}`);
+  failed.push("crash");
+}
+console.log(failed.length ? `\n${failed.length} failed` : "\nall passed");
+stop(failed.length ? 1 : 0);

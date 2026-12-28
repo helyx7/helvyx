@@ -229,31 +229,53 @@
       if (!button.dataset.date) form.elements.due_time.value = "";
       saveDue();
     }));
-    // Checklist: each action is its own request; the list re-renders from the server's answer.
-    const checklistCall = async (path, options, label) => {
+    // Checklist: each action is its own request, sent after the one before. Rows that stay are kept, not drawn again: a tick
+    // pressed while an answer arrives still counts, and the words being typed for the next item stay.
+    const paintChecklist = () => {
+      const list = sheet.querySelector("#checklistItems");
+      if (!list || !sheet.isConnected) return;
+      const fresh = document.createElement("div");
+      fresh.innerHTML = checklistEditor(task, removing);
+      sheet.querySelector("#checklistHeading").innerHTML = fresh.querySelector("#checklistHeading").innerHTML;
+      const rows = [...fresh.querySelectorAll("[data-check-id]")];
+      const key = (row) => `${row.dataset.checkId} ${row.querySelector("label").textContent}`;
+      const shown = new Map([...list.children].map((row) => [key(row), row]));
+      const kept = new Set(rows.map(key));
+      const focused = document.activeElement;
+      shown.forEach((row, name) => { if (!kept.has(name)) row.remove(); });
+      rows.forEach((row, index) => {
+        const own = shown.get(key(row)) || row;
+        own.querySelector("[data-check-toggle]").checked = row.querySelector("[data-check-toggle]").checked;
+        const moves = row.querySelectorAll("[data-check-move]");
+        own.querySelectorAll("[data-check-move]").forEach((button, at) => { button.disabled = moves[at].disabled; });
+        if (list.children[index] !== own) list.insertBefore(own, list.children[index] || null);
+      });
+      if (list.contains(focused)) focused.focus({ preventScroll: true }); // a row that moved lost it
+    };
+    let asked = 0;
+    const checklistCall = (path, options, label) => {
       error.textContent = "";
-      try {
-        const updated = await api(`/api/tasks/${task.id}/checklist${path}`, options);
-        if (updated && updated.id) Object.assign(task, updated);
-        const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
-        if (section) section.outerHTML = checklistEditor(task, removing);
-        bindChecklist();
-        changed = true;
-        status.textContent = label;
-        return true;
-      } catch (failure) {
-        error.textContent = failure.message;
-        return false;
-      }
+      asked += 1;
+      const call = saving.then(async () => {
+        try {
+          const updated = await api(`/api/tasks/${task.id}/checklist${path}`, options);
+          if (updated && updated.id) Object.assign(task, updated);
+          changed = true;
+          status.textContent = label;
+          return true;
+        } catch (failure) {
+          error.textContent = failure.message;
+          return false;
+        } finally {
+          asked -= 1;
+          if (!asked) paintChecklist(); // an older answer does not know the ticks made since
+        }
+      });
+      saving = call;
+      return call;
     };
     // Removal is deferred: the row hides at once, DELETE is sent when the undo bar closes (or on another toast or page leave).
-    const rerenderChecklist = () => {
-      if (!sheet.isConnected) return;
-      const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
-      if (section) section.outerHTML = checklistEditor(task, removing);
-      bindChecklist();
-    };
-    const undoRemovals = () => { removing.clear(); rerenderChecklist(); status.textContent = t("Rétabli."); };
+    const undoRemovals = () => { removing.clear(); paintChecklist(); status.textContent = t("Rétabli."); };
     const commitRemovals = async ({ keepalive = false } = {}) => {
       const ids = [...removing.keys()];
       if (!ids.length) return;
@@ -266,46 +288,48 @@
       }
       ids.forEach((id) => removing.delete(id));
       changed = true;
-      if (sheet.open) { rerenderChecklist(); status.textContent = t("Élément supprimé."); } else refresh();
+      if (sheet.open) { paintChecklist(); status.textContent = t("Élément supprimé."); } else refresh();
     };
-    const bindChecklist = () => {
-      const list = sheet.querySelector("#checklistItems");
-      if (!list) return;
-      list.querySelectorAll("[data-check-toggle]").forEach((box) => box.addEventListener("change", (event) => {
-        event.stopPropagation();
-        checklistCall(`/${box.dataset.checkToggle}`, { method: "PATCH", body: JSON.stringify({ done: box.checked }) }, box.checked ? t("Coché.") : t("Décoché."));
-      }));
-      list.querySelectorAll("[data-check-remove]").forEach((button) => button.addEventListener("click", () => {
+    const checklist = sheet.querySelector("#checklistItems");
+    checklist?.addEventListener("change", (event) => {
+      event.stopPropagation();
+      const box = event.target;
+      checklistCall(`/${box.dataset.checkToggle}`, { method: "PATCH", body: JSON.stringify({ done: box.checked }) }, box.checked ? t("Coché.") : t("Décoché."));
+    });
+    checklist?.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-check-remove], [data-check-move]");
+      if (!button) return;
+      if (button.dataset.checkRemove) {
         const id = Number(button.dataset.checkRemove);
         const item = (task.checklist || []).find((entry) => entry.id === id);
         if (!item || removing.has(id)) return; // already hidden: a second click does nothing
         removing.set(id, item);
-        rerenderChecklist();
+        paintChecklist();
         const count = removing.size;
         const label = count === 1 ? t("« {0} »", [item.text]) : plural(count, "élément");
         toast(t("{0} supprimé{1}.", [label, count > 1 ? "s" : ""]), { key: `checklist-${task.id}`, label: t("Annuler|undo"), run: undoRemovals, commit: commitRemovals });
-      }));
-      list.querySelectorAll("[data-check-move]").forEach((button) => button.addEventListener("click", () => {
-        const ids = [...list.querySelectorAll("[data-check-id]")].map((li) => Number(li.dataset.checkId));
-        const from = ids.indexOf(Number(button.dataset.checkMove));
-        const to = from + Number(button.dataset.dir);
-        if (to < 0 || to >= ids.length) return;
-        [ids[from], ids[to]] = [ids[to], ids[from]];
-        checklistCall("/order", { method: "PUT", body: JSON.stringify({ ids }) }, t("Ordre enregistré."));
-      }));
-      // A div, not a nested <form>: the sheet is already a form and HTML drops nested forms.
-      const addItem = () => {
-        const input = sheet.querySelector("#checklistNew");
-        const text = input.value.trim();
-        if (!text) return;
-        checklistCall("", { method: "POST", body: JSON.stringify({ text }) }, t("Élément ajouté.")).then(() => sheet.querySelector("#checklistNew")?.focus());
-      };
-      sheet.querySelector("[data-check-add]")?.addEventListener("click", addItem);
-      sheet.querySelector("#checklistNew")?.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") { event.preventDefault(); addItem(); }
-      });
+        return;
+      }
+      const ids = [...checklist.children].map((li) => Number(li.dataset.checkId));
+      const from = ids.indexOf(Number(button.dataset.checkMove));
+      const to = from + Number(button.dataset.dir);
+      if (to < 0 || to >= ids.length) return;
+      [ids[from], ids[to]] = [ids[to], ids[from]];
+      checklistCall("/order", { method: "PUT", body: JSON.stringify({ ids }) }, t("Ordre enregistré."));
+    });
+    // A div, not a nested <form>: the sheet is already a form and HTML drops nested forms.
+    const newItem = sheet.querySelector("#checklistNew");
+    const addItem = async () => {
+      const text = newItem.value.trim();
+      newItem.focus();
+      if (!text) return;
+      newItem.value = ""; // free for the next one while this one is sent
+      if (!await checklistCall("", { method: "POST", body: JSON.stringify({ text }) }, t("Élément ajouté."))) newItem.value = [text, newItem.value].filter(Boolean).join(" ");
     };
-    bindChecklist();
+    sheet.querySelector("[data-check-add]")?.addEventListener("click", addItem);
+    newItem?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") { event.preventDefault(); addItem(); }
+    });
     sheet.querySelectorAll("[data-snooze]").forEach((button) => button.addEventListener("click", async () => {
       error.textContent = "";
       try {
