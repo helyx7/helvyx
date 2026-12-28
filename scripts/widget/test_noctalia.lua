@@ -1,4 +1,5 @@
 -- Runs the Noctalia plugin against a fake host: lua scripts/widget/test_noctalia.lua (from the repository root).
+-- The last part reads what `helvyx widget --panel` really prints: it needs cargo.
 local dir = "scripts/widget/noctalia/"
 local answers, config, state, ran, pending, bar = {}, { url = "" }, {}, {}, nil, {}
 
@@ -83,7 +84,7 @@ answer("quiet", { state = "normal", waiting = 0, message = "", tooltip = {}, sec
 assert(barText() == "Helvyx/nil", barText())
 update()
 answer("garbage", nil)
-assert(barText() == "Helvyx/outline" and bar.tooltip[1].value:match("ancien"), barText())
+assert(barText() == "Helvyx/outline" and bar.tooltip[1].value:match("mets helvyx à jour, puis refais l’étape 3"), barText())
 -- Click: opens and closes the panel, runs nothing else.
 local before = #ran
 onClick()
@@ -202,4 +203,94 @@ for _, problem in ipairs({ "offline", "auth", "config" }) do
   answer("empty", empty)
   assert(says("Rien à rattraper") and not says("Réessayer"), problem)
 end
+
+-- The real output of the program, so a field renamed on one side only fails here.
+local function decode(text)
+  local at, value = 1, nil
+  local function next_char()
+    at = text:find("%S", at)
+    return text:sub(at, at)
+  end
+  local function string()
+    local out = {}
+    at = at + 1
+    while text:sub(at, at) ~= '"' do
+      local plain = text:match('^[^"\\]+', at)
+      if plain then
+        at = at + #plain
+      else
+        plain = assert(({ ['"'] = '"', ["\\"] = "\\", ["/"] = "/", n = "\n", t = "\t" })[text:sub(at + 1, at + 1)], "escape")
+        at = at + 2
+      end
+      table.insert(out, plain)
+    end
+    at = at + 1
+    return table.concat(out)
+  end
+  function value()
+    local first = next_char()
+    if first == '"' then return string() end
+    if first == "{" or first == "[" then
+      local out, close, index = {}, first == "{" and "}" or "]", 0
+      at = at + 1
+      while next_char() ~= close do
+        if first == "{" then
+          index = string()
+          assert(next_char() == ":")
+          at = at + 1
+        else
+          index = index + 1
+        end
+        out[index] = value()
+        if next_char() == "," then at = at + 1 end
+      end
+      at = at + 1
+      return out
+    end
+    local word = text:match("^[%w%.%+%-]+", at)
+    at = at + #word
+    if word == "true" then return true elseif word == "false" then return false elseif word == "null" then return nil end
+    return assert(tonumber(word), word)
+  end
+  return value()
+end
+
+local run = assert(io.popen("cargo test -q -p helvyx-cli --test widget the_noctalia_plugin -- --nocapture"))
+local real = {}
+for line in run:lines() do
+  local text = line:match("^panel: (.*)$")
+  if text then table.insert(real, decode(text)) end
+end
+assert(run:close() and #real == 2, "helvyx widget --panel gave no output")
+local today, wrong = real[1], real[2]
+
+config.url, config.theme = "https://helvyx.example.org", "noir"
+update()
+answer("real", today)
+assert(barText() == "Helvyx/error · 2/error", barText())
+assert(bar.tooltip[1].key == "Helvyx" and bar.tooltip[2].key == "To decide" and bar.tooltip[2].value == "2 Jan <b>x</b>")
+onOpen()
+answer("real", today)
+for _, text in ipairs({
+  "To decide", "1 date passed", "2 Jan", "<b>x</b>", "School", "Kept overdue", "kept", "To do", "0 left", "Nothing planned today",
+  "Calendar", "32 events", "All day", "course 100", "Room · all day", "et 2 autres",
+}) do
+  assert(says(text), text)
+end
+for _, key in ipairs({ "weekday", "month", "week" }) do
+  assert(type(today[key]) == "string" and says(today[key]), key)
+end
+assert(today.day:match("^%d%d?$") and says(today.day:sub(1, 1)))
+assert(#find(tree, function(n) return n.type == "label" and n.props.text == "Kept overdue" end) == 2, "title and warning")
+assert(#find(tree, function(n) return n.props.name == "alert-triangle" end) == 1)
+assert(opened("<b>x</b>") == "https://helvyx.example.org/?task=7" and opened("course 100") == "https://helvyx.example.org/?event=100")
+-- Only the first section has the mark, whatever the language of its title.
+local cards = find(tree, function(n) return (n.props.key or ""):match("^section%d$") end)
+assert(#cards == 4)
+for index, node in ipairs(cards) do
+  assert((node.props.border ~= node.props.fill) == (index == 1), "mark of section " .. index)
+end
+onOpen()
+answer("wrong", wrong)
+assert(says("Helvyx: setting") and says("The file widget.conf is missing or cannot be read.") and says("Réessayer"))
 print("noctalia: ok")

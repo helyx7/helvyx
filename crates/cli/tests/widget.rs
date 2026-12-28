@@ -236,6 +236,18 @@ fn the_file_gives_the_address_the_token_and_the_language() {
         json(french.env("HELVYX_LANG", "fr"))["text"],
         "Rien de prévu"
     );
+    // The language of the file counts with both variables too; without a safe file, English.
+    let path = folder.conf("lang = fr\n");
+    let mut both = at(&hub.url(), &[]);
+    both.env("HELVYX_WIDGET_CONFIG", &path);
+    assert_eq!(json(&mut both)["text"], "Rien de prévu");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(json(&mut both)["text"], "Nothing planned");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        json(both.env("HELVYX_LANG", "en"))["text"],
+        "Nothing planned"
+    );
     for text in [
         "",
         "url = example.org\ntoken = x",
@@ -309,4 +321,34 @@ fn swiftbar_gets_lines_and_the_hub_settings_are_not_read() {
     let lines =
         format!("Nothing planned {options}\n---\nToday {options}\nNothing planned {options}\n");
     assert_eq!(printed(&mut command), lines);
+}
+
+/// Also the data of scripts/widget/test_noctalia.lua, which runs this test and reads the lines
+/// that start with `panel: `.
+#[test]
+fn the_noctalia_plugin_gets_a_day_and_a_problem() {
+    let (long_ago, far) = ("2000-01-02T10:00:00Z", "2999-01-01T10:00:00Z");
+    let tasks = json!([
+        {"id": 7, "title": "<b>x</b>", "due_at": long_ago, "status": "open", "category": "School"},
+        {"id": 8, "title": "kept", "due_at": long_ago, "status": "late"},
+    ]);
+    let events: Vec<_> = (100..132)
+        .map(|id| {
+            json!({"id": id, "title": format!("course {id}"), "occurrence_start": long_ago,
+                   "occurrence_end": far, "all_day": true, "location": "Room"})
+        })
+        .collect();
+    let hub = Server::start(move |head, stream| {
+        let body = match head.split([' ', '?']).nth(1) {
+            Some("/api/tasks") => tasks.to_string(),
+            Some("/api/events") => json!(events).to_string(),
+            _ => "[]".into(),
+        };
+        reply(stream, "200 OK", body.as_bytes())
+    });
+    let day = printed(&mut at(&hub.url(), &["--panel"]));
+    let problem = printed(&mut widget(&["--panel"]));
+    print!("\npanel: {day}panel: {problem}");
+    let state = |text: &str| serde_json::from_str::<Value>(text).unwrap()["state"].clone();
+    assert_eq!([state(&day), state(&problem)], ["late", "config"]);
 }

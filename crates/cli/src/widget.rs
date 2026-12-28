@@ -130,11 +130,14 @@ fn load_config() -> Result<(String, String), Problem> {
     let forced = env("HELVYX_LANG").and_then(|raw| Lang::parse(&raw));
     lang::set_default(forced.unwrap_or_default());
     let (mut url, mut token) = (env("HELVYX_WIDGET_URL"), env("HELVYX_WIDGET_TOKEN"));
+    // Read even with both variables, for `lang`: only then is a missing or refused file no error.
+    let file = read_file();
+    let lang = file.as_ref().ok().and_then(|values| values.get("lang"));
+    if let (None, Some(lang)) = (forced, lang.and_then(|raw| Lang::parse(raw))) {
+        lang::set_default(lang);
+    }
     if url.is_none() || token.is_none() {
-        let mut values = read_file()?;
-        if let (None, Some(lang)) = (forced, values.get("lang").and_then(|raw| Lang::parse(raw))) {
-            lang::set_default(lang);
-        }
+        let mut values = file?;
         url = url.or_else(|| values.remove("url"));
         token = token.or_else(|| values.remove("token"));
     }

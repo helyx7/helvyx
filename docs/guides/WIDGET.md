@@ -55,7 +55,8 @@ Ce jeton peut lire presque toutes tes données, pas seulement la journée.
 Prends l'adresse en HTTPS. En `http://`, le jeton passe en clair sur le réseau : garde-le pour la même machine.
 Le widget joint Helvyx directement et ignore les variables de proxy (`http_proxy`…) : un proxy pourrait lire le jeton.
 Les variables `HELVYX_WIDGET_URL` et `HELVYX_WIDGET_TOKEN` passent avant le fichier ; `HELVYX_WIDGET_CONFIG` donne un
-autre chemin de fichier. `HELVYX_LANG=fr` passe avant la ligne `lang`.
+autre chemin de fichier. La ligne `lang` du fichier compte
+aussi quand l'adresse et le jeton viennent des variables ; `HELVYX_LANG=fr` passe avant elle.
 
 ## 2. Waybar
 
@@ -130,7 +131,8 @@ commence par `https://` ou `http://`). Sans adresse, le panneau s'affiche mais s
 Pour mettre à jour, mets `helvyx` à jour **et** recopie le dossier avec les commandes ci-dessus.
 Les textes propres au plugin (boutons, « Chargement… ») restent en français, quelle que soit la langue.
 Si tu avais déjà le plugin, remets l'adresse, cette fois dans les réglages du **plugin**.
-Vérifier le plugin sans Noctalia : `lua scripts/widget/test_noctalia.lua`.
+Vérifier le plugin sans Noctalia : `lua scripts/widget/test_noctalia.lua` (il lance aussi `helvyx widget --panel`
+par `cargo test`).
 
 ## Limites
 

@@ -3,7 +3,7 @@ local M = {}
 M.KEY = "helvyx.data"
 
 local function broken()
-  local hint = "Script helvyx-widget absent ou ancien : copie-le à nouveau (docs/guides/WIDGET.md)."
+  local hint = "Commande helvyx-widget absente ou ancienne : mets helvyx à jour, puis refais l’étape 3 de docs/guides/WIDGET.md."
   return { state = "offline", bar = "Helvyx : erreur", message = hint, tooltip = { { "Helvyx", hint } }, sections = {} }
 end
 
