@@ -8,7 +8,7 @@ Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Règles : `crates/cor
 | Rangement | Marque en base | Effacé tout seul ? |
 |---|---|---|
 | Corbeille | `trashed_at` (tâche, événement) ; `status = 'trashed'` (élément) | oui, après `trash_days` |
-| Archivé | `events.archived = 1` ; `items.status = 'archived'` | jamais |
+| Archivé | `events.archived` ; `items.status = 'archived'` | jamais |
 | Retirée ou terminée | `tasks.status` = `dismissed` ou `done` | jamais, la tâche sort seulement des listes |
 
 `DELETE /api/tasks/{id}` et `DELETE /api/events/{id}` mettent à la corbeille ; ils n'effacent pas.
@@ -36,7 +36,7 @@ terminée ou retirée. « Vider la corbeille » ne touche que la corbeille, pas 
 tâches terminées ou retirées.
 
 - Tâche ou événement **manuel** : la ligne est effacée.
-- Tâche ou événement **de source** : la ligne reste comme pierre tombale (`purged = 1`), sinon la
+- Tâche ou événement **de source** : la ligne reste comme pierre tombale (`purged`), sinon la
   synchro la recréerait. Aucune liste ne la montre.
 - Élément : pierre tombale `status = 'purged'`.
 
