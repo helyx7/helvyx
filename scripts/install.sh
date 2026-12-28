@@ -146,11 +146,17 @@ if [ "$MODE" = "system" ]; then
   sudo install -d -o root -g root -m 711 /var/lib/helvyx-backup
   # Root-owned state of the automatic update; the hub only reads status.json in it.
   sudo install -d -o root -g root -m 711 /var/lib/helvyx-update
-  # "disabled" is a choice of the user only after this script has turned the timer on once: a first installation
-  # that stopped between the copy of the units and "enable" looks the same.
+  # "disabled" is a choice of the user only after a finished installation: one that stopped between the copy of the
+  # units and "enable" looks the same. Every version enables helvyx.service after the timers, so that is the sign
+  # of a finished one. The "pending" file says that this script was stopped before it turned the timer on.
   restore_timer=$(sudo systemctl is-enabled helvyx-restore-check.timer 2>/dev/null || true)
-  restore_marker=/var/lib/helvyx-update/restore-timer-enabled
-  [ "$restore_timer" != disabled ] || sudo test -e "$restore_marker" || restore_timer=""
+  restore_pending=/var/lib/helvyx-update/restore-timer-pending
+  if [ "$restore_timer" = disabled ] \
+    && { sudo test -e "$restore_pending" || ! sudo systemctl is-enabled helvyx.service >/dev/null 2>&1; }; then
+    echo "==> helvyx-restore-check.timer était arrêté et aucune installation terminée ne l'explique : il est remis en marche"
+    restore_timer=""
+  fi
+  case "$restore_timer" in disabled|masked*) ;; *) sudo install -o root -g root -m 644 /dev/null "$restore_pending" ;; esac
   sudo install -m644 deploy/helvyx-backup.service deploy/helvyx-offsite.service deploy/helvyx-backup.timer \
     deploy/helvyx-update.service deploy/helvyx-update.timer deploy/helvyx-alert@.service \
     deploy/helvyx-restore-check.service deploy/helvyx-restore-check.timer \
@@ -167,7 +173,7 @@ if [ "$MODE" = "system" ]; then
     disabled|masked*) echo "==> helvyx-restore-check.timer reste arrêté, comme choisi (le remettre : systemctl enable --now helvyx-restore-check.timer)" ;;
     *)
       sudo systemctl enable --now helvyx-restore-check.timer
-      sudo install -o root -g root -m 644 /dev/null "$restore_marker"
+      sudo rm -f "$restore_pending"
       sudo systemctl is-active --quiet helvyx-restore-check.timer \
         || echo "!! helvyx-restore-check.timer ne tourne pas : systemctl status helvyx-restore-check.timer" >&2 ;;
   esac

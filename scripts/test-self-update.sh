@@ -149,14 +149,25 @@ fresh; must update; timer_is "restore timer: the first update that brings it tur
 ctl disable --now "$timer"; must update; timer_is "restore timer: turned off by the user, off after an update" disabled off
 must update; timer_is "restore timer: turned off by the user, off after a second update" disabled off
 must direct; timer_is "restore timer: turned off by the user, off after install.sh" disabled off
-grep -q "$timer reste arrêté" "$t/log"; echo "ok  restore timer: install.sh says that it stays off"
+must grep -q "$timer reste arrêté" "$t/log"; echo "ok  restore timer: install.sh says that it stays off"
 touch "$T/state/$timer.masked"; must update; timer_is "restore timer: masked, the update succeeds and leaves it" masked off
 fresh; touch "$T/state/no-reload"
 if direct; then echo "FAIL a first install without daemon-reload: should exit non-zero"; exit 1; fi
 rm "$T/state/no-reload"; timer_is "restore timer: a first install that stops before enable leaves it disabled" disabled off
 must update; timer_is "restore timer: the next update turns it on" enabled on
+must grep -q "$timer était arrêté" "$t/log"; echo "ok  restore timer: install.sh says that it was off"
+# A hub that an older version installed: the timer and the hub are enabled, install.sh left no file of its own.
+old_hub() { fresh; cp "$root/deploy/"*.service "$root/deploy/"*.timer "$T/fs/etc/systemd/system/"; ctl enable --now "$timer"; ctl enable --now helvyx; }
+old_hub; must update; timer_is "restore timer: older installation, still on after an update" enabled on
+old_hub; ctl disable --now "$timer"; must update; timer_is "restore timer: older installation, turned off by the user, off after an update" disabled off
+must grep -q "$timer reste arrêté" "$t/log"; echo "ok  restore timer: older installation, install.sh says that it stays off"
+# A hub from before the timer existed, and an update that stops before it turns the timer on.
+old_hub; ctl disable --now "$timer"; rm "$T/fs/etc/systemd/system/$timer"; touch "$T/state/no-reload"
+if direct; then echo "FAIL an update without daemon-reload: should exit non-zero"; exit 1; fi
+rm "$T/state/no-reload"; timer_is "restore timer: an update that stops before enable leaves it disabled" disabled off
+must update; timer_is "restore timer: the update after it turns it on" enabled on
 fresh; touch "$T/state/broken"; must direct
-grep -q "!! $timer ne tourne pas" "$t/log"; echo "ok  restore timer: a timer that does not start is said"
+must grep -q "!! $timer ne tourne pas" "$t/log"; echo "ok  restore timer: a timer that does not start is said"
 
 # update.sh on the server: hands over to the signed update, never pulls or builds itself.
 upd=$(dirname "$src")/update.sh
