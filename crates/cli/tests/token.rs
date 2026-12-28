@@ -488,11 +488,15 @@ fn ntfy_revoke_with_an_unreadable_config_toml_changes_nothing_there_and_says_so(
     let hub = Hub::new();
     let config = format!("ntfy_token = \"{NTFY}\n");
     hub.put("config.toml", &config);
-    for (lang, says) in [("en", "Not changed"), ("fr", "Non modifié")] {
+    for (lang, says, end) in [
+        ("en", "Not changed", "not fully revoked"),
+        ("fr", "Non modifié", "pas entièrement révoqué"),
+    ] {
         hub.put("secrets/ntfy.env", &format!("HELVYX_NTFY_TOKEN={NTFY}\n"));
         let (code, shown) = hub.run_in(lang, "ntfy revoke", "");
-        assert_eq!(code, 0);
-        assert!(shown.contains(says), "{shown}");
+        assert_eq!(code, 1);
+        assert!(shown.contains(says) && shown.contains(end), "{shown}");
+        assert!(hub.restarted());
         assert_eq!(hub.get("config.toml"), config);
         assert!(!hub.0.join("secrets/ntfy.env").exists());
     }
@@ -513,16 +517,50 @@ fn ntfy_revoke_leaves_no_half_written_copy() {
     let other = format!("HELVYX_NTFY_TOKEN={NTFY}\n");
     hub.put("secrets/calendar.env", &other);
     let (code, shown) = hub.run("ntfy revoke");
-    assert_eq!(code, 0);
-    assert!(shown.starts_with("WARNING: ") && shown.contains("calendar.env also gives"));
+    assert_eq!(code, 1);
+    assert!(shown.starts_with("WARNING: ") && shown.contains("calendar.env still gives"));
+    assert!(shown.contains("not fully revoked") && !shown.contains("Local token deleted"));
     assert_eq!(hub.get("secrets/calendar.env"), other);
     // One that cannot be read does not stop the restart.
     fs::create_dir(hub.0.join("secrets/database.env")).unwrap();
     fs::remove_file(hub.0.join("calls")).unwrap();
     let (code, shown) = hub.run("ntfy revoke");
-    assert_eq!(code, 0);
+    assert_eq!(code, 1);
     assert!(shown.starts_with("WARNING: ") && shown.contains("database.env"));
     assert!(hub.restarted());
+}
+
+#[test]
+fn ntfy_revoke_deletes_the_rest_when_config_toml_cannot_be_rewritten() {
+    let hub = Hub::new();
+    let config = format!("[notifications]\nntfy_token = '{NTFY}'\n");
+    hub.put("config.toml", &config);
+    let secret = format!("HELVYX_NTFY_TOKEN={NTFY}\n");
+    hub.put("secrets/ntfy.env", &secret);
+    hub.put("secrets/.ntfy.env.new", &secret);
+    // A folder with a file in it, in place of the temporary file: root cannot write there either.
+    hub.put(".config.toml.new/x", "");
+    let (code, shown) = hub.run("ntfy revoke");
+    assert_eq!(code, 1);
+    assert!(shown.contains("Not changed") && shown.contains(".config.toml.new not deleted"));
+    assert!(shown.contains("not fully revoked"), "{shown}");
+    assert_eq!(hub.get("config.toml"), config);
+    assert!(!hub.0.join("secrets/ntfy.env").exists());
+    assert!(!hub.0.join("secrets/.ntfy.env.new").exists());
+    assert!(hub.restarted());
+}
+
+#[test]
+fn ntfy_set_warns_when_the_hub_will_use_another_token() {
+    for file in ["calendar.env", "database.env"] {
+        let hub = Hub::new();
+        hub.put(&format!("secrets/{file}"), "HELVYX_NTFY_TOKEN=test-old\n");
+        let (code, shown) = hub.run_in("en", "ntfy set", &format!("{NTFY}\n"));
+        assert_eq!(code, 0);
+        assert!(shown.starts_with("WARNING: "), "{shown}");
+        assert!(shown.contains(&format!("{file} also gives")) && !shown.contains("test-old"));
+        assert!(hub.get("secrets/ntfy.env").contains(NTFY));
+    }
 }
 
 /// Only root can give a file away. Another account runs this test again as root of a user namespace;

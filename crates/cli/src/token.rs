@@ -379,6 +379,18 @@ fn set(paths: &Paths) -> Result<()> {
         ));
     }
     write_token(Secret::Ntfy, paths, token, secret_owner()?)?;
+    match in_use(paths, Secret::Ntfy) {
+        Ok(Some(other)) if other != paths.file(Secret::Ntfy) => println!(
+            "{}",
+            tr!(
+                "WARNING: {} also gives an ntfy token, and the hub uses that one, not the new one",
+                "ATTENTION : {} donne aussi un jeton ntfy, et Helvyx utilise celui-là, pas le nouveau",
+                other.display()
+            )
+        ),
+        Ok(_) => {}
+        Err(e) => println!("{}", tr!("WARNING: {e:#}", "ATTENTION : {e:#}")),
+    }
     restart();
     // The service needs a moment before its first notification.
     std::thread::sleep(std::time::Duration::from_secs(2));
@@ -407,43 +419,49 @@ fn set(paths: &Paths) -> Result<()> {
 }
 
 /// Ends every use of the token here, also the value of config.toml that the hub would fall back to.
+/// Nothing stops it on the way: what fails is told, the rest is deleted, the hub restarts, the code is 1.
 fn revoke(paths: &Paths, config: Result<Option<Stored>>) -> Result<()> {
+    let mut problems = Vec::new();
     let cleaned = config.and_then(|c| {
         c.filter(|c| c.token(Secret::Ntfy).is_some())
-            .map(|c| c.without(Secret::Ntfy))
+            .map(|c| replace_config(&paths.config, &c.without(Secret::Ntfy)?))
             .transpose()
     });
-    match cleaned {
-        Ok(Some(text)) => replace_config(&paths.config, &text)?,
-        Ok(None) => {}
-        Err(e) => println!(
-            "{}",
-            tr!(
-                "WARNING: {e}. Not changed: the hub may still find an ntfy_token there.",
-                "ATTENTION : {e}. Non modifié : Helvyx peut encore y trouver un ntfy_token."
-            )
-        ),
+    if let Err(e) = cleaned {
+        problems.push(tr!(
+            "{e:#}. Not changed: the hub may still find an ntfy_token there.",
+            "{e:#}. Non modifié : Helvyx peut encore y trouver un ntfy_token."
+        ));
     }
     let file = paths.file(Secret::Ntfy);
     let config = fs::canonicalize(&paths.config).unwrap_or_else(|_| paths.config.clone());
     // A write that was stopped can leave a copy of the token beside each file.
     for path in [temporary(&config), temporary(&file), file] {
-        remove(&path).with_context(|| path.display().to_string())?;
+        if let Err(e) = remove(&path) {
+            let path = path.display();
+            problems.push(tr!("{path} not deleted: {e}", "{path} non supprimé : {e}"));
+        }
     }
-    // Only told: the restart below must happen.
     match in_use(paths, Secret::Ntfy) {
-        Ok(Some(other)) => println!(
-            "{}",
-            tr!(
-                "WARNING: {} also gives an ntfy token to the hub: not changed",
-                "ATTENTION : {} donne aussi un jeton ntfy à Helvyx : non modifié",
-                other.display()
-            )
-        ),
+        Ok(Some(other)) => problems.push(tr!(
+            "{} still gives an ntfy token to the hub: not changed",
+            "{} donne encore un jeton ntfy à Helvyx : non modifié",
+            other.display()
+        )),
         Ok(None) => {}
-        Err(e) => println!("{}", tr!("WARNING: {e:#}", "ATTENTION : {e:#}")),
+        Err(e) => problems.push(format!("{e:#}")),
+    }
+    // Before the restart: if that fails, the command ends there.
+    for problem in &problems {
+        println!("{}", tr!("WARNING: {problem}", "ATTENTION : {problem}"));
     }
     restart();
+    if !problems.is_empty() {
+        bail!(tr(
+            "token not fully revoked, see the warnings above. Revoke it on ntfy.sh too (account → Access tokens).",
+            "jeton pas entièrement révoqué, voir les avertissements ci-dessus. Révoque-le aussi sur ntfy.sh (compte → Access tokens)."
+        ));
+    }
     println!(
         "{}",
         tr(
