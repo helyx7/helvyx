@@ -364,7 +364,8 @@ try {
   await until(() => page.seen(".confirm-dialog[open]"));
   check("delete for ever names the note and its old texts", /« Mot intime »/.test(await page.text(".confirm-dialog")) && /tous ses anciens textes/.test(await page.text(".confirm-dialog")), await page.text(".confirm-dialog"));
   await page.confirm();
-  check("no row of the database holds the text any more", await until(() => psql("SELECT count(*) FROM note_versions WHERE body_md LIKE '%intime%'", DB) === "0") && !await until(() => page.seen(row(lost)), 300));
+  check("no row of the database holds the text any more", await until(() => psql("SELECT count(*) FROM note_versions WHERE body_md LIKE '%intime%'", DB) === "0"));
+  check("and its row leaves the Trash", await until(async () => !await page.seen(row(lost))));
   check("an empty Trash says that a deleted note stays 180 days", await until(async () => /Une note supprimée y reste 180 jours/.test(await page.text("#pageView"))), await page.text("#pageView"));
 
   // ---------- Every width ----------
