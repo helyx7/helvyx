@@ -505,15 +505,18 @@ pub async fn restore(
              FROM note_versions v WHERE v.id = $1 AND n.id = v.note_id",
         ]
     } else {
+        // The pin and the links are those of the newest version: the note as it was when deleted.
         // A link comes back only if its target exists. KEY SHARE: the target cannot go before the commit.
         &[
             "INSERT INTO notes
                  (id, title, body_md, tags, category, pinned, created_at, item_id, document_id, event_id)
-             SELECT v.note_id, v.title, v.body_md, v.tags, v.category, v.pinned, v.created_at,
-                 (SELECT i.id FROM items i WHERE i.id = v.item_id FOR KEY SHARE),
-                 (SELECT d.id FROM documents d WHERE d.id = v.document_id FOR KEY SHARE),
-                 (SELECT e.id FROM events e WHERE e.id = v.event_id AND e.purged = 0 FOR KEY SHARE)
-             FROM note_versions v WHERE v.id = $1",
+             SELECT v.note_id, v.title, v.body_md, v.tags, v.category, last.pinned, v.created_at,
+                 (SELECT i.id FROM items i WHERE i.id = last.item_id FOR KEY SHARE),
+                 (SELECT d.id FROM documents d WHERE d.id = last.document_id FOR KEY SHARE),
+                 (SELECT e.id FROM events e WHERE e.id = last.event_id AND e.purged = 0 FOR KEY SHARE)
+             FROM note_versions v JOIN note_versions last
+                 ON last.id = (SELECT max(id) FROM note_versions WHERE note_id = v.note_id)
+             WHERE v.id = $1",
         ]
     };
     for sql in steps {
