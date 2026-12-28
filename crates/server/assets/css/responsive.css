@@ -20,7 +20,7 @@ dialog:not(.sheet), .palette-panel, .pane { border-radius: var(--r-card); }
 .pane.is-new > * { transition: opacity var(--t-panel-in) var(--e-in), translate var(--t-panel-in) var(--e-in); @starting-style { opacity: 0; translate: 0 6px; } }
 .pane-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 20px; margin: 16px 0; border-top: 1px solid var(--rule); }
 .pane-facts > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.pane-facts dt { color: var(--ink2); font: 14px/20px var(--font); } .pane-facts dd { margin: 0; overflow-wrap: anywhere; } .pane-facts .origin-chip { font: inherit; }
+.pane-facts dt { color: var(--ink2); font: var(--fs-xs)/var(--lh-xs) var(--font); } .pane-facts dd { margin: 0; overflow-wrap: anywhere; } .pane-facts .origin-chip { font: inherit; }
 .pane-checks { margin: 16px 0; padding: 0; list-style: none; } .pane-checks li { display: grid; grid-template-columns: 24px minmax(0, 1fr); padding: var(--space-2) 0; border-bottom: 1px solid var(--line); } .pane-checks li::before { content: ""; width: 12px; height: 12px; margin-top: var(--space-2); border: 1.5px solid var(--ctl); } .pane-checks .is-done { color: var(--ink2); } .pane-checks .is-done::before { border-color: var(--ink); background: var(--ink); }
 .pane-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
 .pane-empty { margin: 0; color: var(--ink2); }
@@ -101,7 +101,7 @@ dialog:not(.sheet), .palette-panel, .pane { border-radius: var(--r-card); }
   /* The contents of a document stay in view beside its text. */
   .doc-viewer-body:has(> .doc-toc) { display: grid; grid-template-columns: minmax(0, 1fr) 240px; align-items: start; gap: 0 40px; overflow: visible; }
   .doc-viewer-body:has(> .doc-toc) > * { grid-column: 1; }
-  .doc-viewer-body > .doc-toc { position: sticky; top: calc(var(--stick) + 16px); grid-column: 2; grid-row: 1; display: grid; gap: 0; margin: 0; border-top: 1px solid var(--rule); font: 14px/20px var(--font); }
+  .doc-viewer-body > .doc-toc { position: sticky; top: calc(var(--stick) + 16px); grid-column: 2; grid-row: 1; display: grid; gap: 0; margin: 0; border-top: 1px solid var(--rule); font: var(--fs-xs)/var(--lh-xs) var(--font); }
   .doc-viewer-body > .doc-toc a { padding: 8px 0; border-bottom: 1px solid var(--line); } .doc-viewer-body > .doc-toc a:is(.doc-toc-h2, .doc-toc-h3) { padding-inline-start: 12px; }
 }
 

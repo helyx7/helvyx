@@ -10,7 +10,7 @@ html[data-skin] {
   & .topbar .find { min-width: 0; } & .topbar kbd { border-color: currentColor; color: inherit; }
   & .offline-inline .brand-mark { margin-bottom: 20px; }
   & :is(.index, .mobile-nav) [aria-current="page"]::after { display: none; }
-  & .index .nav-link { justify-content: flex-start; font: 600 16px/24px var(--font); }
+  & .index .nav-link { justify-content: flex-start; font: 600 var(--fs-md)/var(--lh-md) var(--font); }
   & .index .nav-link > svg { display: block; }
   & .index .nav-link > span:first-of-type { position: static; width: auto; height: auto; clip-path: none; text-decoration: none; }
   & .index .nav-link[data-view="trash"] { margin: 0; }
@@ -105,6 +105,5 @@ html[data-skin] {
 @media (max-width: 359px) { html[data-skin] .mobile-nav { padding-inline: 0; grid-template-columns: 1.3fr repeat(4, minmax(0, 1fr)); & button { padding-inline: 0; } } }
 /* A wide screen: the week goes down to the foot of the page, the lead chart is taller, the list of tasks is easier to read from afar. */
 @media (min-width: 1800px) and (min-height: 800px) { html[data-skin] { & .agenda-week > .agenda-day { min-height: calc(100dvh - 300px); } & .stats-page .is-lead { --lead: 420px; } } }
-@media (min-width: 2400px) { html[data-skin] .tasks-list { & .task-title { font-size: 18px; line-height: 28px; } & .task-meta { font-size: 16px; line-height: 24px; } } }
 @media (max-width: 420px) { html[data-skin] { & .topbar .btn-primary { width: 44px; padding: 0; & > span { display: none; } } } }
 @media (forced-colors: active) { html[data-skin] :is(.dot, .cal-rail::before, .month-event::before) { forced-color-adjust: none; } }

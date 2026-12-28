@@ -314,7 +314,7 @@ dialog { overscroll-behavior: contain; }
   border-radius: var(--r-small);
   background: var(--leaf);
   color: var(--ink);
-  font: 600 14px/20px var(--font);
+  font: 600 var(--fs-xs)/var(--lh-xs) var(--font);
   text-decoration: none;
 }
 .toast-action:hover { background: var(--up); }
@@ -325,9 +325,9 @@ dialog { overscroll-behavior: contain; }
   border-radius: 4px;
   background: transparent;
   color: var(--ink2);
-  font: 500 13px/18px var(--font-code);
+  font: 500 var(--fs-2xs)/var(--lh-2xs) var(--font-code);
 }
-.toast-count-num { display: none; flex: none; font: 500 13px/18px var(--font); color: var(--leaf); opacity: 0.85; font-variant-numeric: tabular-nums; }
+.toast-count-num { display: none; flex: none; font: 500 var(--fs-2xs)/var(--lh-2xs) var(--font); color: var(--leaf); opacity: 0.85; font-variant-numeric: tabular-nums; }
 .toast-close { flex: none; width: var(--tap); min-width: var(--tap); min-height: var(--tap); color: var(--leaf); }
 .toast.has-action.is-counting.is-paused::after { animation-play-state: paused; }
 @media (max-width: 767px) {

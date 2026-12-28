@@ -59,7 +59,7 @@ html[data-skin="acid"] {
   & :is(.task-mark.is-checked, .agenda-tick[aria-checked="true"] > span) { border-color: var(--fill-edge) !important; background: var(--fill) !important; color: var(--fill-ink) !important; }
   & input[type="checkbox"]:not([role="switch"], .switch input):checked { border-color: var(--fill-edge); background: var(--fill); &::after { border-color: var(--fill-ink); } }
   & .switch input { border-radius: 0; &::after { border-radius: 0; } &:checked { border-color: var(--fill-edge); background: var(--fill); &::after { background: var(--fill-ink); } } }
-  & :is(time, .panel-count, .filter-tab span, .settings-value) { font-family: var(--font-meta); font-size: 13px; }
+  & :is(time, .panel-count, .filter-tab span, .settings-value) { font-family: var(--font-meta); font-size: var(--fs-2xs); }
 
   /* ---------- Page heads and panels: ruled frames ---------- */
   & .page-head { align-items: flex-end; padding-bottom: 12px; border-bottom: 1px solid var(--rule); }
@@ -88,7 +88,7 @@ html[data-skin="acid"] {
   & .digit[data-d="5"] { --d: url("/art/chrome-5.webp"); } & .digit[data-d="6"] { --d: url("/art/chrome-6.webp"); } & .digit[data-d="7"] { --d: url("/art/chrome-7.webp"); } & .digit[data-d="8"] { --d: url("/art/chrome-8.webp"); } & .digit[data-d="9"] { --d: url("/art/chrome-9.webp"); }
   & .td .td-hero { display: flex; flex-direction: column; justify-content: space-between; gap: 8px; min-height: 380px; padding: 16px; border: 1px solid var(--rule); background: var(--card); & > h1 { font: 800 clamp(26px, 2.4vw, 40px)/1.1 var(--font-display); letter-spacing: -.01em; overflow-wrap: anywhere; } & > p { padding-inline-end: 72px; font: 400 13px/20px var(--font-meta); } }
   & .td .hero-day { width: 100%; height: 220px; margin: 0; padding: 0; }
-  & .hero-clock { right: 16px; bottom: 16px; padding: 4px 8px; background: var(--ink); color: var(--page); font: 500 16px/24px var(--font-meta); }
+  & .hero-clock { right: 16px; bottom: 16px; padding: 4px 8px; background: var(--ink); color: var(--page); font: 500 var(--fs-md)/var(--lh-md) var(--font-meta); }
   & :is(.td-hero, .login-date) .art { inset: 0; --x: linear-gradient(var(--ink), var(--ink)); background: var(--x) calc(100% - 16px) 24px / 15px 1px no-repeat, var(--x) calc(100% - 23px) 17px / 1px 15px no-repeat, var(--x) 16px 24px / 15px 1px no-repeat, var(--x) 23px 17px / 1px 15px no-repeat; }
   & .art[data-art="empty"] { display: block; width: 128px; height: 96px; background: var(--small) left center / contain no-repeat; }
   & .login-date { border-inline-end: 1px solid var(--rule); } & .login-day { width: 100%; max-width: 720px; height: clamp(260px, 44vh, 480px); } & .login-month { font: 800 44px/48px var(--font-display); overflow-wrap: anywhere; }

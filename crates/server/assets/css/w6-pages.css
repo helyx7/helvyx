@@ -47,7 +47,7 @@ kbd { border-radius: calc(var(--r-small) / 2); }
 .doc-toc-links { display: flex; flex-wrap: wrap; gap: var(--space-2) 12px; }
 @media (max-width: 767px) {
   .doc-fold, .doc-toc { border-bottom: 1px solid var(--line); } .doc-toc > .doc-fold { border: 0; }
-  .doc-fold > summary { min-height: var(--tap); font: 500 16px/24px var(--font); }
+  .doc-fold > summary { min-height: var(--tap); font: 500 var(--fs-md)/var(--lh-md) var(--font); }
   .doc-fold > :not(summary) { margin-bottom: 12px; }
   .doc-toc-links { display: grid; gap: 0; }
   .doc-rendered > .doc-fold { margin-bottom: 12px; }
