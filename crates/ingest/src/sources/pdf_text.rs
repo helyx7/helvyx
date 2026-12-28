@@ -7,7 +7,7 @@
 use std::ffi::OsString;
 use std::io::{Error, Result};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -397,7 +397,7 @@ pub(crate) mod tests {
         // The shell itself adds some of them.
         lines.retain(|l| !["PWD", "OLDPWD", "SHLVL", "_"].contains(l));
         assert_eq!(lines, ["LC_ALL", "PATH", "700"]);
-        assert!(folder.contains("helvyx-pdf-") && !Path::new(folder).exists());
+        assert!(folder.contains("helvyx-pdf-") && !std::path::Path::new(folder).exists());
     }
 
     #[tokio::test]
