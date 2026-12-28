@@ -474,12 +474,17 @@
     else paintInspector();
   }
 
-  // The task beside the list: the chosen one, or the first one still shown.
+  // The task beside the list: the chosen one. When it leaves the list: the one after it, or the one before at the end.
+  let paneOrder = []; // the rows shown at the last drawing
   function paintInspector(chosen = false) {
     const pane = document.getElementById("taskInspector");
     if (!pane) return;
     const rows = [...document.querySelectorAll("#taskList .task-row:not([hidden])")];
-    const row = rows.find((entry) => Number(entry.dataset.taskId) === state.taskPick) || rows[0];
+    const byId = new Map(rows.map((entry) => [Number(entry.dataset.taskId), entry]));
+    const at = paneOrder.indexOf(state.taskPick);
+    const near = at < 0 ? [] : [...paneOrder.slice(at + 1), ...paneOrder.slice(0, at).reverse()];
+    const row = byId.get([state.taskPick, ...near].find((id) => byId.has(id))) || rows[0];
+    paneOrder = [...byId.keys()];
     rows.forEach((entry) => entry.querySelector(".task-title").setAttribute("aria-current", String(entry === row)));
     const task = row && state.taskIndex.get(Number(row.dataset.taskId));
     state.taskPick = task ? Number(task.id) : null;
@@ -685,14 +690,34 @@
   // By keyboard, a decision leads to the same button of the next row, or of the one before at the end of the list. After a
   // click the focus does not move: Space would then decide a task instead of scrolling. In a "···" menu: the next menu.
   const sameAction = (button) => (button.getAttribute("onclick") || "").replace(/\d+/, "");
+  const inView = (button) => button?.closest("details.row-more")?.querySelector("summary") || button;
   function nextDecision(button) {
-    const shown = (el) => el.closest("details.row-more")?.querySelector("summary") || el;
-    if (!button?.matches(":focus-visible")) return null;
     const [action, mark, row] = [sameAction(button), button.matches(".task-mark"), button.closest("[data-task-id], [data-past-event-id]")];
-    const all = [...document.querySelectorAll("#pageView button[onclick]")].filter((other) => other === button || (sameAction(other) === action && other.matches(".task-mark") === mark && !row?.contains(other) && shown(other).checkVisibility() && !other.closest("[inert]")));
+    const all = [...document.querySelectorAll("#pageView button[onclick]")].filter((other) => other === button || (sameAction(other) === action && other.matches(".task-mark") === mark && !row?.contains(other) && inView(other).checkVisibility() && !other.closest("[inert]")));
     const at = all.indexOf(button);
-    const next = all[at + 1] || all[at - 1];
-    return next ? shown(next) : null;
+    return all[at + 1] || all[at - 1];
+  }
+  // For a decision that is sent at once: call it when the button is pressed, and what it returns when the server has answered.
+  // It draws the page again, then moves the focus, unless the user has put it somewhere else since.
+  function leadOn(button) {
+    const form = button?.closest(".reschedule-form"); // its buttons lead to the "Reporter" of the next task
+    const opener = form ? form.parentElement.querySelector('button[onclick*="toggleReschedule"]') : button;
+    const keyboard = Boolean(button?.matches(":focus-visible"));
+    const pane = Boolean(button?.closest("#taskInspector"));
+    const next = keyboard && !pane ? nextDecision(opener)?.getAttribute("onclick") : null;
+    return async () => {
+      const free = [document.body, button].includes(document.activeElement);
+      if (form && (free || !form.contains(document.activeElement))) form.hidden = true; // an open form holds the refresh back
+      if (keyboard && free) button.blur(); // Firefox leaves the focus on a disabled button
+      focusNext = keyboard ? () => {
+        if (document.activeElement !== document.body) return;
+        const found = [...document.querySelectorAll(pane ? "#taskInspector button" : "#pageView button[onclick]")]
+          .find((other) => (pane ? sameAction(other) === sameAction(opener) : other.getAttribute("onclick") === next));
+        inView(found)?.focus();
+      } : null;
+      await refresh({ quiet: true });
+      if (state.refreshPending) focusNext = null; // held back: the user is typing
+    };
   }
   // The focus moves on by itself: a key held down must not decide the whole list.
   document.addEventListener("keydown", (event) => {
@@ -706,7 +731,7 @@
     // The row stays in view for a moment: a double click must not send the action at once and lose « Annuler ».
     if (held.some((entry) => entry.id === id)) return;
     if (!held.length) commitPendingUndo(); // another kind of action was waiting: it goes now
-    nextDecision(button)?.focus();
+    if (button?.matches(":focus-visible")) inView(nextDecision(button))?.focus();
     const task = state.taskIndex.get(id);
     const entries = [...held, { id, action, before: task ? taskStamp(task) : null }];
     state.pendingAction = { id, action, entries, until: 0 }; // `id`: the last one, whose row moves
@@ -751,6 +776,7 @@
       return;
     }
     const previous = button?.innerHTML;
+    const lead = leadOn(button);
     if (button) {
       button.disabled = true;
       button.textContent = "…";
@@ -766,7 +792,7 @@
         method: "POST",
         body: JSON.stringify({ action, ...(dueAt ? { due_at: dueAt } : {}) }),
       });
-      await refresh({ quiet: true });
+      await lead();
       toast(TASK_MESSAGES[action] || t("Tâche mise à jour."));
     } catch (failure) {
       toast(failure.message);
@@ -786,10 +812,11 @@
   }
 
   async function snoozeTask(id, preset, button, context) {
+    const lead = leadOn(button);
     button.disabled = true;
     try {
       const updated = await api(`/api/tasks/${id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset }) });
-      await refresh({ quiet: true });
+      await lead();
       toast(t("Rappel : {0}.", [updated?.remind_at ? formatDate(updated.remind_at, { weekday: "long" }) : button.textContent]));
     } catch (failure) {
       button.disabled = false;

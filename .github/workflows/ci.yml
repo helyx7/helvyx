@@ -26,7 +26,10 @@ jobs:
       - run: bash scripts/test-restore-check.sh
       - run: bash scripts/test-install-key.sh
       - run: bash scripts/test-install-log.sh
-      # In a browser: Chrome of the runner, whose sandbox is allowed there.
+      # In a browser: Chrome of the runner, whose sandbox is allowed there. The test needs the WebSocket of Node 22.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - run: cargo build -p helvyx-cli && CHROMIUM=google-chrome node scripts/test-flow.mjs
 
   # The web page without a browser: compiled CSS up to date, searches. Uses the Node of the runner.

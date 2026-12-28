@@ -6,6 +6,7 @@
   const backLayers = [];
   const viewScroll = {}; // where each page was scrolled when it was left
   let placeToFind = 0; // where the page being opened goes once it is drawn, by whichever refresh draws it
+  let focusNext = null; // moves the focus once the page is drawn, by whichever refresh draws it (leadOn)
   let traveling = false; // our own history.go() has not landed yet
   let wantedPage = null; // page entry to write once no layer entry is left above the current page
   function settleHistory() {
@@ -217,6 +218,14 @@
     let scrollTop = main ? main.scrollTop : 0;
     const follow = () => { scrollTop = main.scrollTop; }; // the user may read on while the answer is on its way
     main?.addEventListener("scroll", follow, { passive: true });
+    // Drawing empties the page for a moment, and the browser scrolls it up: from there on it is not the user who scrolls.
+    // The place is kept for the refresh that ends the drawing, if a newer one takes over.
+    const drawing = new MutationObserver(() => {
+      drawing.disconnect();
+      main.removeEventListener("scroll", follow);
+      if (quiet) placeToFind ||= scrollTop;
+    });
+    if (main) drawing.observe(document.getElementById("pageView"), { childList: true });
     // The render replaces every row: remember which descriptions the user opened, and reopen them.
     const openDescriptions = quiet
       ? new Set([...root.querySelectorAll("details.desc[open][data-desc-key]")].map((el) => el.dataset.descKey))
@@ -246,6 +255,7 @@
       if (main && (quiet || placeToFind)) main.scrollTop = placeToFind || scrollTop;
       placeToFind = 0;
       if (focusKey) restoreFocus(focusKey);
+      focusNext?.();
       paintCooldown();
     } catch (failure) {
       if (seq !== state.refreshSeq) return;
@@ -256,8 +266,10 @@
         renderError(failure);
       }
     } finally {
+      drawing.disconnect();
       main?.removeEventListener("scroll", follow);
       if (seq === state.refreshSeq) {
+        focusNext = null;
         state.quietRefresh = false;
         clearTimeout(skeletonTimer);
         skeletonTimer = null;

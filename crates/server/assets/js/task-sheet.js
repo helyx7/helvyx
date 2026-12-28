@@ -160,13 +160,13 @@
     let saving = Promise.resolve();
     let pending = 0;
     let changed = false;
-    const patch = (body, label = t("Enregistré.")) => {
+    const patch = (body, { label = t("Enregistré."), keepalive = false } = {}) => {
       error.textContent = "";
       status.textContent = t("Enregistrement…");
       pending += 1;
-      saving = saving.then(async () => {
+      const send = async () => {
         try {
-          const updated = await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify(body) });
+          const updated = await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify(body), keepalive });
           if (updated && updated.id) Object.assign(task, updated);
           changed = true;
           if (pending === 1) status.textContent = label;
@@ -176,39 +176,54 @@
         } finally {
           pending -= 1;
         }
-      });
+      };
+      saving = keepalive ? Promise.all([saving, send()]) : saving.then(send); // a page that goes away cannot wait its turn
       return saving;
     };
     // The browser sends "change" at each digit of a typed date: year 0002, 0020… A typed date or hour is saved when the field
-    // is left, on Enter, or when the sheet closes; a picked one at once.
+    // is left, on Enter, or when the sheet or the page closes; a picked one at once, unless the field was typed in before.
     const { due_date: dueDate, due_time: dueTime } = form.elements;
     const kept = new Map([dueDate, dueTime].map((field) => [field, field.value]));
     let typing = null; // the field being typed in
     let typed = false; // it holds a change that is not saved yet
-    const saveDue = () => {
+    let unsaved = 0; // requests that the end of the page would stop
+    const saveDue = ({ keepalive = false } = {}) => {
       typed = false;
       [dueDate, dueTime].forEach((field) => kept.set(field, field.value));
-      return patch(duePatch(dueDate.value, dueTime.value));
+      const saved = patch(duePatch(dueDate.value, dueTime.value), { keepalive });
+      if (keepalive) return;
+      unsaved += 1;
+      saved.then(() => { unsaved -= 1; });
     };
     const dueReady = (field) => !field.validity.badInput && (field !== dueDate || !field.value || /^2[01]\d\d-/.test(field.value));
-    const settleDue = () => {
+    const settleDue = ({ keepalive = false } = {}) => {
       const field = typing;
       if (!field) return;
       if (!dueReady(field)) {
         error.textContent = t("Date ou heure incomplète : elle n’est pas enregistrée.");
-        if (sheet.open && document.activeElement === field) return; // Enter, or another window came in front: the user may go on
+        if (sheet.open && document.activeElement === field) return; // another window came in front: the user may go on
         field.value = ""; // half a date shows an empty value: without this, the same value again changes nothing
         field.value = kept.get(field);
         typed = false;
-      } else if (typed) saveDue();
+      } else if (typed) saveDue({ keepalive });
       typing = null;
     };
+    // A hidden page may never come back.
+    const leaving = () => {
+      if (unsaved && !typing) saveDue({ keepalive: true });
+      else settleDue({ keepalive: true });
+    };
+    const hidden = () => { if (document.hidden) leaving(); };
+    const gone = () => { typing?.blur(); leaving(); };
+    window.addEventListener("pagehide", gone);
+    document.addEventListener("visibilitychange", hidden);
     for (const field of [dueDate, dueTime]) {
       field.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") settleDue();
-        else if (!["Tab", "Escape", "Shift"].includes(event.key)) typing = field;
+        if (event.key === "Enter" && typing) {
+          field.blur(); // Firefox tells a year that is half typed only when the field is left
+          field.focus();
+        } else if (!["Enter", "Tab", "Escape", "Shift", "Alt", " ", "F4"].includes(event.key) && !event.altKey) typing = field; // Space, F4, Alt+Down: the calendar
       });
-      field.addEventListener("pointerdown", settleDue);
       field.addEventListener("focusout", settleDue);
     }
     const title = form.elements.title;
@@ -364,6 +379,7 @@
     });
     sheet.querySelectorAll("[data-snooze]").forEach((button) => button.addEventListener("click", async () => {
       error.textContent = "";
+      await saving; // a date that is saved after the reminder erases it
       try {
         const updated = await api(`/api/tasks/${task.id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset: button.dataset.snooze }) });
         sheet.close();
@@ -411,6 +427,8 @@
     sheet.addEventListener("close", async () => {
       settleDue();
       await saving;
+      window.removeEventListener("pagehide", gone);
+      document.removeEventListener("visibilitychange", hidden);
       if (changed) refresh({ quiet: true });
     }, { once: true });
     sheet.showModal();

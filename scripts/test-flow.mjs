@@ -5,7 +5,7 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-flow.mjs
 //
 // Throwaway server, database and browser profile. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks another binary.
-// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,date runs some parts.
+// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,lead,date runs some parts.
 // SHOTS=/some/folder writes screenshots there.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -119,9 +119,10 @@ async function firefox() {
 }
 
 const PASSWORD = "ux-check-password";
+// The server archives an event two days after its end: these are younger.
 const DATA = `
   INSERT INTO tasks (title, due_at, origin) SELECT 'Late ' || n, now() - n * interval '1 day', 'manual' FROM generate_series(1, 6) n;
-  INSERT INTO events (uid, title, start_at, end_at) SELECT 'past' || n, 'Past ' || n, now() - n * interval '1 day', now() - n * interval '1 day' + interval '1 hour' FROM generate_series(1, 3) n;
+  INSERT INTO events (uid, title, start_at, end_at) SELECT 'past' || n, 'Past ' || n, now() - n * interval '7 hours', now() - n * interval '7 hours' + interval '1 hour' FROM generate_series(1, 6) n;
   INSERT INTO tasks (title, due_at, origin) SELECT 'Soon ' || n, now() + interval '2 days' + n * interval '1 hour', 'manual' FROM generate_series(1, 30) n;
   INSERT INTO tasks (title, status, done_at, due_at, origin) SELECT 'Done', 'done', now() - d * interval '1 day', now() - d * interval '1 day', 'manual' FROM generate_series(0, 28) d, generate_series(0, d % 4) x WHERE d % 5 > 0 OR d = 0;`;
 
@@ -260,6 +261,24 @@ try {
     await drawn;
     await sleep(200);
     check("scrolled while a refresh runs: the new place", Math.abs(await js(scroll) - 700) <= 2, await js(scroll));
+    // The arrows of the Agenda empty the page before they fill it: the page must stay under the finger.
+    await open(390, 700, "calendar");
+    await click(".agenda-views button:nth-child(1)");
+    await wait("the day", `document.querySelector('.agenda-views button:nth-child(1)')?.getAttribute("aria-pressed") === "true"`);
+    await sleep(700);
+    const arrow = `[onclick="HelvyxUI.shiftAgenda(1)"]`;
+    await js(`document.querySelector(".app-main").scrollTop += document.querySelector('${arrow}').getBoundingClientRect().top - 120`);
+    await sleep(200);
+    const from = await js(scroll);
+    const seen = [];
+    for (let i = 0; i < 2; i++) {
+      const day = await js(`document.querySelector(".agenda-title").textContent`);
+      await click(arrow); // not a finger: Firefox without a window makes no click of a second tap at the same place
+      await wait("the next day, at rest", `document.querySelector(".agenda-title")?.textContent !== ${JSON.stringify(day)} && Boolean(document.querySelector("#pageView .agenda:not(:empty)")) && !document.querySelector(".whoosh-stage")`);
+      await sleep(200);
+      seen.push(await js(scroll));
+    }
+    check("the arrows of the Agenda keep the place", from > 20 && seen.every((at) => Math.abs(at - from) <= 2), [from, seen]);
   });
 
   // ---------- 3. Statistiques says something at once, and a finger reads every bar ----------
@@ -320,7 +339,78 @@ try {
     await sleep(600);
     check("after a click of the mouse the focus stays away from the next button", !(await focused()).includes("'complete'"), await focused());
   });
-  // ---------- 5. A date typed by keyboard is saved once, when it is complete ----------
+
+  // ---------- 5. The focus goes to the next one of the list, and never leaves a field ----------
+  await part("lead", async () => {
+    await open(1440, 900, "tasks");
+    const pane = () => js(`document.querySelector("#taskInspector h2")?.textContent`);
+    const inPane = `#taskInspector [onclick*="'complete'"]`;
+    const titles = await js(`[...document.querySelectorAll("#taskList .task-row:not([hidden]) .task-title")].map((title) => title.textContent)`);
+    const decide = async (index) => {
+      await js(`document.querySelectorAll("#taskList .task-row:not([hidden]) .task-title")[${index}].click()`);
+      await js(`document.querySelector("#taskInspector [onclick*=toggleReschedule]").focus()`);
+      await page.press("Tab");
+      await js(`document.querySelector(${JSON.stringify(inPane)}).focus()`);
+      const chosen = await pane();
+      await page.press("Enter");
+      await until(async () => await pane() !== chosen, 5000);
+      return [await pane(), await js(`document.activeElement === document.querySelector(${JSON.stringify(inPane)})`)];
+    };
+    const fifth = await decide(4);
+    check("beside the list, the fifth task leads to the sixth", fifth.join() === [titles[5], true].join(), [fifth, titles.slice(0, 7)]);
+    const last = await decide(titles.length - 2);
+    check("the last one leads to the one before", last.join() === [titles.at(-2), true].join(), [last, titles.slice(-3)]);
+    await js(`document.querySelector("#helvyxToast .toast-action")?.click()`);
+    await sleep(300);
+
+    // "Reschedule", then "Remind me", of a row to decide.
+    await open(1440, 900, "today");
+    const rows = () => js(`[...document.querySelectorAll("#pageView .review-row .task-title")].map((title) => title.textContent)`);
+    const [, second, , fourth] = await rows();
+    const answer = async (title, button, wanted) => {
+      await js(`[...document.querySelectorAll("#pageView .review-row")].find((row) => row.querySelector(".task-title").textContent === ${JSON.stringify(title)}).querySelector("[onclick*=toggleReschedule]").focus()`);
+      await page.press("Tab");
+      await js(`(() => { const row = [...document.querySelectorAll("#pageView .review-row")].find((entry) => entry.querySelector(".task-title").textContent === ${JSON.stringify(title)}); row.querySelector("[onclick*=toggleReschedule]").click(); row.querySelector(${JSON.stringify(button)}).focus(); })()`);
+      await page.press("Enter");
+      await until(async () => await focused() === wanted, 6000);
+      return focused();
+    };
+    const next = "HelvyxUI.toggleReschedule(,'review')";
+    const [first, , third] = await rows();
+    const later = await answer(first, "[onclick*=saveReschedule]", `${second} | ${next}`);
+    check("Reschedule leads to the next late task", later === `${second} | ${next}`, [later, second]);
+    const remind = await answer(third, "[onclick*=snoozeTask][onclick*=tomorrow]", `${fourth} | ${next}`);
+    check("Remind me too", remind === `${fourth} | ${next}`, [remind, fourth]);
+
+    // The live stream starts a second refresh right after the answer: the page is drawn by that one.
+    await open(1440, 900, "today"); // a form left open above would hold every refresh back
+    await js(`(() => { const real = window.fetch; window.fetch = async (url, options) => { const answer = await real(url, options); if (String(url).includes("/decide")) setTimeout(() => HelvyxUI.refresh({ quiet: true, background: true }), 10); return answer; }; })()`);
+    const archive = `document.querySelectorAll("[data-past-event-id]")[1].querySelector("button[onclick*=archive]").focus()`; // not the first one
+    await js(archive);
+    await page.press("Tab");
+    await js(archive);
+    const after = `${await js(`document.querySelectorAll("[data-past-event-id] .type-h3")[2].textContent`)} | HelvyxUI.decideEvent(,'archive',this)`;
+    await page.press("Enter");
+    await until(async () => await focused() === after, 3000);
+    await sleep(500);
+    check("a sync that arrives with the answer does not lose the focus", await focused() === after, [await focused(), after]);
+
+    // The answer is slow, and the user types somewhere else meanwhile.
+    await slow("/decide", 700);
+    await js(`document.querySelector("[data-past-event-id] button[onclick*=archive]").focus()`);
+    await page.press("Tab");
+    await js(`document.querySelector("[data-past-event-id] button[onclick*=archive]").focus()`);
+    const events = await js(`[...document.querySelectorAll("[data-past-event-id] .type-h3")].map((title) => title.textContent)`);
+    await page.press("Enter");
+    await click("#quickLineText");
+    await page.type("read ");
+    await wait("the answer", `document.querySelector("#helvyxToast.is-visible .toast-msg")?.textContent.includes(${JSON.stringify(events[0])})`);
+    await page.type("this");
+    const line = await js(`[document.querySelector("#quickLineText").value, document.activeElement.id]`);
+    check("an answer that comes late leaves the focus in the field", events.length > 1 && line.join() === "read this,quickLineText", [events, line]);
+  });
+
+  // ---------- 6. A date typed by keyboard is saved once, when it is complete ----------
   await part("date", async () => {
     const year = new Date().getFullYear() + 1;
     const sent = () => js(`window.sent.length`);
@@ -330,7 +420,7 @@ try {
       const [left, middle] = await js(`(() => { const box = document.querySelector('#taskSheet [name="${name}"]').getBoundingClientRect(); return [box.left, box.top + box.height / 2]; })()`);
       await page.click(left + 20, middle);
     };
-    const type = async (text) => { for (const key of text) { await page.type(key); await sleep(60); } await sleep(300); };
+    const type = async (text) => { for (const key of text) { await page.type(key); await sleep(20); } await sleep(200); };
     const closed = () => wait("the sheet closed", `!document.querySelector("#taskSheet[open]")`);
     await open(1440, 900, "tasks");
     await js(`(() => { window.sent = []; const real = window.fetch; window.fetch = (url, options) => { if (options?.method === "PATCH") window.sent.push(options.body); return real(url, options); }; })()`);
@@ -374,6 +464,12 @@ try {
     const back = await js(`[document.querySelector('#taskSheet [name="due_date"]').value, document.querySelector("#taskSheetError").textContent]`);
     check("left in the middle: the old date is back, and the sheet says why", back[0] === before.slice(0, 10) && Boolean(back[1]) && await sent() === 0, back);
     await into("due_date");
+    await type("012220");
+    await page.press("Enter");
+    await sleep(300);
+    const refused = await js(`document.querySelector('#taskSheet [name="due_date"]').value`);
+    check("Enter in the middle of the year saves nothing", refused === before.slice(0, 10) && await sent() === 0, [refused, await js(`window.sent`)]);
+    await into("due_date");
     await type(`0122${year}`);
     await page.press("Enter");
     check("Enter saves the date", await until(async () => (await due(id)).startsWith(`${year}-01-22`), 4000) && await sent() === 1, [await due(id), await js(`window.sent`)]);
@@ -386,6 +482,31 @@ try {
     await page.press("Escape");
     await closed();
     check("closed on a complete date: it is saved", await until(async () => (await due(id)).startsWith(`${year}-01-22`), 4000) && await sent() === 1, [await due(id), await js(`window.sent`)]);
+
+    // A reminder asked right after the date: the date, sent first, must also arrive first.
+    [id, before] = await sheet("Reminded");
+    await js(`(() => { const real = window.fetch; window.fetch = async (url, options) => { if (options?.method === "PATCH") await new Promise((done) => setTimeout(done, 700)); return real(url, options); }; })()`);
+    await into("due_date");
+    await type(`0122${year}`);
+    await click('#taskSheet [data-snooze="tomorrow"]');
+    await closed();
+    await sleep(1000);
+    const reminded = await read(id);
+    check("a reminder asked after the date stays", Boolean(reminded.remind_at) && (await due(id)).startsWith(`${year}-01-22`), [reminded.remind_at, await due(id)]);
+
+    // The page goes away while the field still has the focus: first in the middle of the year, then on a complete date.
+    [id, before] = await sheet("Half gone");
+    await into("due_date");
+    await type("012220");
+    await page.goto("about:blank");
+    await sleep(700);
+    check("the page is closed in the middle of the year: the old date stays", await due(id) === before, [await due(id), before]);
+    await open(1440, 900, "tasks");
+    [id, before] = await sheet("Gone");
+    await into("due_date");
+    await type(`0122${year}`);
+    await page.goto("about:blank");
+    check("the page is closed on a complete date: it is saved", await until(async () => (await due(id)).startsWith(`${year}-01-22`), 4000), [await due(id), before]);
   });
 } catch (error) {
   console.log(`FAIL ${error.stack}`);
