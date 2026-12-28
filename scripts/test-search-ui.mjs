@@ -383,6 +383,17 @@ try {
     }
   }
   await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  // ---------- The mouse wheel on the row of the filters that are on: it moves the row, and at its end the page gets it ----------
+  await send("Emulation.setDeviceMetricsOverride", { width: 844, height: 390, deviceScaleFactor: 1, mobile: false });
+  await js(`(() => { if (!document.getElementById("paletteLimits").hidden) document.querySelector("[data-limit-open]").click(); document.querySelector(".palette-limits .pick-chips").scrollLeft = 0; window.__wheel = []; addEventListener("wheel", (event) => window.__wheel.push(event.defaultPrevented)); return true; })()`);
+  const row = () => js(`(() => { const row = document.querySelector(".palette-limits .pick-chips"); const box = row.getBoundingClientRect(); return { left: row.scrollLeft, room: row.scrollWidth - row.clientWidth, x: box.left + box.width / 2, y: box.top + box.height / 2 }; })()`);
+  // One turn of the wheel; gives what the page saw: true, the row kept it.
+  const turn = async (deltaY) => { await js("window.__wheel = []; true"); const { x, y } = await row(); await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY }); await until(() => js("window.__wheel.length")); return js("window.__wheel"); };
+  const [start, kept, moved] = [await row(), await turn(60), await row()];
+  check("the wheel moves the row of filters sideways", start.room > 60 && start.left === 0 && kept.join() === "true" && moved.left > 0, { start, kept, moved });
+  for (let i = 0; i < 30 && (await row()).room - (await row()).left > 1; i++) await turn(120);
+  const [end, given] = [await row(), await turn(120)];
+  check("at the end of the row, the page gets the wheel", end.room - end.left <= 1 && given.join() === "false", { end, given });
   await send("Emulation.clearDeviceMetricsOverride");
   await answer("null");
   await js(`document.getElementById("palette").close()`);
