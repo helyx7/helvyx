@@ -3,6 +3,24 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.6.0.0] - 2026-12-29
+
+**Version**: MINOR, a new feature: the history of notes.
+
+**Before you update**
+
+- The first start adds one table, `note_versions` (migration 0015). Your notes do not change.
+
+**What is new**
+
+- **History of notes**: a note keeps its text from before each writing session, one version per 10 minutes at most. The details of the note open the history: read an old text, bring it back, or delete it permanently (#181).
+- **Deleted notes** wait 180 days in the Trash and come back from there, with their pin and their links (#181).
+- **Limits**: 50 versions per note, kept 180 days. They are also in your backups. A version or a whole history can be deleted for ever.
+- **PWA cache**: `helvyx-shell-v44`.
+- **Version numbers** are now `0.MINOR.PATCH.BUILD`: a new feature raises the second number, a repair the third, an internal change the fourth. Up to 0.5.0.2, a feature raised the third number and a repair the fourth.
+
+**Coming soon**: one quick add for the whole hub, repeated events with more rules, and a search that knows English word forms.
+
 ## [0.5.0.2] - 2026-12-28
 
 A version of repairs. Nothing to do before you update.
