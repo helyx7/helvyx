@@ -195,25 +195,44 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
     if evening {
         start = start.or_else(|| NaiveTime::from_hms_opt(19, 0, 0));
     }
+    // The saved date, written with its number ("5 mai", "18/12", not "dans 3 jours"), is the group `i`.
+    let written = |i: usize| {
+        read.get(i).is_some_and(|(words, piece)| {
+            matches!(piece, Some(Piece::Day(d)) if day == Some(*d))
+                && !matches!(words[0].n.as_str(), "dans" | "in")
+                && words
+                    .iter()
+                    .any(|t| t.n.starts_with(|c: char| c.is_ascii_digit()))
+        })
+    };
     // Words leave the title only for the value that a field keeps: in "demain lundi" the date is that of
-    // "demain", and "lundi" stays unless it is the same day.
-    let saved = |words: &[Tok], piece: &Piece| match piece {
-        Piece::Day(d) if names_weekday(words) => day.is_some_and(|x| x.weekday() == d.weekday()),
-        Piece::Day(d) => day == Some(*d),
+    // "demain", and "lundi" stays unless it is that very day, or names the date beside it ("mercredi 5 mai").
+    let saved = |i: usize, words: &[Tok], piece: &Piece| match piece {
+        Piece::Day(d) => {
+            day == Some(*d)
+                || (names_weekday(words)
+                    && day.is_some_and(|x| x.weekday() == d.weekday())
+                    && (written(i + 1) || i.checked_sub(1).is_some_and(written)))
+        }
         Piece::Time(t) => start == Some(*t),
-        Piece::Evening => day == Some(today),
+        Piece::Evening => start.is_some_and(|t| t.hour() >= 18),
         Piece::Range(a, b) => range == Some((*a, *b)),
         Piece::Tag(_) => true,
         Piece::Priority(p) => priority == *p,
         Piece::Repeat(rule, _) => repeat.as_ref() == Some(rule),
     };
     let title = |kind: Kind| {
-        let kept = read.iter().filter(|(words, piece)| match piece {
-            Some(Piece::Tag(_) | Piece::Priority(_)) if kind == Kind::Event => true,
-            Some(piece) => !saved(words, piece),
-            None => true,
-        });
-        let words: Vec<&str> = kept.flat_map(|(w, _)| w.iter().map(|t| t.orig)).collect();
+        let kept = read
+            .iter()
+            .enumerate()
+            .filter(|(i, (words, piece))| match piece {
+                Some(Piece::Tag(_) | Piece::Priority(_)) if kind == Kind::Event => true,
+                Some(piece) => !saved(*i, words, piece),
+                None => true,
+            });
+        let words: Vec<&str> = kept
+            .flat_map(|(_, (w, _))| w.iter().map(|t| t.orig))
+            .collect();
         words.join(" ")
     };
     let (task_title, event_title) = (title(Kind::Task), title(Kind::Event));
@@ -519,7 +538,11 @@ fn filler_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
     if !matches!(word, "le" | "de" | "vers" | "a") {
         return None;
     }
-    // "a" without its accent is a filler only before an hour: "groupe A demain" keeps its A.
+    // A capital A names something ("groupe A 14h"), except as the first word ("A 14h dentiste").
+    if i > 0 && toks[i].orig == "A" {
+        return None;
+    }
+    // "a" without its accent is a filler only before an hour: "groupe a demain" keeps its a.
     let bare_a = toks[i]
         .orig
         .trim_end_matches([',', ';', ':', '?', '.'])
@@ -1433,7 +1456,8 @@ mod tests {
         }
         let known = |word: &str| match word {
             "midi" | "noon" => [time, end].contains(&NaiveTime::from_hms_opt(12, 0, 0)),
-            "aujourd" | "hui" | "auj" | "today" | "soir" | "tonight" => days == 0,
+            "aujourd" | "hui" | "auj" | "today" => days == 0,
+            "soir" | "tonight" => days == 0 && time.is_some_and(|t| t.hour() >= 18),
             "demain" | "tomorrow" => days == 1 || days == 2,
             _ => {
                 if let Some(number) = num(word) {
@@ -1451,8 +1475,29 @@ mod tests {
                 }
             }
         };
-        let read = |word: &str| {
+        let typed: Vec<&str> = text.split_whitespace().collect();
+        // "5" or "mai" next to a weekday: the day that it names is written there.
+        let dated = |at: usize| {
+            [at.checked_sub(1), Some(at + 1)]
+                .into_iter()
+                .flatten()
+                .filter_map(|k| typed.get(k).map(|w| normalize(w)))
+                .any(|w| num(&w).is_some() || month_of(&w).is_some())
+        };
+        let read = |at: usize, word: &str| {
             let n = normalize(word);
+            // The A of "groupe A".
+            if word == "A" && at > 0 {
+                return false;
+            }
+            // Without a date beside it, a weekday is the next one, 1 to 7 days from today.
+            if let Some(day) = iso_day(&n)
+                && !(1..=7).contains(&days)
+                && !dated(at)
+            {
+                let repeated = q.recurrence.as_ref();
+                return repeated.is_some_and(|rule| rule.weekdays.contains(&day));
+            }
             if let Some(tag) = word.strip_prefix('#') {
                 return kind == Kind::Task && q.tags.iter().any(|t| t == tag);
             }
@@ -1483,10 +1528,10 @@ mod tests {
             date.is_some() && parts.iter().filter(|p| !p.is_empty()).all(|p| known(p))
         };
         let mut gone = Vec::new();
-        for word in text.split_whitespace() {
-            if let Some(at) = kept.iter().position(|k| *k == word) {
+        for (i, word) in typed.iter().enumerate() {
+            if let Some(at) = kept.iter().position(|k| k == word) {
                 kept.remove(at);
-            } else if !read(word) {
+            } else if !read(i, word) {
                 gone.push(word.to_string());
             }
         }

@@ -103,7 +103,7 @@
   {"text": "Réunion groupe A demain", "title": "Réunion groupe A", "date": "2026-12-15", "time": null, "repeat": null},
   {"text": "Rendre a demain", "title": "Rendre a", "date": "2026-12-15", "time": null, "repeat": null},
   {"text": "Dépôt à demain", "title": "Dépôt", "date": "2026-12-15", "time": null, "repeat": null},
-  {"text": "Réunion groupe A 14h", "title": "Réunion groupe", "date": "2026-12-14", "time": "14:00", "repeat": null},
+  {"text": "Réunion groupe A 14h", "title": "Réunion groupe A", "date": "2026-12-14", "time": "14:00", "repeat": null},
   {"text": "Appel a 14h", "title": "Appel", "date": "2026-12-14", "time": "14:00", "repeat": null},
   {"text": "Repas à midi", "title": "Repas", "date": "2026-12-14", "time": "12:00", "repeat": null},
   {"text": "Payer à midi 12 du mois", "title": "Payer", "date": "2027-01-12", "time": "12:00", "repeat": "monthly 1 day 12"},
@@ -213,5 +213,11 @@
   {"text": "Trajet 9h puis cours 14h-16h", "title": "Trajet 9h puis cours", "date": "2026-12-14", "time": "14:00", "end": "16:00", "repeat": null},
   {"text": "Cours 9h-10h et 14h-16h", "title": "Cours 9h-10h et", "date": "2026-12-14", "time": "14:00", "end": "16:00", "repeat": null},
   {"text": "Voyage 3 mars 5 avril", "title": "Voyage 5 avril", "date": "2027-03-03", "time": null, "repeat": null},
-  {"text": "Fête mercredi 5 mai", "title": "Fête", "date": "2027-05-05", "time": null, "repeat": null}
+  {"text": "Fête mercredi 5 mai", "title": "Fête", "date": "2027-05-05", "time": null, "repeat": null},
+  {"text": "Fête 5 mai 2027 mercredi", "title": "Fête", "date": "2027-05-05", "time": null, "repeat": null},
+  {"text": "Réviser ce soir pour l'examen de lundi", "title": "Réviser pour l'examen de lundi", "date": "2026-12-14", "time": "19:00", "repeat": null},
+  {"text": "Envoyer aujourd'hui le rapport de lundi", "title": "Envoyer le rapport de lundi", "date": "2026-12-14", "time": null, "repeat": null},
+  {"text": "Acheter le vin à 14h pour ce soir", "title": "Acheter le vin pour ce soir", "date": "2026-12-14", "time": "14:00", "repeat": null},
+  {"text": "A 14h dentiste", "title": "dentiste", "date": "2026-12-14", "time": "14:00", "repeat": null},
+  {"text": "Groupe A 14h-16h", "title": "Groupe A", "date": "2026-12-14", "time": "14:00", "end": "16:00", "repeat": null}
 ]

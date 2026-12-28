@@ -158,6 +158,8 @@ Le panneau, lui, enregistre l'heure dans le fuseau du navigateur : seul le jour 
 - Une plage d'heures (« 14h-16h ») donne un événement ([events.md](events.md#ajout-rapide)), tout le reste une tâche.
 - `!1`, `!!`, « urgent » et un « ! » seul : très importante ; `!2` : importante ; `!3` : basse. `#mot` : étiquette.
 - Aucun mot ne se perd : ce qu'aucun champ ne garde reste dans le titre (« Appel 14h 15h » : « Appel 15h »).
+  Un jour de la semaine sort du titre s'il est la date enregistrée ou s'il touche une date écrite (« mercredi 5 mai ») ;
+  « ce soir », si l'heure enregistrée est à partir de 18 h ; un « A » majuscule avant une heure, au début du titre seulement.
   Une tâche n'a qu'une heure : la fin d'une plage est dite dans son titre, « (jusqu’à 16 h) ».
 - Une date qui n'existe pas (« 31 février ») reste dans le titre : la tâche n'a ni date, ni heure, ni répétition.
 - Dans le panneau, ce qui est choisi à la main gagne sur le titre. Ajouter attend que le titre du moment soit lu.
