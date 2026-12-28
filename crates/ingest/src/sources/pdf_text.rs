@@ -7,6 +7,7 @@
 use std::ffi::OsString;
 use std::io::{Error, Result};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -37,7 +38,8 @@ struct Limits {
 
 const LIMITS: Limits = Limits {
     memory_kib: 512 * 1024,
-    cpu_seconds: 10,
+    // The tests of the sync wait for a file without end.
+    cpu_seconds: if cfg!(test) { 1 } else { 10 },
     time: Duration::from_secs(15),
 };
 
@@ -46,6 +48,8 @@ pub enum Reading {
     Text(String),
     /// Nothing to find in this file, and why. Reading it again would not help.
     NoText(String),
+    /// Too slow, or killed by the system, and why. A busy computer does this to a good file too.
+    Stopped(String),
     /// This computer cannot read any PDF now, and why.
     Unavailable(String),
 }
@@ -115,7 +119,7 @@ async fn run(command: &[&str], file: std::fs::File, limits: Limits) -> Result<Re
         child.kill().await?;
     }
     let Ok(answer) = answer else {
-        return Ok(Reading::NoText("too slow".into()));
+        return Ok(Reading::Stopped("too slow".into()));
     };
     let (full, status) = answer?;
     Ok(match status.code() {
@@ -126,7 +130,12 @@ async fn run(command: &[&str], file: std::fs::File, limits: Limits) -> Result<Re
         _ => {
             let errors = String::from_utf8_lossy(&errors);
             let first = errors.lines().next().unwrap_or_default();
-            Reading::NoText(format!("{status}, {first:?}"))
+            let reason = format!("{status}, {first:?}");
+            // SIGKILL: the processor limit, or a computer without memory.
+            match status.signal() {
+                Some(9) => Reading::Stopped(reason),
+                _ => Reading::NoText(reason),
+            }
         }
     })
 }
@@ -208,7 +217,7 @@ impl Drop for PrivateFolder {
 }
 
 #[cfg(test)]
-pub(crate) use tests::pdf;
+pub(crate) use tests::{endless, pdf};
 
 #[cfg(test)]
 mod tests {
@@ -264,7 +273,7 @@ mod tests {
     }
 
     /// A page of forms, each one drawing the next ten times: ten thousand million times the last one.
-    fn endless(last: &str) -> Vec<u8> {
+    pub(crate) fn endless() -> Vec<u8> {
         let mut objects = vec![stream("", "/X Do"), FONT.to_string()];
         for next in 7..=16 {
             let entries = format!(
@@ -272,8 +281,8 @@ mod tests {
             );
             objects.push(stream(&entries, &"/X Do ".repeat(10)));
         }
-        let entries = "/Type/XObject/Subtype/Form/BBox[0 0 600 800]/Resources<</Font<</F 5 0 R>>>>";
-        objects.push(stream(entries, last));
+        let entries = "/Type/XObject/Subtype/Form/BBox[0 0 600 800]";
+        objects.push(stream(entries, ""));
         pdf_with(&objects, "")
     }
 
@@ -368,23 +377,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_file_without_end_or_too_large_for_the_memory_is_stopped() {
+    async fn a_file_without_end_is_stopped() {
         let command = [PROGRAM, "-", "-"];
         let start = std::time::Instant::now();
-        let time = run(&command, file(&endless("")), limits(10, 500)).await;
-        assert_eq!(time.unwrap(), Reading::NoText("too slow".into()));
+        let time = run(&command, file(&endless()), limits(10, 500)).await;
+        assert_eq!(time.unwrap(), Reading::Stopped("too slow".into()));
         assert!(start.elapsed() < Duration::from_secs(5));
-        // Killed by the system after one second of work, or without memory before.
-        let text = endless("BT /F 9 Tf 50 700 Td (photosynthese) Tj ET");
-        let small = Limits {
-            memory_kib: 128 * 1024,
-            ..limits(8, 30_000)
-        };
-        let memory = run(&command, file(&text), small).await.unwrap();
-        assert!(
-            matches!(&memory, Reading::NoText(why) if why != "too slow"),
-            "{memory:?}"
-        );
+    }
+
+    #[tokio::test]
+    async fn the_memory_is_limited() {
+        // `tail` keeps 300 MB in memory, then writes them: only the memory limit can stop it.
+        let hungry = "head -c 300000000 /dev/zero | tail -c 300000000 | wc -c";
+        for (memory_kib, written) in [(128 * 1024, "0"), (1024 * 1024, "300000000")] {
+            let limits = Limits {
+                memory_kib,
+                ..limits(20, 30_000)
+            };
+            let seen = script(hungry, limits).await;
+            assert_eq!(seen, Reading::Text(written.into()), "{memory_kib} KiB");
+        }
     }
 
     #[tokio::test]
@@ -411,11 +423,11 @@ mod tests {
         assert_eq!(text.chars().count(), MAX_CHARS);
         assert!(matches!(
             script("while :; do :; done", limits(1, 10_000)).await,
-            Reading::NoText(why) if why != "too slow"
+            Reading::Stopped(why) if why != "too slow"
         ));
         // Errors without end do not fill the memory, nor block the reading.
         let noisy = script("yes no >&2", limits(10, 300)).await;
-        assert_eq!(noisy, Reading::NoText("too slow".into()));
+        assert_eq!(noisy, Reading::Stopped("too slow".into()));
         assert!(matches!(
             script("echo a > file", limits(5, 5_000)).await,
             Reading::NoText(_)
@@ -428,7 +440,7 @@ mod tests {
         // The size limit of a written file does not apply to an empty one: the numbers go through names.
         let start = format!("mkdir {fifo}-$$; sleep 60 & mkdir {fifo}-$!; wait");
         let stopped = script(&start, limits(5, 700)).await;
-        assert_eq!(stopped, Reading::NoText("too slow".into()));
+        assert_eq!(stopped, Reading::Stopped("too slow".into()));
         let started: Vec<String> = std::fs::read_dir(&folder.0)
             .unwrap()
             .filter_map(|e| {

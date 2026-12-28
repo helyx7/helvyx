@@ -58,6 +58,15 @@ const HEALTH_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 /// PDF files read at each sync, and the time after which no other one is started.
 const MAX_PDF_READS: usize = 50;
 const MAX_PDF_TIME: std::time::Duration = std::time::Duration::from_secs(10);
+/// Readings of one content that were stopped, before it stays without text.
+const MAX_PDF_TRIES: u32 = 3;
+
+/// `items.raw` of a PDF: the reader and the content, and the number of stopped readings if there will be
+/// another one. It ends with the hash: `drop_old_pdf_texts` reads it there.
+fn pdf_state(stopped: Option<u32>, sha: &str) -> String {
+    let tries = stopped.map(|n| format!("-try{n}")).unwrap_or_default();
+    format!(r#"{{"pdf_text":"v{}{tries}:{sha}"}}"#, pdf_text::VERSION)
+}
 
 /// Proof that the caller holds the sync lock: the in-process mutex plus an
 /// OS file lock on `<data_dir>/sync.lock`, so a separate `helvyx sync` and
@@ -271,21 +280,22 @@ impl Engine {
     }
 
     /// Reads the PDF files of the local folders whose text is not known yet, for the search: a few at each
-    /// sync, one at a time. `raw` remembers the content and the reader. Hash and dates of the item stay: to
+    /// sync, one at a time. `raw` remembers the result (see [`pdf_state`]). Hash and dates of the item stay: to
     /// the user nothing has changed.
     async fn read_pdf_texts(&self, _guard: &SyncGuard, most: usize) {
         if !pdf_text::installed() {
             return;
         }
-        let waiting: Vec<(i64, String, String)> = match sqlx::query_as(
-            "SELECT i.id, i.external_id, d.sha256
+        let waiting: Vec<(i64, String, String, Option<String>)> = match sqlx::query_as(
+            "SELECT i.id, i.external_id, d.sha256, i.raw
              FROM items i
              JOIN sources s ON s.id = i.source_id AND s.kind = 'local' AND s.enabled
              JOIN documents d ON d.id = (SELECT max(id) FROM documents WHERE item_id = i.id)
              WHERE i.kind = 'document' AND i.status NOT IN ('trashed', 'purged')
                AND d.mime = 'application/pdf'
                AND i.raw IS DISTINCT FROM '{\"pdf_text\":\"v' || $1 || ':' || d.sha256 || '\"}'
-             ORDER BY d.id DESC",
+             -- A file that was stopped waits behind the others: it can take all the time of a sync.
+             ORDER BY (i.raw LIKE '{\"pdf_text\":\"v%-try%') IS TRUE, d.id DESC",
         )
         .bind(pdf_text::VERSION.to_string())
         .fetch_all(&self.pool)
@@ -299,7 +309,7 @@ impl Engine {
         };
         let start = std::time::Instant::now();
         let mut read = 0;
-        for (id, name, sha) in waiting {
+        for (id, name, sha, raw) in waiting {
             if read == most || start.elapsed() >= MAX_PDF_TIME {
                 break;
             }
@@ -312,10 +322,21 @@ impl Engine {
                 }
             };
             read += 1;
+            let mut state = pdf_state(None, &sha);
             let text = match pdf_text::read(file).await {
                 pdf_text::Reading::Text(text) => Some(text),
                 pdf_text::Reading::NoText(reason) => {
                     tracing::warn!("no text read from {name}: {reason}");
+                    None
+                }
+                pdf_text::Reading::Stopped(reason) => {
+                    let before = (1..MAX_PDF_TRIES)
+                        .find(|n| raw.as_deref() == Some(&pdf_state(Some(*n), &sha)));
+                    let tries = before.unwrap_or(0) + 1;
+                    tracing::warn!("no text read from {name}: {reason} ({tries}/{MAX_PDF_TRIES})");
+                    if tries < MAX_PDF_TRIES {
+                        state = pdf_state(Some(tries), &sha);
+                    }
                     None
                 }
                 pdf_text::Reading::Unavailable(reason) => {
@@ -323,7 +344,7 @@ impl Engine {
                     return;
                 }
             };
-            if let Err(e) = self.save_pdf_text(id, &sha, text).await {
+            if let Err(e) = self.save_pdf_text(id, &sha, &state, text).await {
                 tracing::warn!("text of {name} not saved: {e}");
             }
         }
@@ -334,6 +355,7 @@ impl Engine {
         &self,
         id: i64,
         sha: &str,
+        state: &str,
         text: Option<String>,
     ) -> Result<(), sqlx::Error> {
         let mut tx = self.pool.begin().await?;
@@ -343,12 +365,12 @@ impl Engine {
             .execute(&mut *tx)
             .await?;
         sqlx::query(
-            "UPDATE items SET body_md = $1, raw = '{\"pdf_text\":\"v' || $2 || ':' || $3 || '\"}'
+            "UPDATE items SET body_md = $1, raw = $2
              WHERE id = $4 AND status NOT IN ('trashed', 'purged')
                AND $3 = (SELECT sha256 FROM documents WHERE item_id = $4 ORDER BY id DESC LIMIT 1)",
         )
         .bind(text)
-        .bind(pdf_text::VERSION.to_string())
+        .bind(state)
         .bind(sha)
         .bind(id)
         .execute(&mut *tx)
@@ -3794,5 +3816,60 @@ mod vault_sync_tests {
         let before = vault.everything().await;
         vault.sync().await;
         assert_eq!(vault.everything().await, before, "not tried again");
+    }
+
+    #[tokio::test]
+    async fn a_stopped_reading_is_tried_three_times_for_each_content() {
+        let vault = Vault::new("pdf-retry").await;
+        let file = vault.dir.join("notes/slow.pdf");
+        let state = || {
+            sqlx::query_scalar::<_, String>("SELECT raw FROM items").fetch_one(&vault.engine.pool)
+        };
+        std::fs::write(&file, pdf_text::endless()).unwrap();
+        vault.sync().await;
+        let first = state().await.unwrap();
+        vault.sync().await;
+        let second = state().await.unwrap();
+        assert_ne!(first, second);
+
+        // A new content starts again: its first two tries are not the last one.
+        let mut other = pdf_text::endless();
+        other.push(b'\n');
+        std::fs::write(&file, other).unwrap();
+        let mut states = Vec::new();
+        for _ in 0..4 {
+            vault.sync().await;
+            states.push(state().await.unwrap());
+        }
+        assert!(
+            states[0] != states[1] && states[1] != states[2],
+            "{states:?}"
+        );
+        assert_eq!(states[2], states[3], "final after three tries");
+        let before = vault.everything().await;
+        vault.sync().await;
+        assert_eq!(vault.everything().await, before, "not read again");
+    }
+
+    #[tokio::test]
+    async fn a_file_to_try_again_comes_after_the_new_ones() {
+        let vault = Vault::new("pdf-retry-order").await;
+        std::fs::write(vault.dir.join("notes/slow.pdf"), pdf_text::endless()).unwrap();
+        vault.sync().await;
+        vault.write_pdf("cours.pdf", "photosynthese");
+        let guard = vault.engine.lock_sync().await.unwrap();
+        vault.engine.sync_source_inner(&guard, &vault.source).await;
+        // The newest file is read first, except one that was stopped before.
+        vault
+            .run("UPDATE documents SET id = id + 100 WHERE title = 'slow.pdf'")
+            .await;
+        vault.engine.read_pdf_texts(&guard, 1).await;
+        assert_eq!(
+            vault.texts().await,
+            [
+                text("cours.pdf", Some("photosynthese")),
+                text("slow.pdf", None)
+            ]
+        );
     }
 }
