@@ -49,6 +49,9 @@ Le titre d'un nouvel événement est lu comme celui d'une tâche ([tasks.md](tas
   un autre champ a été choisi à la main. Une fin plus tôt que le début, à partir de 18 h, est le lendemain.
   Avant 18 h (« 17h-1h »), c'est une tâche ; si « Événement » est choisi dans le panneau, la fin est aussi le lendemain.
 - Un événement n'a ni priorité ni étiquette : `!2` et `#mot` restent dans son titre, à leur place.
+- Une répétition doit tomber le premier jour enregistré. Sinon le panneau n'en enregistre aucune et ses mots restent
+  dans le titre : « Sport tous les lundis » avec un mercredi choisi à la main, « Loyer 3 mars le 12 du mois »,
+  « le 31 du mois » dans un mois de 30 jours. La ligne rapide de l'API refuse la phrase avec un message.
 
 ## Chevauchement
 

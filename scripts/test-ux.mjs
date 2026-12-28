@@ -1278,6 +1278,37 @@ try {
         await put({ title: `Sport ${width}a du lundi au vendredi 18h` });
         await enter();
         same("repeat read", (await saved(`Sport ${width}a`))?.[2], "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
+        // A repeat that does not fall on the saved day is not saved: its words stay in the title, and no chip says it. 5 May 2031 is a Monday.
+        const repeatCase = async (what, typed, wanted, act) => {
+          await openNew();
+          await put({ title: typed });
+          await act?.();
+          const shown = await evaluate(`[document.querySelector("#quickPreview .is-title").innerText.trim(), [...document.querySelectorAll("#quickPreview .preview-chip:not(.is-title)")].some((chip) => /tous les|chaque/.test(chip.innerText))]`);
+          await enter(); await until('!document.querySelector("#eventDialog[open]")');
+          const [title, date, rrule, chip] = wanted;
+          const found = (await get(`/api/events?from=${date}T00:00:00Z&to=${date}T23:59:59Z`)).filter((event) => event.title.includes(`${width}r`));
+          same(what, [shown, found.map((event) => [event.title, event.rrule || ""])], [[title, chip], [[title, rrule]]]);
+          for (const event of found) await evaluate(`fetch("/api/events/${event.id}", { method: "DELETE" }).then(() => 0)`);
+        };
+        const pickDay = (date) => () => put({ date });
+        const pickRepeat = (rule) => evaluate(`document.querySelector('#eventDialog label:has([name="rrule"][value="${rule}"])').click()`);
+        const [weekly, monthly] = [`Sport ${width}r tous les lundis 18h`, `Loyer ${width}r le 12 du mois 18h`];
+        await repeatCase("weekly, another weekday picked", weekly, [`Sport ${width}r tous les lundis`, "2031-05-07", "", false], pickDay("2031-05-07"));
+        await repeatCase("weekly, the same weekday picked", weekly, [`Sport ${width}r`, "2031-05-05", "FREQ=WEEKLY", true], pickDay("2031-05-05"));
+        await repeatCase("weekly, another day, then the right one", weekly, [`Sport ${width}r`, "2031-05-05", "FREQ=WEEKLY", true], async () => { await put({ date: "2031-05-07" }); await put({ date: "2031-05-05" }); });
+        await repeatCase("weekly, another date in the title", `Sport ${width}r 7 mai 2031 tous les lundis 18h`, [`Sport ${width}r tous les lundis`, "2031-05-07", "", false]);
+        await repeatCase("weekly, its own date in the title", `Sport ${width}r 5 mai 2031 tous les lundis 18h`, [`Sport ${width}r`, "2031-05-05", "FREQ=WEEKLY", true]);
+        await repeatCase("several weekdays, one of them picked", `Stand ${width}r du lundi au vendredi 18h`, [`Stand ${width}r`, "2031-05-07", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", false], pickDay("2031-05-07"));
+        await repeatCase("monthly, another day picked", monthly, [`Loyer ${width}r le 12 du mois`, "2031-05-20", "", false], pickDay("2031-05-20"));
+        await repeatCase("monthly, the same day picked", monthly, [`Loyer ${width}r`, "2031-05-12", "FREQ=MONTHLY", true], pickDay("2031-05-12"));
+        await repeatCase("monthly, another date in the title", `Loyer ${width}r 3 mars 2031 le 12 du mois 18h`, [`Loyer ${width}r le 12 du mois`, "2031-03-03", "", false]);
+        await repeatCase("a repeat picked by hand", weekly, [`Sport ${width}r tous les lundis`, "2031-05-07", "FREQ=DAILY", false], async () => { await put({ date: "2031-05-07" }); await pickRepeat("FREQ=DAILY"); });
+        await repeatCase("the repeat of the title picked by hand", weekly, [`Sport ${width}r`, "2031-05-05", "FREQ=WEEKLY", true], async () => { await put({ date: "2031-05-05" }); await pickRepeat("FREQ=WEEKLY"); });
+        // The server answers the 30th for "the 31st" in a month of 30 days: here April, whatever the month of the test.
+        await repeatCase("the 31st in a month of 30 days", `Revue ${width}r`, [`Revue ${width}r le 31 du mois`, "2031-04-30", "", false], async () => {
+          await evaluate(`(() => { const real = window.fetch; window.fetch = async (url, options) => { const answer = await real(url, options); return String(url).endsWith("/api/quick-add/preview") ? new Response(JSON.stringify({ ...(await answer.json()), date: "2031-04-30" }), { headers: { "Content-Type": "application/json" } }) : answer; }; })()`);
+          await put({ title: `Revue ${width}r le 31 du mois 14h-15h` });
+        });
 
         // The answers of the server come late: each one waits as long as the page says, for its own words.
         const slow = (rules) => evaluate(`(() => { window.askFetch ||= window.fetch; window.asked = []; window.fetch = async (url, options) => {

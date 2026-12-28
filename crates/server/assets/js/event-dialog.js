@@ -502,39 +502,44 @@
     let repeatPicked = false;
     let said = null;
     const shown = () => form.closest("dialog").dataset.kind === "event";
+    // The rule that the title says, null when the first day saved is not one of its days: then nothing repeats by itself.
+    const ruleRead = () => (said.recurrence ? eventRule(said.recurrence, new Date(`${span.get().date}T12:00`)) : null);
+    const repeatSaved = () => form.elements.rrule.value === ruleRead();
     const title = () => {
       const { date, time } = span.get();
-      return wordsLeft(said, { tag: true, level: true, day: date !== said.date, time: time !== said.time, end: form.elements.end.value !== (said.end_time || said.rejected_end), repeat: repeatPicked });
+      return wordsLeft(said, { tag: true, level: true, day: date !== said.date, time: time !== said.time, end: form.elements.end.value !== (said.end_time || said.rejected_end), repeat: !repeatSaved() });
     };
     const paint = () => {
       if (!said || !shown()) return;
       if (said.failed) return showUnread(preview, said.failed);
+      if (!repeatPicked) {
+        const rule = ruleRead() || "";
+        const known = repeats.find((radio) => radio.value === rule && !other.contains(radio));
+        other.hidden = Boolean(known);
+        if (!known) other.control.value = rule;
+        (known || other.control).checked = true;
+      }
       const { date, time, end } = span.get();
-      const chips = quickPreview({ ...said, title: title(), priority: null, tags: [], date, time, until: end && timeLabel(`${date}T${end}`), recurrence: repeatPicked ? null : said.recurrence }, null);
+      const chips = quickPreview({ ...said, title: title(), priority: null, tags: [], date, time, until: end && timeLabel(`${date}T${end}`), recurrence: repeatSaved() ? said.recurrence : null }, null);
       preview.innerHTML = `${said.text.trim() ? chips : ""}${said.impossible ? `<span class="form-error">${t("« {0} » n’existe pas. Choisis la date plus bas.", [esc(said.impossible)])}</span>` : ""}`;
     };
     const update = () => {
       said = reading();
       if (!shown()) return said;
       span.read(said);
-      if (!repeatPicked) {
-        const rule = said.recurrence ? eventRule(said.recurrence, new Date(`${said.date}T12:00`)) : "";
-        const known = repeats.find((radio) => radio.value === rule && !other.contains(radio));
-        other.hidden = Boolean(known);
-        if (!known) other.control.value = rule;
-        (known || other.control).checked = true;
-      }
       paint();
       return said;
     };
-    repeats.forEach((radio) => radio.addEventListener("change", () => { repeatPicked = true; }));
+    // On click, which comes before "change" and also with the arrow keys: the paint of that click must not undo the pick.
+    repeats.forEach((radio) => radio.addEventListener("click", () => { repeatPicked = true; }));
     for (const type of ["input", "change", "click"]) form.addEventListener(type, paint); // after a pick by hand
     return { update, title };
   }
 
-  // The rule of a repeat read in the title: "FREQ=WEEKLY" when it falls on the first day, else with its days.
-  function eventRule({ freq, interval, weekdays = [] }, first) {
-    const days = weekdays.length === 1 && weekdays[0] === (first.getDay() || 7) ? [] : weekdays;
+  // The rule of a repeat read in the title, null when it does not fall on the first day. One weekday is that of the first day: "FREQ=WEEKLY".
+  function eventRule({ freq, interval, weekdays = [], month_day }, first) {
+    if ((weekdays.length && !weekdays.includes(first.getDay() || 7)) || (month_day && month_day !== first.getDate())) return null;
+    const days = weekdays.length === 1 ? [] : weekdays;
     return [`FREQ=${freq.toUpperCase()}`, interval > 1 ? `INTERVAL=${interval}` : "", days.length ? `BYDAY=${days.map((day) => ["MO", "TU", "WE", "TH", "FR", "SA", "SU"][day - 1]).join()}` : ""].filter(Boolean).join(";");
   }
 
