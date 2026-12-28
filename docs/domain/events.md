@@ -47,6 +47,7 @@ Le titre d'un nouvel événement est lu comme celui d'une tâche ([tasks.md](tas
 
 - Une plage d'heures fait passer le panneau de « Tâche » à « Événement », avec les deux heures, sauf si le type ou
   un autre champ a été choisi à la main. Une fin plus tôt que le début, à partir de 18 h, est le lendemain.
+  Avant 18 h (« 17h-1h »), c'est une tâche ; si « Événement » est choisi dans le panneau, la fin est aussi le lendemain.
 - Un événement n'a ni priorité ni étiquette. Avec une plage d'heures, `!2` et `#mot` sont retirés du titre et ne sont
   pas gardés. Sans plage, quand « Événement » est choisi dans le panneau, ils restent dans le titre.
 

@@ -2,7 +2,7 @@
   // For comparing text: no accents, no capitals, and the typographic apostrophe is the straight one.
   const fold = (text) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[’‘ʼ]/g, "'").toLowerCase();
 
-  const UNREAD = { kind: "task", title: "", event_title: "", date: null, day_named: false, time: null, end_time: null, recurrence: null, priority: null, tags: [], impossible: null };
+  const UNREAD = { kind: "task", title: "", event_title: "", date: null, day_named: false, time: null, end_time: null, rejected_end: null, recurrence: null, priority: null, tags: [], impossible: null };
 
   // A range of hours kept as a task: a task has one hour, its title says the other.
   function taskTitle({ title, end_time: end }) {
@@ -11,9 +11,15 @@
     return `${title} ${t("(jusqu’à {0})", [lang() === "en" ? end : `${Number(hour)} h${minutes === "00" ? "" : ` ${minutes}`}`])}`;
   }
 
-  // Asks how the title reads, after a short pause in the typing. `show` runs at each new reading, `failed` when there is none.
+  // Drawn once: a screen reader does not hear it again at each key.
+  function showUnread(box, message) {
+    if (box.querySelector('[role="alert"]')?.textContent !== message) box.innerHTML = `<span class="form-error" role="alert">${esc(message)}</span>`;
+  }
+
+  // Asks how the title reads, after a short pause in the typing. `show` runs at each new reading, and when there
+  // is none: `failed` then says why, until a reading succeeds.
   // An answer about words that changed since is dropped, so an older one never replaces a newer one.
-  function titleReader(field, show, failed) {
+  function titleReader(field, show) {
     let said = { ...UNREAD, text: "" };
     let asked = null; // the question under way
     let timer = 0;
@@ -29,7 +35,10 @@
           said = { ...read, text };
           show();
         } catch (failure) {
-          if (field.value === text) throw failure;
+          if (field.value !== text) return;
+          said = { ...said, failed: failure.message };
+          show();
+          throw failure;
         } finally {
           if (asked === mine) asked = null;
         }
@@ -38,7 +47,7 @@
     };
     field.addEventListener("input", () => {
       clearTimeout(timer);
-      timer = setTimeout(() => ask().catch(failed), 150);
+      timer = setTimeout(() => ask().catch(() => {}), 150);
     });
     return {
       said: () => said,

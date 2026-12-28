@@ -218,11 +218,10 @@
     let settled = !switchable || Boolean(seed.due_at);
     const settle = (picked) => { if (picked.target !== form.elements.title && (picked.type !== "click" || picked.target.closest('[name="kind"], [data-due-target] button, [data-duration]'))) settled = true; };
     if (switchable) for (const type of ["input", "change", "click"]) form.addEventListener(type, settle);
-    const unread = (failure) => { form.querySelector("#quickPreview").innerHTML = `<span class="form-error" role="alert">${esc(failure.message)}</span>`; };
     const reader = creating ? titleReader(form.elements.title, () => {
       if (!settled) kind = said().kind === "event" ? "event" : opened;
       showKind();
-    }, unread) : null;
+    }) : null;
     // Enter in the title saves. While an input method composes, Enter belongs to it; held down since the quick line, it is not a second one.
     if (creating) form.addEventListener("keydown", (key) => {
       if (key.key !== "Enter" || key.target !== form.elements.title || key.ctrlKey || key.metaKey) return;
@@ -247,7 +246,7 @@
       task.update();
       timed.update();
     };
-    if (creating) { showKind(); reader.ready().catch(unread); }
+    if (creating) { showKind(); reader.ready().catch(() => {}); }
     form.querySelectorAll('[name="kind"]').forEach((radio) => radio.addEventListener("change", () => {
       errorBox.textContent = "";
       // Only what was picked by hand crosses over: each type reads the rest in the title.
@@ -426,7 +425,8 @@
         else if (!picked.has("whole") && time) setWhole(false);
         if (!picked.has("start")) start.value = time || initial.start;
         if (!picked.has("end")) {
-          if (said.end_time && start.value === time && !length) { end.value = said.end_time; follows = true; }
+          const until = said.end_time || said.rejected_end;
+          if (until && start.value === time && !length) { end.value = until; follows = true; }
           else if (!picked.has("start")) lasting(length || 60);
         }
         moved();
@@ -457,7 +457,8 @@
         time.value = parsed.time || "";
       }
       if (!touched.has("priority")) form.querySelector(`[name="priority"][value="${parsed.priority ?? 0}"]`).checked = true;
-      preview.innerHTML = `${parsed.text.trim() ? quickPreview({ ...parsed, title: taskTitle(parsed), date: date.value, time: time.value }, null) : ""}${parsed.impossible && !touched.has("due") ? `<span class="form-error">${t("« {0} » n’existe pas. La tâche sera ajoutée sans date.", [esc(parsed.impossible)])}</span>` : ""}`;
+      if (parsed.failed) showUnread(preview, parsed.failed);
+      else preview.innerHTML = `${parsed.text.trim() ? quickPreview({ ...parsed, title: taskTitle(parsed), date: date.value, time: time.value }, null) : ""}${parsed.impossible && !touched.has("due") ? `<span class="form-error">${t("« {0} » n’existe pas. La tâche sera ajoutée sans date.", [esc(parsed.impossible)])}</span>` : ""}`;
       return parsed;
     };
     for (const field of [date, time]) field.addEventListener("input", () => { touched.add("due"); update(); });
@@ -502,6 +503,7 @@
     const shown = () => form.closest("dialog").dataset.kind === "event";
     const paint = () => {
       if (!said || !shown()) return;
+      if (said.failed) return showUnread(preview, said.failed);
       const { date, time, end } = span.get();
       const chips = quickPreview({ ...said, title: said.event_title, priority: null, tags: [], date, time, until: end && timeLabel(`${date}T${end}`), recurrence: repeatPicked ? null : said.recurrence }, null);
       preview.innerHTML = `${said.text.trim() ? chips : ""}${said.impossible ? `<span class="form-error">${t("« {0} » n’existe pas. Choisis la date plus bas.", [esc(said.impossible)])}</span>` : ""}`;

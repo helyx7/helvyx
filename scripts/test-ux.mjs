@@ -1293,12 +1293,13 @@ try {
         const taskNamed = async (title) => (await get("/api/tasks?view=all")).find((task) => task.title === title);
         const drop = async (task) => { if (task) await evaluate(`fetch("/api/tasks/${task.id}", { method: "DELETE" }).then(() => 0)`); };
         await openTask(); await slow([["", 1200]]);
-        for (const words of ["Vite", `Vite ${width}`, `Vite ${width} dem`, `Vite ${width} demain`]) { await type({ title: words }); await sleep(30); }
+        // Typed inside the page: a busy machine makes no pause between two keys.
+        await evaluate(`(async () => { const title = document.querySelector("#eventDialogTitle"); for (const words of ["Vite", "Vite ${width}", "Vite ${width} dem", "Vite ${width} demain"]) { title.value = words; title.dispatchEvent(new Event("input", { bubbles: true })); await new Promise((done) => setTimeout(done, 30)); } })()`);
         await enter(); await enter();
         same("Enter waits for the answer", [await evaluate(`document.querySelector("#eventDialog").open`), Boolean(await taskNamed(`Vite ${width} demain`))], [true, false]);
         await until('!document.querySelector("#eventDialog[open]")');
         const quick = (await get("/api/tasks?view=all")).filter((task) => task.title.startsWith("Vite"));
-        same("fast typing then Enter", [quick.map((task) => task.title), await evaluate(`new Date(${JSON.stringify(quick[0]?.due_at)}).toDateString() === new Date("${tomorrow}T12:00").toDateString()`), await evaluate("asked.length")], [[`Vite ${width}`], true, 1]);
+        same("fast typing then Enter", [quick.map((task) => task.title), await evaluate(`new Date(${JSON.stringify(quick[0]?.due_at)}).toDateString() === new Date("${tomorrow}T12:00").toDateString()`), await evaluate("asked")], [[`Vite ${width}`], true, [`Vite ${width} demain`]]);
         for (const task of quick) await drop(task);
         // An older answer that arrives last changes nothing.
         await openTask(); await slow([["demain", 1500], ["dans 3 jours", 50]]);
@@ -1334,6 +1335,19 @@ try {
         const ranged = await taskNamed(told);
         same("saved with the end", Boolean(ranged), true);
         await drop(ranged);
+        // An end that makes no event by itself is the one of the next day, once the panel is on Event.
+        await openTask();
+        await put({ title: `Garde ${width}a demain 17h-1h` });
+        same("17h-1h is a task by itself", [await shownKind(), await read("due_date", "due_time")], ["task,task", [tomorrow, "17:00"]]);
+        await press('#eventDialog [name="kind"][value="event"]');
+        same("17h-1h, Event picked by hand", await when(), [tomorrow, "17:00", await day(2), "01:00"]);
+        await enter();
+        same("17h-1h saved", await saved(`Garde ${width}a`), [`${number(tomorrow)} 17 0`, `${number(await day(2))} 1 0`, ""]);
+        await openNew();
+        await put({ title: `Revue ${width}a demain 14h-13h` });
+        same("14h-13h, opened as Event", await when(), [tomorrow, "14:00", await day(2), "13:00"]);
+        await enter();
+        same("14h-13h saved", await saved(`Revue ${width}a`), [`${number(tomorrow)} 14 0`, `${number(await day(2))} 13 0`, ""]);
         // The type already shown, picked by hand all the same: with a click on its label, then with Alt+2.
         for (const [how, pick] of [["click", `document.querySelector('#eventDialog label:has([name="kind"][value="task"])').click()`], ["Alt+2", `document.querySelector("#eventDialogTitle").dispatchEvent(new KeyboardEvent("keydown", { code: "Digit2", key: "2", altKey: true, bubbles: true, cancelable: true }))`]]) {
           await openTask();
@@ -1372,6 +1386,11 @@ try {
           await until(`document.querySelector("#editorError").textContent.startsWith("Le serveur Helvyx ne répond pas")`);
           same("nothing typed is lost", [await evaluate(`document.querySelector("#eventDialog").open`), await read("title", "description")], [true, [`Coupé ${width} demain`, "Reste"]]);
           await shot(`create-panel-offline-${width}`);
+          const said = () => evaluate(`document.querySelector("#quickPreview").textContent.startsWith("Le serveur Helvyx ne répond pas")`);
+          await press('#eventDialog [name="kind"][value="event"]');
+          const onEvent = await said();
+          await press('#eventDialog [name="kind"][value="task"]');
+          same("a change of type keeps the error", [onEvent, await said()], [true, true]);
         } finally { await offline(false); }
         await sleep(200); refused = before;
         await enter();

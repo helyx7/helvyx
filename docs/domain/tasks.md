@@ -153,6 +153,7 @@ Règle JSON dans `tasks.recurrence` (`crates/core/src/recurrence.rs`) : `daily`,
 Le titre est lu comme une phrase, en français ou en anglais, par un seul code : `crates/server/src/quick_add.rs`.
 `POST /api/quick-add/preview` dit comment il se lit, sans rien enregistrer ; `POST /api/quick-add` enregistre.
 Les dates sont celles de `calendar.timezone`. Phrases et résultats attendus : `scripts/quick-add-cases.json`.
+Le panneau, lui, enregistre l'heure dans le fuseau du navigateur : seul le jour est lu dans `calendar.timezone`.
 
 - Une plage d'heures (« 14h-16h ») donne un événement ([events.md](events.md#ajout-rapide)), tout le reste une tâche.
 - `!1`, `!!`, « urgent » et un « ! » seul : très importante ; `!2` : importante ; `!3` : basse. `#mot` : étiquette.

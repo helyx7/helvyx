@@ -145,7 +145,7 @@ async fn preview_reads_and_saves_nothing() {
     assert_eq!(
         json_of(read).await,
         json!({"kind": "event", "title": "Cours", "event_title": "Cours", "date": "2031-03-03", "day_named": true,
-            "time": "14:00", "end_time": "16:00", "recurrence": null, "priority": null, "tags": [],
+            "time": "14:00", "end_time": "16:00", "rejected_end": null, "recurrence": null, "priority": null, "tags": [],
             "impossible": null})
     );
     let read = json_of(preview(&app, Some(&cookie), "Sport tous les lundis !2 #club").await).await;
@@ -171,6 +171,17 @@ async fn preview_reads_and_saves_nothing() {
             (&json!(title), &json!(event_title))
         );
     }
+
+    // Not an event by itself, but the panel may be on "Event": the end is there, apart.
+    let read = json_of(preview(&app, Some(&cookie), "Garde demain 17h-1h").await).await;
+    assert_eq!(
+        (&read["kind"], &read["title"]),
+        (&json!("task"), &json!("Garde"))
+    );
+    assert_eq!(
+        (&read["end_time"], &read["rejected_end"]),
+        (&Value::Null, &json!("01:00"))
+    );
 
     // The same limit as saving, in characters.
     let longest = preview(&app, Some(&cookie), &"é".repeat(400)).await;

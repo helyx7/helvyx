@@ -48,6 +48,8 @@ pub struct Quick {
     pub day_named: bool,
     /// Event only: local end time.
     pub end: Option<NaiveDateTime>,
+    /// For the preview only: the second hour of a range that makes no event ("17h-1h", "14h-13h").
+    pub rejected_end: Option<NaiveTime>,
     pub tags: Vec<String>,
     /// 0..=3, as tasks store it. "!", "urgent" and "!1" give 3, "!2" gives 2, "!3" gives 1.
     pub priority: i64,
@@ -116,6 +118,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
     let mut day_is_weekday = false;
     let mut start: Option<NaiveTime> = None;
     let mut end: Option<NaiveTime> = None;
+    let mut rejected_end: Option<NaiveTime> = None;
     let mut tags: Vec<String> = Vec::new();
     let mut priority = 0;
     let mut repeat: Option<Recurrence> = None;
@@ -160,7 +163,9 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             Piece::Range(a, b) => {
                 start = Some(a);
                 // "22h-2h" is overnight (an evening start); "14h-13h" stays a plain task, as before.
-                end = (b > a || (b < a && a.hour() >= 18)).then_some(b);
+                let fits = b > a || (b < a && a.hour() >= 18);
+                end = fits.then_some(b);
+                rejected_end = (!fits).then_some(b);
             }
             Piece::Tag(t) => tags.push(t),
             Piece::Priority(p) => priority = priority.max(p),
@@ -206,6 +211,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             } else {
                 date.and_time(e) + Duration::days(1)
             }),
+            rejected_end,
             tags,
             priority,
             recurrence: repeat.clone(),
@@ -218,6 +224,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             when: Some(When::At(date.and_time(s))),
             day_named,
             end: None,
+            rejected_end,
             tags,
             priority,
             recurrence: repeat.clone(),
@@ -230,6 +237,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             when: day.map(When::Day),
             day_named,
             end: None,
+            rejected_end,
             tags,
             priority,
             recurrence: repeat,
@@ -1001,6 +1009,8 @@ pub struct Preview {
     day_named: bool,
     time: Option<String>,
     end_time: Option<String>,
+    /// The end that `kind` "task" leaves out, for a panel that is on "Event".
+    rejected_end: Option<String>,
     recurrence: Option<Recurrence>,
     priority: Option<i64>,
     tags: Vec<String>,
@@ -1029,6 +1039,7 @@ pub async fn preview(
         day_named: read.day_named,
         time,
         end_time: read.end.map(|e| e.format("%H:%M").to_string()),
+        rejected_end: read.rejected_end.map(|e| e.format("%H:%M").to_string()),
         recurrence: read.recurrence,
         priority: (read.priority > 0).then_some(read.priority),
         tags: read.tags,

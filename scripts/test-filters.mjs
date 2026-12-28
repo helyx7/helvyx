@@ -21,7 +21,7 @@ assert.ok(!finds("facture", task));
 for (const typed of ["d'été", "d’été", "dʼete"]) for (const title of ["Projet d’été", "Projet d'été"]) assert.ok(finds(typed, { title }), `${typed} in ${title}`);
 // The two other searches call the same fold(), on the text and on the query.
 for (const line of ["const query = fold(typed);", "fold(parts.filter(Boolean).join(\" \")).includes(query)", "const query = fold(notesUI.q.trim());", "fold(`${doc.title} "]) assert.ok(source.includes(line), line);
-// The quick add cuts the text at positions found in fold(): same length for composed text.
+// Composed text keeps its length: each letter stays at its place.
 const fold = new Function(`${part(/^  const fold = .*$/m)} return fold;`)();
 assert.equal(fold("Rendre aujourd’hui à 18h").length, "Rendre aujourd’hui à 18h".length);
 // The mouse wheel moves a row of filters sideways, and leaves the wheel to the page when the row is at its end or not too wide.
