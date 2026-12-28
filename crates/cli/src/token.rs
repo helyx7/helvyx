@@ -219,7 +219,7 @@ pub fn run(cmd: TokenCmd) -> Result<()> {
             NtfyCmd::Set => set(&paths),
             NtfyCmd::Status => status(Secret::Ntfy, &paths, config),
             NtfyCmd::Migrate => migrate(Secret::Ntfy, &paths, config?),
-            NtfyCmd::Revoke => revoke(&paths),
+            NtfyCmd::Revoke => revoke(&paths, config),
         },
     }
 }
@@ -239,6 +239,14 @@ fn status(secret: Secret, paths: &Paths, config: Result<Option<Stored>>) -> Resu
         (_, Secret::Ntfy) => tr("no token", "aucun jeton").to_string(),
     };
     println!("{line}");
+    if !warn_config(secret, paths, config) && secret == Secret::Calendar {
+        println!("{}", tr("nothing in config.toml", "rien dans config.toml"));
+    }
+    Ok(())
+}
+
+/// The hub falls back to config.toml: say so when a token is, or may be, still there.
+fn warn_config(secret: Secret, paths: &Paths, config: Result<Option<Stored>>) -> bool {
     match config {
         Err(e) => println!("{}", tr!("WARNING: {e}", "ATTENTION : {e}")),
         Ok(Some(c)) if c.token(secret).is_some() => println!(
@@ -250,12 +258,9 @@ fn status(secret: Secret, paths: &Paths, config: Result<Option<Stored>>) -> Resu
                 secret.name()
             )
         ),
-        Ok(_) if secret == Secret::Calendar => {
-            println!("{}", tr("nothing in config.toml", "rien dans config.toml"));
-        }
-        Ok(_) => {}
+        Ok(_) => return false,
     }
-    Ok(())
+    true
 }
 
 /// An existing installation keeps its token: any sign of one, or of a doubt, and nothing is written.
@@ -279,7 +284,7 @@ fn init(paths: &Paths, config: Result<Option<Stored>>) -> Result<()> {
     {
         return Ok(());
     }
-    write_token(Secret::Calendar, paths, &random_hex(24))?;
+    write_token(Secret::Calendar, paths, &random_hex(24), secret_owner()?)?;
     println!(
         "{}",
         tr!(
@@ -318,7 +323,7 @@ fn migrate(secret: Secret, paths: &Paths, config: Option<Stored>) -> Result<()> 
     // The hub already prefers the file: its token is the one in use, the other is a leftover.
     let kept = has_value(&file, secret)?;
     if !kept {
-        write_token(secret, paths, token)?;
+        write_token(secret, paths, token, secret_owner()?)?;
     }
     replace_config(&paths.config, &cleaned)?;
     restart();
@@ -346,7 +351,7 @@ fn rotate(paths: &Paths, config: Option<Stored>) -> Result<()> {
         .filter(|c| c.token(Secret::Calendar).is_some())
         .map(|c| c.without(Secret::Calendar))
         .transpose()?;
-    write_token(Secret::Calendar, paths, &random_hex(24))?;
+    write_token(Secret::Calendar, paths, &random_hex(24), secret_owner()?)?;
     if let Some(text) = cleaned {
         replace_config(&paths.config, &text)?;
     }
@@ -377,7 +382,7 @@ fn set(paths: &Paths) -> Result<()> {
             "le jeton doit commencer par tk_"
         ));
     }
-    write_token(Secret::Ntfy, paths, token)?;
+    write_token(Secret::Ntfy, paths, token, secret_owner()?)?;
     restart();
     // The service needs a moment before its first notification.
     std::thread::sleep(std::time::Duration::from_secs(2));
@@ -405,7 +410,7 @@ fn set(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
-fn revoke(paths: &Paths) -> Result<()> {
+fn revoke(paths: &Paths, config: Result<Option<Stored>>) -> Result<()> {
     let file = paths.file(Secret::Ntfy);
     match fs::remove_file(&file) {
         Err(e) if e.kind() != ErrorKind::NotFound => {
@@ -413,6 +418,8 @@ fn revoke(paths: &Paths) -> Result<()> {
         }
         _ => {}
     }
+    // Before the restart: if that fails, the command ends there.
+    warn_config(Secret::Ntfy, paths, config);
     restart();
     println!(
         "{}",
@@ -573,7 +580,12 @@ fn secret_owner() -> Result<Option<(u32, u32)>> {
     Ok(Some((0, gid)))
 }
 
-fn write_token(secret: Secret, paths: &Paths, value: &str) -> Result<()> {
+fn write_token(
+    secret: Secret,
+    paths: &Paths,
+    value: &str,
+    owner: Option<(u32, u32)>,
+) -> Result<()> {
     // systemd and the hub must read back the same value: no quote, no escape, no second line.
     if value.trim() != value || value.contains(|c: char| c.is_control() || "\"'\\".contains(c)) {
         bail!(tr(
@@ -581,7 +593,6 @@ fn write_token(secret: Secret, paths: &Paths, value: &str) -> Result<()> {
             "le jeton a un espace au bout, un guillemet, une barre oblique inverse ou un retour à la ligne : rien touché, à vérifier à la main"
         ));
     }
-    let owner = secret_owner()?;
     let dir = &paths.secrets;
     (|| {
         fs::create_dir_all(dir)?;
@@ -708,7 +719,7 @@ mod tests {
         // The leftover alone is not a token in use.
         fs::remove_file(&file).unwrap();
         assert!(!folder_has_token(&dir).unwrap());
-        write_token(Secret::Calendar, &paths, "new").unwrap();
+        write_token(Secret::Calendar, &paths, "new", None).unwrap();
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
             "HELVYX_CALENDAR_TOKEN=new\n"
@@ -725,7 +736,7 @@ mod tests {
             secrets: "/nonexistent/secrets".into(),
         };
         for bad in ["a\nb", " a", "a ", "\"a\"", "a'b", "a\\b"] {
-            let error = write_token(Secret::Ntfy, &paths, bad)
+            let error = write_token(Secret::Ntfy, &paths, bad, None)
                 .unwrap_err()
                 .to_string();
             assert!(error.contains("nothing changed"), "{error}");

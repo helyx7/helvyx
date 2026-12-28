@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -47,6 +47,11 @@ impl Hub {
     fn mode(&self, name: &str) -> u32 {
         let meta = fs::metadata(self.0.join(name)).unwrap();
         meta.permissions().mode() & 0o7777
+    }
+
+    fn owner(&self, name: &str) -> (u32, u32) {
+        let meta = fs::symlink_metadata(self.0.join(name)).unwrap();
+        (meta.uid(), meta.gid())
     }
 
     fn restarted(&self) -> bool {
@@ -410,6 +415,127 @@ fn ntfy_set_then_revoke() {
         assert!(!hub.0.join("secrets/ntfy.env").exists());
     }
     assert!(hub.restarted());
+}
+
+#[test]
+fn ntfy_revoke_tells_when_config_toml_still_has_a_token() {
+    let hub = Hub::new();
+    let config = format!("[notifications]\nntfy_token = '{NTFY}'\n");
+    hub.put("config.toml", &config);
+    hub.put("secrets/ntfy.env", &format!("HELVYX_NTFY_TOKEN={NTFY}\n"));
+    let (code, shown) = hub.run("ntfy revoke");
+    assert_eq!(code, 0);
+    let warning = shown.lines().next().unwrap();
+    assert!(warning.starts_with("WARNING: a token is still in "));
+    assert!(shown.contains("Local token deleted."), "{shown}");
+    assert_eq!(hub.run("ntfy status").1, format!("no token\n{warning}\n"));
+    assert_eq!(hub.get("config.toml"), config);
+    // Told even when the restart fails.
+    hub.put("broken", "");
+    let (code, shown) = hub.run("ntfy revoke");
+    assert_eq!(code, 5);
+    assert!(shown.contains(warning), "{shown}");
+}
+
+/// Only root can give a file away. Another account runs this test again as root of a user namespace;
+/// on GitHub, where that may be forbidden, with sudo. There it is never skipped.
+#[test]
+fn as_root_the_owners_are_the_right_ones() {
+    const NAME: &str = "as_root_the_owners_are_the_right_ones";
+    if fs::metadata("/proc/self").unwrap().uid() == 0 {
+        return check_owners();
+    }
+    let on_github = std::env::var_os("GITHUB_ACTIONS").is_some();
+    let mut ways = vec![vec!["unshare", "--map-root-user", "--map-auto"]];
+    if on_github {
+        ways.push(vec!["sudo", "-n"]);
+    }
+    let mut reasons = String::new();
+    for way in ways {
+        let probe = "f=$(mktemp) && chown 1234:2345 \"$f\"; code=$?; rm -f \"$f\"; exit $code";
+        let probe = Command::new(way[0])
+            .args(&way[1..])
+            .args(["sh", "-c", probe])
+            .output();
+        match probe {
+            Ok(out) if out.status.success() => {
+                let out = Command::new(way[0])
+                    .args(&way[1..])
+                    .arg(std::env::current_exe().unwrap())
+                    .args(["--exact", NAME])
+                    .output()
+                    .unwrap();
+                let shown = String::from_utf8_lossy(&out.stdout);
+                assert!(
+                    out.status.success() && shown.contains("1 passed"),
+                    "as root with {}: {shown}{}",
+                    way[0],
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                return;
+            }
+            Ok(out) => {
+                let error = String::from_utf8_lossy(&out.stderr);
+                reasons += &format!(" {}: {};", way[0], error.trim());
+            }
+            Err(e) => reasons += &format!(" {}: {e};", way[0]),
+        }
+    }
+    assert!(!on_github, "no way to be root:{reasons}");
+    // Not `eprintln!`: cargo hides it when a test passes.
+    let _ = writeln!(
+        std::io::stderr(),
+        "skipped {NAME}: no way to be root:{reasons}"
+    );
+}
+
+fn check_owners() {
+    // Three different ids, none of them root's; the group of helvyx is the answer of tests/stub.sh.
+    const HUB: (u32, u32) = (1234, 2345);
+    const SECRET: (u32, u32) = (0, 3456);
+    let hub = Hub::new();
+    let give = |name: &str| chown(hub.0.join(name), Some(HUB.0), Some(HUB.1)).unwrap();
+    hub.put(
+        "config.toml",
+        &format!("[calendar]\ntoken = '{CAL}'\n[notifications]\nntfy_token = '{NTFY}'\n"),
+    );
+    fs::set_permissions(hub.0.join("config.toml"), fs::Permissions::from_mode(0o640)).unwrap();
+    give("config.toml");
+    for (command, file) in [
+        ("calendar migrate", "secrets/calendar.env"),
+        ("ntfy migrate", "secrets/ntfy.env"),
+    ] {
+        assert_eq!(hub.run(command).0, 0, "{command}");
+        assert_eq!(hub.owner("config.toml"), HUB, "{command}");
+        assert_eq!(hub.mode("config.toml"), 0o640, "{command}");
+        assert_eq!(hub.owner("secrets"), SECRET, "{command}");
+        assert_eq!(hub.owner(file), SECRET, "{command}");
+        assert_eq!(hub.mode(file), 0o640, "{command}");
+    }
+    assert!(!hub.get("config.toml").contains("INVENTED"));
+
+    // The wrong owner is repaired; `rotate` also cleans config.toml.
+    hub.put("config.toml", &format!("[calendar]\ntoken = '{CAL}'\n"));
+    for name in ["secrets", "secrets/calendar.env", "secrets/ntfy.env"] {
+        give(name);
+    }
+    assert_eq!(hub.run("calendar rotate").0, 0);
+    assert_eq!(hub.run_in("en", "ntfy set", &format!("{NTFY}\n")).0, 0);
+    for name in ["secrets", "secrets/calendar.env", "secrets/ntfy.env"] {
+        assert_eq!(hub.owner(name), SECRET, "{name}");
+    }
+    assert_eq!(hub.owner("config.toml"), HUB);
+
+    let hub = Hub::new();
+    hub.put("nogroup", "");
+    let (code, shown) = hub.run("calendar init");
+    assert_eq!(code, 1);
+    assert!(shown.contains("nothing written"), "{shown}");
+    assert!(!hub.0.join("secrets").exists());
+    fs::remove_file(hub.0.join("nogroup")).unwrap();
+    assert_eq!(hub.run("calendar init").0, 0);
+    assert_eq!(hub.owner("secrets"), SECRET);
+    assert_eq!(hub.owner("secrets/calendar.env"), SECRET);
 }
 
 #[test]
