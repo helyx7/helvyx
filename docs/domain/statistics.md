@@ -33,7 +33,7 @@ Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/core/s
 | Régularité (`active_days`) | Est-ce que j'avance chaque jour ? | nombre de jours avec au moins une tâche terminée | ne dit pas combien ce jour-là |
 | Terminées par jour (`days`) | Quand ai-je fini ? | les trois états, un jour par ligne | sur 12 semaines, la page groupe par sept jours ; le dernier groupe finit aujourd'hui |
 
-« Sept derniers jours », dans Aujourd'hui, lit les mêmes `days` avec `period=7d`.
+« Sept derniers jours » (« Last seven days »), dans Aujourd'hui, lit les mêmes `days` avec `period=7d`.
 
 ## Qu'est-ce qui arrive ?
 
