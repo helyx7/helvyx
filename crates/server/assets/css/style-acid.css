@@ -91,7 +91,9 @@ html[data-skin="acid"] {
   & .hero-clock { right: 16px; bottom: 16px; padding: 4px 8px; background: var(--ink); color: var(--page); font: 500 var(--fs-md)/var(--lh-md) var(--font-meta); }
   & :is(.td-hero, .login-date) .art { inset: 0; --x: linear-gradient(var(--ink), var(--ink)); background: var(--x) calc(100% - 16px) 24px / 15px 1px no-repeat, var(--x) calc(100% - 23px) 17px / 1px 15px no-repeat, var(--x) 16px 24px / 15px 1px no-repeat, var(--x) 23px 17px / 1px 15px no-repeat; }
   & .art[data-art="empty"] { display: block; width: 128px; height: 96px; background: var(--small) left center / contain no-repeat; }
-  & .login-date { border-inline-end: 1px solid var(--rule); } & .login-day { width: 100%; max-width: 720px; height: clamp(260px, 44vh, 480px); } & .login-month { font: 800 calc(44px + var(--fs-up))/calc(48px + var(--fs-up)) var(--font-display); overflow-wrap: anywhere; }
+  & .login-date { border-inline-end: 1px solid var(--rule); } & .login-day { width: 100%; max-width: 720px; height: clamp(260px, 44vh, 480px); } & .login-month { font: 800 min(44px + var(--fs-up), 10cqi)/1.09 var(--font-display); }
+  /* Syne is wide: "Wednesday" is 9.8 em, "Connexion" 8.6 em. The titles follow the width of their column. */
+  & :is(.login-date, .login-date + .login-panel) { container-type: inline-size; }
 }
 @media (min-width: 1200px) {
   html[data-skin="acid"] {
@@ -102,6 +104,7 @@ html[data-skin="acid"] {
 }
 @media (min-width: 1800px) { html[data-skin="acid"] { & .td { grid-template-columns: repeat(4, minmax(0, 1fr)); } & .td > .td-day > [data-fold="sync"] { grid-row: 2; } & .td > .td-rest { grid-column: 4; grid-row: 1 / span 3; } } }
 @media (min-width: 768px) and (max-width: 1199px) { html[data-skin="acid"] { --h1: 800 44px/48px var(--font-display); & .index .nav-link { padding-inline: 4px; font-size: 15px; & > svg { display: none; } } & .topbar .art { margin-inline: 8px; } } }
+@media (min-width: 768px) and (min-height: 501px) { html[data-skin="acid"] .login-date + .login-panel h1 { font-size: min(60px, 11.4cqi); line-height: 1.1; } }
 @media (max-height: 500px) and (min-width: 768px) { html[data-skin="acid"] { & .index .nav-link { min-height: 44px; } & .td .td-hero { min-height: 0; } & .td .hero-day { height: 96px; } } }
 @media (max-width: 767px) {
   html[data-skin="acid"] {

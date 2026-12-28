@@ -1559,7 +1559,7 @@ dialog { --leaf: var(--raised); border: 1px solid var(--rule); box-shadow: none;
 /* Login and offline: the day in large on the left, the form on the right. */
 .login-shell, .offline-shell { display: grid; height: 100dvh; overflow-y: auto; background: var(--leaf); }
 .login-date { display: none; }
-.login-panel, .offline-panel { display: grid; align-content: center; min-width: 0; padding: 32px var(--gutter); }
+.login-panel, .offline-panel { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; min-width: 0; padding: 32px var(--gutter); }
 @media (min-width: 768px) {
   .login-shell, .offline-shell { grid-template-columns: minmax(0, 1fr) minmax(400px, 36%); }
   .login-date { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: var(--space-4); min-width: 0; padding: var(--gutter) clamp(24px, 6vw, 120px); border-inline-end: 1px solid var(--rule); }
