@@ -407,13 +407,13 @@
     const more = version.chars - length;
     const size = plural(Math.abs(more), "caractère");
     const when = esc(formatDate(version.saved_at));
-    return `<details class="note-version" data-version="${Number(version.id)}">
+    return `<details class="disclosure note-version" data-version="${Number(version.id)}">
       <summary><time datetime="${esc(version.saved_at)}">${version.deleted ? t("Supprimé le {0}", [when]) : t("Remplacé le {0}", [when])}</time><span>${more ? (more > 0 ? t("{0} de plus", [size]) : t("{0} de moins", [size])) : t("Même longueur")}</span></summary>
       <div class="note-version-text" tabindex="-1"></div>
     </details>`;
   }
 
-  const oldNoteHtml = (version) => `<p class="m-0"><span class="tag">${t("Ancien texte, lecture seule")}</span></p>
+  const oldNoteHtml = (version) => `<p class="m-0"><span class="badge">${t("Ancien texte, lecture seule")}</span></p>
     <h3>${esc(noteTitle(version.title))}</h3>
     <p class="note-old" tabindex="0" role="group" aria-label="${t("Ancien texte, lecture seule")}">${esc(version.body_md || t("Note vide"))}</p>
     ${version.category || version.tags !== "[]" ? `<p class="note-version-tags">${[version.category, ...noteTags(version)].filter(Boolean).map((name) => `<span class="tag">${esc(name)}</span>`).join("")}</p>` : ""}

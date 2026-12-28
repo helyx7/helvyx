@@ -152,7 +152,7 @@ try {
   const lines = await page.js(`[...document.querySelectorAll(".note-version > summary")].map((line) => line.innerText.replace(/\\s+/g, " ")).join("|")`);
   check("a line says when the text was replaced, and how much shorter it is", /^Remplacé le \d.*6 caractères de moins\|Remplacé le \d.*11 caractères de moins$/.test(lines), lines);
   await page.read(1);
-  check("the old text is shown, marked as old", await page.text(".note-old") === "début deux" && await page.seen(".note-version-text .tag") && /Ancien texte, lecture seule/.test(await page.text(".note-version-text")), await page.text(".note-version-text"));
+  check("the old text is shown, marked as old", await page.text(".note-old") === "début deux" && await page.seen(".note-version-text .badge") && /Ancien texte, lecture seule/.test(await page.text(".note-version-text")), await page.text(".note-version-text"));
   check("nobody can write in it", await page.js(`!document.querySelector(".note-history :is(input, textarea, [contenteditable])")`));
   await page.press(".note-version[open] [data-restore]");
   check("bring back: the page says that the replaced text became a version", await page.said("Celui d’avant est devenu une version"));
