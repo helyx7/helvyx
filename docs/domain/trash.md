@@ -59,8 +59,9 @@ Code : `crates/server/src/notes.rs`. Les tâches et les événements n'ont pas d
   d'une suppression ; elle le garde après le retour de la note.
 - **Restaurer une note vivante** : elle reprend titre, texte, étiquettes et catégorie de la version. Le texte
   remplacé devient d'abord une version, même si la dernière a moins de 10 minutes. Épingle et liens ne changent pas.
-- **Restaurer une note supprimée** : elle revient avec le même `id`, sa date de création et son épingle. Un lien
-  vers un événement, un document ou un élément ne revient que si celui-ci existe encore.
+- **Restaurer une note supprimée** : elle revient avec le même `id`, sa date de création, et l'épingle et les
+  liens qu'elle avait à sa suppression, même si la version choisie est plus ancienne. Un lien vers un événement,
+  un document ou un élément ne revient que si celui-ci existe encore.
 - **Effacer pour de bon** : une version, ou tout l'historique d'une note. Sans historique, une note
   supprimée ne peut plus revenir. Effacer l'historique d'une note vivante ne touche pas la note.
 

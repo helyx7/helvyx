@@ -261,6 +261,61 @@ async fn a_deleted_note_comes_back_the_same() {
 }
 
 #[tokio::test]
+async fn an_older_version_brings_back_the_pin_and_links_from_the_deletion() {
+    let app = App::new().await;
+    let event = app.scalar("INSERT INTO events (uid, title, start_at, manual) VALUES ('e', 'E', now(), 1) RETURNING id").await;
+    let document = app
+        .scalar("INSERT INTO documents (title, path, sha256) VALUES ('D', 'p', 's') RETURNING id")
+        .await;
+    let item = app
+        .scalar("INSERT INTO items (external_id, title) VALUES ('i', 'I') RETURNING id")
+        .await;
+    let linked = (json!(true), json!(event), json!(document), json!(item));
+    let bare = (json!(false), json!(null), json!(null), json!(null));
+    // Linked after the edit, then the reverse: unlinked after the edit.
+    for (before, at_deletion) in [(&bare, &linked), (&linked, &bare)] {
+        let (id, _) = app
+            .note(json!({"title": "T", "body_md": "one", "tags": ["old"], "category": "School",
+                "pinned": before.0, "event_id": before.1, "document_id": before.2, "item_id": before.3}))
+            .await;
+        let uri = format!("/api/notes/{id}");
+        let edit = json!({"title": "U", "body_md": "two", "tags": [], "category": null});
+        app.ok("PATCH", &uri, edit).await;
+        let links = json!({"pinned": at_deletion.0, "event_id": at_deletion.1, "document_id": at_deletion.2});
+        app.ok("PATCH", &uri, links).await;
+        // No route changes the item of a note.
+        sqlx::query("UPDATE notes SET item_id = $1 WHERE id = $2")
+            .bind(at_deletion.3.as_i64())
+            .bind(id)
+            .execute(app.pool())
+            .await
+            .unwrap();
+        app.delete(id).await;
+
+        let edited = app.versions(id).await.pop().unwrap();
+        let (status, note) = app.restore(&edited).await;
+        assert_eq!(status, StatusCode::OK, "{note}");
+        let got = json!([
+            note["pinned"],
+            note["event_id"],
+            note["document_id"],
+            note["item_id"]
+        ]);
+        assert_eq!(
+            got,
+            json!([at_deletion.0, at_deletion.1, at_deletion.2, at_deletion.3])
+        );
+        let text = json!([
+            note["title"],
+            note["body_md"],
+            note["tags"],
+            note["category"]
+        ]);
+        assert_eq!(text, json!(["T", "one", r#"["old"]"#, "School"]));
+    }
+}
+
+#[tokio::test]
 async fn links_to_something_removed_are_dropped() {
     let app = App::new().await;
     let event = "INSERT INTO events (uid, title, start_at, manual) VALUES ('e' || (SELECT count(*) FROM events), 'E', now(), 1) RETURNING id";
