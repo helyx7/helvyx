@@ -173,12 +173,17 @@ page_script() { if [ -f scripts/js.sh ]; then bash scripts/js.sh; else cat crate
 page_syntax() { if [ -f scripts/js.sh ]; then bash scripts/js.sh --check; else node --check crates/server/assets/dashboard.js; fi; }
 
 versions() {
-  local version top page worker bad=0
+  local version top page worker bad=0 steps="" x y z w
   version=$(tr -d '[:space:]' < VERSION)
   top=$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' CHANGELOG.md | head -n 1) # « Non publié » is not a version
   worker=$(sed -n "s/^const CACHE = '\([^']*\)'.*/\1/p" crates/server/assets/sw.js)
   page=$(page_script | sed -n 's/.*const PWA_CACHE_VERSION = "\([^"]*\)".*/\1/p')
-  [ -n "$version" ] && [ "$version" = "$top" ] || { echo "VERSION = $version, CHANGELOG.md = $top"; bad=1; }
+  # Before a release, the section of the next version is on main and VERSION is not raised yet (release.sh).
+  if [[ "$version" =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){3}$ ]]; then
+    IFS=. read -r x y z w <<< "$version"
+    steps="$x.$y.$z.$((w + 1)) $x.$y.$((z + 1)).0 $x.$((y + 1)).0.0"
+  fi
+  [ -n "$version" ] && [ -n "$top" ] && [[ " $version $steps " = *" $top "* ]] || { echo "VERSION = $version, CHANGELOG.md = $top"; bad=1; }
   [ -n "$worker" ] && [ "$worker" = "$page" ] || { echo "cache : sw.js = $worker, page = $page"; bad=1; }
   return $bad
 }
