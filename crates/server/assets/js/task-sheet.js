@@ -202,6 +202,7 @@
       patch(duePatch(kept.get(dueDate), kept.get(dueTime)), { keepalive }).then((reason) => {
         notSaved = reason;
         if (!keepalive) unsaved -= 1;
+        if (typing && typing.value === kept.get(typing)) typed = false;
       });
     };
     const dueReady = (field) => !field.validity.badInput && (field !== dueDate || !field.value || /^2[01]\d\d-/.test(field.value));
@@ -219,9 +220,11 @@
     };
     // A hidden page may never come back. Day and month typed before the old year make a whole date too, and an hour may still
     // get its minutes: only a date typed in one go, all 8 digits, is known to be finished. Else what was kept before stays.
+    // It counts as typed until the answer: Firefox may stop this script, or drop its request, when the page goes, and the next
+    // event (pagehide, then visibilitychange) sends it again.
     const leaving = () => {
       const finished = typed && typing === dueDate && digits === 8 && dueReady(dueDate);
-      if (finished) typing = null;
+      if (finished) kept.set(dueDate, dueDate.value);
       if (finished || unsaved) saveDue({ keepalive: true });
     };
     const hidden = () => { if (document.hidden) leaving(); };
