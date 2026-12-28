@@ -113,3 +113,20 @@
   .notes-layout.has-active[data-details="open"] .notes-details { transition-duration: var(--t-panel-in); }
   .notes-layout[data-details="closed"] .notes-details { opacity: 0; translate: var(--from); }
 }
+
+/* ---------- The history of a note: a dialog, one line per old text, which opens under its line ---------- */
+.note-history .dialog-body { justify-items: stretch; align-content: start; gap: 0; }
+.note-history .dialog-body:focus, .note-version-text:focus { outline: 0; }
+.note-history .dialog-footer { justify-content: flex-end; }
+.note-version { min-width: 0; border-bottom: 1px solid var(--line); }
+.note-version:last-child { border-bottom: 0; }
+.note-version > summary { flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-4); padding-block: var(--space-2); font: 500 16px/24px var(--font); font-variant-numeric: lining-nums tabular-nums; list-style: none; }
+.note-version > summary::-webkit-details-marker { display: none; }
+.note-version > summary:hover time, .note-version[open] > summary time { text-decoration: underline; text-underline-offset: 4px; }
+.note-version > summary span { color: var(--ink2); font: 400 14px/20px var(--font); }
+.note-version-text { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding-block: var(--space-2) var(--space-5); }
+.note-version-text > * { margin: 0; }
+.note-version-text h3 { font: var(--h3); overflow-wrap: anywhere; }
+.note-old { max-width: 65ch; max-height: 40dvh; overflow: auto; color: var(--ink2); overflow-wrap: anywhere; white-space: pre-wrap; }
+.note-version-tags { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.note-version-tags .tag { max-width: 100%; overflow-wrap: anywhere; }
