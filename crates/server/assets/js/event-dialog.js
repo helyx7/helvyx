@@ -95,12 +95,13 @@
   let keptFor = null; // the user they belong to
 
   // `kind` is the type shown first when creating; `seed` fills a new task (title, due_at, category, item_id, decide_event); `saved` runs once it is created.
-  async function openEditor({ id = null, kind = "event", seed = {} } = {}) {
+  // `at`: { date, time } picked in the Agenda, for an event of one hour; without a time, the usual one.
+  async function openEditor({ id = null, kind = "event", seed = {}, at = null } = {}) {
     if (keptFor !== state.user?.username) { keptPanels.clear(); keptFor = state.user?.username; }
     const from = JSON.stringify(seed);
     const blank = !seed.title && !seed.item_id && !seed.decide_event;
     const kept = id ? null : blank ? [...keptPanels.values()].at(-1) : keptPanels.get(from);
-    if (kept) return kept({ kind, seed });
+    if (kept) return kept({ kind, seed, at });
     let event = id ? (state.events || []).find((entry) => Number(entry.id) === Number(id)) : null;
     if (id) {
       const series = await optionalApi(`/api/events/${Number(id)}`);
@@ -113,9 +114,9 @@
     const switchable = creating && !seed.item_id && !seed.decide_event;
     const editable = creating || event.editable === true;
     const linked = event && event.item_id && (state.allTasks || []).some((task) => task.item_id === event.item_id);
-    const base = state.agendaDay && creating ? new Date(state.agendaDay) : startOfDay(0);
-    const start = event ? event.start_at : combineDue(isoDate(base), "10:00");
-    const end = event?.end_at || (event ? null : combineDue(isoDate(base), "11:00"));
+    const base = at ? new Date(`${at.date}T00:00`) : state.agendaDay && creating ? new Date(state.agendaDay) : startOfDay(0);
+    const start = event ? event.start_at : combineDue(isoDate(base), at?.time || "10:00");
+    const end = event?.end_at || (event ? null : new Date(new Date(start).getTime() + 3600000).toISOString());
     // The last day, as said by a person: the end of a whole day is stored at the next midnight.
     const lastDay = end ? dateInputValue(event?.all_day ? addDays(new Date(end), -1) : end) : dateInputValue(start);
     const field = (label, html, wide = false) => `<label class="form-field${wide ? " is-wide" : ""}">${label}${html}</label>`;
@@ -288,6 +289,12 @@
       removeDialogOnClose(dialog);
       dialog.showModal();
       dialog.dispatchEvent(new Event("editor-shown"));
+      if (asked.at) { // the hour just picked wins over the one read or chosen before
+        settled = true;
+        kind = "event";
+        showKind();
+        span.set(asked.at.date, asked.at.time || span.get().time);
+      }
       const title = form.elements.title;
       title.dispatchEvent(new Event("input", { bubbles: true })); // read again: "demain" may be another day by now
       title.focus();

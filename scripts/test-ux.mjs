@@ -1601,6 +1601,78 @@ try {
         await evaluate(`Promise.all([fetch("/api/events/${other}", { method: "DELETE" }), fetch("/api/tasks?view=all").then((r) => r.json()).then((tasks) => Promise.all(tasks.filter((task) => /^(Gardé|Parti|Bis Ligne) ${width}/.test(task.title)).map((task) => fetch("/api/tasks/" + task.id, { method: "DELETE" }))))]).then(() => 0)`);
         record(`create-panel-kept-${width}`, { ok: !faults.length, faults });
       });
+
+      await step(`create-panel-agenda-${width}`, async () => {
+        await begin("tasks");
+        const faults = [];
+        const same = (what, seen, wanted) => { if (JSON.stringify(seen) !== JSON.stringify(wanted)) faults.push([what, seen, wanted]); };
+        const kindShown = () => evaluate(`document.querySelector("#eventDialog[open]")?.dataset.kind`);
+        const when = () => evaluate(`(() => { const form = document.querySelector("#eventDialog[open] form"); return form && [form.closest("dialog").dataset.kind, ...["date", "start", "end_date", "end"].map((name) => form.elements[name].value)].join(" "); })()`);
+        const shut = async () => { if (await opened()) await hit("Escape"); await sleep(300); };
+        // The key "n": an event in the Agenda, a task elsewhere, a letter in a field.
+        await newPanel(); same("n in Tâches", await kindShown(), "task"); await shut();
+        await go(`${BASE}/?view=today`); await tap("#quickLineText"); await hit("n");
+        same("n in a field", [await opened(), await evaluate(`document.querySelector("#quickLineText").value`)], [false, "n"]);
+        for (const mode of ["month", "list", "week", "day"]) {
+          await evaluate(`localStorage.setItem("helvyx-agenda-mode", "${mode}")`); await go(`${BASE}/?view=calendar`);
+          await newPanel(); same(`n in ${mode}`, await kindShown(), "event");
+          await hit("n"); same(`n in the open panel, ${mode}`, (await words())?.[0], "n");
+          await tap('#eventDialog [name="description"]');
+          await evaluate(`(() => { const form = document.querySelector("#eventDialog form"); form.elements.title.value = ""; })()`); await shut();
+        }
+
+        // Monday 10 March 2031 holds one event, 10:00 to 11:00; the other days are empty.
+        const at = (hour) => `'${new Date(2031, 2, 10, hour).toISOString()}'`;
+        sql(`INSERT INTO events (uid, title, start_at, end_at, manual) VALUES ('new-${width}', 'Pris ${width}', ${at(10)}, ${at(11)}, 1)`);
+        const view = async (mode) => { await evaluate(`HelvyxUI.openAgendaDay("2031-03-10").then(() => HelvyxUI.setAgendaMode("${mode}"))`); await until(`document.querySelector(".agenda-${mode}")?.innerText.includes("Pris ${width}")`); await sleep(400); };
+        // The middle of an hour of the grid, once in view.
+        const hourAt = (hour) => evaluate(`(async () => { const grid = document.querySelector("[data-hours]"), main = document.querySelector(".app-main"); const y = () => grid.getBoundingClientRect().top + (${hour} - Number(grid.dataset.from) + 0.5) * 56; main.scrollTop += y() - innerHeight / 2; await new Promise((done) => setTimeout(done, 200)); return [innerWidth / 2, y()]; })()`);
+        const swipe = async ([x, y], dx, dy) => {
+          await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+          await finger("touchStart", [{ x, y }]);
+          for (let i = 1; i <= 6; i++) { await finger("touchMove", [{ x: x + dx * i / 6, y: y + dy * i / 6 }]); await sleep(20); }
+          await finger("touchEnd", []); await sleep(500);
+          await send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: 5 });
+        };
+        await view("day");
+        await pressAt(...await hourAt(15));
+        same("an empty hour", await when(), "event 2031-03-10 15:00 2031-03-10 16:00");
+        await shot(`create-panel-hour-${width}`);
+        if (await opened()) await write(`Heure ${width}`);
+        await sleep(600);
+        same("a title without an hour keeps it", await when(), "event 2031-03-10 15:00 2031-03-10 16:00");
+        if (await opened()) { await hit("Enter"); await until('!document.querySelector("#eventDialog[open]")'); }
+        await until(`document.querySelector("[data-hours]").innerText.includes("Heure ${width}")`).catch(() => faults.push("the new event is not in its hour"));
+        await pressAt(...await hourAt(10));
+        same("an event opens itself", await evaluate(`document.querySelector("#eventDialog[open] form")?.elements.title.value`), `Pris ${width}`);
+        await shut();
+        await swipe(await hourAt(13), 0, -120); same("a scroll opens nothing", await opened(), false); await shut();
+        await swipe(await hourAt(13), 90, 4); same("a slide opens nothing", await opened(), false); await shut();
+        // Words that wait come back at the hour that was picked, as an event.
+        await evaluate(`HelvyxUI.navigate("tasks")`); await sleep(600);
+        await newPanel(); await write(`Attend ${width} demain 9h`); await sleep(600); await shut();
+        await evaluate(`HelvyxUI.navigate("calendar")`); await until(`document.querySelector("[data-hours]")`); await sleep(400);
+        await pressAt(...await hourAt(17)); await sleep(600);
+        same("words that wait, at the hour picked", [(await words())?.[0], await when()], [`Attend ${width} demain 9h`, "event 2031-03-10 17:00 2031-03-10 18:00"]);
+        await tap("#eventDialog [data-empty]"); await sleep(600);
+        same("emptied, the hour stays", [(await words())?.[0], await when()], ["", "event 2031-03-10 17:00 2031-03-10 18:00"]);
+        await shut();
+
+        await view("week");
+        const tuesday = '[data-new-on="2031-03-11"]';
+        const free = (selector) => evaluate(`(async () => { const day = document.querySelector(${JSON.stringify(selector)}); if (!day) return [5, 5]; day.scrollIntoView({ block: "center", behavior: "instant" }); await new Promise((done) => setTimeout(done, 200)); const r = day.getBoundingClientRect(); return [r.right - 14, r.top + Math.min(r.height / 2, 120)]; })()`);
+        await pressAt(...await free(tuesday));
+        same("the empty part of a day", await when(), "event 2031-03-11 10:00 2031-03-11 11:00");
+        await shut();
+        await tap("#agenda-day-2 .agenda-day-num"); same("the title of a day", await opened(), false); await shut();
+        await tap("#agenda-day-1 .event-card-title");
+        same("an event of the week opens itself", await evaluate(`document.querySelector("#eventDialog[open] form")?.elements.title.value`), `Pris ${width}`);
+        await shut();
+        await swipe(await free(tuesday), 0, -120); same("a scroll of the week opens nothing", await opened(), false); await shut();
+        sql(`DELETE FROM events WHERE title IN ('Pris ${width}', 'Heure ${width}')`);
+        await evaluate(`localStorage.removeItem("helvyx-agenda-mode")`);
+        record(`create-panel-agenda-${width}`, { ok: !faults.length, faults });
+      });
       await send("Emulation.setTouchEmulationEnabled", { enabled: false });
     }
   }

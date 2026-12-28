@@ -323,7 +323,7 @@
       if (mode === "list" && !dayEvents.length && !dayTasks.length && !isToday) return "";
       const number = `<span class="agenda-day-num font-display text-[24px]/7 font-medium ${isToday ? "rounded-small bg-fill px-2 text-fill-ink" : ""}">${day.getDate()}</span>`;
       const name = `<span class="agenda-day-name type-meta text-ink2">${esc(mode === "week" ? weekday.slice(0, 3) : weekday)}${isToday ? "," : ""}</span>${isToday ? `<span class="type-meta text-ink2">${t("aujourd’hui")}</span>` : ""}`;
-      return `<section class="agenda-day grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-2 rounded-card p-2 ${mode === "week" ? "tablet:min-h-80" : ""} ${isToday ? "is-today bg-up" : "bg-card"}" id="agenda-day-${day.getDay() || 7}" aria-label="${esc(formatDay(day))}">
+      return `<section class="agenda-day grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-2 rounded-card p-2 ${mode === "week" ? "tablet:min-h-80" : ""} ${isToday ? "is-today bg-up" : "bg-card"}" id="agenda-day-${day.getDay() || 7}" ${mode === "week" ? `data-new-on="${isoDate(day)}"` : ""} aria-label="${esc(formatDay(day))}">
         <h2 class="agenda-day-head m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 px-0.5 pb-1">${number}${name}</h2>
         ${cards.join("")}
         ${!dayEvents.length && !dayTasks.length ? `<p class="${mode === "week" && !isToday ? "visually-hidden" : "m-0 px-1 type-meta text-ink2"}">${t("Rien de prévu.")}</p>` : ""}

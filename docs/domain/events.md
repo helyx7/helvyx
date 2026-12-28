@@ -60,6 +60,8 @@ Le titre d'un nouvel événement est lu comme celui d'une tâche ([tasks.md](tas
 - Ouvert depuis un élément, un événement passé ou la ligne rapide, il revient aussi quand on repart du même endroit.
 - Ces textes restent dans la page ouverte : la recharger ou changer d'utilisateur les efface.
 - Dans l'Agenda, « Nouveau » et la touche `n` l'ouvrent sur « Événement » ; ailleurs, sur « Tâche ». Un texte gardé revient avec son type.
+- Un clic sur une heure vide de Jour l'ouvre sur « Événement », ce jour, à cette heure, pour une heure. Semaine n'affiche pas
+  d'heures : la partie vide d'un jour donne ce jour, à 10:00. Un texte gardé prend le jour et l'heure cliqués.
 
 ## Chevauchement
 
