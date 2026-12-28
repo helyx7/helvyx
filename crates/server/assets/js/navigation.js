@@ -226,9 +226,11 @@
     // Drawing empties the page for a moment, and the browser scrolls it up: from there on it is not the user who scrolls.
     // The place is kept for the refresh that ends the drawing, if a newer one takes over.
     const drawing = new MutationObserver(() => {
-      drawing.disconnect();
       main.removeEventListener("scroll", follow);
       if (quiet) placeToFind ||= scrollTop;
+      if (document.querySelector("#pageView > .skeleton-shape")) return;
+      drawing.disconnect();
+      state.pageOpening = false; // the page is in place, even if its rows still come or a newer refresh takes over
     });
     if (main) drawing.observe(document.getElementById("pageView"), { childList: true });
     // The render replaces every row: remember which descriptions the user opened, and reopen them.
@@ -289,9 +291,9 @@
   function focusSignature(element) {
     const view = document.getElementById("pageView");
     if (!element || !view || !view.contains(element) || element === view) return null;
-    const row = element.closest("[data-source-id], [data-task-id], [data-event-id], section[id]");
+    const row = element.closest("[data-source-id], [data-task-id], [data-event-id], [data-past-event-id], section[id]");
     return {
-      row: row ? `[${row.dataset.sourceId ? "data-source-id" : row.dataset.taskId ? "data-task-id" : row.dataset.eventId ? "data-event-id" : "id"}="${row.dataset.sourceId || row.dataset.taskId || row.dataset.eventId || row.id}"]` : null,
+      row: row ? `[${row.dataset.sourceId ? "data-source-id" : row.dataset.taskId ? "data-task-id" : row.dataset.eventId ? "data-event-id" : row.dataset.pastEventId ? "data-past-event-id" : "id"}="${row.dataset.sourceId || row.dataset.taskId || row.dataset.eventId || row.dataset.pastEventId || row.id}"]` : null,
       tag: element.tagName,
       name: element.getAttribute("name"),
       handler: element.getAttribute("onchange") || element.getAttribute("onclick"),

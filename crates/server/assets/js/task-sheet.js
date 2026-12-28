@@ -195,6 +195,7 @@
     let unsaved = 0; // requests that the end of the page would stop
     const saveDue = ({ keepalive = false } = {}) => {
       typed = false;
+      notSaved = "";
       [dueDate, dueTime].forEach((field) => kept.set(field, field.value));
       if (!keepalive) unsaved += 1;
       patch(duePatch(dueDate.value, dueTime.value), { keepalive }).then((reason) => {
@@ -342,7 +343,7 @@
       }
       ids.forEach((id) => removing.delete(id));
       changed = true;
-      if (sheet.open) { paintChecklist(); status.textContent = t("Élément supprimé."); } else refresh();
+      if (sheet.open) { paintChecklist(); status.textContent = t("Élément supprimé."); } else refresh({ quiet: true });
     };
     const checklist = sheet.querySelector("#checklistItems");
     checklist?.addEventListener("change", (event) => {
@@ -438,6 +439,7 @@
     }));
     sheet.addEventListener("close", async () => {
       settleDue();
+      if (notSaved && !toastState?.action) toast(notSaved); // never in the place of an "Annuler"
       await saving;
       window.removeEventListener("pagehide", gone);
       document.removeEventListener("visibilitychange", hidden);

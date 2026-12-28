@@ -467,6 +467,41 @@ try {
     await page.press("Tab");
     await until(() => js("window.draws > 0"), 5000);
     await sleep(300);
+    // An item removed in a sheet is sent when its bar closes: the page is not drawn under the words typed since.
+    const listed = await add("With a list");
+    await api(`/api/tasks/${listed}/checklist`, "POST", { text: "one" });
+    await js(`HelvyxUI.openTaskDetail(${listed})`);
+    await click("#taskSheet [data-check-remove]");
+    await page.press("Escape");
+    await wait("the sheet closed", `!document.querySelector("#taskSheet[open]")`);
+    await sleep(1500);
+    await click("#taskSearch");
+    await page.type("n");
+    await js(`(() => { window.draws = 0; document.querySelector("#helvyxToast .toast-close").click(); })()`);
+    await until(async () => !(await read(listed)).checklist.length, 4000);
+    await sleep(1300);
+    await page.type("s");
+    const removed = await field("#taskSearch");
+    check("Tasks: the words stay when a removed item is sent", removed.join() === "Soonns,true,0,0", removed);
+    await js(`document.activeElement.blur()`);
+    await until(() => js("window.draws > 0"), 5000);
+    await sleep(300);
+    // A sync that starts while the rows of a page just opened still come.
+    await js(`HelvyxUI.navigate("today")`);
+    await wait("Today", `${view} === "today" && Boolean(document.querySelector("#quickLine"))`);
+    await js(`(() => { window.calm = null; new MutationObserver((_, seen) => { if (!document.querySelector("#taskSearch")) return; seen.disconnect(); window.calm = false; HelvyxUI.refresh({ quiet: true }).then(() => { window.calm = true; }); }).observe(document.getElementById("pageView"), { childList: true }); HelvyxUI.navigate("tasks"); })()`);
+    await wait("the sync", "window.calm === false");
+    await click("#taskSearch");
+    await page.press("End");
+    await page.type("a");
+    await calm();
+    await page.type("b");
+    const opened = await field("#taskSearch");
+    check("Tasks: the words typed in a page just opened stay", opened[0].endsWith("ab") && opened[1], opened);
+    await js(`(() => { const search = document.querySelector("#taskSearch"); search.value = ""; search.dispatchEvent(new Event("input", { bubbles: true })); search.blur(); window.draws = 0; })()`);
+    await until(() => js("window.draws > 0"), 5000);
+    await sleep(300);
+    await js("window.decisions = 0");
     await sync();
     await click("#taskInspector [onclick*=toggleReschedule]");
     await typeDate();
@@ -493,6 +528,14 @@ try {
     check("Agenda: nothing is drawn under a date being typed", date.join() === `${year}-01-22,true,0,0`, date);
     await page.press("Escape");
     check("Agenda: the refresh comes when the sheet is closed", await until(() => js("window.draws > 0"), 6000), await js("window.draws"));
+
+    // A click of the mouse on Archive leaves the focus away from the other events (Firefox kept it on the pressed button).
+    await open(1440, 900, "today");
+    const clicked = await js(`[...document.querySelectorAll("[data-past-event-id]")].at(-1).dataset.pastEventId`);
+    await click(`[data-past-event-id="${clicked}"] button[onclick*=archive]`);
+    await wait("the event gone", `!document.querySelector('[data-past-event-id="${clicked}"]')`);
+    await sleep(400);
+    check("a click of the mouse on Archive leads to no other event", !(await focused()).includes("decideEvent"), await focused());
 
     // The user is on another page when the answer to a decision comes: no focus waits for the next drawing of Today.
     await open(1440, 900, "today");
@@ -555,6 +598,8 @@ try {
     await page.press("Escape");
     await closed();
     await sleep(500);
+    const said = await js(`document.querySelector("#helvyxToast.is-visible .toast-msg")?.textContent`);
+    check("and a message says so", /not complete/.test(said), said);
     check("closed in the middle of the year: the old date stays", await due(id) === before && await sent() === 0, [await due(id), before, await js(`window.sent`)]);
 
     [id, before] = await sheet("Back in place");
