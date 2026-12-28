@@ -1739,18 +1739,27 @@ try {
         same("an event opens itself", await evaluate(`document.querySelector("#eventDialog[open] form")?.elements.title.value`), `Pris ${width}`);
         await shut();
         // A double click opens one panel and leaves it open, whether the server answers at once or late.
-        const twice = async (x, y) => {
-          if (phone) for (let i = 0; i < 2; i++) { await finger("touchStart", [{ x, y }]); await finger("touchEnd", []); }
-          else for (const clickCount of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount });
+        const twice = async (x, y, gap) => {
+          for (const clickCount of [1, 2]) {
+            if (phone) { await finger("touchStart", [{ x, y }]); await finger("touchEnd", []); }
+            else for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount });
+            if (clickCount === 1) await sleep(gap);
+          }
         };
-        for (const wait of [0, 1200]) {
+        for (const [wait, gap] of [[0, 0], [0, 200], [1200, 0], [1200, 200]]) {
           await evaluate(`(() => { window.realFetch ||= fetch; window.fetch = async (url, options) => { if (url === "/api/notifications/settings") await new Promise((done) => setTimeout(done, ${wait})); return realFetch(url, options); }; window.panels = 0; window.counting = new MutationObserver((changes) => { panels += changes.flatMap((change) => [...change.addedNodes]).filter((node) => node.id === "eventDialog").length; }); counting.observe(document.body, { childList: true }); })()`);
-          await twice(...await hourAt(13)); await sleep(wait * 2 + 800);
-          same(`a double click, answer after ${wait} ms`, [await evaluate("panels"), await when()], [1, "event 2031-03-10 13:00 2031-03-10 14:00"]);
+          await twice(...await hourAt(13), gap); await sleep(wait * 2 + 800);
+          same(`a double click in ${gap} ms, answer after ${wait} ms`, [await evaluate("panels"), await when()], [1, "event 2031-03-10 13:00 2031-03-10 14:00"]);
           await shut();
-          same(`closed at once, answer after ${wait} ms`, await opened(), false);
+          same(`closed by one Escape, ${gap} ms, answer after ${wait} ms`, await opened(), false);
           await evaluate("counting.disconnect(); window.fetch = realFetch");
         }
+        // The second click falls beside the panel that the first one opened.
+        const edge = await evaluate(`(async () => { const grid = document.querySelector("[data-hours]"), main = document.querySelector(".app-main"); const top = main.getBoundingClientRect().top; main.scrollTop += grid.getBoundingClientRect().top + (13.5 - Number(grid.dataset.from)) * 56 - top - 40; await new Promise((done) => setTimeout(done, 200)); const r = grid.getBoundingClientRect(); return [r.left + 20, r.top + (13.5 - Number(grid.dataset.from)) * 56]; })()`);
+        await twice(...edge, 300); await sleep(800);
+        const beside = await evaluate(`(() => { const r = document.querySelector("#eventDialog")?.getBoundingClientRect(); return r && (${edge[0]} < r.left || ${edge[1]} < r.top); })()`);
+        same("a double click beside the panel leaves it open", [await when(), phone || beside], ["event 2031-03-10 13:00 2031-03-10 14:00", true]);
+        await shut();
         await swipe(await hourAt(13), 0, -120); same("a scroll opens nothing", await opened(), false); await shut();
         await swipe(await hourAt(13), 90, 4); same("a slide opens nothing", await opened(), false); await shut();
         // Words that wait come back at the hour that was picked, as an event.

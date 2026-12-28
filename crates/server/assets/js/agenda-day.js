@@ -103,9 +103,9 @@
 
   // An empty hour of Jour, or the empty part of a day in Semaine (which shows no hours), starts an event there.
   // The browser sends no click for a scroll or a slide of the finger. By keyboard: "n".
-  document.addEventListener("click", ({ target, clientY }) => {
+  document.addEventListener("click", ({ target, clientY, detail }) => {
     const place = target.closest?.("#pageView :is([data-hours], [data-new-on])");
-    if (!place || target.closest("li, h2 > *, .event-card, .agenda-task")) return;
+    if (!place || detail > 1 || target.closest("li, h2 > *, .event-card, .agenda-task")) return;
     const { hours, from, newOn } = place.dataset;
     const hour = Number(from) + Math.floor((clientY - place.getBoundingClientRect().top) / HOUR);
     openEditor({ at: hours ? { date: hours, time: `${String(hour).padStart(2, "0")}:00` } : { date: newOn } });

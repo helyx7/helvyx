@@ -97,7 +97,13 @@
 
   // `kind` is the type shown first when creating; `seed` fills a new task (title, due_at, category, item_id, decide_event), `typed` when its title was typed by hand; `saved` runs once it is created.
   // `at`: { date, time } picked in the Agenda, for an event of one hour; without a time, the usual one. `fresh`: no kept panel.
-  async function openEditor({ id = null, kind = "event", seed = {}, at = null, fresh = false } = {}) {
+  // One opening at a time: a second click while the server answers opens nothing more.
+  let opening = null;
+  function openEditor(asked) {
+    return opening ||= openPanel(asked).finally(() => { opening = null; });
+  }
+
+  async function openPanel({ id = null, kind = "event", seed = {}, at = null, fresh = false } = {}) {
     if (keptFor !== state.user?.username) { keptPanels.clear(); keptFor = state.user?.username; }
     const tied = Boolean(seed.item_id || seed.decide_event);
     // The title, date and category of an item or a past event may change while the words wait.
@@ -215,6 +221,8 @@
         ${editorDanger(event ? `${editable ? "" : `<button type="button" class="task-dismiss" data-event-hide>${event.hidden ? t("Ne plus masquer") : t("Masquer")}<small>${t("Reste dans la source, caché dans Helvyx.")}</small></button>`}
           ${editable ? `<button type="button" class="source-remove" data-event-delete>${t("Mettre à la corbeille")}<small>${t("Restaurable pendant 30 jours.")}</small></button>` : ""}` : "")}`,
     });
+    // The end of the double click that opened the panel, beside it, does not close it.
+    if (creating) dialog.addEventListener("click", (click) => { if (click.target === dialog && click.detail > 1) click.stopImmediatePropagation(); }, true);
     const form = dialog.querySelector("form");
     const errorBox = form.querySelector("#editorError");
     // An error is said where the user looks, also when the form is longer than the screen.
