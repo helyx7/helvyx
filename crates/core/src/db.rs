@@ -2,9 +2,9 @@ use crate::config::Config;
 use crate::lang::tr;
 use anyhow::{Context, Result, bail};
 use chrono_tz::Tz;
-use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{AssertSqlSafe, PgPool};
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -259,6 +259,7 @@ mod tests {
     use super::*;
     use crate::lang::{Lang, with_lang};
     use crate::stamp::Stamp;
+    use sqlx::AssertSqlSafe;
 
     async fn category_names(pool: &PgPool) -> Vec<String> {
         sqlx::query_scalar("SELECT name FROM categories ORDER BY sort")
@@ -399,7 +400,10 @@ mod tests {
         for trigrams in [true, false] {
             let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
             for migration in MIGRATOR.iter().filter(|m| m.version < 5) {
-                sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+                sqlx::raw_sql(migration.sql.clone())
+                    .execute(&pool)
+                    .await
+                    .unwrap();
             }
             sqlx::raw_sql(
                 r#"INSERT INTO events (uid, title, start_at, end_at) VALUES
@@ -415,18 +419,24 @@ mod tests {
             .await
             .unwrap();
             let text = async |sql: &str| -> Vec<String> {
-                sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap()
+                sqlx::query_scalar(AssertSqlSafe(sql))
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
             };
             let all = "SELECT to_jsonb(e)::text FROM events e UNION ALL SELECT to_jsonb(t)::text FROM tasks t
                        UNION ALL SELECT to_jsonb(n)::text FROM notes n ORDER BY 1";
             let before = text(all).await;
             assert_eq!(before.len(), 8);
             let migration = MIGRATOR.iter().find(|m| m.version == 5).unwrap();
-            let mut sql = migration.sql.to_string();
+            let mut sql = migration.sql.as_str().to_string();
             if !trigrams {
                 sql = sql.replace("EXISTS pg_trgm", "EXISTS pg_trgm_absent");
             }
-            sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+            sqlx::raw_sql(AssertSqlSafe(sql))
+                .execute(&pool)
+                .await
+                .unwrap();
             assert_eq!(text(all).await, before);
 
             let overlap = async |from: &str, to: &str| {
@@ -483,13 +493,17 @@ mod tests {
             let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
             for migration in MIGRATOR.iter().filter(|m| m.version < 6) {
                 let sql = if trigrams {
-                    migration.sql.to_string()
+                    migration.sql.as_str().to_string()
                 } else {
                     migration
                         .sql
+                        .as_str()
                         .replace("EXISTS pg_trgm", "EXISTS pg_trgm_absent")
                 };
-                sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+                sqlx::raw_sql(AssertSqlSafe(sql))
+                    .execute(&pool)
+                    .await
+                    .unwrap();
             }
             // The longest vectors: every word once, in letters of 1 and 3 bytes.
             sqlx::raw_sql(
@@ -504,7 +518,10 @@ mod tests {
             .await
             .unwrap();
             let text = async |sql: &str| -> Vec<String> {
-                sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap()
+                sqlx::query_scalar(AssertSqlSafe(sql))
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
             };
             let all = "SELECT md5((to_jsonb(n) - 'search')::text) FROM notes n
                        UNION ALL SELECT md5((to_jsonb(t) - 'search')::text) FROM tasks t
@@ -512,7 +529,10 @@ mod tests {
             let before = text(all).await;
             assert_eq!(before.len(), 6);
             let migration = MIGRATOR.iter().find(|m| m.version == 6).unwrap();
-            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+            sqlx::raw_sql(migration.sql.clone())
+                .execute(&pool)
+                .await
+                .unwrap();
             assert_eq!(text(all).await, before);
 
             let found = "SELECT title FROM notes WHERE search @@ search_query('reseau')";
@@ -533,7 +553,10 @@ mod tests {
     async fn event_span_migration_keeps_old_data() {
         let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
         for migration in MIGRATOR.iter().filter(|m| m.version < 7) {
-            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+            sqlx::raw_sql(migration.sql.clone())
+                .execute(&pool)
+                .await
+                .unwrap();
         }
         sqlx::raw_sql(
             "INSERT INTO events (uid, title, start_at, end_at) VALUES
@@ -546,7 +569,10 @@ mod tests {
         .await
         .unwrap();
         let text = async |sql: &str| -> Vec<String> {
-            sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap()
+            sqlx::query_scalar(AssertSqlSafe(sql))
+                .fetch_all(&pool)
+                .await
+                .unwrap()
         };
         let all = "SELECT (to_jsonb(e) - 'span')::text FROM events e ORDER BY id";
         let before = text(all).await;
@@ -555,7 +581,10 @@ mod tests {
             .iter()
             .find(|m| m.version == 7)
             .expect("migration 0007");
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
         assert_eq!(text(all).await, before);
 
         let at = async |from: &str, to: &str| {
@@ -588,7 +617,10 @@ mod tests {
     async fn checks_and_fks_migration_cleans_and_enforces() {
         let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
         for migration in MIGRATOR.iter().filter(|m| m.version < 8) {
-            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+            sqlx::raw_sql(migration.sql.clone())
+                .execute(&pool)
+                .await
+                .unwrap();
         }
         sqlx::raw_sql(
             "INSERT INTO items (id, external_id, title, status, priority)
@@ -611,7 +643,10 @@ mod tests {
             .iter()
             .find(|m| m.version == 8)
             .expect("migration 0008");
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
 
         let item: (String, i64) = sqlx::query_as("SELECT status, priority FROM items WHERE id = 1")
             .fetch_one(&pool)
@@ -774,8 +809,11 @@ mod tests {
                 false => sql.replace("EXISTS pg_trgm", "EXISTS pg_trgm_absent"),
             };
             for migration in MIGRATOR.iter().filter(|m| m.version < 10) {
-                let sql = sql_of(&migration.sql);
-                sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+                let sql = sql_of(migration.sql.as_str());
+                sqlx::raw_sql(AssertSqlSafe(sql))
+                    .execute(&pool)
+                    .await
+                    .unwrap();
             }
             // The longest vector: every word once.
             sqlx::raw_sql(
@@ -793,7 +831,10 @@ mod tests {
             .await
             .unwrap();
             let text = async |sql: &str| -> Vec<String> {
-                sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap()
+                sqlx::query_scalar(AssertSqlSafe(sql))
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
             };
             let all = "SELECT (to_jsonb(e) - 'search')::text FROM events e
                        UNION ALL SELECT (to_jsonb(t) - 'search')::text FROM tasks t
@@ -805,7 +846,10 @@ mod tests {
                 .iter()
                 .find(|m| m.version == 10)
                 .expect("migration 0010");
-            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+            sqlx::raw_sql(migration.sql.clone())
+                .execute(&pool)
+                .await
+                .unwrap();
             assert_eq!(text(all).await, before);
 
             for (table, word, title) in [
@@ -866,7 +910,10 @@ mod tests {
         .await
         .unwrap();
         let text = async |sql: &str| -> Vec<String> {
-            sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap()
+            sqlx::query_scalar(AssertSqlSafe(sql))
+                .fetch_all(&pool)
+                .await
+                .unwrap()
         };
         let rows = |event_flags: &str, task_flags: &str| {
             format!(
@@ -900,10 +947,10 @@ mod tests {
         .unwrap();
 
         let migration = MIGRATOR.iter().find(|m| m.version == 18).unwrap();
-        sqlx::raw_sql(&format!(
+        sqlx::raw_sql(AssertSqlSafe(format!(
             "BEGIN; SET LOCAL search_path = ''; {} COMMIT;",
-            migration.sql
-        ))
+            migration.sql.as_str()
+        )))
         .execute(&pool)
         .await
         .unwrap();

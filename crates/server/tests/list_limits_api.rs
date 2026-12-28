@@ -5,6 +5,7 @@ use axum::http::{Request, StatusCode, header};
 use helvyx_core::{auth, config::Config};
 use helvyx_server::{build_state, router};
 use serde_json::Value;
+use sqlx::AssertSqlSafe;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -42,7 +43,10 @@ impl App {
             .await
             .unwrap();
         let token = auth::create_agent_token(&state.pool).await.unwrap();
-        sqlx::raw_sql(seed).execute(&state.pool).await.unwrap();
+        sqlx::raw_sql(AssertSqlSafe(seed))
+            .execute(&state.pool)
+            .await
+            .unwrap();
         App {
             dir,
             pool: state.pool.clone(),
@@ -207,7 +211,7 @@ async fn measure_long_task_lists() {
     // Every task has a 200-character description, 1 in 2 comes from a source, 1 in 5 has 3 checklist lines.
     let app = App::new("INSERT INTO sources (id, kind, name) VALUES (1, 'vault', 'Vault');").await;
     for (from, to) in [(1, 1000), (1001, 5000)] {
-        sqlx::raw_sql(&format!(
+        sqlx::raw_sql(AssertSqlSafe(format!(
             "INSERT INTO items (id, source_id, external_id, kind, title)
              SELECT i, 1, 'e' || i, 'task', 'Task ' || i FROM generate_series({from}, {to}) i WHERE i % 2 = 0;
              INSERT INTO tasks (id, item_id, title, description, due_at, labels)
@@ -216,7 +220,7 @@ async fn measure_long_task_lists() {
              INSERT INTO task_checklist (task_id, text, position)
              SELECT i, 'Step ' || p, p FROM generate_series({from}, {to}) i, generate_series(1, 3) p WHERE i % 5 = 0;
              ANALYZE;"
-        ))
+        )))
         .execute(&app.pool)
         .await
         .unwrap();

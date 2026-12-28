@@ -18,7 +18,7 @@ use helvyx_core::notifications::{
 use helvyx_core::recurrence::{Series, Stored};
 use helvyx_core::stamp::Stamp;
 use helvyx_notify::{Action, Delivery, Notice, Notifier, local_to_utc, public_text};
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 
 /// Failed sends are retried this many times in total, then marked `failed`.
 const MAX_ATTEMPTS: i64 = 3;
@@ -132,16 +132,16 @@ async fn drop_outdated(pool: &PgPool) -> Result<()> {
     let mut tx = pool.begin().await?;
     // The tasks to give a time back to, before their pushes: the order of a snooze. The next statement then
     // sees what the user has just saved, a cancelled reminder too.
-    let locked: Vec<i64> = sqlx::query_scalar(&format!(
+    let locked: Vec<i64> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT id FROM tasks WHERE id IN (
              SELECT task_id FROM notifications n
              WHERE status = 'pending' AND dedupe_key LIKE 'task:%:remind:%' AND NOT ({still_true}))
          ORDER BY id FOR NO KEY UPDATE"
-    ))
+    )))
     .fetch_all(&mut *tx)
     .await?;
     // A « Me rappeler » outdated since then waits for the next call: its task is not locked.
-    sqlx::query(&format!(
+    sqlx::query(AssertSqlSafe(format!(
         "WITH outdated AS MATERIALIZED (
              SELECT id, task_id, dedupe_key FROM notifications n
              WHERE status = 'pending' AND dedupe_key NOT LIKE 'event:%:again%' AND NOT ({still_true})
@@ -153,7 +153,7 @@ async fn drop_outdated(pool: &PgPool) -> Result<()> {
                AND t.status IN ('open', 'late') AND t.trashed_at IS NULL AND NOT t.purged)
          DELETE FROM notifications
          WHERE status = 'pending' AND id IN (SELECT id FROM outdated)"
-    ))
+    )))
     .bind(&locked)
     .execute(&mut *tx)
     .await?;
@@ -526,12 +526,12 @@ pub async fn enqueue_due_reminders_at(
     let mut created = 0usize;
     let shown_sql = task_shown();
     let snoozed: Vec<SnoozedRow> = sqlx::query_as(
-        &format!(
+        AssertSqlSafe(format!(
             "SELECT id, item_id, title, due_at, remind_at, {TASK_DESCRIPTION_SQL}, due_all_day, xmin::text, {shown_sql} FROM tasks
              WHERE status IN ('open', 'late') AND remind_at IS NOT NULL AND trashed_at IS NULL AND NOT purged
                AND remind_at <= $1
              ORDER BY remind_at LIMIT 100"
-        ),
+        )),
     )
     .bind(now)
     .fetch_all(pool)
@@ -549,7 +549,7 @@ pub async fn enqueue_due_reminders_at(
             .map(|due| due.with_timezone(&tz).format(format).to_string())
             .unwrap_or_else(|| tr("no due date", "sans échéance").into());
         // Cleared and queued together, if the task is still the one read above (`xmin`).
-        let result = sqlx::query(&format!(
+        let result = sqlx::query(AssertSqlSafe(format!(
             "WITH task AS (
                  UPDATE tasks SET remind_at = NULL
                  WHERE id = $2 AND xmin::text = $7 AND {ITEM_LOCKED_SQL} RETURNING id)
@@ -557,7 +557,7 @@ pub async fn enqueue_due_reminders_at(
              (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status, actions)
              SELECT $1, id, 'reminder', $3, $4, 'ntfy', 4, 'alarm_clock', $5, $6, 'pending', $8 FROM task
              ON CONFLICT DO NOTHING"
-        ))
+        )))
         .bind(item_id)
         .bind(task_id)
         .bind(tr!("Reminder: {title}", "Rappel : {title}"))
@@ -579,13 +579,13 @@ pub async fn enqueue_due_reminders_at(
         return Ok(created);
     }
 
-    let rows: Vec<DueRow> = sqlx::query_as(&format!(
+    let rows: Vec<DueRow> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT id, item_id, title, due_at, {TASK_DESCRIPTION_SQL}, due_all_day, xmin::text, {shown_sql} FROM tasks
              WHERE status = 'open' AND due_at IS NOT NULL AND trashed_at IS NULL AND NOT purged
                AND due_at >= $1
                AND due_at <= $2
              ORDER BY due_at"
-    ))
+    )))
     .bind(now - Duration::days(OVERDUE_LOOKBACK_DAYS))
     .bind(now + Duration::days(horizon + 2))
     .fetch_all(pool)
@@ -602,13 +602,13 @@ pub async fn enqueue_due_reminders_at(
             } else {
                 tr("%-d %b at %H:%M", "%d.%m à %H:%M")
             });
-            let result = sqlx::query(&format!(
+            let result = sqlx::query(AssertSqlSafe(format!(
                 "INSERT INTO notifications
                  (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status, actions)
                  SELECT $1, id, 'overdue', $3, $4, 'ntfy', 5, 'rotating_light', $5, $6, 'pending', $8
                  FROM tasks WHERE id = $2 AND xmin::text = $7 AND {ITEM_LOCKED_SQL} FOR SHARE
                  ON CONFLICT DO NOTHING"
-            ))
+            )))
             .bind(item_id)
             .bind(task_id)
             .bind(tr!("Overdue: {title}", "En retard : {title}"))
@@ -640,13 +640,13 @@ pub async fn enqueue_due_reminders_at(
             } else {
                 lead.to_string()
             };
-            let result = sqlx::query(&format!(
+            let result = sqlx::query(AssertSqlSafe(format!(
                 "INSERT INTO notifications
                  (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status, expires_at, actions)
                  SELECT $1, id, 'reminder', $3, $4, 'ntfy', 4, 'alarm_clock', $5, $6, 'pending', due_at, $8
                  FROM tasks WHERE id = $2 AND xmin::text = $7 AND {ITEM_LOCKED_SQL} FOR SHARE
                  ON CONFLICT DO NOTHING"
-            ))
+            )))
             .bind(item_id)
             .bind(task_id)
             .bind(format!("{} · {}", due_local.format("%H:%M"), public_text(&title, 200)))
@@ -669,13 +669,13 @@ pub async fn enqueue_due_reminders_at(
         }
         let (title, body, priority, tag) = reminder_text(&title, days, due_local, due_all_day);
         let body = with_description(body, description.as_deref());
-        let result = sqlx::query(&format!(
+        let result = sqlx::query(AssertSqlSafe(format!(
             "INSERT INTO notifications
              (item_id, task_id, kind, title, body, channel, priority, tags, click, dedupe_key, status, actions)
              SELECT $1, id, 'reminder', $3, $4, 'ntfy', $5, $6, $7, $8, 'pending', $10
              FROM tasks WHERE id = $2 AND xmin::text = $9 AND {ITEM_LOCKED_SQL} FOR SHARE
              ON CONFLICT DO NOTHING"
-        ))
+        )))
         .bind(item_id)
         .bind(task_id)
         .bind(title)
@@ -1314,10 +1314,10 @@ pub async fn dispatch_notifications(
     let mut failed = 0usize;
     for row in rows {
         // The words come back from the claim: those are the ones it has just checked.
-        let claimed: Option<(String, Option<String>)> = sqlx::query_as(&format!(
+        let claimed: Option<(String, Option<String>)> = sqlx::query_as(AssertSqlSafe(format!(
             "UPDATE notifications AS n SET status = 'sending', attempts = attempts + 1
              WHERE id = $1 AND status = 'pending' AND {still_true} RETURNING title, body"
-        ))
+        )))
         .bind(row.id)
         .fetch_optional(pool)
         .await?;
@@ -1582,14 +1582,14 @@ pub async fn enqueue_event_reminders_at(
     }
     // The all-day reminder hour is a setting (default 07:00).
     let morning = settings.morning_hour.clamp(0, 23) as u32;
-    let rows: Vec<EventReminderRow> = sqlx::query_as(&format!(
+    let rows: Vec<EventReminderRow> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT e.id, e.uid, e.item_id, e.title, e.start_at, e.location, e.rrule, e.rrule_tz, e.all_day,
                 coalesce(e.reminders, CASE WHEN e.reminder_minutes IS NOT NULL THEN ARRAY[e.reminder_minutes] END) AS reminders,
                 {EVENT_DESCRIPTION_SQL} AS description, e.rdates, e.exdates, e.xmin::text AS version, {} AS shown
          FROM events e
          WHERE NOT e.hidden AND e.trashed_at IS NULL AND NOT e.archived AND (e.rrule IS NOT NULL OR e.rdates IS NOT NULL OR e.start_at > $1 - interval '1 day')",
         event_shown()
-    ))
+    )))
     .bind(now)
     .fetch_all(pool)
     .await?;
@@ -1675,7 +1675,7 @@ pub async fn enqueue_event_reminders_at(
             let occ_key = occ.to_rfc3339();
             // Servers before the merge keyed pushes `event:<uid>:<start>`.
             let legacy_key = format!("event:{}:{}", row.uid, start.to_rfc3339());
-            let result = sqlx::query(&format!(
+            let result = sqlx::query(AssertSqlSafe(format!(
                 "INSERT INTO notifications
                  (item_id, event_id, kind, title, body, channel, priority, tags, click, dedupe_key, status, expires_at, occurrence_start, actions)
                  SELECT $1, e.id, 'event', $3, $4, 'ntfy', 4, 'calendar', $5, $6, 'pending', $7, $9, $11
@@ -1685,7 +1685,7 @@ pub async fn enqueue_event_reminders_at(
                                    WHERE event_id = $2 AND occurrence_start = $9)
                  FOR SHARE OF e
                  ON CONFLICT DO NOTHING"
-            ))
+            )))
             .bind(row.item_id)
             .bind(row.id)
             .bind(title)
@@ -2103,13 +2103,13 @@ mod tests {
 
     /// A task and an event of a source, at local noon: due today, starting in 5 minutes.
     async fn one_task_one_event(pool: &PgPool, now: DateTime<Utc>) {
-        sqlx::raw_sql(&format!(
+        sqlx::raw_sql(AssertSqlSafe(format!(
             "INSERT INTO sources (id, kind, name) VALUES (1, 'ics', 'S');
              INSERT INTO items (id, source_id, external_id, kind, title) VALUES (1, 1, 'a', 'event', 'I');
              INSERT INTO tasks (item_id, title, due_at) VALUES (1, 'Devoir', '{0}'::timestamptz + interval '3 hours');
              INSERT INTO events (item_id, uid, title, start_at) VALUES (1, 'e', 'Cours', '{0}'::timestamptz + interval '5 minutes');",
             now.to_rfc3339()
-        ))
+        )))
         .execute(pool)
         .await
         .unwrap();
@@ -3590,28 +3590,36 @@ mod tests {
             .await
             .unwrap();
         for migration in MIGRATOR.iter().filter(|m| m.version < 18) {
-            sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+            sqlx::raw_sql(migration.sql.clone())
+                .execute(&pool)
+                .await
+                .unwrap();
         }
         // As the version before 0018 wrote them: the flag without a cast.
         let old = |shown: String| shown.replace("::int", "");
-        sqlx::raw_sql(&format!(
+        sqlx::raw_sql(AssertSqlSafe(format!(
             "INSERT INTO tasks (id, title, due_at, due_all_day) VALUES (1, 'T', '2027-01-05T22:59Z', 1), (2, 'U', '2027-01-05T09:00Z', 0);
              INSERT INTO events (id, uid, title, start_at, all_day) VALUES (1, 'a', 'E', '2027-01-04T23:00Z', 1), (2, 'b', 'F', '2027-01-05T09:00Z', 0);
              INSERT INTO notifications (task_id, title, dedupe_key, actions) SELECT id, title, 'task:' || id, {} FROM tasks;
              INSERT INTO notifications (event_id, title, dedupe_key, actions) SELECT id, title, 'event:' || id, {} FROM events e;",
             old(task_shown()),
             old(event_shown()),
-        ))
+        )))
         .execute(&pool)
         .await
         .unwrap();
         let migration = MIGRATOR.iter().find(|m| m.version == 18).unwrap();
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
-        let still: Vec<bool> =
-            sqlx::query_scalar(&format!("SELECT {} FROM notifications n", still_true()))
-                .fetch_all(&pool)
-                .await
-                .unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let still: Vec<bool> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT {} FROM notifications n",
+            still_true()
+        )))
+        .fetch_all(&pool)
+        .await
+        .unwrap();
         assert_eq!(still, [true; 4]);
     }
 

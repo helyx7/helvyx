@@ -10,7 +10,7 @@ use anyhow::{Result, anyhow};
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
 use serde::Serialize;
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 
 use crate::recurrence::{Series, Stored, to_utc};
 
@@ -572,7 +572,10 @@ mod tests {
     }
 
     async fn sql(pool: &PgPool, query: &str) {
-        sqlx::raw_sql(query).execute(pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(query))
+            .execute(pool)
+            .await
+            .unwrap();
     }
 
     /// The fixed data set. Its figures are counted by hand, here and nowhere else.

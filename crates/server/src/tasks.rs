@@ -14,7 +14,7 @@ use helvyx_core::stamp::Stamp;
 use helvyx_core::task::{TaskAction, TaskRefusal, TaskStatus, transition};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
-use sqlx::{PgPool, Postgres, QueryBuilder};
+use sqlx::{AssertSqlSafe, PgPool, Postgres, QueryBuilder};
 
 /// Distinguish "absent" (None) from "null" (Some(None)) in a PATCH body.
 pub(crate) fn nullable<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
@@ -199,7 +199,7 @@ async fn origins(pool: &PgPool, tasks: &[Task]) -> Result<Vec<Origin>, sqlx::Err
 }
 
 pub async fn load(pool: &PgPool, tz: Tz, id: i64) -> Result<TaskView, AppError> {
-    let task: Task = sqlx::query_as(&format!("{TASK_SELECT} WHERE id = $1"))
+    let task: Task = sqlx::query_as(AssertSqlSafe(format!("{TASK_SELECT} WHERE id = $1")))
         .bind(id)
         .fetch_optional(pool)
         .await?
@@ -550,11 +550,7 @@ pub(crate) fn search_sql(param: &str, search: &str, columns: &[&str]) -> String 
 /// Rows with `text` as written anywhere in one of `columns`. Words alone also find the rows that have every
 /// one of them (start of a word, French or English stem, column `search`), whatever is between them; « 100% » or
 /// « doc-12 » stay literal.
-pub(crate) fn push_search<'a>(
-    qb: &mut QueryBuilder<'a, Postgres>,
-    text: &'a str,
-    columns: &[&str],
-) {
+pub(crate) fn push_search<'a>(qb: &mut QueryBuilder<Postgres>, text: &'a str, columns: &[&str]) {
     qb.push(" AND (false");
     if separate_words(text) {
         // In a subquery, search_query runs once. Written directly, it runs again for every row.
@@ -574,7 +570,7 @@ pub(crate) fn push_search<'a>(
 
 /// First sort key of a search: the best match. A row found by a part of a word only has rank 0.
 /// Nothing for a text with a sign: the usual order stays.
-pub(crate) fn push_rank<'a>(qb: &mut QueryBuilder<'a, Postgres>, text: &'a str) {
+pub(crate) fn push_rank<'a>(qb: &mut QueryBuilder<Postgres>, text: &'a str) {
     if separate_words(text) {
         qb.push("ts_rank(search, (SELECT search_query(")
             .push_bind(text)
@@ -600,7 +596,7 @@ pub(crate) fn total_count(total: i64) -> [(&'static str, String); 1] {
 
 /// The `WHERE` of the list: the same for the count and for the page.
 fn push_filters<'a>(
-    qb: &mut QueryBuilder<'a, Postgres>,
+    qb: &mut QueryBuilder<Postgres>,
     q: &'a TaskQuery,
     windows: RecentWindows,
 ) -> Result<(), AppError> {

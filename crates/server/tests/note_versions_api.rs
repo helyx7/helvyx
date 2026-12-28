@@ -5,8 +5,8 @@ use axum::http::{Request, StatusCode, header};
 use helvyx_core::{auth, config::Config, db::MIGRATOR, testdb, trash};
 use helvyx_server::{AppState, build_state, router};
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use sqlx::migrate::Migrator;
+use sqlx::{AssertSqlSafe, PgPool};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
@@ -144,7 +144,7 @@ impl App {
     }
 
     async fn scalar(&self, sql: &str) -> i64 {
-        sqlx::query_scalar(sql)
+        sqlx::query_scalar(AssertSqlSafe(sql))
             .fetch_one(self.pool())
             .await
             .unwrap()
@@ -329,10 +329,10 @@ async fn links_to_something_removed_are_dropped() {
             .await;
         app.delete(id).await;
     }
-    sqlx::raw_sql(&format!(
+    sqlx::raw_sql(AssertSqlSafe(format!(
         "DELETE FROM events WHERE id = {gone}; UPDATE events SET purged = true WHERE id = {tombstone};
          DELETE FROM documents"
-    ))
+    )))
     .execute(app.pool())
     .await
     .unwrap();
@@ -438,7 +438,10 @@ async fn restored_text_survives(fill: &str, was_deleted: bool, drop_newest: bool
     let app = App::new().await;
     let (id, _) = app.note(json!({"title": "T", "body_md": "precious"})).await;
     app.write(id, "two").await;
-    sqlx::raw_sql(fill).execute(app.pool()).await.unwrap();
+    sqlx::raw_sql(AssertSqlSafe(fill))
+        .execute(app.pool())
+        .await
+        .unwrap();
     let oldest = app.versions(id).await.pop().unwrap();
     if was_deleted {
         app.delete(id).await;

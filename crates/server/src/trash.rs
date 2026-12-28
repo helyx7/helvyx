@@ -13,6 +13,7 @@ use helvyx_core::models::{Event, Item, Task};
 use helvyx_core::task::{TaskAction, TaskState, transition};
 use helvyx_core::trash;
 use serde_json::{Value, json};
+use sqlx::AssertSqlSafe;
 
 pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let pool = &state.pool;
@@ -22,41 +23,43 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError
         .map_err(AppError::internal)?;
     let done_hours = c.done_task_days * 24;
     let retired_hours = c.retired_task_days * 24;
-    let tasks: Vec<Task> = sqlx::query_as(&format!(
+    let tasks: Vec<Task> = sqlx::query_as(AssertSqlSafe(format!(
         "{TASK_SELECT} WHERE trashed_at IS NOT NULL AND NOT purged ORDER BY trashed_at DESC, id DESC LIMIT 500"
-    ))
+    )))
     .fetch_all(pool)
     .await?;
-    let done: Vec<Task> = sqlx::query_as(&format!(
+    let done: Vec<Task> = sqlx::query_as(AssertSqlSafe(format!(
         "{TASK_SELECT} WHERE status = 'done' AND trashed_at IS NULL AND NOT purged
-         AND done_at < now() - interval '{done_hours} hours'
+         AND done_at < now() - $1 * interval '1 hour'
          ORDER BY done_at DESC, id DESC LIMIT 200"
-    ))
+    )))
+    .bind(done_hours)
     .fetch_all(pool)
     .await?;
     // Retired tasks past their window (rows retired before the date was kept count as old).
-    let dismissed: Vec<Task> = sqlx::query_as(&format!(
+    let dismissed: Vec<Task> = sqlx::query_as(AssertSqlSafe(format!(
         "{TASK_SELECT} WHERE status = 'dismissed' AND trashed_at IS NULL AND NOT purged
-         AND (dismissed_at IS NULL OR dismissed_at < now() - interval '{retired_hours} hours')
+         AND (dismissed_at IS NULL OR dismissed_at < now() - $1 * interval '1 hour')
          ORDER BY dismissed_at DESC NULLS LAST, id DESC LIMIT 200"
-    ))
+    )))
+    .bind(retired_hours)
     .fetch_all(pool)
     .await?;
-    let trashed: Vec<Event> = sqlx::query_as(&format!(
+    let trashed: Vec<Event> = sqlx::query_as(AssertSqlSafe(format!(
         "{EVENT_SELECT} WHERE trashed_at IS NOT NULL AND NOT purged ORDER BY trashed_at DESC, id DESC LIMIT 500"
-    ))
+    )))
     .fetch_all(pool)
     .await?;
-    let archived: Vec<Event> = sqlx::query_as(&format!(
+    let archived: Vec<Event> = sqlx::query_as(AssertSqlSafe(format!(
         "{EVENT_SELECT} WHERE archived AND trashed_at IS NULL AND NOT purged
          ORDER BY start_at DESC, id DESC LIMIT 200"
-    ))
+    )))
     .fetch_all(pool)
     .await?;
-    let items: Vec<Item> = sqlx::query_as(&format!(
+    let items: Vec<Item> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {} FROM items WHERE status = 'trashed' ORDER BY trashed_at DESC, id DESC LIMIT 500",
         crate::ITEM_COLUMNS
-    ))
+    )))
     .fetch_all(pool)
     .await?;
     let event_views = |rows: &[Event]| -> Vec<EventView> {
