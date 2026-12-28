@@ -59,6 +59,7 @@ Le titre d'un nouvel événement est lu comme celui d'une tâche ([tasks.md](tas
   montre tel qu'il était, avec son type, et « Vider le formulaire ». Un panneau sans texte ne garde rien ; un ajout réussi non plus.
 - Ouvert depuis un élément, un événement passé ou la ligne rapide, il revient aussi quand on repart du même endroit.
 - Ces textes restent dans la page ouverte : la recharger ou changer d'utilisateur les efface.
+- Dans l'Agenda, « Nouveau » et la touche `n` l'ouvrent sur « Événement » ; ailleurs, sur « Tâche ». Un texte gardé revient avec son type.
 
 ## Chevauchement
 

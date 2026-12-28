@@ -28,7 +28,7 @@
       else if (event.key === "?") { event.preventDefault(); showShortcuts(); }
       else if (event.key === "/") { event.preventDefault(); openPalette(); }
       else if (state.view === "inbox" && inboxKey(event)) event.preventDefault();
-      else if (event.key === "n" && !event.target.closest?.(".doc-rendered, .prose, #notePreview")) { event.preventDefault(); openTaskComposer(); }
+      else if (event.key === "n" && !event.target.closest?.(".doc-rendered, .prose, #notePreview")) { event.preventDefault(); if (state.view === "calendar") openEventDialog(); else openTaskComposer(); }
     });
   }
 
