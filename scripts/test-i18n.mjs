@@ -42,8 +42,7 @@ for (const [key, value] of Object.entries(EN)) {
 const FRENCH = /[àâçéèêëîïôùûœ«»]|(?<![\p{L}-])(le|la|les|des|du|une|et|pour|dans|sur|pas|aucune?|jours?|heures?|demain|lundi|avec|est|aux?|ce|cette|terminer|ouvrir|rappeler|paramètres|langue)(?![\p{L}-])/iu;
 for (const value of Object.values(EN)) if (FRENCH.test(value.replace("Léa", ""))) faults.push(`i18n.js: French in the English ${JSON.stringify(value)}`);
 const known = new Set([...wanted.keys()].map((key) => JSON.stringify(key)));
-// quick-add.js reads French words that a user types: it is left out.
-for (const [name, source] of page) if (name !== "quick-add.js") source.split("\n").forEach((line, at) => {
+for (const [name, source] of page) source.split("\n").forEach((line, at) => {
   const bare = line.replace(/(?<!:)\/\/ .*$/, "").replace(new RegExp(string, "g"), (found, ...at) => (known.has(found) && !/(toast\(|textContent = |Error\(|innerHTML = )$/.test(line.slice(0, at.at(-2))) ? "" : found));
   for (const [found] of bare.matchAll(new RegExp(`${string}|>[^<>{}\`$]+<`, "g"))) if (FRENCH.test(found)) faults.push(`${name}:${at + 1}: French outside t(): ${found}`);
 });

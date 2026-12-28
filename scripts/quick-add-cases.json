@@ -205,5 +205,8 @@
   {"text": "Party Friday 22:00-2:00", "title": "Party", "date": "2026-12-18", "time": "22:00", "end": "02:00", "repeat": null},
   {"text": "Dentist 15:00", "title": "Dentist", "date": "2026-12-14", "time": "15:00", "repeat": null},
   {"text": "Holiday tomorrow", "title": "Holiday", "date": "2026-12-15", "time": null, "repeat": null},
-  {"text": "Visit #lab !2 urgent", "title": "Visit", "date": null, "time": null, "repeat": null, "priority": 3}
+  {"text": "Visit #lab !2 urgent", "title": "Visit", "date": null, "time": null, "repeat": null, "priority": 3},
+  {"text": "TP #3 14h-16h", "title": "TP", "date": "2026-12-14", "time": "14:00", "end": "16:00", "repeat": null},
+  {"text": "Cours 9h-10h et 14h-16h", "title": "Cours et", "date": "2026-12-14", "time": "14:00", "end": "16:00", "repeat": null},
+  {"text": "Revue 14h-13h", "title": "Revue", "date": "2026-12-14", "time": "14:00", "repeat": null}
 ]

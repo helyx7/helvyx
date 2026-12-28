@@ -156,6 +156,7 @@ Les dates sont celles de `calendar.timezone`. Phrases et résultats attendus : `
 
 - Une plage d'heures (« 14h-16h ») donne un événement ([events.md](events.md#ajout-rapide)), tout le reste une tâche.
 - `!1`, `!!`, « urgent » et un « ! » seul : très importante ; `!2` : importante ; `!3` : basse. `#mot` : étiquette.
+- Dans le panneau, une plage gardée comme tâche dit sa fin dans le titre : « Cours (jusqu’à 16 h) ».
 - Une date qui n'existe pas (« 31 février ») reste dans le titre : la tâche n'a ni date, ni heure, ni répétition.
 - Dans le panneau, ce qui est choisi à la main gagne sur le titre. Ajouter attend que le titre du moment soit lu.
 

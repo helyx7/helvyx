@@ -39,6 +39,9 @@ pub enum When {
 pub struct Quick {
     pub kind: Kind,
     pub title: String,
+    /// For the preview only: the title when a task is made an event by hand. An event has no tag and
+    /// no level, so those words stay in it.
+    pub event_title: String,
     /// Task: due date or time. Event: start.
     pub when: Option<When>,
     /// The text names a day or a repeat, not only an hour.
@@ -107,6 +110,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
     });
 
     let mut kept: Vec<&str> = Vec::new();
+    let mut kept_by_event: Vec<&str> = Vec::new();
     let mut day: Option<NaiveDate> = None;
     // A written date wins over a weekday name: "lundi 5 mai", "5 mai 28 lundi".
     let mut day_is_weekday = false;
@@ -130,9 +134,13 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             });
         let Some((used, piece)) = found else {
             kept.push(toks[i].orig);
+            kept_by_event.push(toks[i].orig);
             i += 1;
             continue;
         };
+        if matches!(piece, Piece::Tag(_) | Piece::Priority(_)) {
+            kept_by_event.extend(toks[i..i + used].iter().map(|t| t.orig));
+        }
         match piece {
             Piece::Day(d) => {
                 let named = toks[i..i + used].iter().any(|t| weekday_of(&t.n).is_some());
@@ -168,6 +176,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         start = start.or_else(|| NaiveTime::from_hms_opt(19, 0, 0));
     }
     let title = kept.join(" ");
+    let event_title = kept_by_event.join(" ");
     // A repeat without a date starts on its first occurrence (next matching day), or today.
     let explicit_day = day.is_some();
     let day_named = explicit_day || repeat.is_some();
@@ -189,6 +198,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         (Some(s), Some(e)) => Quick {
             kind: Kind::Event,
             title,
+            event_title,
             when: Some(When::At(date.and_time(s))),
             day_named,
             end: Some(if e > s {
@@ -204,6 +214,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         (Some(s), None) => Quick {
             kind: Kind::Task,
             title,
+            event_title,
             when: Some(When::At(date.and_time(s))),
             day_named,
             end: None,
@@ -215,6 +226,7 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         (None, _) => Quick {
             kind: Kind::Task,
             title,
+            event_title,
             when: day.map(When::Day),
             day_named,
             end: None,
@@ -983,6 +995,8 @@ fn read(
 pub struct Preview {
     kind: Kind,
     title: String,
+    /// The title when the panel is on "Event".
+    event_title: String,
     date: Option<NaiveDate>,
     day_named: bool,
     time: Option<String>,
@@ -1006,6 +1020,10 @@ pub async fn preview(
     };
     Ok(Json(Preview {
         kind: read.kind,
+        event_title: match read.kind {
+            Kind::Event => read.title.clone(),
+            Kind::Task => read.event_title,
+        },
         title: read.title,
         date,
         day_named: read.day_named,

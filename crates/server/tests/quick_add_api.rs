@@ -144,7 +144,7 @@ async fn preview_reads_and_saves_nothing() {
     assert_eq!(read.status(), StatusCode::OK);
     assert_eq!(
         json_of(read).await,
-        json!({"kind": "event", "title": "Cours", "date": "2031-03-03", "day_named": true,
+        json!({"kind": "event", "title": "Cours", "event_title": "Cours", "date": "2031-03-03", "day_named": true,
             "time": "14:00", "end_time": "16:00", "recurrence": null, "priority": null, "tags": [],
             "impossible": null})
     );
@@ -159,6 +159,18 @@ async fn preview_reads_and_saves_nothing() {
     assert_eq!(read["impossible"], "31 février");
     assert_eq!(read["title"], "Dossier 31 février 14h");
     assert_eq!((&read["date"], &read["time"]), (&Value::Null, &Value::Null));
+
+    // An event picked by hand keeps the words that it has no field for; a range is an event already.
+    for (text, title, event_title) in [
+        ("Visit #lab !2 urgent", "Visit", "Visit #lab !2 urgent"),
+        ("TP #3 14h-16h", "TP", "TP"),
+    ] {
+        let read = json_of(preview(&app, Some(&cookie), text).await).await;
+        assert_eq!(
+            (&read["title"], &read["event_title"]),
+            (&json!(title), &json!(event_title))
+        );
+    }
 
     // The same limit as saving, in characters.
     let longest = preview(&app, Some(&cookie), &"é".repeat(400)).await;

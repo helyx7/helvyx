@@ -213,10 +213,10 @@
     const said = () => reader.said();
     const task = creating ? bindTaskFields(form, seed, said) : null;
     const timed = creating ? bindEventTitle(form, span, said) : null;
-    // A range of hours is an event, until the type or another field is picked by hand. A task made from an event has its day already.
+    // A range of hours is an event, until the type (also the one already shown) or another field is picked by hand. A task made from an event has its day already.
     const opened = kind;
     let settled = !switchable || Boolean(seed.due_at);
-    const settle = (picked) => { if (picked.target !== form.elements.title && (picked.type !== "click" || picked.target.closest("[data-due-target] button, [data-duration]"))) settled = true; };
+    const settle = (picked) => { if (picked.target !== form.elements.title && (picked.type !== "click" || picked.target.closest('[name="kind"], [data-due-target] button, [data-duration]'))) settled = true; };
     if (switchable) for (const type of ["input", "change", "click"]) form.addEventListener(type, settle);
     const unread = (failure) => { form.querySelector("#quickPreview").innerHTML = `<span class="form-error" role="alert">${esc(failure.message)}</span>`; };
     const reader = creating ? titleReader(form.elements.title, () => {
@@ -315,7 +315,7 @@
         color: String(new FormData(form).get("color") || "") || null,
       };
       if (!editable) return send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(own) }, t("Événement enregistré."));
-      const title = creating ? timed.update().title : text("title");
+      const title = creating ? timed.update().event_title : text("title");
       if (!title) { errorBox.textContent = t("Donne un titre à l’événement."); return; }
       if (text("url") && !webLink(text("url"))) { errorBox.textContent = t("Le lien doit commencer par https:// ou http://."); return; }
       const when = span.body();
@@ -457,7 +457,7 @@
         time.value = parsed.time || "";
       }
       if (!touched.has("priority")) form.querySelector(`[name="priority"][value="${parsed.priority ?? 0}"]`).checked = true;
-      preview.innerHTML = `${parsed.text.trim() ? quickPreview({ ...parsed, date: date.value, time: time.value }, null) : ""}${parsed.impossible && !touched.has("due") ? `<span class="form-error">${t("« {0} » n’existe pas. La tâche sera ajoutée sans date.", [esc(parsed.impossible)])}</span>` : ""}`;
+      preview.innerHTML = `${parsed.text.trim() ? quickPreview({ ...parsed, title: taskTitle(parsed), date: date.value, time: time.value }, null) : ""}${parsed.impossible && !touched.has("due") ? `<span class="form-error">${t("« {0} » n’existe pas. La tâche sera ajoutée sans date.", [esc(parsed.impossible)])}</span>` : ""}`;
       return parsed;
     };
     for (const field of [date, time]) field.addEventListener("input", () => { touched.add("due"); update(); });
@@ -479,7 +479,7 @@
         const names = [...notes, ...docs].map((entry) => `[[${entry.title}]]`).join("\n");
         const description = [form.elements.description.value.trim(), names].filter(Boolean).join("\n\n");
         return {
-          title: (parsed.title || "").trim(),
+          title: taskTitle(parsed),
           ...duePatch(date.value, time.value),
           category: category.value.trim() || null,
           priority: Number(form.querySelector('[name="priority"]:checked')?.value || 0),
@@ -503,7 +503,7 @@
     const paint = () => {
       if (!said || !shown()) return;
       const { date, time, end } = span.get();
-      const chips = quickPreview({ ...said, priority: null, tags: [], date, time, until: end && timeLabel(`${date}T${end}`), recurrence: repeatPicked ? null : said.recurrence }, null);
+      const chips = quickPreview({ ...said, title: said.event_title, priority: null, tags: [], date, time, until: end && timeLabel(`${date}T${end}`), recurrence: repeatPicked ? null : said.recurrence }, null);
       preview.innerHTML = `${said.text.trim() ? chips : ""}${said.impossible ? `<span class="form-error">${t("« {0} » n’existe pas. Choisis la date plus bas.", [esc(said.impossible)])}</span>` : ""}`;
     };
     const update = () => {

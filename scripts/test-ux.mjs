@@ -1266,7 +1266,8 @@ try {
         // Typed as a task, saved as an event, and the title is read again after the switch.
         await openNew();
         await put({ title: `Visite ${width}a #labo !2 demain` });
-        same("no level and no tag shown for an event", /labo|Importante/.test(await preview()), false);
+        const kept = await preview();
+        same("an event keeps the words of a tag and a level in its title", [kept.includes(`Visite ${width}a #labo !2`), /Importante/.test(kept)], [true, false]);
         await press('#eventDialog [name="kind"][value="task"]');
         await put({ title: `Bascule ${width}a demain de 12h30 à 15h` });
         await press('#eventDialog [name="kind"][value="event"]');
@@ -1327,6 +1328,25 @@ try {
         await press('#eventDialog [name="kind"][value="event"]'); await press('#eventDialog [name="kind"][value="task"]');
         await put({ title: `Plage ${width}a demain 14h-16h` });
         same("Task chosen by hand stays", [await shownKind(), await read("due_date", "due_time")], ["task,task", [tomorrow, "14:00"]]);
+        const told = `Plage ${width}a (jusqu’à 16 h)`;
+        same("its title says the end", (await preview()).includes(told), true);
+        await enter(); await until('!document.querySelector("#eventDialog[open]")');
+        const ranged = await taskNamed(told);
+        same("saved with the end", Boolean(ranged), true);
+        await drop(ranged);
+        // The type already shown, picked by hand all the same: with a click on its label, then with Alt+2.
+        for (const [how, pick] of [["click", `document.querySelector('#eventDialog label:has([name="kind"][value="task"])').click()`], ["Alt+2", `document.querySelector("#eventDialogTitle").dispatchEvent(new KeyboardEvent("keydown", { code: "Digit2", key: "2", altKey: true, bubbles: true, cancelable: true }))`]]) {
+          await openTask();
+          await evaluate(`(${pick}, 0)`);
+          await put({ title: `Plage ${width}a demain 14h-16h` });
+          same(`Task already shown, picked with ${how}`, await shownKind(), "task,task");
+        }
+        await openTask();
+        await put({ title: `Visit ${width}a #lab !2 urgent demain 9h` });
+        await press('#eventDialog [name="kind"][value="event"]');
+        same("Event picked after the reading", (await preview()).includes(`Visit ${width}a #lab !2 urgent`), true);
+        await enter();
+        same("saved with every word", await saved(`Visit ${width}a #lab !2 urgent`), [`${number(tomorrow)} 9 0`, `${number(tomorrow)} 10 0`, ""]);
         await openTask();
         await type({ description: "À la main" });
         await put({ title: `Plage ${width}a demain 14h-16h` });

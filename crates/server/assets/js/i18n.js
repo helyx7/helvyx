@@ -1112,6 +1112,7 @@
     "le 1er de chaque mois": "on the 1st of every month",
     "le {0} de chaque mois": "every month on day {0}",
     "du {0} au {1}": "from {0} to {1}",
+    "(jusqu’à {0})": "(until {0})",
     "tous les {0}s": "every {0}",
     "tous les {0} jours": "every {0} days",
     "toutes les {0} semaines": "every {0} weeks",
