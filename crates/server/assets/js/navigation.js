@@ -5,6 +5,7 @@
   // Each entry holds { view, depth }: depth is the number of layers open above that page.
   const backLayers = [];
   const viewScroll = {}; // where each page was scrolled when it was left
+  let placeToFind = 0; // where the page being opened goes once it is drawn, by whichever refresh draws it
   let traveling = false; // our own history.go() has not landed yet
   let wantedPage = null; // page entry to write once no layer entry is left above the current page
   function settleHistory() {
@@ -186,12 +187,12 @@
     root.querySelector("[data-more]")?.setAttribute("aria-current", ["documents", "notes", "stats", "trash", "settings"].includes(view) ? "page" : "false");
     const main = root.querySelector(".app-main");
     if (main) {
-      if (root.dataset.shownView) viewScroll[root.dataset.shownView] = main.scrollTop;
+      if (root.dataset.shownView) viewScroll[root.dataset.shownView] = placeToFind || main.scrollTop;
       main.scrollTop = 0;
+      placeToFind = scroll;
     }
     root.dataset.shownView = view;
     await refresh();
-    if (scroll && main && state.view === view) main.scrollTop = scroll;
   }
 
   function primaryAction() {
@@ -213,7 +214,9 @@
     state.refreshPending = false;
     const seq = ++state.refreshSeq;
     const main = root.querySelector(".app-main");
-    const scrollTop = main ? main.scrollTop : 0;
+    let scrollTop = main ? main.scrollTop : 0;
+    const follow = () => { scrollTop = main.scrollTop; }; // the user may read on while the answer is on its way
+    main?.addEventListener("scroll", follow, { passive: true });
     // The render replaces every row: remember which descriptions the user opened, and reopen them.
     const openDescriptions = quiet
       ? new Set([...root.querySelectorAll("details.desc[open][data-desc-key]")].map((el) => el.dataset.descKey))
@@ -240,7 +243,8 @@
       if (openDescriptions?.size) {
         root.querySelectorAll("details.desc[data-desc-key]").forEach((el) => { el.open = openDescriptions.has(el.dataset.descKey); });
       }
-      if (quiet && main) main.scrollTop = scrollTop;
+      if (main && (quiet || placeToFind)) main.scrollTop = placeToFind || scrollTop;
+      placeToFind = 0;
       if (focusKey) restoreFocus(focusKey);
       paintCooldown();
     } catch (failure) {
@@ -252,6 +256,7 @@
         renderError(failure);
       }
     } finally {
+      main?.removeEventListener("scroll", follow);
       if (seq === state.refreshSeq) {
         state.quietRefresh = false;
         clearTimeout(skeletonTimer);

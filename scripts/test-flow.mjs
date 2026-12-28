@@ -232,6 +232,35 @@ try {
     const saved = await until(async () => { const task = await read(id); return task.title === "Essay done" && task; }, 4000);
     check("the title and the date are the ones typed", Boolean(saved) && new Date(saved.due_at).toLocaleDateString("sv") === `${year}-01-22`, [saved?.title, saved?.due_at]);
   });
+
+  // ---------- 2. Back finds the place in the page again ----------
+  await part("place", async () => {
+    await open(390, 700, "today");
+    await js(`document.querySelector(".app-main").scrollTop = 1200`);
+    await tap('.mobile-nav [data-view="tasks"]');
+    await wait("Tasks", `${view} === "tasks" && Boolean(document.querySelector("#taskList .task-row"))`);
+    check("another page opens at its top", await js(scroll) === 0, await js(scroll));
+    await sleep(500);
+    await page.back();
+    check("Back: the place", await until(async () => await js(view) === "today" && Math.abs(await js(scroll) - 1200) <= 2, 4000), [await js(view), await js(scroll)]);
+    // The same, and a sync arrives before the page is drawn: its refresh draws the page in place of the first one.
+    await tap('.mobile-nav [data-view="tasks"]');
+    await wait("Tasks", `${view} === "tasks" && Boolean(document.querySelector("#taskList .task-row"))`);
+    await sleep(500);
+    await slow("/api/dashboard", 500);
+    await page.back();
+    await wait("Today again", `${view} === "today"`);
+    await js(`HelvyxUI.refresh({ quiet: true })`);
+    await sleep(700);
+    check("Back while a sync arrives: the place", Math.abs(await js(scroll) - 1200) <= 2, await js(scroll));
+    // A refresh in the background never pulls the page back to where it was when it started.
+    const drawn = js(`HelvyxUI.refresh({ quiet: true })`);
+    await sleep(150);
+    await js(`document.querySelector(".app-main").scrollTop = 700`);
+    await drawn;
+    await sleep(200);
+    check("scrolled while a refresh runs: the new place", Math.abs(await js(scroll) - 700) <= 2, await js(scroll));
+  });
 } catch (error) {
   console.log(`FAIL ${error.stack}`);
   failed.push("crash");
