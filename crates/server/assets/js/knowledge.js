@@ -471,8 +471,9 @@
         if (!ok) return;
         try {
           await flushNoteSave(); // the last words come back with the note
+          if (notesUI.drafts.has(note.id)) throw new Error(t("La note est gardée : ce que tu as écrit n’est pas encore enregistré."));
+          // Words typed during this request stay a draft: its save finds no note and makes a new one.
           await api(`/api/notes/${note.id}`, { method: "DELETE" });
-          dropDraft(note.id);
           if (notesUI.total) notesUI.total -= 1; // a filtered list does not tell the new number
           toast(t("Note supprimée."));
           close();
