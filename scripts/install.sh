@@ -146,6 +146,8 @@ if [ "$MODE" = "system" ]; then
   sudo install -d -o root -g root -m 711 /var/lib/helvyx-backup
   # Root-owned state of the automatic update; the hub only reads status.json in it.
   sudo install -d -o root -g root -m 711 /var/lib/helvyx-update
+  # Read before its file is copied: on a new installation there is no unit yet, and that is not "turned off".
+  restore_timer=$(sudo systemctl is-enabled helvyx-restore-check.timer 2>/dev/null || true)
   sudo install -m644 deploy/helvyx-backup.service deploy/helvyx-offsite.service deploy/helvyx-backup.timer \
     deploy/helvyx-update.service deploy/helvyx-update.timer deploy/helvyx-alert@.service \
     deploy/helvyx-restore-check.service deploy/helvyx-restore-check.timer \
@@ -157,7 +159,14 @@ if [ "$MODE" = "system" ]; then
     sudo install -m644 deploy/helvyx-offsite.service.d/*.conf /etc/systemd/system/helvyx-offsite.service.d/
   fi
   sudo systemctl daemon-reload
-  sudo systemctl enable --now helvyx-backup.timer helvyx-update.timer helvyx-restore-check.timer
+  sudo systemctl enable --now helvyx-backup.timer helvyx-update.timer
+  case "$restore_timer" in
+    disabled|masked*) echo "==> helvyx-restore-check.timer reste arrêté, comme choisi (le remettre : systemctl enable --now helvyx-restore-check.timer)" ;;
+    *)
+      sudo systemctl enable --now helvyx-restore-check.timer
+      sudo systemctl is-active --quiet helvyx-restore-check.timer \
+        || echo "!! helvyx-restore-check.timer ne tourne pas : systemctl status helvyx-restore-check.timer" >&2 ;;
+  esac
   # enable --now does not restart a running service: after an update the old
   # binary would keep running. restart starts it, or replaces the old process.
   sudo systemctl enable helvyx

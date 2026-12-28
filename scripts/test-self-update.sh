@@ -93,6 +93,65 @@ ln -s "$t/victim" "$t/data/update-status.json.tmp"; echo marker > "$t/bin"; run
 [ ! -e "$t/victim" ] && [ "$(cat "$t/bin")" = marker ] && [ -L "$t/data/update-status.json.tmp" ]
 echo "ok  data dir never written (planted symlink not followed)"
 
+# The timer of the weekly restore check, through the real install.sh of a tag: on after an update when it was
+# wanted, off when the user turned it off. This systemctl remembers what is enabled and active.
+unset XDG_STATE_HOME # install.sh would write its log there
+rm -f "$t/unhealthy"; T="$t/timer"; root=$(cd "$(dirname "$src")/.." && pwd); mkdir -p "$T/stub"
+stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$T/stub/$1"; chmod +x "$T/stub/$1"; }
+stub systemctl "units='$T/fs/etc/systemd/system' state='$T/state'"'
+do=$1; shift; now=0; names=()
+for a in "$@"; do case "$a" in --now) now=1 ;; -*) ;; *.*) names+=("$a") ;; *) names+=("$a.service") ;; esac; done
+for u in "${names[@]}"; do
+  case "$do" in
+    is-enabled)
+      [ ! -e "$state/$u.masked" ] || { echo masked; exit 1; }
+      [ -e "$units/$u" ] || { echo not-found; exit 4; }
+      [ -e "$state/$u.enabled" ] || { echo disabled; exit 1; }
+      echo enabled ;;
+    is-active) [ -e "$state/$u.active" ] || exit 3 ;;
+    enable)
+      [ ! -e "$state/$u.masked" ] && [ -e "$units/$u" ] || exit 1
+      touch "$state/$u.enabled"; [ "$now" = 0 ] || [ -e "$state/broken" ] || touch "$state/$u.active" ;;
+    disable) rm -f "$state/$u.enabled"; [ "$now" = 0 ] || rm -f "$state/$u.active" ;;
+    stop) rm -f "$state/$u.active" ;;
+  esac
+done'
+stub sudo '[ "$1" != -u ] || shift 2; exec "$@"'
+stub runuser '[ "$1" = -u ] && [ "$3" = -- ] || exit 9; shift 3; exec "$@"'
+stub install 'a=(); while [ $# -gt 0 ]; do case $1 in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done; exec /usr/bin/install "${a[@]}"'
+for c in chown id useradd; do stub "$c" 'exit 0'; done
+stub cargo 'mkdir -p "$CARGO_TARGET_DIR/release"; printf "#!/bin/sh\nexit 0\n" > "$CARGO_TARGET_DIR/release/helvyx"; chmod +x "$CARGO_TARGET_DIR/release/helvyx"'
+cp -R "$root/deploy" "$root/VERSION" "$t/origin/"; cp "$root/scripts/"*.sh "$t/origin/scripts/"
+sed -i -E "s#(/srv/helvyx|/usr/local|/etc/|/var/lib|/var/log)#$T/fs\1#g" "$t/origin/scripts/install.sh" "$t/origin/scripts/calendar-token.sh"
+sed "s|^build_path=.*|build_path=$T/stub:$t/stub:/usr/bin:/bin|" "$t/run.sh" > "$T/run.sh"
+g "$t/origin" add -A; g "$t/origin" commit -qm "real install.sh"
+timer=helvyx-restore-check.timer; n=100
+ctl() { "$T/stub/systemctl" "$@"; }
+fresh() { rm -rf "$T/fs" "$T/state"; mkdir -p "$T/state" "$T/home" "$T/fs/etc/systemd/system" "$T/fs/srv/helvyx/secrets"; echo HELVYX_DATABASE_URL=x > "$T/fs/srv/helvyx/secrets/database.env"; }
+direct() { HOME="$T/home" HELVYX_PREBUILT_BIN=/bin/true PATH="$T/stub:$t/stub:$PATH" bash "$t/origin/scripts/install.sh" system > "$t/log" 2>&1; }
+update() {
+  n=$((n + 1)); g "$t/origin" commit -qm "$n" --allow-empty; tag key "v0.0.0.$n"
+  HOME="$T/home" PATH="$T/stub:$t/stub:$PATH" bash "$T/run.sh" > "$t/log" 2>&1 && grep -q "helvyx mis à jour : v0.0.0.$n" "$t/log"
+}
+timer_is() { # label, enabled or disabled or masked, on or off
+  local enabled active=off
+  enabled=$(ctl is-enabled "$timer" || true); if ctl is-active "$timer"; then active=on; fi
+  [ "$enabled $active" = "$2 $3" ] || { echo "FAIL $1: $enabled $active"; cat "$t/log"; exit 1; }
+  echo "ok  $1"
+}
+must() { "$@" || { echo "FAIL $*"; cat "$t/log"; exit 1; }; }
+fresh; must direct; timer_is "restore timer: a new install turns it on" enabled on
+must direct; timer_is "restore timer: still on after a second install.sh" enabled on
+must update; timer_is "restore timer: still on after an update" enabled on
+ctl stop "$timer"; must update; timer_is "restore timer: enabled but stopped, on again after an update" enabled on
+fresh; must update; timer_is "restore timer: the first update that brings it turns it on" enabled on
+ctl disable --now "$timer"; must update; timer_is "restore timer: turned off by the user, off after an update" disabled off
+must direct; timer_is "restore timer: turned off by the user, off after install.sh" disabled off
+grep -q "$timer reste arrêté" "$t/log"; echo "ok  restore timer: install.sh says that it stays off"
+touch "$T/state/$timer.masked"; must update; timer_is "restore timer: masked, the update succeeds and leaves it" masked off
+fresh; touch "$T/state/broken"; must direct
+grep -q "!! $timer ne tourne pas" "$t/log"; echo "ok  restore timer: a timer that does not start is said"
+
 # update.sh on the server: hands over to the signed update, never pulls or builds itself.
 upd=$(dirname "$src")/update.sh
 printf '#!/bin/sh\necho "$*" >> "%s/sudo"\n' "$t" > "$t/stub/sudo"; chmod +x "$t/stub/sudo"
