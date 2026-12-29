@@ -2347,6 +2347,13 @@ mod tests {
             .collect()
     }
 
+    /// The digest is one more push when the tests run in its hours, in the morning.
+    fn without_digest(notifier: &Notifier) {
+        let mut s = notifier.settings();
+        s.digest_enabled = false;
+        notifier.apply_settings(&s);
+    }
+
     fn quiet_now(notifier: &Notifier, quiet: bool) {
         let mut s = notifier.settings();
         let now = notifier.local_now().time();
@@ -2439,6 +2446,7 @@ mod tests {
         let (engine, source) = engine(&pool, &notifier).await;
         let (mut event, mut task) = synced(Utc::now());
         quiet_now(&notifier, true);
+        without_digest(&notifier);
         let sync = async |event: &IncomingItem, task: &IncomingItem| {
             engine.upsert(&source, event.clone()).await.unwrap();
             engine.upsert(&source, task.clone()).await.unwrap();
