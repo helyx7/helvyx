@@ -2631,6 +2631,149 @@ async fn task_actions_follow_the_state_diagram() {
     }
 }
 
+/// The texts of the refusals of `POST /api/tasks/{id}/action`, and which one comes first.
+#[tokio::test]
+async fn a_task_action_says_why_it_is_refused() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let id = app
+        .ok("POST", "/api/tasks", Some(json!({"title":"Rendre"})))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let uri = format!("/api/tasks/{id}/action");
+    const BAD_DATE: &str = "invalid date: use an ISO date with timezone";
+    const BAD_PRESET: &str = "invalid reminder time (1h, evening, tomorrow, monday)";
+    for (body, refusal) in [
+        (json!({"action":"supprimer"}), "invalid task action"),
+        (
+            json!({"action":"reschedule","due_at":"2099-01-01"}),
+            BAD_DATE,
+        ),
+        (
+            json!({"action":"reschedule","due_at":"2020-01-01T08:00:00Z"}),
+            "the new due date must be in the future",
+        ),
+        (json!({"action":"snooze","remind_at":"demain"}), BAD_DATE),
+        (
+            json!({"action":"snooze","remind_at":"2020-01-01T08:00:00Z"}),
+            "the reminder must be in the future",
+        ),
+        // The preset wins over the time.
+        (
+            json!({"action":"snooze","preset":"2h","remind_at":"2099-01-01T08:00:00Z"}),
+            BAD_PRESET,
+        ),
+        (
+            json!({"action":"keep_overdue"}),
+            "this task is not overdue yet",
+        ),
+    ] {
+        assert_eq!(app.bad("POST", &uri, body.clone()).await, refusal, "{body}");
+    }
+    let (code, text) = app.call("POST", &uri, Some(json!("complete"))).await;
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        text,
+        "Failed to deserialize the JSON body into the target type: invalid type: string \"complete\", expected struct TaskActionRequest at line 1 column 10"
+    );
+    // An unknown task comes before an unknown action.
+    let (code, _) = app
+        .call(
+            "POST",
+            "/api/tasks/999/action",
+            Some(json!({"action":"supprimer"})),
+        )
+        .await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
+
+    // Fractions of a second are dropped.
+    let t = app
+        .ok(
+            "POST",
+            &uri,
+            Some(json!({"action":"reschedule","due_at":"2099-01-01T08:00:00.9+01:00"})),
+        )
+        .await;
+    assert_eq!(t["due_at"], "2099-01-01T07:00:00Z");
+}
+
+/// The columns each action writes, and no other.
+#[tokio::test]
+async fn a_task_action_writes_only_its_columns() {
+    let temp = TestDir::new();
+    let app = App::new(&temp).await;
+    let pool = &app.state.pool;
+    sqlx::raw_sql(
+        "INSERT INTO sources (id, name, kind) VALUES (1, 'S', 'local');
+         INSERT INTO items (id, source_id, external_id, title, content_hash) VALUES (1, 1, 'x', 'I', 'h')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let row = async || -> serde_json::Map<String, Value> {
+        let (text,): (String,) =
+            sqlx::query_as("SELECT to_jsonb(tasks)::text FROM tasks WHERE id = 1")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        serde_json::from_str(&text).unwrap()
+    };
+    let due = json!({"action":"reschedule","due_at":"2099-01-01T08:00:00Z"});
+    for (from, body, written) in [
+        (
+            "open",
+            json!({"action":"complete"}),
+            "done_at remind_at status updated_at",
+        ),
+        ("done", json!({"action":"complete"}), ""),
+        ("open", json!({"action":"keep_overdue"}), "remind_at status"),
+        ("late", json!({"action":"keep_overdue"}), ""),
+        (
+            "late",
+            due,
+            "due_all_day due_at due_date managed_by_source remind_at status",
+        ),
+        (
+            "open",
+            json!({"action":"dismiss"}),
+            "dismissed_at remind_at status",
+        ),
+        ("dismissed", json!({"action":"dismiss"}), ""),
+        (
+            "open",
+            json!({"action":"snooze","preset":"1h"}),
+            "remind_at status",
+        ),
+        ("late", json!({"action":"cancel_reminder"}), "remind_at"),
+        ("late", json!({"action":"reopen"}), ""),
+    ] {
+        sqlx::query("DELETE FROM tasks")
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO tasks (id, item_id, title, status, due_at, due_all_day, remind_at, managed_by_source, origin, updated_at)
+             VALUES (1, 1, 'T', $1, '2020-01-01', true, '2099-02-01', true, 'source', '2020-01-01')",
+        )
+        .bind(from)
+        .execute(pool)
+        .await
+        .unwrap();
+        let before = row().await;
+        app.ok("POST", "/api/tasks/1/action", Some(body.clone()))
+            .await;
+        let after = row().await;
+        let mut changed: Vec<&str> = after
+            .iter()
+            .filter(|(column, value)| before[*column] != **value)
+            .map(|(column, _)| column.as_str())
+            .collect();
+        changed.sort_unstable();
+        assert_eq!(changed.join(" "), written, "{body} from {from}");
+    }
+}
+
 /// #104: an event may end the next day.
 #[tokio::test]
 async fn event_past_midnight_is_kept_listed_on_both_days_and_exported() {
