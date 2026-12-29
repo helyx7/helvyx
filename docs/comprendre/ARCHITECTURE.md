@@ -79,6 +79,7 @@ Propriétés importantes :
 | `documents` | fichiers importés, contenu adressé par SHA-256 |
 | `annotations` | surlignage/note par page de document (schéma prêt, UI à faire) |
 | `notes` | notes personnelles Markdown, liées à un item ou un document |
+| `note_versions` | ancien texte des notes, rempli par un déclencheur ([historique](../domain/trash.md#historique-des-notes), ADR-023) |
 | `events` | calendrier, UID stable pour l'export ICS |
 | `tasks` | échéances, priorité, statut (`open`, `late`, `done`, `dismissed`), `remind_at`, `managed_by_source`, `source_due_at` (dernière date de la source, ADR-016) |
 | `events` | titre, horaires, lieu, catégorie et `description` ICS conservée |
@@ -143,6 +144,10 @@ Authentifiées (cookie) :
 | `GET /api/documents?limit=&offset=&q=&source=` | liste des documents (1000 par défaut) ; `q` : mots ou partie du titre, sans tenir compte des accents ni de la casse, meilleur résultat d'abord ; des mots trouvent aussi le contenu d'un fichier texte importé, après les titres, avec `in_text: true` |
 | `GET /api/documents/{id}/file` | téléchargement/affichage du blob |
 | `GET|POST /api/notes`, `PATCH|DELETE /api/notes/{id}` | notes (`GET` : `q`, `tag`, `sort`=updated\|title ; titres triés sans accents). Chaque note porte `version` (texte opaque, change avec le contenu) ; `PATCH` avec `base_version` périmée : 409, rien n’est écrit, `{error, note}` donne la note actuelle ; sans `base_version`, écrit toujours |
+| `GET /api/notes/{id}/versions`, `GET /api/notes/deleted` | [historique](../domain/trash.md#historique-des-notes) d’une note, et notes supprimées qui peuvent revenir (leur dernière version) : `[{id, note_id, title, saved_at, deleted, chars}]`, la plus récente d’abord, sans le texte |
+| `GET /api/notes/versions/{version_id}` | une version avec `body_md`, `tags` (texte JSON, comme dans une note) et `category` |
+| `POST /api/notes/versions/{version_id}/restore` | reprendre cette version, ou faire revenir la note supprimée avec le même `id` ; répond la note, comme `PATCH` |
+| `DELETE /api/notes/versions/{version_id}`, `DELETE /api/notes/{id}/versions` | effacer pour de bon une version, ou tout l’historique d’une note, même supprimée |
 | `POST /api/notes/render` | aperçu Markdown d’un brouillon (même rendu que la liste de documents) |
 | `GET|PUT /api/notes/settings` | tri par défaut et modèle de nouvelle note |
 | `GET /api/sources`, `POST /api/sources/{id}/sync` | état et synchro |

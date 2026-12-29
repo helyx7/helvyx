@@ -422,7 +422,7 @@ async fn a_note_changed_elsewhere_is_not_overwritten() {
     let late = json!({"body_md": "z", "base_version": before});
     assert_eq!(patch(&app, &cookie, id, late.clone()).await.0, 409);
 
-    // Notes have no trash: a deleted note is gone, with or without a version.
+    // A deleted note can no longer be edited, with or without a version; its history can bring it back.
     let uri = format!("/api/notes/{id}");
     send(&app, "DELETE", &uri, Some(&cookie), None).await;
     assert_eq!(patch(&app, &cookie, id, late).await.0, 404);

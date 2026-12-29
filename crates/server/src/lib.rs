@@ -361,6 +361,19 @@ pub fn router(state: AppState) -> Router {
         .route("/api/notes", get(notes::list).post(notes::create))
         .route("/api/notes/render", post(notes::render))
         .route("/api/notes/{id}/backlinks", get(notes::backlinks))
+        .route(
+            "/api/notes/{id}/versions",
+            get(notes::versions).delete(notes::delete_versions),
+        )
+        .route("/api/notes/deleted", get(notes::deleted))
+        .route(
+            "/api/notes/versions/{version_id}",
+            get(notes::version).delete(notes::delete_version),
+        )
+        .route(
+            "/api/notes/versions/{version_id}/restore",
+            post(notes::restore),
+        )
         .route("/api/links/resolve", get(notes::resolve))
         .route(
             "/api/notes/settings",
