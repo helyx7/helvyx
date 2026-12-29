@@ -3,6 +3,20 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.8.5] - 2026-12-29
+
+**Version**: +0.0.0.1, repairs of the event panel.
+
+Nothing to do before you update.
+
+- **Event panel**: changes closed without Save come back when the event is opened again, with "Drop my changes". What changed elsewhere in the meantime is shown (#195).
+- **Hours**: Save refuses a date or an hour that is only half typed. Before, a half-typed end hour erased the end of the event (#195).
+- **Tasks**: a date typed beside the list stays after an Undo or a refusal (#197).
+- **Clock**: AM and PM are never cut in the hours of an event, and a 24-hour clock can be read at 320 px (#191).
+- **PWA cache**: `helvyx-shell-v51`.
+
+**Coming soon**: a faster search for words such as `doc-32`, and an event that keeps its own colour.
+
 ## [0.5.8.4] - 2026-12-29
 
 **Version**: +0.0.0.1, an internal change: labels are read faster and checked.
