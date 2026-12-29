@@ -8,9 +8,14 @@ ALTER TEXT SEARCH CONFIGURATION public.helvyx_english
 
 -- The words that can be an English form: companies, company, stopped, running. The other words need no English stem:
 -- the word as written and its French stem find them. Without this, « interne » would find « international ».
+-- Not after a, i or o: there, the French stemmer also keeps the « s », which is often part of the word (« mois » is not
+-- « moi »). Not « evening »: its stem is the one of « événement ».
+-- NFC: an accent typed apart would cut the word (« unions » in « réunions »).
 CREATE FUNCTION public.english_forms(words text) RETURNS text
 LANGUAGE sql IMMUTABLE AS $$
-    SELECT string_agg(form[1], ' ') FROM regexp_matches(words, '\m[a-z]+(?:y|s|ed|ing)\M', 'gi') AS form
+    SELECT string_agg(form[1], ' ')
+    FROM regexp_matches(normalize(words, NFC), '\m[a-z]+(?:y|[^aio\W]s|ed|ing)\M', 'gi') AS form
+    WHERE lower(form[1]) NOT IN ('evening', 'evenings')
 $$;
 
 -- As in 0001, with the English stems. OFFSET 0 keeps the subquery apart: otherwise search_words, the slowest part,
@@ -29,8 +34,9 @@ DECLARE
     -- Folded: « à » is « a ».
     small CONSTANT text[] := '{le,la,les,l,de,du,des,d,un,une,au,aux,a,et,ou,en,dans,sur,sous,sans,pour,par,avec,
         ce,cet,cette,ces,mon,ton,son,ma,ta,sa,mes,tes,ses,notre,votre,leur,leurs}';
-    -- Not folded: « thé » is not « the ». The French meaning wins: « an », « as », « but » and « or » are not here.
-    small_en CONSTANT text[] := '{the,this,that,these,those,and,of,to,in,on,at,by,for,from,with,without,into,
+    -- Not folded: « thé » is not « the ». « these » is not here: it is also « thèse » without its
+    -- accent. The French meaning wins: « an », « as », « but » and « or » are not here.
+    small_en CONSTANT text[] := '{the,this,that,those,and,of,to,in,on,at,by,for,from,with,without,into,
         my,your,his,her,its,our,their,s}';
     word   text;
     typed  tsquery;

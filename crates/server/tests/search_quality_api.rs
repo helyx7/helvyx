@@ -396,7 +396,8 @@ async fn english_word_forms_are_found_in_every_kind() {
 async fn a_word_small_in_one_language_follows_the_french_meaning() {
     let app = App::with(
         "INSERT INTO notes (title) VALUES ('Anniversaire'), ('Son du piano'), ('Vert'), ('Le thé vert'),
-             ('Jeu'), ('Le but du jeu'), ('Bague'), ('Bague en or');",
+             ('Jeu'), ('Le but du jeu'), ('Bague'), ('Bague en or'),
+             ('Chimie'), ('Thèse de chimie');",
     )
     .await;
     for (q, titles) in [
@@ -415,11 +416,38 @@ async fn a_word_small_in_one_language_follows_the_french_meaning() {
         // The accent makes it French.
         ("th%C3%A9%20vert", vec!["Le thé vert"]),
         ("the%20vert", vec!["Le thé vert", "Vert"]),
+        // « thèse » without its accent.
+        ("these%20chimie", vec!["Thèse de chimie"]),
     ] {
         let mut listed = app.titles(&format!("/api/notes?q={q}")).await;
         listed.sort();
         assert_eq!(listed, titles, "{q}");
     }
+}
+
+/// The English rules do not join two French words.
+#[tokio::test]
+async fn a_french_word_does_not_find_another_one() {
+    let app = App::with(
+        "INSERT INTO notes (title) VALUES ('moi'), ('pari'), ('foi'), ('mai'), ('repo'), ('international'), ('evening'),
+             (E'Re\\u0301unions');",
+    )
+    .await;
+    for q in [
+        "mois",
+        "Paris",
+        "fois",
+        "mais",
+        "repos",
+        "interne",
+        "%C3%A9v%C3%A9nement",
+        "union",
+        "unions",
+    ] {
+        let listed = app.titles(&format!("/api/notes?q={q}")).await;
+        assert!(listed.is_empty(), "{q}: {listed:?}");
+    }
+    assert_eq!(app.titles("/api/notes?q=r%C3%A9union").await.len(), 1);
 }
 
 #[tokio::test]

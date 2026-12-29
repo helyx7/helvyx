@@ -544,10 +544,13 @@ text (#163). The hub does not know the language of a text, and one text can have
   is built in the same way. No setting, no detection of the language.
 - Only a word in plain letters that ends in `-y`, `-s`, `-ed` or `-ing` gets an English stem. The other forms are found by
   the word as written or by the French stem. With an English stem for every word, "interne" also found "international".
+- Two exceptions keep French words apart. An `-s` after `a`, `i` or `o` stays: it is often part of the word, and "mois"
+  would find "moi", "Paris" would find "pari". "Evening" has no English stem: it is the French stem of "événement".
 - Small words of both languages do not filter, unless the question has nothing else. **When the two languages disagree, the
   French meaning wins**: "son", "ton", "pour" and "par" are small, as before; "an", "as", "but" and "or", which are nouns
-  in French, still filter. Reason: a French search keeps the results it had, and one rule is enough for both lists.
-- The accent counts for the English list: "thé" is a French noun, "the" is an English small word.
+  in French, still filter. Reason: French small words work as before, and one rule is enough for both lists.
+- The accent counts for the English list: "thé" is a French noun, "the" is an English small word. "These" is not in the list:
+  it is also "thèse" typed without its accent.
 - The limits do not change: 1,000 characters of the title, 4,000 of the tags, 145,000 of the text. A note accepts 200,000
   characters: a word that is only after the first 145,000 is not found.
 
@@ -558,8 +561,15 @@ text (#163). The hub does not know the language of a text, and one text can have
 
 **Known limits**:
 
+- French searches gain a few results. On the 2,949 words of the French docs and page, 63 pairs of words are new and none is
+  lost. Almost all are words of one family ("premiers" and "première", "documents" and "documentation"). Two are looser, and
+  stay because no rule on the ending can tell them from the forms we want: "planning" finds "plan" (as "running" finds
+  "run"), and "sommes", also a form of "être", finds "somme".
 - One spelling can be a word of each language: "pays" also finds "paying".
+- "Thé" typed without its accent is the English small word: "the vert" also finds a text with only "vert".
+- "photos" does not find "photo", because of the rule on `-os`; it did not before either. "photo" finds "photos".
 - "an exam" finds only the texts that also have a word starting with "an". Same for "as", "but" and "or".
 - Forms that are not inflections are not joined: "organizing" does not find "organize".
 
-**Consequence**: the migration rewrites `notes`, `tasks`, `documents`, `events` and `items` once, so the first start is longer.
+**Consequence**: the migration rewrites `notes`, `tasks`, `documents`, `events` and `items` once, so the first start is longer:
+44 s for 20,000 items and 3,000 notes on a busy development machine. The search columns and their indexes grow by about 5 %.
