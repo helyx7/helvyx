@@ -41,6 +41,16 @@ git pull --ff-only
 echo "==> build"
 cargo build --release -p helvyx-cli
 
+# The new version changes the database at its first start, and an older one can no longer open it.
+if [ -z "${HELVYX_NO_BACKUP:-}" ]; then
+  echo "==> backup"
+  bash scripts/backup.sh || {
+    echo "!! no backup, so nothing was installed: the running version stays." >&2
+    echo "   pg_dump comes with the PostgreSQL client. HELVYX_NO_BACKUP=1 updates without a backup." >&2
+    exit 1
+  }
+fi
+
 echo "==> user install"
 install -Dm755 target/release/helvyx "$HOME/.local/bin/helvyx"
 # Reinstall the unit too (same @HOME@ substitution as install.sh).
