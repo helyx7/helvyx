@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Publie une version : scripts/release.sh fix|feature|big
+# Publie une version : scripts/release.sh fix|feature
 # Bump du fichier VERSION (voir docs/guides/VERSIONS.md), commit « release: vX.Y.Z.W », tag
-# annoté signé « vX.Y.Z.W ». Ne pousse jamais : affiche la commande à lancer.
+# annoté signé « v0.Y.Z.W ». Ne pousse jamais : affiche la commande à lancer.
 # S'arrête si la version n'est pas prête sur GitHub (lu avec gh, jamais modifié).
 set -euo pipefail
 
 kind=${1:-}
 case "$kind" in
-  fix|feature|big) ;;
-  *) echo "usage: $0 fix|feature|big" >&2; exit 2 ;;
+  fix|feature) ;;
+  *) echo "usage: $0 fix|feature" >&2; exit 2 ;;
 esac
 
 cd "$(dirname "$0")/.."
@@ -24,20 +24,25 @@ IFS=. read -r major big feature fix <<< "$current"
 [[ "$major.$big.$feature.$fix" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] \
   || { echo "!! VERSION invalide : $current" >&2; exit 1; }
 
-# Un bump remet à zéro les chiffres de droite.
+[ "$major" = 0 ] || stop "VERSION = $current : la version 1.0 n'est pas décidée, le premier chiffre reste 0"
+
+# Un petit pas, jamais plus : les deux premiers chiffres ne montent que sur décision du mainteneur, à la main.
 case "$kind" in
-  fix)     fix=$((fix + 1)) ;;
-  feature) feature=$((feature + 1)); fix=0 ;;
-  big)     big=$((big + 1)); feature=0; fix=0 ;;
+  fix)     step=+0.0.0.1; fix=$((fix + 1)) ;;
+  feature) step=+0.0.1.0; feature=$((feature + 1)); fix=0 ;;
 esac
 next="$major.$big.$feature.$fix"
 tag="v$next"
 
 git rev-parse -q --verify "refs/tags/$tag" >/dev/null && { echo "!! le tag $tag existe déjà" >&2; exit 1; }
+last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
+[ -z "$last" ] || [ "$last" = "v$current" ] || stop "VERSION = $current, mais la dernière version publiée est $last"
 
 # Le texte de la version dans CHANGELOG.md, sans son titre.
 section=$(awk -v title="## [$next]" '/^## /{on = index($0, title) == 1; next} on' CHANGELOG.md)
 [[ "$section" =~ [^[:space:]] ]] || stop "CHANGELOG.md n'a pas de section « ## [$next] » remplie"
+grep -qF "**Version**: $step, " <<< "$section" \
+  || stop "la section « ## [$next] » ne dit pas pourquoi la version monte : « **Version**: $step, la raison »"
 
 # Une seule lecture de GitHub : commit de main, état de ses contrôles, PR ouvertes, texte du jalon de la version.
 # shortcut: 100 PR ouvertes et 100 jalons au plus, paginer si le dépôt en a davantage.

@@ -131,6 +131,8 @@ if [ "$MODE" = "system" ]; then
     [ -e "$DATA/secrets/$f" ] || continue
     sudo runuser -u helvyx -- test -r "$DATA/secrets/$f" || { echo "!! helvyx ne peut pas lire $DATA/secrets/$f (droits à corriger)" >&2; exit 1; }
   done
+  # This also migrates the database, however long it takes. Keep it before the restart: self-update.sh then waits
+  # only 60 s for the service.
   sudo -u helvyx env HELVYX_CONFIG="$CONF" HELVYX_DATA_DIR="$DATA/data" "$BIN" doctor >/dev/null || true
   sudo install -m644 deploy/helvyx.service /etc/systemd/system/helvyx.service
   sudo install -Dm755 scripts/calendar-token.sh /usr/local/lib/helvyx/calendar-token.sh

@@ -181,13 +181,13 @@ change a.md x ''; expect "message vide" 1 'message vide'
 change a.md x wip; expect "message wip seul" 1 'ne dit rien'
 change a.md x 'wip(db): verrous'; expect "travail en cours : signalé" 0 'attention :'
 change VERSION 2; expect "version" 1 'CHANGELOG.md = 1.0.0.0'
-# The section of the next version comes before VERSION: one step of release.sh (fix, feature, big), nothing else.
+# The section of the next version comes before VERSION: one step of release.sh (fix or feature), nothing else.
 section() { # $1 = VERSION, $2 = version en haut de CHANGELOG.md, $3 = code attendu, $4 = texte attendu
   git checkout -qb t; echo "$1" > VERSION; printf '## [Non publié]\n\n## [%s] - 2026-01-02\n\n- x\n' "$2" > CHANGELOG.md
   git commit -qam 'docs: changelog'; expect "VERSION $1, section $2" "$3" "$4"
 }
-for next in 1.2.3.5 1.2.4.0 1.3.0.0; do section 1.2.3.4 "$next" 0 'ok    versions'; done
-for wrong in 1.2.3.6 1.2.3.3 1.2.4.4 1.2.4.1 1.2.5.0 1.3.3.4 1.3.0 2.0.0.0 11.2.3.5; do section 1.2.3.4 "$wrong" 1 "CHANGELOG.md = $wrong"; done
+for next in 1.2.3.5 1.2.4.0; do section 1.2.3.4 "$next" 0 'ok    versions'; done
+for wrong in 1.3.0.0 1.2.3.6 1.2.3.3 1.2.4.4 1.2.4.1 1.2.5.0 1.3.3.4 1.3.0 2.0.0.0 11.2.3.5; do section 1.2.3.4 "$wrong" 1 "CHANGELOG.md = $wrong"; done
 change crates/server/assets/sw.js "const CACHE = 'shell-v2';"; expect "cache" 1 'cache : sw.js'
 change crates/core/migrations-pg/0001_a.sql '-- note'; expect "migration modifiée" 1 'migration existante modifiée'
 change crates/core/migrations-pg/0002_b.sql 'SELECT 2;'; expect "migration ajoutée" 0 'ok    migrations'

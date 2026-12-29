@@ -181,7 +181,7 @@ versions() {
   # Before a release, the section of the next version is on main and VERSION is not raised yet (release.sh).
   if [[ "$version" =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){3}$ ]]; then
     IFS=. read -r x y z w <<< "$version"
-    steps="$x.$y.$z.$((w + 1)) $x.$y.$((z + 1)).0 $x.$((y + 1)).0.0"
+    steps="$x.$y.$z.$((w + 1)) $x.$y.$((z + 1)).0"
   fi
   [ -n "$version" ] && [ -n "$top" ] && [[ " $version $steps " = *" $top "* ]] || { echo "VERSION = $version, CHANGELOG.md = $top"; bad=1; }
   [ -n "$worker" ] && [ "$worker" = "$page" ] || { echo "cache : sw.js = $worker, page = $page"; bad=1; }
