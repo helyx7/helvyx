@@ -675,7 +675,7 @@ impl Engine {
 
     /// Before the tasks of Obsidian notes are written: a task follows its line when the line
     /// is edited or moved, and a task whose line is gone is marked, never removed. The user
-    /// decides: it is labelled [`MISSING_LABEL`] and its item comes back to the inbox.
+    /// decides: `source_missing_since` is set and its item comes back to the inbox.
     /// `keep` are the notes that could not be read; with `read_all` false nothing is marked.
     /// Returns the number of tasks marked now.
     async fn follow_vault(
@@ -686,8 +686,19 @@ impl Engine {
         read_all: bool,
     ) -> Result<u64> {
         let mut tx = self.pool.begin().await?;
-        let rows: Vec<(i64, String, Option<DateTime<Utc>>, bool)> = sqlx::query_as(
-            "SELECT i.id, i.external_id, i.due_at,
+        type Row = (
+            i64,
+            String,
+            String,
+            Option<String>,
+            Option<DateTime<Utc>>,
+            bool,
+            bool,
+        );
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT i.id, i.external_id, i.title, i.raw, i.due_at,
+                    EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = i.id AND t.origin = 'source'
+                            AND t.status IN ('open', 'late') AND t.trashed_at IS NULL AND NOT t.purged),
                     EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = i.id
                             AND t.source_missing_since IS NOT NULL)
              FROM items i WHERE i.source_id = $1 AND i.kind = 'task' ORDER BY i.id FOR UPDATE",
@@ -712,12 +723,17 @@ impl Engine {
         }
         let known: Vec<Known> = rows
             .into_iter()
-            .map(|(item_id, external_id, due_at, missing)| Known {
-                item_id,
-                external_id,
-                due_at,
-                missing,
-            })
+            .map(
+                |(item_id, external_id, title, raw, due_at, active, missing)| Known {
+                    item_id,
+                    external_id,
+                    title,
+                    raw,
+                    due_at,
+                    active,
+                    missing,
+                },
+            )
             // The lines of an unread note are unknown: its tasks take no part.
             .filter(|k| {
                 !keep
@@ -748,24 +764,20 @@ impl Engine {
             .filter(|id| !plan.gone.contains(id))
             .collect();
         sqlx::query(
-            "UPDATE tasks SET source_missing_since = NULL,
-                    labels = ((labels::jsonb) - $1::text)::text
-             WHERE item_id = ANY($2) AND source_missing_since IS NOT NULL",
+            "UPDATE tasks SET source_missing_since = NULL
+             WHERE item_id = ANY($1) AND source_missing_since IS NOT NULL",
         )
-        .bind(MISSING_LABEL)
         .bind(&present)
         .execute(&mut *tx)
         .await?;
         let mut marked: Vec<i64> = Vec::new();
         if read_all {
             marked = sqlx::query_scalar(
-                "UPDATE tasks SET source_missing_since = now(),
-                        labels = ((labels::jsonb - $1::text) || jsonb_build_array($1::text))::text
-                 WHERE item_id = ANY($2) AND origin = 'source' AND source_missing_since IS NULL
+                "UPDATE tasks SET source_missing_since = now()
+                 WHERE item_id = ANY($1) AND origin = 'source' AND source_missing_since IS NULL
                    AND status IN ('open', 'late') AND trashed_at IS NULL AND NOT purged
                  RETURNING item_id",
             )
-            .bind(MISSING_LABEL)
             .bind(&plan.gone)
             .fetch_all(&mut *tx)
             .await?;
@@ -1384,9 +1396,6 @@ fn content_hash(item: &IncomingItem) -> String {
     }
     hex::encode(h.finalize())
 }
-
-/// Label of a task whose line is no longer in its note.
-const MISSING_LABEL: &str = "absente de la note";
 
 pub fn default_lead_days(cfg: &Config) -> Vec<i64> {
     helvyx_core::config::parse_lead_days(&cfg.notifications.lead_days)
@@ -3340,14 +3349,12 @@ mod vault_sync_tests {
                 .unwrap()
         }
 
-        async fn missing(&self) -> Vec<(i64, bool, bool)> {
-            sqlx::query_as(
-                "SELECT id, source_missing_since IS NOT NULL,
-                        labels::jsonb ? 'absente de la note' FROM tasks ORDER BY id",
-            )
-            .fetch_all(&self.engine.pool)
-            .await
-            .unwrap()
+        /// Id, and whether the line is gone from its note.
+        async fn missing(&self) -> Vec<(i64, bool)> {
+            sqlx::query_as("SELECT id, source_missing_since IS NOT NULL FROM tasks ORDER BY id")
+                .fetch_all(&self.engine.pool)
+                .await
+                .unwrap()
         }
     }
 
@@ -3404,10 +3411,7 @@ mod vault_sync_tests {
         vault.write("Home.md", "- [ ] Rapport 🔁 every week 📅 2099-12-15");
         vault.sync().await;
         assert_eq!(vault.tasks().await, tasks);
-        assert_eq!(
-            vault.missing().await,
-            [(1, false, false), (2, false, false)]
-        );
+        assert_eq!(vault.missing().await, [(1, false), (2, false)]);
         vault.write("Home.md", "- [x] Rapport 🔁 every week 📅 2099-12-15");
         vault.sync().await;
         tasks[1].2 = "done".into();
@@ -3468,7 +3472,7 @@ mod vault_sync_tests {
         vault.write("Home.md", "- [ ] A 📅 2099-12-08");
         for _ in 0..2 {
             vault.sync().await;
-            assert_eq!(vault.missing().await, [(1, false, false), (2, true, true)]);
+            assert_eq!(vault.missing().await, [(1, false), (2, true)]);
         }
         assert_eq!(vault.tasks().await[1], row(2, "B", "open", "09.12"));
         let inbox: Vec<String> =
@@ -3479,17 +3483,11 @@ mod vault_sync_tests {
         assert_eq!(inbox, ["sorted", "new"], "the user is asked");
         vault.write("Home.md", both);
         vault.sync().await;
-        assert_eq!(
-            vault.missing().await,
-            [(1, false, false), (2, false, false)]
-        );
+        assert_eq!(vault.missing().await, [(1, false), (2, false)]);
         // A date taken out is not a line taken out.
         vault.write("Home.md", "- [ ] A\n- [ ] B 📅 2099-12-09");
         vault.sync().await;
-        assert_eq!(
-            vault.missing().await,
-            [(1, false, false), (2, false, false)]
-        );
+        assert_eq!(vault.missing().await, [(1, false), (2, false)]);
         assert_eq!(vault.tasks_without_date().await, 1);
     }
 
@@ -3501,7 +3499,7 @@ mod vault_sync_tests {
         // Unmounted disk: the folder is there, empty.
         std::fs::remove_file(vault.dir.join("notes/Home.md")).unwrap();
         vault.sync().await;
-        assert_eq!(vault.missing().await, [(1, false, false)]);
+        assert_eq!(vault.missing().await, [(1, false)]);
         // A note that cannot be read, next to one that can.
         vault.write("Autre.md", "Texte");
         std::os::unix::fs::symlink("/nowhere", vault.dir.join("notes/lien.md")).unwrap();
@@ -3510,11 +3508,11 @@ mod vault_sync_tests {
         let locked = std::fs::Permissions::from_mode(0o000);
         std::fs::set_permissions(vault.dir.join("notes/Home.md"), locked).unwrap();
         vault.sync().await;
-        assert_eq!(vault.missing().await, [(1, false, false)]);
+        assert_eq!(vault.missing().await, [(1, false)]);
         // The note itself is deleted.
         std::fs::remove_file(vault.dir.join("notes/Home.md")).unwrap();
         vault.sync().await;
-        assert_eq!(vault.missing().await, [(1, true, true)]);
+        assert_eq!(vault.missing().await, [(1, true)]);
     }
 
     #[tokio::test]
@@ -3542,7 +3540,7 @@ mod vault_sync_tests {
         .unwrap();
         vault.sync().await;
         assert_eq!(vault.tasks().await, tasks);
-        assert_eq!(vault.missing().await, [(1, false, false)]);
+        assert_eq!(vault.missing().await, [(1, false)]);
         // An edit in Helvyx wins over the note.
         vault
             .run("UPDATE tasks SET title = 'Le mien', priority = 3, managed_by_source = false")
@@ -3554,6 +3552,73 @@ mod vault_sync_tests {
             .await
             .unwrap();
         assert_eq!(mine, ("Le mien".into(), 3));
+    }
+
+    /// #196: the state is in its column, not in a label: the labels stay as they are, the user's own too.
+    #[tokio::test]
+    async fn a_missing_line_changes_no_label() {
+        let vault = Vault::new("no-label").await;
+        vault.write("Home.md", "- [ ] A 📅 2099-12-08");
+        vault.sync().await;
+        let mine = r#"["absente de la note","obsidian"]"#;
+        vault
+            .run(&format!(
+                "UPDATE tasks SET labels = '{mine}', managed_by_source = false"
+            ))
+            .await;
+        for (text, missing) in [("Texte", true), ("- [ ] A 📅 2099-12-08", false)] {
+            vault.write("Home.md", text);
+            vault.sync().await;
+            assert_eq!(vault.missing().await, [(1, missing)]);
+            let labels: String = sqlx::query_scalar("SELECT labels FROM tasks")
+                .fetch_one(&vault.engine.pool)
+                .await
+                .unwrap();
+            assert_eq!(labels, mine);
+        }
+    }
+
+    /// #199: the sign of the priority is a part of the key, so no key and no date is left to follow.
+    #[tokio::test]
+    async fn a_line_keeps_its_task_when_its_date_and_its_priority_change_together() {
+        let vault = Vault::new("date-priority").await;
+        vault.write("Home.md", "- [ ] Report 📅 2099-01-10");
+        vault.sync().await;
+        vault.write("Home.md", "- [ ] Report ⏫ 📅 2099-01-12");
+        vault.sync().await;
+        assert_eq!(vault.tasks().await, [row(1, "Report", "open", "12.01")]);
+        assert_eq!(vault.missing().await, [(1, false)]);
+        // Finished here, then another line with the same title in its place: a new round, not the old one.
+        vault.run("UPDATE tasks SET status = 'done'").await;
+        vault.write("Home.md", "- [ ] Report 🔽 📅 2099-01-19");
+        vault.sync().await;
+        let tasks = [
+            row(1, "Report", "done", "12.01"),
+            row(2, "Report", "open", "19.01"),
+        ];
+        assert_eq!(vault.tasks().await, tasks);
+    }
+
+    /// Two lines with the same title: a line that may be either takes none of the two tasks.
+    #[tokio::test]
+    async fn a_line_that_may_be_either_of_two_tasks_makes_a_third() {
+        let vault = Vault::new("same-title").await;
+        vault.write(
+            "Home.md",
+            "- [ ] Report 📅 2099-01-10\n- [ ] Report ⏫ 📅 2099-01-20",
+        );
+        vault.sync().await;
+        let mut tasks = vec![
+            row(1, "Report", "open", "10.01"),
+            row(2, "Report", "open", "20.01"),
+        ];
+        assert_eq!(vault.tasks().await, tasks);
+        // One line is left, and nothing says which.
+        vault.write("Home.md", "- [ ] Report 🔺 📅 2099-01-30");
+        vault.sync().await;
+        tasks.push(row(3, "Report", "open", "30.01"));
+        assert_eq!(vault.tasks().await, tasks);
+        assert_eq!(vault.missing().await, [(1, true), (2, true), (3, false)]);
     }
 
     #[tokio::test]

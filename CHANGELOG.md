@@ -3,6 +3,23 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.8.2] - 2026-12-29
+
+**Version**: +0.0.0.1, repairs of tasks from notes.
+
+**Before you update**
+
+- Migration 0019 runs in a moment. An older version cannot open the database afterwards: going back needs the backup made before the update.
+
+**What changed**
+
+- A line whose date and priority change in one edit stays the same task, when no other line can be meant (#199).
+- "Missing from its note" is a state of the task, in the language of the page, and no longer a French label. It cannot be used as a filter any more. "In progress" and "forwarded" follow the language of the hub (#196).
+- The next task of a repeated one may still carry the old label "absente de la note": remove it by hand.
+- **PWA cache**: `helvyx-shell-v50`.
+
+**Coming soon**: reminders that stay quiet after a snooze.
+
 ## [0.5.8.1] - 2026-12-29
 
 **Version**: +0.0.0.1, repairs of the morning digest.

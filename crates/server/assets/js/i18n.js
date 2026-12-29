@@ -1035,6 +1035,8 @@
     "Prévue {0}": "Planned {0}",
     "Commence le": "Starts",
     "Prévue le {0}.": "Planned for {0}.",
+    "absente de la note": "missing from its note",
+    "Sa ligne est absente de la note Obsidian.": "Its line is missing from the Obsidian note.",
     "Commence le {0}.": "Starts on {0}.",
     "Vient de ta note Obsidian.": "Comes from your Obsidian note.",
     "éléments": "items",
