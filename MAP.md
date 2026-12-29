@@ -56,7 +56,7 @@ Self-hosted personal hub (Rust, axum, PostgreSQL). Pulls Outlook/Teams/SharePoin
 - PWA cache name → `CACHE` in `assets/sw.js` + `PWA_CACHE_VERSION` in `assets/js/core.js` (same value, checked by a test)
 - notifications → `crates/notify/src/lib.rs`, `crates/ingest/src/reminders.rs`
 - CLI command → `crates/cli/src/main.rs`
-- task statuses and allowed transitions → `crates/core/src/task.rs` (`transition`, snooze presets, `postponed_due`; pure); diagram in `docs/domain/tasks.md`
+- task statuses, transitions and what an action changes → `crates/core/src/task.rs` (`transition`, `decide`, snooze presets, `postponed_due`; no SQL, ADR-027); its SQL → `crates/server/src/tasks.rs` (`action`, `save`); diagram in `docs/domain/tasks.md`
 - task repeat (daily/weekly/monthly, JSON `tasks.recurrence`) → `crates/core/src/recurrence.rs` (`next_after`, table test); quick-add phrases in French and English (« tous les lundis », « le 1er du mois ») → `crates/server/src/quick_add.rs` (the only parser); `titleReader` + `repeatLabel` in `assets/js/quick-add.js`
 - config keys → `crates/core/src/config.rs`
 
