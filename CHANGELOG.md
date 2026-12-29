@@ -3,6 +3,17 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.0.3] - 2026-12-29
+
+**Version**: +0.0.0.1, an internal change: how versions are numbered, and two tests.
+
+Nothing to do before you update. Helvyx itself does not change.
+
+- **Versions** go up by small steps only: `+0.0.0.1` for a repair or an internal change, `+0.0.1.0` for a new feature. One version for each thing, and its section says why.
+- Two tests no longer depend on the hour of the day.
+
+**Coming soon**: a history for notes.
+
 ## [0.5.0.2] - 2026-12-28
 
 A version of repairs. Nothing to do before you update.
