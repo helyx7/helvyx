@@ -1016,7 +1016,10 @@ mod tests {
                  ('only', 'source', '2026-12-01T08:00Z', '["absente de la note"]'),
                  ('taken out by the user', 'source', '2026-12-01T08:00Z', '["mine"]'),
                  ('there', 'source', NULL, '["obsidian"]'),
-                 ('by hand', 'manual', NULL, '["absente de la note", "mine"]');"#,
+                 ('by hand', 'manual', NULL, '["absente de la note", "mine"]'),
+                 -- The CHECK of 0012 accepts these two, jsonb does not: they must not stop the server.
+                 ('unreadable', 'source', '2026-12-01T08:00Z', '["absente de la note", "\ud800"]'),
+                 ('unreadable', 'source', '2026-12-01T08:00Z', '["absente de la note", "\u0000"]');"#,
         )
         .execute(&pool)
         .await
@@ -1033,11 +1036,24 @@ mod tests {
             "SELECT title, coalesce(source_missing_since = '2026-12-01T08:00Z', false),
                     (SELECT coalesce(string_agg(value, ',' ORDER BY value), '') FROM json_list(labels) AS value),
                     search @@ search_query('absente')
-             FROM tasks ORDER BY id",
+             FROM tasks WHERE title <> 'unreadable' ORDER BY id",
         )
         .fetch_all(&pool)
         .await
         .unwrap();
+        let unreadable: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT labels, source_missing_since IS NOT NULL FROM tasks WHERE title = 'unreadable' ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            unreadable,
+            [
+                (r#"["absente de la note", "\ud800"]"#.to_string(), true),
+                (r#"["absente de la note", "\u0000"]"#.to_string(), true),
+            ]
+        );
         let row = |title: &str, gone, labels: &str, found| {
             (title.to_string(), gone, labels.to_string(), found)
         };
