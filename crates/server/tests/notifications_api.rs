@@ -358,3 +358,152 @@ async fn startup_marks_interrupted_sends_failed() {
     assert_eq!(status, "failed");
     assert_eq!(error.as_deref(), Some("interrompu avant envoi"));
 }
+
+/// What the user does while a push of the task is being sent also stops that push: if the send
+/// fails, it is not tried again (#198).
+#[tokio::test]
+async fn a_push_that_fails_while_the_user_acts_is_not_sent_again() {
+    let temp = TestDir::new();
+    let (state, app, cookie) = setup(&temp).await;
+    let action = |body: Value| ("POST", "/action", Some(body));
+    for (ntfy_status, saved, (method, path, body)) in [
+        (
+            500,
+            "skipped",
+            action(json!({"action":"snooze","preset":"1h"})),
+        ),
+        (500, "skipped", action(json!({"action":"cancel_reminder"}))),
+        (
+            500,
+            "skipped",
+            action(json!({"action":"reschedule","due_at":"2099-01-01T08:00:00Z"})),
+        ),
+        (500, "skipped", action(json!({"action":"complete"}))),
+        (500, "skipped", action(json!({"action":"dismiss"}))),
+        (
+            500,
+            "skipped",
+            ("PATCH", "", Some(json!({"due_at":"2099-02-01T08:00:00Z"}))),
+        ),
+        (500, "skipped", ("DELETE", "", None)),
+        // The phone got it: the history says so.
+        (
+            200,
+            "sent",
+            action(json!({"action":"snooze","preset":"1h"})),
+        ),
+    ] {
+        let case = format!("{method} {body:?}, ntfy {ntfy_status}");
+        // Late, so the only push is the reminder asked for.
+        let (id,): (i64,) = sqlx::query_as(
+            "INSERT INTO tasks (title, due_at, status, remind_at)
+             VALUES ('Devoir', '2020-01-01', 'late', '2020-01-02') RETURNING id",
+        )
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+
+        // A fake ntfy: the user acts while it holds the first push.
+        let pushes = std::sync::Arc::new(AtomicUsize::new(0));
+        let (seen, page, session) = (pushes.clone(), app.clone(), cookie.clone());
+        let ntfy = axum::Router::new().fallback(move || {
+            let (seen, page, session, body) =
+                (seen.clone(), page.clone(), session.clone(), body.clone());
+            async move {
+                if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let uri = format!("/api/tasks/{id}{path}");
+                    let done = send(&page, method, &uri, Some(&session), body).await;
+                    assert_eq!(done.status(), StatusCode::OK);
+                }
+                StatusCode::from_u16(ntfy_status).unwrap()
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let notifier = helvyx_notify::Notifier::with_timezone(
+            helvyx_core::config::NotificationsConfig {
+                desktop: false,
+                ntfy_url: format!("http://{}", listener.local_addr().unwrap()),
+                ntfy_topic: "helvyx-test".into(),
+                quiet_start: String::new(),
+                quiet_end: String::new(),
+                digest_time: String::new(),
+                ..Default::default()
+            },
+            "Europe/Zurich",
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, ntfy).await });
+
+        for _ in 0..2 {
+            helvyx_ingest::run_cycle(&state.pool, &notifier, "https://h.test")
+                .await
+                .unwrap();
+            // The next try is due at once.
+            sqlx::query("UPDATE notifications SET scheduled_at = NULL")
+                .execute(&state.pool)
+                .await
+                .unwrap();
+        }
+        server.abort();
+        assert_eq!(pushes.load(Ordering::SeqCst), 1, "{case}");
+        let (status,): (String,) =
+            sqlx::query_as("SELECT status FROM notifications WHERE task_id = $1")
+                .bind(id)
+                .fetch_one(&state.pool)
+                .await
+                .unwrap();
+        assert_eq!(status, saved, "{case}");
+    }
+}
+
+/// The dispatcher takes or gives back a push at the very moment of a snooze: the snooze waits for it,
+/// then stops the push whichever way it went.
+#[tokio::test]
+async fn a_snooze_stops_a_push_that_changes_hands_at_the_same_moment() {
+    let temp = TestDir::new();
+    let (state, app, cookie) = setup(&temp).await;
+    let (id,): (i64,) = sqlx::query_as("INSERT INTO tasks (title) VALUES ('Devoir') RETURNING id")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+    for (before, after, left) in [
+        ("pending", "sending", Some("skipped")),
+        ("sending", "pending", None),
+    ] {
+        sqlx::query("DELETE FROM notifications")
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO notifications (task_id, title, status, dedupe_key)
+             VALUES ($1, 'r', $2, 'task:' || $1 || ':remind:x')",
+        )
+        .bind(id)
+        .bind(before)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        let uri = format!("/api/tasks/{id}/action");
+        let done = helvyx_core::testdb::save_during(
+            &state.pool,
+            &format!("UPDATE notifications SET status = '{after}'"),
+            send(
+                &app,
+                "POST",
+                &uri,
+                Some(&cookie),
+                Some(json!({"action":"snooze","preset":"1h"})),
+            ),
+        )
+        .await;
+        assert_eq!(done.status(), StatusCode::OK);
+        let status: Option<(String,)> = sqlx::query_as("SELECT status FROM notifications")
+            .fetch_optional(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            status.as_ref().map(|s| s.0.as_str()),
+            left,
+            "{before} to {after}"
+        );
+    }
+}

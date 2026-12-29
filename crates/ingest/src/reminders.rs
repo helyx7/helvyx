@@ -1411,9 +1411,10 @@ pub async fn dispatch_notifications(
                 let attempts = row.attempts + 1;
                 if attempts < MAX_ATTEMPTS {
                     let retry = Utc::now() + Duration::minutes(10 * attempts);
+                    // Still `sending`: the user has not stopped it meanwhile (#198).
                     sqlx::query(
                         "UPDATE notifications SET status = 'pending', scheduled_at = $1, error = $2
-                         WHERE id = $3",
+                         WHERE id = $3 AND status = 'sending'",
                     )
                     .bind(retry)
                     .bind(e.to_string())

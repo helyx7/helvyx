@@ -1308,14 +1308,26 @@ pub(crate) fn parse_task_due(raw: &str) -> Result<Stamp, AppError> {
     Ok(date.with_timezone(&Utc).trunc_subsecs(0).into())
 }
 
+/// Stops every push of a task that is not out yet. One being sent keeps its row and its key, marked
+/// `skipped`: a send that fails does not put it back in the queue, a send that succeeds marks it `sent`.
 pub(crate) async fn cancel_pending_task_reminders(
     db: impl sqlx::PgExecutor<'_>,
     task_id: i64,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE $1")
-        .bind(format!("task:{task_id}:%"))
-        .execute(db)
-        .await?;
+    // Locked first, in one statement: the dispatcher may take a push or give it back meanwhile.
+    sqlx::query(
+        "WITH unsent AS MATERIALIZED (
+             SELECT id, status FROM notifications
+             WHERE status IN ('pending', 'sending') AND dedupe_key LIKE $1 ORDER BY id FOR UPDATE),
+         dropped AS (
+             DELETE FROM notifications n USING unsent u WHERE n.id = u.id AND u.status = 'pending')
+         UPDATE notifications n SET status = 'skipped', error = $2
+         FROM unsent u WHERE n.id = u.id AND u.status = 'sending'",
+    )
+    .bind(format!("task:{task_id}:%"))
+    .bind(tr("the task has changed", "la tâche a changé"))
+    .execute(db)
+    .await?;
     Ok(())
 }
 
