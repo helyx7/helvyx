@@ -23,8 +23,8 @@ Open items are GitHub issues: `gh issue list -R helyx7/helvyx --state open`
 - Off-site backup: PR #61 (vault + documents included, USB drop-in), to merge
 - Microsoft Graph as a source: needs the approval of the organisation that owns the account
 - Any server that still has tokens in `config.toml` (see `docs/exploitation/SERVER.md`):
-  `./scripts/calendar-token.sh migrate` and `./scripts/ntfy-token.sh migrate`,
-  then `status`; rotate the ICS token with `calendar-token.sh rotate`
+  `helvyx token calendar migrate` and `helvyx token ntfy migrate`,
+  then `status`; rotate the ICS token with `helvyx token calendar rotate`
 
 ## Decisions needed
 - Notes: should Helvyx write notes back to the vault? Risk of a sync loop, so a design first

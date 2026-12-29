@@ -120,7 +120,9 @@ if [ "$MODE" = "system" ]; then
   sudo chown helvyx:helvyx "$CONF" && sudo chmod 640 "$CONF"
   sudo chmod 750 "$DATA/data"
   # Installation neuve (#106) : le jeton ICS naît dans secrets/, avant que le premier lancement n'en écrive un dans config.toml.
-  sudo bash scripts/calendar-token.sh init
+  # $BIN vient d'être installé. Un échec ici n'arrête pas l'installation : le premier lancement crée alors le jeton.
+  sudo env HELVYX_CONFIG="$CONF" HELVYX_SECRETS_DIR="$DATA/secrets" "$BIN" token calendar init \
+    || echo "!! jeton ICS non créé dans $DATA/secrets : voir docs/exploitation/SERVER.md, « Déplacer les jetons »" >&2
   for f in ntfy.env calendar.env database.env; do
     [ -e "$DATA/secrets/$f" ] && sudo chown root:helvyx "$DATA/secrets/$f" && sudo chmod 640 "$DATA/secrets/$f"
   done

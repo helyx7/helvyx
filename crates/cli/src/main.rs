@@ -1,3 +1,5 @@
+mod token;
+
 use anyhow::{Context, Result, bail};
 use helvyx_core::lang::{plural, tr};
 
@@ -64,6 +66,11 @@ enum Cmd {
     Agent {
         #[command(subcommand)]
         cmd: AgentCmd,
+    },
+    /// Calendar and ntfy tokens in secrets/ (as root on the server, no database needed).
+    Token {
+        #[command(subcommand)]
+        cmd: token::TokenCmd,
     },
 }
 
@@ -146,7 +153,7 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|e| token::parse_error(e));
     match cli.cmd {
         Cmd::Serve { bind, port } => serve(bind, port).await,
         Cmd::User { cmd } => user(cmd).await,
@@ -156,6 +163,7 @@ async fn main() -> Result<()> {
         Cmd::Connect => connect().await,
         Cmd::Notify { cmd } => notify(cmd).await,
         Cmd::Agent { cmd } => agent(cmd).await,
+        Cmd::Token { cmd } => token::run(cmd),
     }
 }
 

@@ -3,6 +3,18 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.4.0] - 2026-12-29
+
+**Version**: +0.0.1.0, a new command: `helvyx token`.
+
+Nothing to do before you update.
+
+- **Tokens**: `helvyx token calendar` and `helvyx token ntfy` manage the two tokens, in English and French. A token between single quotes is found too (#136).
+- `scripts/calendar-token.sh` and `scripts/ntfy-token.sh` only call this command and go in a later release (#136).
+- `helvyx token ntfy revoke` also empties the token of `config.toml`, and says so when something is left (#136).
+
+**Coming soon**: the desktop widget as a command of the program.
+
 ## [0.5.3.0] - 2026-12-29
 
 **Version**: +0.0.1.0, new features of the "New" panel and the Agenda.
