@@ -5,7 +5,7 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-flow.mjs
 //
 // Throwaway server, database and browser profile. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks another binary.
-// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,lead,typing,date runs some parts.
+// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,lead,typing,event,date runs some parts.
 // SHOTS=/some/folder writes screenshots there.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -555,7 +555,92 @@ try {
     check("a focus asked before leaving the page is forgotten", !(await focused()).includes("decideEvent"), await focused());
   });
 
-  // ---------- 7. A date typed by keyboard is saved once, when it is complete ----------
+  // ---------- 7. An event that exists: closed without "Save", its changes come back with it ----------
+  await part("event", async () => {
+    const event = (id) => api(`/api/events/${id}`);
+    const field = (name) => `#eventDialog[open] [name="${name}"]`;
+    const values = (...names) => js(`${JSON.stringify(names)}.map((name) => document.querySelector("#eventDialog[open] form").elements[name].value)`);
+    const note = () => js(`document.querySelector("#eventDialog[open] #eventKept")?.textContent.trim() ?? ""`);
+    const shows = async (id) => { await js(`HelvyxUI.openEventDialog(${id ?? ""})`); await wait("the panel", `Boolean(document.querySelector("#eventDialog[open]"))`); await sleep(400); };
+    // The browser says "close" a moment after the panel is gone: a hand does not open another one before.
+    const closed = async () => { await wait("the panel closed", `!document.querySelector("#eventDialog[open]")`); await sleep(400); };
+    for (const [width, height] of [[390, 844], [1280, 800]]) {
+      const phone = width < 768;
+      // In the middle first: at the edge of the sheet, its foot covers the field.
+      const press = async (selector) => { await js(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: "center" })`); await (phone ? tap : click)(selector); };
+      const beside = async () => {
+        const at = await js(`(() => { const r = document.querySelector("#eventDialog[open]").getBoundingClientRect(); return r.top > 12 ? [innerWidth / 2, r.top / 2] : r.left > 12 ? [r.left / 2, innerHeight / 2] : [innerWidth / 2, (r.bottom + innerHeight) / 2]; })()`);
+        await (phone ? page.slide([at]) : page.click(...at));
+      };
+      const { id } = await api("/api/events", "POST", { title: "Meeting", start_at: "2031-03-10T10:00:00Z", end_at: "2031-03-10T11:00:00Z", location: "Room 1" });
+      await open(width, height, "calendar");
+      await shows(id);
+      check(`${width} px: an event just opened has nothing to drop`, await note() === "" && !await js(`document.querySelector("#eventDialog [data-empty]")?.checkVisibility() ?? false`), await note());
+      await press(field("title"));
+      await page.press("End");
+      let title = "Meeting";
+      for (const [how, close] of [["Escape", () => page.press("Escape")], ["a click beside", beside], ["Back", page.back]]) {
+        await page.type(" x");
+        title += " x";
+        await close();
+        await closed();
+        const kept = (await event(id)).title;
+        await shows(id);
+        check(`${width} px: after ${how} the words are back, and the panel says so`, (await values("title"))[0] === title && /unsaved changes are back/.test(await note()) && kept === "Meeting", [await values("title"), await note(), kept]);
+      }
+      await shot(`event-kept-${width}`);
+      // Another event and a new panel know nothing of it.
+      await page.press("Escape");
+      await closed();
+      await shows();
+      check(`${width} px: a new panel stays empty`, (await values("title"))[0] === "", await values("title"));
+      await page.press("Escape");
+      await closed();
+      // Changed elsewhere: the place, that is not touched here, is taken; the title, changed on both sides, is said.
+      await api(`/api/events/${id}`, "PATCH", { title: "Moved <b>", location: "Room 2" });
+      await shows(id);
+      const said = await note();
+      const both = await values("title", "location");
+      check(`${width} px: changed elsewhere meanwhile: both are seen`, both.join() === `${title},Room 2` && said.includes("Title “Moved <b>”") && said.includes("Place “Room 2”"), [both, said]);
+      await shot(`event-elsewhere-${width}`);
+      await page.press("Escape");
+      await closed();
+      await shows(id);
+      check(`${width} px: still said at the next opening`, (await note()).includes("Title “Moved <b>”"), await note());
+      check(`${width} px: nothing was sent`, (await event(id)).title === "Moved <b>", (await event(id)).title);
+      await press("#eventDialog[open] [data-empty]");
+      await wait("the event as it is", `document.querySelector("#eventDialog[open] #eventDialogTitle")?.value === "Moved <b>"`);
+      check(`${width} px: dropped: the event as it is`, await note() === "", await note());
+      await sleep(400);
+      await page.press("Escape");
+      await closed();
+      await shows(id);
+      check(`${width} px: and nothing comes back`, await note() === "" && (await values("title"))[0] === "Moved <b>", [await note(), await values("title")]);
+      // What is picked, not typed: a whole day of another date, a repeat and a reminder. Then saved from the panel that came back.
+      await press('#eventDialog[open] [name="all_day"]');
+      await press('#eventDialog[open] [data-due-target="event"] button:nth-child(2)');
+      await press('#eventDialog[open] label:has([name="rrule"][value="FREQ=WEEKLY"])');
+      await press('#eventDialog[open] [data-reminder="1440"]');
+      const picked = await values("date", "end_date", "rrule", "reminders");
+      await page.press("Escape");
+      await closed();
+      await shows(id);
+      const back = await values("date", "end_date", "rrule", "reminders");
+      const whole = await js(`[document.querySelector('#eventDialog[open] [name="all_day"]').checked, document.querySelector('#eventDialog[open] [name="start"]').checkVisibility(), Boolean(document.querySelector('#eventDialog[open] [data-reminder="1440"][aria-pressed="true"]'))]`);
+      check(`${width} px: what was picked is back too`, back.join() === picked.join() && picked[2] === "FREQ=WEEKLY" && picked[3] === "[1440]" && whole.join() === "true,false,true", [picked, back, whole]);
+      await press('#eventDialog[open] [type="submit"]');
+      await closed();
+      const saved = await event(id);
+      check(`${width} px: saved: all of it`, saved.all_day && saved.rrule === "FREQ=WEEKLY" && String(saved.reminders) === "1440" && saved.location === "Room 2", saved);
+      await shows(id);
+      check(`${width} px: once saved, nothing is kept`, await note() === "", await note());
+      await page.press("Escape");
+      await closed();
+      await api(`/api/events/${id}`, "DELETE");
+    }
+  });
+
+  // ---------- 8. A date typed by keyboard is saved once, when it is complete ----------
   await part("date", async () => {
     const year = new Date().getFullYear() + 1;
     const sent = () => js(`window.sent.length`);

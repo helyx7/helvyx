@@ -89,10 +89,29 @@
     return id ? openEditor({ id }) : openEditor();
   }
 
-  // New panels closed with words in them, the last one last: the panel itself is kept, with all that was picked in it.
-  // One made from an item or a past event (`tied`) comes back only there; the others come back with the next "Nouveau" too.
+  // What the form of an event holds, one line for each thing that can also change elsewhere. Its days and hours are one.
+  const EVENT_PARTS = [["title", t("Titre")], ["when", t("Quand")], ["rrule", t("Répétition")], ["reminders", t("Rappels")], ["location", t("Lieu")], ["url", t("Lien")],
+    ["category", t("Catégorie")], ["description", t("Description")], ["color", t("Couleur")], ["note", t("Note personnelle")]];
+  const WHEN_FIELDS = ["date", "start", "end_date", "end"];
+  const halfTyped = (form) => WHEN_FIELDS.some((name) => form.elements[name]?.validity.badInput);
+  // { part: text }. A date or an hour that is not complete counts as `known`.
+  function readParts(form, known) {
+    const { elements } = form;
+    const when = () => (halfTyped(form) ? known.when : [...WHEN_FIELDS.map((name) => elements[name].value), elements.all_day.checked].join("|"));
+    return Object.fromEntries(EVENT_PARTS.filter(([part]) => elements[part === "when" ? "date" : part]).map(([part]) => [part, part === "when" ? when() : elements[part].value]));
+  }
+  function writePart({ elements }, part, text) {
+    if (part !== "when") return void (elements[part].value = text);
+    const [whole, ...values] = text.split("|").reverse();
+    values.reverse().forEach((value, index) => { elements[WHEN_FIELDS[index]].value = value; });
+    elements.all_day.checked = whole === "true";
+  }
+
+  // Panels closed with words in them, the last one last. A new one: the panel itself is kept, with all that was picked in it.
+  // An event that exists: what was in its form (`typed`) and what the server had (`was`), shown again over what it has by then.
+  // One of an event, or made from an item or a past event (`tied`), comes back only there; the others come back with the next "Nouveau" too.
   // shortcut: they live in this page only, a reload empties them; keep them on the device (as note drafts) if that is missed.
-  const keptPanels = new Set(); // { from, tied, reopen }
+  const keptPanels = new Set(); // { from, tied, reopen, was, typed }
   let keptFor = null; // the user they belong to
 
   // `kind` is the type shown first when creating; `seed` fills a new task (title, due_at, category, item_id, decide_event), `typed` when its title was typed by hand; `saved` runs once it is created.
@@ -105,11 +124,11 @@
 
   async function openPanel({ id = null, kind = "event", seed = {}, at = null, fresh = false } = {}) {
     if (keptFor !== state.user?.username) { keptPanels.clear(); keptFor = state.user?.username; }
-    const tied = Boolean(seed.item_id || seed.decide_event);
+    const tied = Boolean(id || seed.item_id || seed.decide_event);
     // The title, date and category of an item or a past event may change while the words wait.
-    const from = JSON.stringify(tied ? [seed.item_id, seed.decide_event] : seed);
-    const kept = !id && !fresh && [...keptPanels].reverse().find((panel) => panel.from === from || (!panel.tied && !tied && !seed.title));
-    if (kept) return kept.reopen({ kind, seed, at });
+    const from = id ? `event ${Number(id)}` : JSON.stringify(tied ? [seed.item_id, seed.decide_event] : seed);
+    const kept = !fresh && [...keptPanels].reverse().find((panel) => panel.from === from || (!panel.tied && !tied && !seed.title));
+    if (kept && !id) return kept.reopen({ kind, seed, at });
     let event = id ? (state.events || []).find((entry) => Number(entry.id) === Number(id)) : null;
     if (id) {
       const series = await optionalApi(`/api/events/${Number(id)}`);
@@ -215,7 +234,7 @@
       foot: `
         <div class="sheet-foot-main">
           <button class="btn btn-primary" type="submit" title="${t("Ctrl+Entrée")}">${icons.check}<span data-submit-label>${creating ? t("Ajouter") : t("Enregistrer")}</span></button>
-          ${creating ? `<button class="btn btn-quiet" type="button" data-empty hidden>${t("Vider le formulaire")}</button>` : ""}
+          <button class="btn btn-quiet" type="button" data-empty hidden>${creating ? t("Vider le formulaire") : t("Abandonner mes changements")}</button>
           ${event && !linked ? `<button class="btn" type="button" data-event-task>${icons.add}<span>${t("Créer une tâche")}</span></button>` : ""}
         </div>
         ${editorDanger(event ? `${editable ? "" : `<button type="button" class="task-dismiss" data-event-hide>${event.hidden ? t("Ne plus masquer") : t("Masquer")}<small>${t("Reste dans la source, caché dans Helvyx.")}</small></button>`}
@@ -227,10 +246,37 @@
     const errorBox = form.querySelector("#editorError");
     // An error is said where the user looks, also when the form is longer than the screen.
     new MutationObserver(() => { if (errorBox.textContent) errorBox.scrollIntoView({ block: "center" }); }).observe(errorBox, { childList: true });
+    let was = creating ? null : readParts(form); // what the server has, as far as the user was told
+    if (kept) {
+      const now = was;
+      const mine = EVENT_PARTS.filter(([part]) => kept.typed[part] !== kept.was[part]);
+      const theirs = EVENT_PARTS.filter(([part]) => now[part] !== kept.was[part] && now[part] !== kept.typed[part]);
+      const both = theirs.filter((entry) => mine.includes(entry));
+      const words = (part) => {
+        if (part === "color") return "";
+        if (part === "reminders") return JSON.parse(now.reminders) ? says(JSON.parse(now.reminders), Boolean(event.all_day)) : t("réglage commun");
+        if (part === "rrule") return form.querySelector('[name="rrule"]:checked')?.parentElement.textContent.trim() || now.rrule;
+        if (part !== "when") return now[part].trim().slice(0, 120) || t("vide");
+        const [date, hour, last, end, whole] = now.when.split("|");
+        const dateOnly = whole === "true";
+        return [[date, hour], [last, end]].filter(([day]) => day).map(([day, time]) => formatDate(`${day}T${(!dateOnly && time) || "12:00"}`, { weekday: "long", dateOnly })).join(" – ");
+      };
+      const listed = (parts) => parts.map(([part, label]) => { const text = words(part); return text ? t("{0} « {1} »", [label, esc(text)]) : label; }).join(", ");
+      const news = theirs.filter((entry) => !both.includes(entry));
+      const note = [t("Tes changements non enregistrés sont de retour."),
+        both.length ? t("Changé ailleurs entre-temps : {0}. « Enregistrer » y remet ta version.", [listed(both)]) : "",
+        news.length ? t("Repris d’ailleurs : {0}.", [listed(news)]) : ""].filter(Boolean).join(" ");
+      form.querySelector(".sheet-body").insertAdjacentHTML("afterbegin", `<p class="repeat-partial is-note" id="eventKept" tabindex="-1">${icons.alert}<span>${note}</span></p>`);
+      mine.forEach(([part]) => writePart(form, part, kept.typed[part]));
+      both.forEach(([part]) => { was = { ...was, [part]: kept.was[part] }; });
+      form.dataset.dirty = "1";
+      keptPanels.delete(kept);
+    }
     bindReminders(form);
     if (editable) bindCategoryChips(form);
     const noteTab = bindEventNote(form);
     const span = editable ? bindEventSpan(form, sharedWords) : null;
+    if (kept && editable) form.elements.all_day.dispatchEvent(new Event("change")); // the reminders of a whole day have other words
     const links = event ? void bindEventLinks(dialog, event) : seed.decide_event ? { notes: [], docs: [] } : bindNewLinks(dialog);
     const said = () => reader.said();
     const task = creating ? bindTaskFields(form, seed, said) : null;
@@ -276,22 +322,27 @@
       kind = radio.value;
       showKind();
     }));
-    const saved = (message) => {
-      delete form.dataset.dirty;
+    // `sent`: what was saved of an event; the words typed since then are kept.
+    const saved = (message, sent) => {
+      if (sent) was = sent; else delete form.dataset.dirty;
       dialog.close();
       // The quick line is emptied only while it still says what this panel was opened with.
       if (document.getElementById("quickLineText")?.value.trim() === seed.title) seed.saved?.();
       toast(message);
       refresh({ quiet: true });
     };
-    const reopen = (asked) => {
-      Object.assign(seed, asked.seed);
+    const offerEmpty = (asked) => {
       form.querySelector("[data-empty]").hidden = false;
       form.querySelector("[data-empty]").onclick = () => {
         delete form.dataset.dirty;
         dialog.close();
         openEditor({ ...asked, fresh: true });
       };
+    };
+    if (kept) offerEmpty({ id });
+    const reopen = (asked) => {
+      Object.assign(seed, asked.seed);
+      offerEmpty(asked);
       document.body.append(dialog);
       removeDialogOnClose(dialog);
       dialog.showModal();
@@ -312,26 +363,31 @@
     let left = false; // closed since the last "Ajouter"
     const panel = { from, tied, reopen };
     const keep = () => {
-      if (!creating) return;
       keptPanels.delete(panel);
-      const written = ["title", "description", "location", "url", "category", "note"].some((name) => form.elements[name].value.trim());
+      const typed = creating ? null : readParts(form, was);
+      Object.assign(panel, { was, typed });
+      const written = typed ? Object.keys(typed).some((part) => typed[part] !== was[part]) : ["title", "description", "location", "url", "category", "note"].some((name) => form.elements[name].value.trim());
       // On its way to the server, it is not offered again: the answer would close it on newer words.
       if (!busy && form.dataset.dirty && written) keptPanels.add(panel);
     };
-    dialog.addEventListener("close", () => { left = true; keep(); });
+    dialog.addEventListener("close", () => {
+      left = true;
+      keep();
+      if (!creating && form.dataset.dirty && halfTyped(form) && !toastState?.action) toast(t("Date ou heure incomplète : elle n’est pas enregistrée.")); // never in the place of an "Annuler"
+    });
     const answered = () => {
       busy = false;
       if (dialog.open) return;
       keep();
       if (errorBox.textContent) toast(errorBox.textContent); // refused after the panel was closed
     };
-    const send = async (path, options, message) => {
+    const send = async (path, options, message, sent) => {
       if (busy) return;
       busy = true;
       errorBox.textContent = "";
       try {
         await api(path, options);
-        saved(message);
+        saved(message, sent);
       } catch (failure) {
         errorBox.textContent = failure.message;
       } finally {
@@ -340,7 +396,7 @@
     };
     form.querySelector("[data-event-task]")?.addEventListener("click", () => { dialog.close(); createTaskFromEvent(event.id); });
     form.querySelector("[data-event-hide]")?.addEventListener("click", () =>
-      send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify({ hidden: !event.hidden }) }, event.hidden ? t("Événement de nouveau visible.") : t("Événement masqué. Tu peux le réafficher depuis l’agenda.")));
+      send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify({ hidden: !event.hidden }) }, event.hidden ? t("Événement de nouveau visible.") : t("Événement masqué. Tu peux le réafficher depuis l’agenda."), was));
     form.querySelector("[data-event-delete]")?.addEventListener("click", async () => {
       // Reversible: the event goes to the Corbeille, and "Annuler" in the toast restores it.
       try {
@@ -382,7 +438,7 @@
         reminders: JSON.parse(form.elements.reminders.value),
         color: String(new FormData(form).get("color") || "") || null,
       };
-      if (!editable) return send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(own) }, t("Événement enregistré."));
+      if (!editable) return send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(own) }, t("Événement enregistré."), readParts(form, was));
       const title = creating ? (timed.update(), timed.title()) : text("title");
       if (!title) { errorBox.textContent = t("Donne un titre à l’événement."); return; }
       if (text("url") && !webLink(text("url"))) { errorBox.textContent = t("Le lien doit commencer par https:// ou http://."); return; }
@@ -390,11 +446,12 @@
       if (when.error) { errorBox.textContent = when.error; return; }
       const body = { ...own, ...when, title, location: text("location"), url: text("url"), category: text("category"), description: text("description"), rrule: String(form.elements.rrule.value || "") || null };
       if (creating) return send("/api/events", { method: "POST", body: JSON.stringify({ ...body, note_ids: links.notes.map((note) => note.id), document_ids: links.docs.map((doc) => doc.id) }) }, t("Événement ajouté."));
-      send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(body) }, t("Événement enregistré."));
+      send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(body) }, t("Événement enregistré."), readParts(form, was));
     });
     dialog.showModal();
     dialog.dispatchEvent(new Event("editor-shown"));
     noteTab(form.elements.note.value.trim() ? "preview" : "write");
+    if (kept && editable) form.elements.title.setAttribute("aria-describedby", "eventKept");
     // The warning is above the note: the focus on the note would scroll it out of view on a phone.
     (editable ? form.elements.title : form.querySelector(".repeat-partial") || form.querySelector('[data-note-tab][aria-selected="true"]')).focus();
   }
