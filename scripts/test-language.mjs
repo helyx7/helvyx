@@ -49,6 +49,7 @@ try {
   cli(["user", "add", "ux", "--password-stdin"], "ux-check-password\n");
   mkdirSync(join(tmp, "docs"));
   writeFileSync(join(tmp, "docs/Guide.md"), "# Guide\n\n## Start\n\nSome **text** and [[Reading list]].\n\n- [ ] Print the guide\n");
+  writeFileSync(join(tmp, "docs/Courses.md"), `# Courses\n\n- [ ] Hand in the essay 📅 ${new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10)}\n`);
   writeFileSync(join(tmp, "docs/Budget.csv"), "month,total\nMay,12\n");
   cli(["source", "add-local", "Documents", join(tmp, "docs")]);
   cli(["sync"]);
@@ -183,6 +184,34 @@ try {
   const lunch = await until(() => js(`fetch("/api/events").then((r) => r.json()).then((all) => all.find((event) => event.title.startsWith("Lunch with")))`));
   const [from, to] = [new Date(lunch?.start_at), new Date(lunch?.end_at)];
   if (lunch?.title !== "Lunch with Sam" || from.toDateString() !== tomorrow.toDateString() || `${from.getHours()}:${from.getMinutes()} ${to.getHours()}:${to.getMinutes()}` !== "12:30 13:30") { console.log(`FAIL event in English: ${JSON.stringify(lunch)}`); failed.push("event"); }
+  // A task read from a note of a folder: its category is in English too.
+  const essay = await js(`fetch("/api/tasks").then((r) => r.json()).then((all) => (all.tasks ?? all).find((task) => task.title === "Hand in the essay"))`);
+  if (essay?.category !== "School") { console.log(`FAIL task of a note: ${JSON.stringify(essay)}`); failed.push("task of a note"); }
+  await go(`${BASE}/?view=tasks`);
+  await js(`HelvyxUI.openTaskDetail(${essay?.id})`);
+  await until(() => js(`document.querySelector("dialog[open]")`));
+  await sleep(500);
+  await look("task-of-a-note");
+  // The same note changed here and elsewhere: the copy that keeps both is named in the language of the page.
+  for (const [lang, title] of [["fr", "Plan fr (ma version)"], ["en", "Plan en (my version)"]]) {
+    const save = (method, path, body) => js(`fetch("/api/notes${path}", { method: "${method}", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(JSON.stringify(body))} }).then((r) => r.json())`);
+    await js(`localStorage.setItem("helvyx-lang", "${lang}")`);
+    const { id } = await save("POST", "", { title: `Plan ${lang}`, body_md: "Start" });
+    await go(`${BASE}/?view=notes`);
+    const row = `document.querySelector('.note-row[data-id="${id}"][data-type="note"]')`;
+    await until(() => js(`Boolean(${row})`));
+    await js(`${row}.click()`);
+    await until(() => js(`document.querySelector(".note-editor")?.dataset.id === "${id}"`));
+    await js(`(() => { document.getElementById("noteTabWrite").click(); document.getElementById("noteBody").focus(); })()`);
+    await save("PATCH", `/${id}`, { body_md: "Changed on the phone" });
+    await send("Input.insertText", { text: " typed here" });
+    await until(() => js(`Boolean(document.querySelector("#noteConflict [data-keep-both]"))`));
+    if (lang === "en") await look("note-conflict");
+    await js(`document.querySelector("#noteConflict [data-keep-both]").click()`);
+    const copy = await until(() => js(`fetch("/api/notes").then((r) => r.json()).then((all) => (all.notes ?? all).find((note) => note.title === "${title}")?.title)`));
+    if (copy !== title) { console.log(`FAIL conflict copy: no « ${title} »`); failed.push(`conflict copy ${lang}`); }
+  }
+  await go(`${BASE}/?view=notes`);
   // Every service and every way to connect it.
   await go(`${BASE}/?view=settings`);
   await js("HelvyxUI.openInstallerWizard()");

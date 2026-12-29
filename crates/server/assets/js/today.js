@@ -238,7 +238,7 @@
     return `<article class="border-b border-line py-3" data-past-event-id="${id}">
       <div class="grid min-w-0 gap-1">
         <div class="type-h3 leading-6.5 wrap-anywhere">${title}</div>
-        <div class="mt-1 text-[14px] wrap-anywhere text-ink2"><time class="rub p" datetime="${esc(ended)}">${t("Passé · {0}", [esc(pastEventWhen(event))])}</time>${event.location ? ` · ${esc(event.location)}` : ""}</div>
+        <div class="mt-1 text-[length:var(--fs-xs)] wrap-anywhere text-ink2"><time class="rub p" datetime="${esc(ended)}">${t("Passé · {0}", [esc(pastEventWhen(event))])}</time>${event.location ? ` · ${esc(event.location)}` : ""}</div>
       </div>
       <div class="mt-3 flex flex-wrap gap-2">
         <button class="btn btn-small max-tablet:px-2 max-tablet:text-[15px] max-tablet:whitespace-normal" type="button" onclick="HelvyxUI.createTaskFromPastEvent(${id})">${t("Créer une tâche")}</button>

@@ -10,7 +10,7 @@ html[data-skin] {
   & .topbar .find { min-width: 0; } & .topbar kbd { border-color: currentColor; color: inherit; }
   & .offline-inline .brand-mark { margin-bottom: 20px; }
   & :is(.index, .mobile-nav) [aria-current="page"]::after { display: none; }
-  & .index .nav-link { justify-content: flex-start; font: 600 16px/24px var(--font); }
+  & .index .nav-link { justify-content: flex-start; font: 600 var(--fs-md)/var(--lh-md) var(--font); }
   & .index .nav-link > svg { display: block; }
   & .index .nav-link > span:first-of-type { position: static; width: auto; height: auto; clip-path: none; text-decoration: none; }
   & .index .nav-link[data-view="trash"] { margin: 0; }
@@ -25,6 +25,7 @@ html[data-skin] {
     & .agenda-toolbar:not(:has(.agenda-back)) { flex-wrap: nowrap; column-gap: 0; & .agenda-title { flex: none; width: 390px; padding-inline-end: 152px; } & .agenda-nav { margin-inline: 0; } }
   }
   @media (min-width: 1200px) { & .agenda-toolbar:not(:has(.agenda-back)) { & .agenda-title { width: 480px; } & .agenda-nav { padding-inline-end: 152px; } } }
+  @media (min-width: 2400px) { & .agenda-toolbar:not(:has(.agenda-back)) { & .agenda-title { width: 560px; padding-inline-end: 176px; } & .agenda-nav { padding-inline-end: 176px; } } }
   & .panel-header { padding-bottom: 8px; border: 0; }
   & .panel-title, & .panel-title.text-rub { color: var(--ink); }
   & :is(.td .panel, .pane, .tasks-list, .inbox-list, .notes-list, .notes-details, .settings-pane, .stats-question, .trash-sections > .panel) { min-width: 0; border: var(--frame); border-radius: var(--r-card); background: var(--card); padding: var(--pad); }
@@ -35,7 +36,7 @@ html[data-skin] {
   & :is(.task-group > h2, .inbox-group-title) { padding: 12px 0 8px; border-bottom: 1px solid var(--line); }
   & :is(.settings-pane > h2, .settings-content h2, .settings-group-title, .settings-block-title, .pane-facts, .doc-related) { border-color: var(--line); }
   & :is(.task-row, .item-row, .review-row, .inbox-row, .list > *):last-child { border-bottom: 0 !important; }
-  & .td .review-row .task-title { font: 600 18px/26px var(--font); }
+  & .td .review-row .task-title { font: 600 calc(18px + var(--fs-up))/calc(26px + var(--fs-up)) var(--font); }
   & .border-ink { border-color: var(--rule); }
   & .td #quickLine { gap: 8px; border: 0; margin-block: 4px 8px; & input { min-height: 44px; padding: 8px 16px; border: 1px solid var(--ctl); border-radius: var(--r-small); } }
   & .task-filters { gap: 4px; } & .filter-tab { padding: 8px 12px; border-radius: var(--r-small); color: var(--ink); } & .filter-tab:hover { background: var(--hover); }
@@ -105,6 +106,7 @@ html[data-skin] {
 @media (max-width: 359px) { html[data-skin] .mobile-nav { padding-inline: 0; grid-template-columns: 1.3fr repeat(4, minmax(0, 1fr)); & button { padding-inline: 0; } } }
 /* A wide screen: the week goes down to the foot of the page, the lead chart is taller, the list of tasks is easier to read from afar. */
 @media (min-width: 1800px) and (min-height: 800px) { html[data-skin] { & .agenda-week > .agenda-day { min-height: calc(100dvh - 300px); } & .stats-page .is-lead { --lead: 420px; } } }
-@media (min-width: 2400px) { html[data-skin] .tasks-list { & .task-title { font-size: 18px; line-height: 28px; } & .task-meta { font-size: 16px; line-height: 24px; } } }
+/* The sizes that a utility gives in the JavaScript files, one step larger too (base.css, --fs-up). */
+@media (min-width: 2400px) { html[data-skin] { & .agenda-day-num { font-size: 26px; } & .month-day > .font-display { font-size: 20px; } & #quickLineText { font-size: var(--fs-md); } } }
 @media (max-width: 420px) { html[data-skin] { & .topbar .btn-primary { width: 44px; padding: 0; & > span { display: none; } } } }
 @media (forced-colors: active) { html[data-skin] :is(.dot, .cal-rail::before, .month-event::before) { forced-color-adjust: none; } }

@@ -2,7 +2,7 @@
 
 Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/core/src/stats.rs` (tous les calculs),
 `GET /api/stats` (`crates/server/src/lib.rs`), `crates/server/assets/js/stats.js` (page) et `dayBars` dans
-`today.js` (« Sept derniers jours »). Rien n'est stocké : chaque chiffre est calculé à la demande.
+`today.js` (« Sept derniers jours », « Last seven days »). Rien n'est stocké : chaque chiffre est calculé à la demande.
 
 ## Règles
 
@@ -15,7 +15,7 @@ Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/core/s
 4. Les tâches **terminées** (rangées au jour où elles sont finies) et les tâches **à rendre** (rangées au jour de leur
    échéance) sont deux ensembles différents. On ne les soustrait jamais.
 5. Une tâche a un seul état par chiffre : terminées = à l'heure + après l'échéance + sans échéance.
-6. Un chiffre apparaît une seule fois sur la page. Le rouge est réservé à « En retard ».
+6. Un chiffre apparaît une seule fois sur la page. Le rouge est réservé à « En retard » (« Overdue »).
 7. Une tâche à la corbeille, retirée (`dismissed`) ou supprimée pour de bon n'est dans aucun chiffre.
 
 ## Est-ce que je suis à l'heure ?
@@ -33,7 +33,7 @@ Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/core/s
 | Régularité (`active_days`) | Est-ce que j'avance chaque jour ? | nombre de jours avec au moins une tâche terminée | ne dit pas combien ce jour-là |
 | Terminées par jour (`days`) | Quand ai-je fini ? | les trois états, un jour par ligne | sur 12 semaines, la page groupe par sept jours ; le dernier groupe finit aujourd'hui |
 
-« Sept derniers jours », dans Aujourd'hui, lit les mêmes `days` avec `period=7d`.
+« Sept derniers jours » (« Last seven days »), dans Aujourd'hui, lit les mêmes `days` avec `period=7d`.
 
 ## Qu'est-ce qui arrive ?
 

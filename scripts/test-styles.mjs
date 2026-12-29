@@ -75,15 +75,23 @@ async function serve(name, sample) {
 const crossed = `(() => {
   const pill = document.querySelector(".stretch-pill.is-open"), button = document.querySelector("[data-tried]");
   if (!button) return null;
-  if (!pill) return ["no label"];
-  const box = pill.getBoundingClientRect(), found = [], top = document.querySelector("dialog[open]") || document.body;
+  const top = document.querySelector("dialog[open]") || document.body;
+  const other = (el) => el && !pill?.contains(el) && !button.contains(el) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest(".visually-hidden, .skip-link");
+  const under = (box) => { const found = [];
   const hit = (r) => r.width > 1 && r.height > 1 && r.left < box.right - 1 && r.right > box.left + 1 && r.top < box.bottom - 1 && r.bottom > box.top + 1;
-  const other = (el) => el && !pill.contains(el) && !button.contains(el) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !el.closest(".visually-hidden, .skip-link");
   for (const el of top.querySelectorAll("button, a[href], input, select, textarea, summary")) if (other(el) && hit(el.getBoundingClientRect())) found.push(el.getAttribute("aria-label") || el.textContent.trim() || el.id);
   const walk = document.createTreeWalker(top, NodeFilter.SHOW_TEXT), range = document.createRange();
   for (let node; node = walk.nextNode();) if (node.data.trim() && other(node.parentElement)) { range.selectNodeContents(node); if ([...range.getClientRects()].some(hit)) found.push(node.data.trim()); }
   if (box.left < 0 || box.right > innerWidth) found.push("the edge of the window");
-  return [...new Set(found)].map((name) => name.slice(0, 40));
+  return [...new Set(found)].map((name) => name.slice(0, 40)); };
+  if (pill) return under(pill.getBoundingClientRect());
+  if (innerWidth >= 1024 || !button.title || button.title !== button.getAttribute("aria-label")) return ["no label"];
+  // Below 1024 px a tooltip stands for the label, but only when the label has no room: the same pill, tried on both sides.
+  const probe = Object.assign(document.createElement("span"), { className: "stretch-pill", textContent: button.title });
+  probe.style.cssText = "display: inline-flex; visibility: hidden"; top.append(probe);
+  const wide = probe.offsetWidth, r = button.getBoundingClientRect(), high = Math.max(36, r.height), y = r.top + (r.height - high) / 2;
+  probe.remove();
+  return [["left", r.left - 8 - wide], ["right", r.right + 8]].filter(([, x]) => x >= 8 && x + wide <= innerWidth - 8 && !under({ left: x, right: x + wide, top: y, bottom: y + high }).length).map(([side]) => "nothing: a tooltip, with free room at the " + side);
 })()`;
 
 async function browser(name) {
@@ -158,8 +166,23 @@ const sideways = `(() => {
   return faults;
 })()`;
 
+// Size of every text and field that is read, by what it is and says. Left out: the titles of the styles (--h1, --h2, --h3), the name of the app, and the day drawn on plates.
+const typeSizes = `(() => {
+  const top = document.querySelector("dialog[open]") || document.body, sizes = {}, roles = ["--h1", "--h2", "--h3"].map((role) => { const probe = document.createElement("i"); probe.style.font = "var(" + role + ")"; document.body.append(probe); const font = getComputedStyle(probe).font; probe.remove(); return font; });
+  const add = (el, text) => {
+    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || el.closest(".visually-hidden, .skip-link, svg, script, style, option, .brand, .digit")) return;
+    const style = getComputedStyle(el); if (roles.includes(style.font)) return;
+    const name = el.tagName.toLowerCase() + "." + String(el.className).split(" ").filter((part) => !part.startsWith("is-")).slice(0, 2).join(".") + " in " + String(el.parentElement.className).split(" ")[0] + ' "' + text.trim().slice(0, 24) + '"';
+    sizes[name] = Math.min(sizes[name] || 999, parseFloat(style.fontSize));
+  };
+  const walk = document.createTreeWalker(top, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) if (walk.currentNode.data.trim()) add(walk.currentNode.parentElement, walk.currentNode.data);
+  for (const el of top.querySelectorAll("input:not([type=checkbox], [type=radio], [type=hidden], [type=color]), select, textarea")) add(el, el.id || el.name);
+  return sizes;
+})()`;
+
 let failed = false;
-const report = (name, faults, extra = "") => { failed ||= faults.length > 0; console.log(`${faults.length ? "FAIL" : "ok  "} ${name}${extra ? ` (${extra})` : ""}`); for (const fault of faults.slice(0, 40)) console.log(`     ${fault}`); };
+const report = (name, faults, extra = "") => { failed ||= faults.length > 0; console.log(`${faults.length ? "FAIL" : "ok  "} ${name}${extra ? ` (${extra})` : ""}`); for (const fault of faults.slice(0, Number(process.env.FAULTS) || 40)) console.log(`     ${fault}`); };
 
 try {
   const [base, first] = await Promise.all([PARTS.some((part) => part !== "pages") ? serve(DB, true) : "", PARTS.includes("pages") && PAGES.includes("setup") ? serve(`${DB}_first`, false) : ""]);
@@ -238,7 +261,8 @@ try {
   const pages = async (look) => {
     const base = await serve(`${DB}_${look.replace("-", "_")}`, true);
     const tab = await browser(look), [skin, theme] = look.split("-"), faults = [];
-    let texts = 0, lowest = 99, states = 0;
+    let texts = 0, lowest = 99, states = 0, compared = 0;
+    const sizes = {};
     await tab.go(`${base}/`); await login(tab);
     for (const width of WIDTHS) {
       await tab.size(width);
@@ -260,21 +284,26 @@ try {
         faults.push(...found.faults.map((fault) => `${where}: contrast ${fault}`), ...(await tab.js(sideways)).map((fault) => `${where}: sideways, ${fault}`));
         if (await tab.js(`/\\bundefined\\b|\\[object |\\bNaN\\b/.test(document.body.innerText)`)) faults.push(`${where}: "undefined" on the page`);
         if (await tab.js(`document.documentElement.dataset.skin + "-" + document.documentElement.dataset.theme`) !== look) faults.push(`${where}: another style is on`);
+        if (width === 1440) sizes[page] = await tab.js(typeSizes);
+        // On a very wide screen every text is larger than on a desktop.
+        if (width === 2560 && sizes[page]) for (const [name, size] of Object.entries(await tab.js(typeSizes))) if (sizes[page][name]) { compared += 1; if (size <= sizes[page][name]) faults.push(`2560 ${page}: ${name} stays at ${size} px`); }
         if (SHOTS) await tab.shot(`${look}-${page}-${width}.png`);
         if (page === "offline") await tab.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
         if (page === "login") await login(tab);
         if (page === "undo") { await tab.js(`document.querySelector("#helvyxToast .toast-action").click()`); await sleep(200); }
       }
     }
-    report(look, [...new Set(faults), ...tab.errors.map((error) => `script: ${error}`)], `${states} states, ${texts} texts, lowest ${lowest.toFixed(2)}`);
+    if (WIDTHS.includes(1440) && WIDTHS.includes(2560) && compared < PAGES.length * 10) faults.push(`only ${compared} sizes compared`);
+    report(look, [...new Set(faults), ...tab.errors.map((error) => `script: ${error}`)], `${states} states, ${texts} texts, lowest ${lowest.toFixed(2)}, ${compared} sizes compared`);
   };
 
   // Every icon-only button of every page, stretched, in both languages; then the undo bar, the clock, a switch and the week on a wide screen.
-  const room = async (skin) => {
-    const base = await serve(`${DB}_room_${skin}`, true), tab = await browser(`room-${skin}`), faults = [];
+  const room = async ([skin, lang]) => {
+    const base = await serve(`${DB}_room_${skin}_${lang}`, true), tab = await browser(`room-${skin}-${lang}`), faults = [];
     let tried = 0;
+    const shown = {};
     await tab.go(`${base}/`); await login(tab);
-    for (const lang of ["en", "fr"]) for (const [width, height] of [[1024, 768], [1440, 900], [2560, 1440]]) {
+    for (const [width, height] of [[390, 844], [768, 1024], [900, 1200], [1024, 768], [1440, 900], [2560, 1440]]) {
       await tab.size(width, height);
       for (const page of ["today", "calendar", "month", "day", "back", "list", "tasks", "board", "inbox", "notes", "documents", "stats", "trash", "settings", "new", "search"]) {
         await keep(tab, { skin, theme: "blanc", lang, "agenda-mode": open[page]?.[1] || null, "task-mode": page === "board" ? "board" : "list", "reduce-motion": "1" });
@@ -289,8 +318,13 @@ try {
         for (let i = 0; i < count; i += 1) {
           const at = await tab.js(`(() => { document.querySelector("[data-tried]")?.removeAttribute("data-tried"); const el = tries[${i}]; el.dataset.tried = ""; el.scrollIntoView({ block: "nearest" }); const r = el.getBoundingClientRect(), span = el.querySelector(":scope > span"); return !el.matches(".btn-icon") && span?.getBoundingClientRect().width > 2 ? null : [r.x + r.width / 2, r.y + r.height / 2, el.getAttribute("aria-label")]; })()`);
           if (!at) continue;
-          await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 }); await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at[0], y: at[1] }); await sleep(30);
+          // A finger on the phone, taken back before it is a click; the mouse on a wider screen.
+          if (width < 768) await tab.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at[0], y: at[1] }] });
+          else { await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 }); await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at[0], y: at[1] }); }
+          await sleep(30);
           const over = await tab.js(crossed);
+          shown[width] = (shown[width] || 0) + await tab.js(`document.querySelectorAll(".stretch-pill.is-open").length`);
+          if (width < 768) await tab.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
           // The page drew itself again under the pointer: the same button, once more.
           if (!over && again < 5) { again += 1; await sleep(200); await list(); i -= 1; continue; }
           tried += 1;
@@ -305,16 +339,46 @@ try {
         if (page === "tasks" && skin === "retro" && await tab.js(`[...document.querySelectorAll(".page-head .segmented > *")].some((el) => parseFloat(getComputedStyle(el).borderInlineStartWidth))`)) faults.push(`${width}: a line stands inside the round switch`);
         if (page === "calendar" && width === 2560) { const low = await tab.js(`document.querySelector(".agenda-day").getBoundingClientRect().bottom / innerHeight`); if (low < .85 || low > 1) faults.push(`${width}: the week ends at ${Math.round(low * 100)} % of the window`); }
       }
+      if (width < 768) continue; // a phone may end the title with an ellipsis
       await keep(tab, { "task-mode": "list" }); await tab.go(`${base}/?view=tasks`); await ready(tab);
       await tab.js(`[...document.querySelectorAll(".task-row")].find((row) => row.textContent.includes("Book the study room for Saturday")).querySelector(".task-mark").click()`); await sleep(400);
       if (!await tab.js(`(() => { const text = document.querySelector("#helvyxToast .toast-msg"); return text?.textContent.includes("Saturday") && text.scrollWidth <= text.clientWidth; })()`)) faults.push(`${lang} ${width}: the undo bar cuts the title`);
       await tab.js(`document.querySelector("#helvyxToast .toast-action")?.click()`); await sleep(300);
     }
     if (skin === "retro") for (const file of ["noir", "blanc"]) if (await tab.js(`fetch("/art/retro-hero-${file}.svg").then((r) => r.text()).then((svg) => [...svg.matchAll(/cx="560" cy="(\\d+)" r="(\\d+)"/g)].some(([, y, r]) => +r > +y))`)) faults.push(`${file}: the sun is cut at the top`);
+    // A neighbour under the last 2 px of the label, at its right or its lower edge, is a neighbour too.
+    await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+    await tab.js(`document.body.insertAdjacentHTML("beforeend", '<div id="edge" style="position: fixed; inset: 0; z-index: 9999; background: #fff"><button class="btn btn-icon" type="button" aria-label="Previous month" style="position: absolute; left: 400px; top: 400px; width: 40px; min-height: 0; height: 40px"></button><button type="button" style="position: absolute; left: 0; top: 380px; width: 396px; height: 80px"></button><button type="button" id="edgeNext" style="position: absolute; width: 80px; height: 80px; min-height: 0; padding: 0; left: 1200px; top: 400px"></button></div>')`);
+    const pillAt = async () => { await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 }); await sleep(250); await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 420, y: 420 }); await sleep(250); return tab.js(`(() => { const r = document.querySelector(".stretch-pill.is-open")?.getBoundingClientRect(); return r ? [r.left, r.top, r.right, r.bottom] : null; })()`); };
+    for (const label of ["Close", "Next month", "Previous month"]) {
+      await tab.js(`edge.firstChild.setAttribute("aria-label", "${label}"); Object.assign(edgeNext.style, { left: "1200px", top: "400px" })`);
+      const free = await pillAt();
+      if (!free) { faults.push(`"${label}" does not open beside free room`); continue; }
+      for (const [side, x, y] of [["right", free[2] - 2, free[1]], ["lower", free[0], free[3] - 2]]) {
+        await tab.js(`Object.assign(edgeNext.style, { left: "${x}px", top: "${y}px" })`);
+        if (await pillAt()) faults.push(`"${label}" lies over a neighbour under its ${side} edge`);
+      }
+    }
+    // With motion on: from a button with room to one without. The label that still fades never shows the second name.
+    await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+    await tab.js(`(() => {
+      document.documentElement.classList.remove("reduce-motion");
+      edge.firstChild.setAttribute("aria-label", "Previous month"); Object.assign(edgeNext.style, { left: "1200px", top: "400px" });
+      edge.insertAdjacentHTML("beforeend", '<button class="btn btn-icon" type="button" aria-label="No room" style="position: absolute; left: 400px; top: 600px; width: 40px; min-height: 0; height: 40px"></button><button type="button" style="position: absolute; left: 0; top: 580px; width: 396px; height: 80px"></button><button type="button" style="position: absolute; left: 444px; top: 580px; width: 396px; height: 80px"></button>');
+      window.seen = new Set();
+      const look = () => { const pill = document.querySelector(".stretch-pill:popover-open"); if (pill) seen.add(pill.textContent); if (window.edge) requestAnimationFrame(look); }; look();
+    })()`);
+    await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 420, y: 420 }); await sleep(500);
+    await tab.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 420, y: 620 }); await sleep(500);
+    const names = await tab.js(`[...seen]`);
+    if (!names.includes("Previous month")) faults.push("with motion, the label does not open");
+    if (names.includes("No room")) faults.push("a label that fades shows the name of the next button");
+    await tab.js(`edge.remove()`);
     if (!tried) faults.push("no button was tried");
-    report(`room, ${skin}: a label, the undo bar and the clock cover nothing`, [...new Set(faults), ...tab.errors], `${tried} labels`);
+    for (const [width, labels] of Object.entries(shown)) if (width >= 768 && !labels) faults.push(`${lang} ${width}: no label opens at all`);
+    report(`room, ${skin}, ${lang}: a label, the undo bar and the clock cover nothing`, [...new Set(faults), ...tab.errors], `${tried} buttons, labels ${Object.entries(shown).map((entry) => entry.join(": ")).join(", ")}`);
   };
 
-  await Promise.all([...(PARTS.includes("room") ? [...new Set(LOOKS.map((look) => look.split("-")[0]))].map(room) : []), ...(PARTS.includes("paint") ? [paint()] : []), ...(PARTS.includes("menu") ? [menu()] : []), ...(PARTS.includes("pages") ? LOOKS.map(pages) : [])]);
+  await Promise.all([...(PARTS.includes("room") ? [...new Set(LOOKS.map((look) => look.split("-")[0]))].flatMap((skin) => [[skin, "en"], [skin, "fr"]]).map(room) : []), ...(PARTS.includes("paint") ? [paint()] : []), ...(PARTS.includes("menu") ? [menu()] : []), ...(PARTS.includes("pages") ? LOOKS.map(pages) : [])]);
 } catch (error) { console.error(error); failed = true; } finally { stop(); }
 process.exit(failed ? 1 : 0);

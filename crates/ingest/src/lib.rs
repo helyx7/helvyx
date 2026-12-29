@@ -678,26 +678,49 @@ impl Engine {
     ) -> Result<(bool, bool, String, Option<DateTime<Utc>>)> {
         strip_nul(&mut item);
         let hash = content_hash(&item);
-        let category = match item.category.clone() {
-            Some(c) => Some(c),
-            None => {
-                self.classify(&item.title, item.body_md.as_deref(), item.author.as_deref())
-                    .await
-            }
-        };
-        let labels = serde_json::to_string(&item.labels).unwrap_or_else(|_| "[]".into());
-        let existing: Option<(i64, Option<String>, Option<String>)> = sqlx::query_as(
-            "SELECT id, content_hash, raw FROM items
+        type Stored = (i64, Option<String>, Option<String>, Option<String>, String);
+        let existing: Option<Stored> = sqlx::query_as(
+            "SELECT id, content_hash, raw,
+                    COALESCE((SELECT t.category FROM tasks t WHERE t.item_id = items.id
+                              ORDER BY t.managed_by_source DESC, t.id LIMIT 1), category),
+                    labels
+             FROM items
              WHERE source_id = $1 AND md5(external_id) = md5($2) AND external_id = $2",
         )
         .bind(source.id)
         .bind(&item.external_id)
         .fetch_optional(&self.pool)
         .await?;
+        let category = match (&item.category, &existing) {
+            (Some(c), _) => Some(c.clone()),
+            // A task of a note keeps the category it has. The item may still hold an older one: a new category
+            // of the source reaches the tasks at once, the item only when its text changes.
+            (None, Some((_, _, _, Some(stored), _))) if item.vault.is_some() => {
+                Some(stored.clone())
+            }
+            (None, _) if item.vault.is_some() => Some(self.vault_category().await?),
+            (None, _) => {
+                self.classify(&item.title, item.body_md.as_deref(), item.author.as_deref())
+                    .await
+            }
+        };
+        // So does its label « échéance » or "due".
+        if let (Some(_), Some((.., stored))) = (&item.vault, &existing) {
+            let stored: Vec<String> = serde_json::from_str(stored).unwrap_or_default();
+            let words = vault_tasks::in_both(vault_tasks::due_label);
+            if let Some(kept) = stored.iter().find(|l| words.contains(&l.as_str())) {
+                for label in &mut item.labels {
+                    if words.contains(&label.as_str()) {
+                        label.clone_from(kept);
+                    }
+                }
+            }
+        }
+        let labels = serde_json::to_string(&item.labels).unwrap_or_else(|_| "[]".into());
 
         // Was the line already ticked (or the ticket closed) at the last sync? Then a task reopened in Helvyx stays open,
         // whatever else changes on it.
-        let was_done = existing.as_ref().is_some_and(|(_, old_hash, raw)| {
+        let was_done = existing.as_ref().is_some_and(|(_, old_hash, raw, ..)| {
             match raw
                 .as_deref()
                 .map(serde_json::from_str::<serde_json::Value>)
@@ -715,7 +738,7 @@ impl Engine {
                 }),
             }
         });
-        let (id, created, changed) = if let Some((id, old_hash, _)) = existing {
+        let (id, created, changed) = if let Some((id, old_hash, ..)) = existing {
             let changed = old_hash.as_deref() != Some(hash.as_str());
             if changed {
                 sqlx::query(
@@ -1127,6 +1150,21 @@ impl Engine {
             .await?;
         }
         Ok(())
+    }
+
+    /// Category of a new task of a note: « École » or "School", the one the hub already uses. Its tasks
+    /// say it before its list of categories, and the language of the server decides last.
+    async fn vault_category(&self) -> Result<String> {
+        let used: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM (SELECT category AS name, 0 AS rank FROM tasks WHERE purged = 0
+                               UNION ALL SELECT name, 1 FROM categories) AS used
+             WHERE name = ANY($1) ORDER BY rank, name <> $2 LIMIT 1",
+        )
+        .bind(&vault_tasks::in_both(vault_tasks::default_category)[..])
+        .bind(vault_tasks::default_category())
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(used.unwrap_or_else(|| vault_tasks::default_category().into()))
     }
 
     async fn classify(
@@ -3375,5 +3413,90 @@ mod vault_sync_tests {
         vault.write("Home.md", "# Partie\n- [x] A ⏫ 📅 2099-12-08");
         vault.sync().await;
         assert_eq!(vault.tasks().await[0].2, "open");
+    }
+
+    #[tokio::test]
+    async fn the_category_and_label_of_a_note_task_are_kept_and_never_doubled() {
+        let categories = async |vault: &Vault| -> Vec<(String, Option<String>)> {
+            sqlx::query_as("SELECT title, category FROM tasks ORDER BY id")
+                .fetch_all(&vault.engine.pool)
+                .await
+                .unwrap()
+        };
+        let labels = async |vault: &Vault| -> Vec<String> {
+            sqlx::query_scalar("SELECT labels FROM tasks ORDER BY id")
+                .fetch_all(&vault.engine.pool)
+                .await
+                .unwrap()
+        };
+        let is = |title: &str, category: &str| (title.to_string(), Some(category.to_string()));
+        // The tests run in English. A hub with neither name: the language decides.
+        let mut vault = Vault::new("category").await;
+        vault.run("DELETE FROM categories").await;
+        vault.write("Home.md", "- [ ] A 📅 2099-12-08");
+        vault.sync().await;
+        assert_eq!(categories(&vault).await, [is("A", "School")]);
+        assert_eq!(labels(&vault).await, [r#"["obsidian","due"]"#]);
+
+        // A hub filled by an older version, which always wrote French; its list says "School".
+        for table in ["items", "tasks"] {
+            vault
+                .run(&format!(
+                    "UPDATE {table} SET category = 'École', labels = replace(labels, 'due', 'échéance')
+                     WHERE title = 'A'"
+                ))
+                .await;
+        }
+        vault
+            .run("INSERT INTO categories (name, color, rules) VALUES ('School', '#123456', '[]')")
+            .await;
+        // The line changes too, so the row is written again.
+        vault.write("Home.md", "- [ ] A 📅 2099-12-09");
+        vault.sync().await;
+        vault.sync().await;
+        assert_eq!(categories(&vault).await, [is("A", "École")]);
+        assert_eq!(labels(&vault).await, [r#"["obsidian","échéance"]"#]);
+        // The tag of the note is the label in the other language: one is enough.
+        vault.write(
+            "Home.md",
+            "- [ ] A 📅 2099-12-09\n- [ ] B #échéance 📅 2099-12-10",
+        );
+        vault.sync().await;
+        assert_eq!(
+            categories(&vault).await,
+            [is("A", "École"), is("B", "École")]
+        );
+        assert_eq!(
+            labels(&vault).await,
+            [r#"["obsidian","échéance"]"#, r#"["obsidian","due"]"#]
+        );
+
+        // The category of the source wins, for every open task.
+        vault.source.config =
+            serde_json::json!({ "path": vault.dir.join("notes"), "category": "Work" }).to_string();
+        vault.sync().await;
+        assert_eq!(categories(&vault).await, [is("A", "Work"), is("B", "Work")]);
+
+        // The source loses it again: the tasks keep it, with their line as it was and with a new date.
+        vault.source.config = serde_json::json!({ "path": vault.dir.join("notes") }).to_string();
+        vault.sync().await;
+        assert_eq!(categories(&vault).await, [is("A", "Work"), is("B", "Work")]);
+        vault.write(
+            "Home.md",
+            "- [ ] A 📅 2099-12-11\n- [ ] B #échéance 📅 2099-12-10",
+        );
+        vault.sync().await;
+        vault.sync().await;
+        assert_eq!(categories(&vault).await, [is("A", "Work"), is("B", "Work")]);
+
+        // No task yet, but the hub has the category.
+        let vault = Vault::new("category-list").await;
+        vault.run("DELETE FROM categories").await;
+        vault
+            .run("INSERT INTO categories (name, color, rules) VALUES ('École', '#123456', '[]')")
+            .await;
+        vault.write("Home.md", "- [ ] A 📅 2099-12-08");
+        vault.sync().await;
+        assert_eq!(categories(&vault).await, [is("A", "École")]);
     }
 }

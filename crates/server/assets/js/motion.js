@@ -307,6 +307,7 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
 
   // 2. Stretch: one shared pill for every icon-only button.
   // Pointer hover waits --t-stretch-delay (80 ms); keyboard focus opens at once; touch opens on press for 900 ms.
+  // It never lies over a neighbour: without free room beside the button, its name is a plain tooltip.
   function iconButton(icon, label, { className = "btn btn-icon btn-quiet", ariaLabel = label, attrs = "" } = {}) {
     return `<button class="${className}" type="button" aria-label="${esc(ariaLabel)}"${attrs ? ` ${attrs}` : ""}>${icons[icon] || icon}<span>${esc(label)}</span></button>`;
   }
@@ -334,23 +335,43 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
   function stretchLabel(button) {
     return button.getAttribute("aria-label")?.trim() || button.querySelector(":scope > span")?.textContent.trim() || "";
   }
-  function positionStretch(pill, button) {
-    const rect = button.getBoundingClientRect();
-    const rightFree = innerWidth - rect.right - 8;
-    const leftFree = rect.left - 8;
-    const left = button.dataset.stretch === "left" ? leftFree >= 120 : rightFree < 120 && leftFree > rightFree;
-    pill.classList.toggle("is-left", left);
-    pill.style.height = `${Math.max(36, Math.round(rect.height))}px`;
-    pill.style.top = `${Math.round(rect.top + (rect.height - Math.max(36, Math.round(rect.height))) / 2)}px`;
-    pill.style.left = "auto";
-    pill.style.right = "auto";
-    if (left) pill.style.right = `${Math.round(innerWidth - rect.left + 8)}px`;
-    else pill.style.left = `${Math.round(rect.right + 8)}px`;
-    const width = pill.offsetWidth;
-    if (!left && rect.right + 8 + width > innerWidth - 8) pill.style.left = `${Math.max(8, Math.round(innerWidth - width - 8))}px`;
-    if (left && rect.left - 8 - width < 8) pill.style.right = `${Math.max(8, Math.round(innerWidth - width - 8))}px`;
+  // Does the label lie over a control or a text? The pill takes no pointer, so the page answers for what is under it.
+  function stretchCovers(box) {
+    const seen = new Set(), range = document.createRange();
+    // Every 8 px, and the last pixel of each side.
+    const points = (from, to) => [...Array(Math.ceil((to - from) / 8)).keys()].map((n) => from + 1 + n * 8).concat(to - 1);
+    const crosses = (r) => r.width > 1 && r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top;
+    for (const y of points(box.top, box.bottom)) for (const x of points(box.left, box.right)) {
+      const el = document.elementFromPoint(x, y);
+      if (!el || seen.has(el)) continue;
+      seen.add(el);
+      if (el.closest("button, a[href], input, select, textarea, summary, label")) return true;
+      for (const node of el.childNodes) if (node.nodeType === Node.TEXT_NODE && node.data.trim()) {
+        range.selectNodeContents(node);
+        if ([...range.getClientRects()].some(crosses)) return true;
+      }
+    }
+    return false;
   }
-  function closeStretch() {
+  // On the side the button asks for, else on the other one. False when neither has free room.
+  function positionStretch(pill, button) {
+    const rect = button.getBoundingClientRect(), height = Math.max(36, Math.round(rect.height));
+    pill.style.height = `${height}px`;
+    pill.style.top = `${Math.round(rect.top + (rect.height - height) / 2)}px`;
+    pill.style.right = "auto";
+    const { offsetWidth: width, offsetTop: top } = pill;
+    const leftFirst = button.dataset.stretch === "left";
+    for (const left of [leftFirst, !leftFirst]) {
+      const start = Math.round(left ? rect.left - 8 - width : rect.right + 8);
+      if (start < 8 || start + width > innerWidth - 8 || stretchCovers({ left: start, right: start + width, top, bottom: top + height })) continue;
+      pill.classList.toggle("is-left", left);
+      pill.style.left = `${start}px`;
+      return true;
+    }
+    return false;
+  }
+  // `now`: without the fade.
+  function closeStretch(now = false) {
     clearTimeout(stretchOpenTimer);
     clearTimeout(stretchCloseTimer);
     stretchOpenTimer = stretchCloseTimer = null;
@@ -362,7 +383,7 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
         stretchEl.hidePopover();
       }
     };
-    if (prefersReduced()) hide();
+    if (now || prefersReduced()) hide();
     else onMotionEnd(stretchEl, hide);
   }
   function showStretch(button, { touch = false } = {}) {
@@ -375,7 +396,11 @@ document.addEventListener("keyup", releasePress, { capture: true, passive: true 
     pill.textContent = text;
     stretchFor = button;
     if (pill.showPopover && !pill.matches(":popover-open")) pill.showPopover();
-    positionStretch(pill, button);
+    if (!positionStretch(pill, button)) {
+      button.title = text; // no free room: the browser shows the name, as on every other control
+      return closeStretch(true); // the label of the button before may still fade: it never shows this name at its old place
+    }
+    if (button.title === text) button.removeAttribute("title");
     // Flush layout once so the transition plays from closed state.
     if (!prefersReduced()) void pill.offsetWidth;
     pill.classList.add("is-open");

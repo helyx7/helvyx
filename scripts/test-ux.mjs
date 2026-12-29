@@ -444,6 +444,26 @@ try {
     }
     return [...new Set(out)];
   })()`;
+  // The page of login: every long name of a day or a month, whatever the date is today, and nothing wider than the panel.
+  const LOGIN = `(() => {
+    const out = [], month = document.querySelector(".login-month"), panel = document.querySelector(".login-panel"), range = document.createRange();
+    const boxOf = (el) => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return [r.left + parseFloat(s.paddingLeft) + parseFloat(s.borderLeftWidth), r.right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth)]; };
+    const [left, right] = boxOf(panel);
+    for (const el of panel.querySelectorAll("*")) {
+      range.selectNodeContents(el);
+      for (const r of [el.getBoundingClientRect(), ...range.getClientRects()]) if (r.width && (r.right > right + 1 || r.left < left - 1)) { out.push("wider than the panel " + el.tagName.toLowerCase() + " " + el.textContent.trim().slice(0, 20)); break; }
+    }
+    if (month.checkVisibility()) {
+      const before = month.innerHTML, [from, to] = boxOf(month.parentElement);
+      for (const word of ["Mercredi", "Vendredi", "septembre", "novembre", "décembre", "Wednesday", "Thursday", "September", "November", "December"]) {
+        month.textContent = word; range.selectNodeContents(month);
+        const lines = [...range.getClientRects()];
+        if (lines.length > 1 || lines[0].right > to + 1 || lines[0].left < from - 1) out.push("does not fit " + word);
+      }
+      month.innerHTML = before;
+    }
+    return out;
+  })()`;
   if (!only || only === "look") {
     const sections = ["general", "notifications", "sync", "agenda", "appearance", "account", "status", "about"];
     const open = async (view, script) => { await evaluate(`localStorage.removeItem("helvyx-task-mode"); localStorage.removeItem("helvyx-agenda-mode")`); await go(`${BASE}/?view=${view}`); if (script) { await evaluate(script); await sleep(700); } };
@@ -466,7 +486,10 @@ try {
       ["shortcuts", () => open("today", `document.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }))`)],
       ["installer", () => open("settings", "HelvyxUI.openInstallerWizard()")],
       ["confirm", () => open("settings", `HelvyxUI.showSettingsSection("sync"); setTimeout(() => HelvyxUI.removeSource(50), 300)`)],
-      ["login", async () => { await go(`${BASE}/`); await evaluate(`fetch("/api/logout", { method: "POST" }).then(() => 0)`); await send("Page.navigate", { url: `${BASE}/` }); await until('document.querySelector("#loginForm")'); await sleep(500); }],
+      ...["fr", "en"].map((lang) => [lang === "fr" ? "login" : "login-en", async () => {
+        await go(`${BASE}/`); await evaluate(`localStorage.setItem("helvyx-lang", "${lang}"); fetch("/api/logout", { method: "POST" }).then(() => 0)`); await send("Page.navigate", { url: `${BASE}/` }); await until('document.querySelector("#loginForm")'); await sleep(500);
+        await evaluate(`document.querySelector(".login-month").innerHTML = "${lang === "fr" ? "Mercredi<br>septembre" : "Wednesday<br>September"} 2026"`);
+      }]),
       ["setup", async () => { await send("Page.navigate", { url: `${await emptyServer()}/setup` }); await until('document.querySelector("#setup")'); await sleep(500); }],
     ];
     const DIALOGS = ["task-editor", "composer", "event-editor", "palette", "search", "item", "origin", "inbox-plan", "inbox-sheet", "shutdown", "shortcuts", "installer", "confirm"];
@@ -483,12 +506,12 @@ try {
               await show();
               // Without this, a dialog that no longer opens would pass: the page behind it is fine.
               if (DIALOGS.includes(label) && !(label === "inbox-sheet" && width >= 768)) await until('document.querySelector("dialog[open]")');
-              const faults = [...await evaluate(`${LAYOUT}(${width < 768})`), ...await evaluate(CONTRAST)];
+              const faults = [...await evaluate(`${LAYOUT}(${width < 768})`), ...await evaluate(CONTRAST), ...(label.startsWith("login") ? await evaluate(LOGIN) : [])];
               const wide = await overflow();
               if (!wide.ok) faults.unshift(`overflow ${wide.scrollWidth} ${[...wide.offenders, ...wide.dialogs].join(", ")}`);
               found.push(...faults.map((fault) => `${label}: ${fault}`));
               await shot(`look-${width}-${theme}-${label}`);
-              if (label === "login") { await login(); }
+              if (label.startsWith("login")) { await login(); }
               if (label === "setup") { await evaluate(`localStorage.setItem("helvyx-theme", "${theme}")`); }
             });
           }

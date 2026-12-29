@@ -11,14 +11,14 @@
 .looks { display: grid; gap: var(--space-4); min-width: 0; padding-block: var(--space-2); }
 .look-menu .looks { padding: 0; }
 .look-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
-.look-group legend { padding: 0 0 var(--space-2); font: 500 14px/20px var(--font); }
+.look-group legend { padding: 0 0 var(--space-2); font: 500 var(--fs-xs)/var(--lh-xs) var(--font); }
 .look-group[data-group="theme"] { grid-template-columns: repeat(3, auto); }
 .looks + .look-group { grid-template-columns: 1fr; margin-top: var(--space-4); }
 .settings-content .look-group { max-width: 640px; }
 .look { position: relative; display: grid; align-content: center; gap: var(--space-2); min-height: var(--tap); padding: var(--space-2); border: 1px solid var(--ctl); border-radius: var(--r-ctl); background: var(--raised); color: var(--ink); cursor: pointer; }
 .look input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
 .look:hover { border-color: var(--ink); }
-.look-name { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font: 500 14px/20px var(--font); overflow-wrap: anywhere; }
+.look-name { display: flex; align-items: center; gap: var(--space-2); min-width: 0; font: 500 var(--fs-xs)/var(--lh-xs) var(--font); overflow-wrap: anywhere; }
 /* The mark says it without the colour: a ring, or a full dot in its ring. */
 .look-name::before { content: ""; flex: none; width: 14px; height: 14px; border: 1.5px solid currentColor; border-radius: 50%; }
 .look:has(:checked) { border-color: var(--ink); background: var(--ink); color: var(--raised); }
@@ -28,5 +28,5 @@
 .look-pic { position: relative; display: block; height: 64px; overflow: hidden; outline: 1px solid var(--ctl); }
 .look-pic::before, .look-pic::after { content: ""; position: absolute; }
 /* On a phone the names need the room: the filled card alone tells the choice. */
-@media (max-width: 480px) { .look { padding: var(--space-2) var(--space-1); text-align: center; } .look-name { justify-content: center; font-size: 13px; line-height: 16px; overflow-wrap: normal; } .look-name::before { display: none; } }
+@media (max-width: 480px) { .look { padding: var(--space-2) var(--space-1); text-align: center; } .look-name { justify-content: center; font-size: var(--fs-2xs); line-height: 16px; overflow-wrap: normal; } .look-name::before { display: none; } }
 @media (forced-colors: active) { .look:has(:checked) { outline: 2px solid Highlight; } }

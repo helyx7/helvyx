@@ -5,10 +5,10 @@
 .band-part { display: contents; }
 .band-cell { display: grid; align-content: start; min-width: 0; padding: var(--space-3) var(--space-3) var(--space-3) 0; border-top: 1px solid var(--line); }
 .band-part:first-child > .band-cell:nth-child(-n + 2) { border-top: 0; }
-.band-cell > strong { color: var(--ink); font: 500 16px/24px var(--font); }
-.band-value { color: var(--ink); font: 500 36px/44px var(--font-display); font-variant-numeric: lining-nums; white-space: nowrap; }
+.band-cell > strong { color: var(--ink); font: 500 var(--fs-md)/var(--lh-md) var(--font); }
+.band-value { color: var(--ink); font: 500 calc(36px + var(--fs-up))/calc(44px + var(--fs-up)) var(--font-display); font-variant-numeric: lining-nums; white-space: nowrap; }
 .band-value > small { font: var(--h3); }
-.band-hint { color: var(--ink2); font: 13px/18px var(--font); }
+.band-hint { color: var(--ink2); font: var(--fs-2xs)/var(--lh-2xs) var(--font); }
 .band-cell.is-late > :is(strong, .band-value) { color: var(--rub); }
 /* Phone: lower, so that the days under the lead chart are on the first screen. */
 @media (max-width: 767px) {
@@ -26,7 +26,7 @@
 .is-lead .ink-day.is-today .ink-bar { box-shadow: 0 4px 0 var(--ink); }
 .is-lead .ink-name { text-align: center; }
 .lead-axis { position: absolute; inset: 24px 0 auto; height: calc(var(--lead) - 24px); }
-.lead-axis > span { position: absolute; inset-inline: 0; height: 0; border-top: 1px solid var(--line); color: var(--ink2); font: 13px/18px var(--font); font-variant-numeric: lining-nums tabular-nums; }
+.lead-axis > span { position: absolute; inset-inline: 0; height: 0; border-top: 1px solid var(--line); color: var(--ink2); font: var(--fs-2xs)/var(--lh-2xs) var(--font); font-variant-numeric: lining-nums tabular-nums; }
 .lead-axis > span:first-child { border-color: var(--ink); }
 .stats-lead .ink-key b { color: var(--ink); font-weight: 600; font-variant-numeric: lining-nums tabular-nums; }
 /* Late: red, slanted and outlined, so it differs from done and planned without its colour. */
@@ -53,7 +53,7 @@
   .stats-band { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .band-part + .band-part { border-top: 0; border-inline-start: 1px solid var(--line); }
   .band-part + .band-part > .band-cell:first-child { padding-inline-start: var(--space-4); }
-  .band-value { font-size: 40px; line-height: 48px; }
+  .band-value { font-size: calc(40px + var(--fs-up)); line-height: calc(48px + var(--fs-up)); }
   .stats-page { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .stats-page > :is(.stats-lead, :nth-last-child(2)) { grid-column: span 2; } /* Imports closes the last row of three */
 }

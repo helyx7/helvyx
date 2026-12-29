@@ -23,6 +23,7 @@
     "Cette note n’existe plus.": "This note no longer exists.",
     "La note a changé ailleurs.": "The note changed somewhere else.",
     "Cette note avait été supprimée ailleurs : ton texte est dans une nouvelle note.": "This note had been deleted somewhere else: your text is in a new note.",
+    "{0} (ma version)": "{0} (my version)",
     "Non enregistré": "Not saved",
     "Non enregistré, nouvel essai bientôt": "Not saved, trying again soon",
     "Étiquettes non enregistrées : {0}": "Tags not saved: {0}",

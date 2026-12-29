@@ -15,7 +15,7 @@
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
-use helvyx_core::lang::tr;
+use helvyx_core::lang::{Lang, tr, with_lang};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
@@ -59,6 +59,21 @@ struct Deadline {
     vault: VaultTask,
 }
 
+/// Category of a new task when its source has none.
+pub fn default_category() -> &'static str {
+    tr("School", "École")
+}
+
+/// Label of a new task.
+pub fn due_label() -> &'static str {
+    tr("due", "échéance")
+}
+
+/// One of the two words above in English and in French: a stored task may have either.
+pub fn in_both(word: fn() -> &'static str) -> [&'static str; 2] {
+    [Lang::En, Lang::Fr].map(|lang| with_lang(lang, word))
+}
+
 /// Deadlines of one note, as engine items (`kind = "task"`).
 pub fn items(
     rel: &str,
@@ -83,10 +98,12 @@ pub fn items(
             };
             d.details.push(origin.clone());
             item.body_md = Some(d.details.join("\n\n"));
-            item.category = Some(category.unwrap_or("École").to_string());
-            item.labels = vec!["obsidian".into(), "échéance".into()];
+            // None: the engine keeps the one of a stored task, or gives [`default_category`].
+            item.category = category.map(str::to_string);
+            item.labels = vec!["obsidian".into(), due_label().into()];
             for label in d.labels {
-                if !item.labels.contains(&label) {
+                // A tag of the note may be the same word in the other language.
+                if !item.labels.contains(&label) && !in_both(due_label).contains(&label.as_str()) {
                     item.labels.push(label);
                 }
             }
@@ -741,8 +758,22 @@ mod tests {
         assert!(items[4].done && !items[3].done);
         assert!(items.iter().all(|i| i.kind == "task" && i.due_at.is_some()));
         assert!(items[0].external_id.starts_with("Home.md#table-"));
-        assert_eq!(items[0].category.as_deref(), Some("École"));
+        assert_eq!(items[0].category, None);
         assert!(items[0].body_md.as_deref().unwrap().contains("Home.md"));
+    }
+
+    #[test]
+    fn a_french_server_gives_french_words() {
+        with_lang(Lang::Fr, || {
+            assert_eq!(default_category(), "École");
+            let items = lines(
+                "Home.md",
+                "- [ ] A #due 📅 2099-12-08\n- [ ] B 📅 2099-12-09",
+            );
+            let labels: Vec<_> = items.iter().map(|item| item.labels.clone()).collect();
+            assert_eq!(labels, [["obsidian", "échéance"], ["obsidian", "échéance"]]);
+        });
+        assert_eq!(in_both(default_category), ["School", "École"]);
     }
 
     fn days(found: &[Deadline]) -> Vec<(String, String)> {
@@ -819,10 +850,7 @@ mod tests {
             "# Projet\n## À faire\n1. [/] Rendre [[Plan#Fin|le plan]] ⏫ #cours/bd 📅 2026-12-16 ⏳ 2026-12-14 🛫 2026-12-10 🔁 every week [salle:: B12]\n   - [ ] Relire\n     - [x] Page 1\n   Une remarque",
         )[0];
         assert_eq!(item.title, "Rendre le plan");
-        assert_eq!(
-            item.labels,
-            ["obsidian", "échéance", "cours/bd", "en cours"]
-        );
+        assert_eq!(item.labels, ["obsidian", "due", "cours/bd", "en cours"]);
         assert_eq!(
             item.body_md.as_deref(),
             Some(
