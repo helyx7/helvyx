@@ -9,7 +9,7 @@
 use crate::task::{TaskAction, TaskState, TaskStatus, transition};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool};
 
 /// Trashed rows older than this are deleted for good by the worker.
 pub const PURGE_DAYS: i64 = 30;
@@ -41,9 +41,9 @@ pub const PAST_EVENT_FILTER: &str =
 pub async fn counts(pool: &PgPool, past_days: i64) -> Result<(i64, i64)> {
     let now = chrono::Utc::now();
     let since = now - chrono::Duration::days(past_days);
-    let (past,): (i64,) = sqlx::query_as(&format!(
+    let (past,): (i64,) = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT count(*) FROM events e WHERE {PAST_EVENT_FILTER}"
-    ))
+    )))
     .bind(now)
     .bind(since)
     .fetch_one(pool)
@@ -170,7 +170,7 @@ pub async fn delete_item_for_good(db: &mut PgConnection, id: i64) -> Result<bool
 
 /// Empty the trash (trashed rows only). Returns how many rows went away.
 pub async fn empty(pool: &PgPool) -> Result<usize> {
-    purge_older_than(pool, "1 = 1").await
+    purge_older_than(pool, None).await
 }
 
 /// Worker tick: trash older than [`PURGE_DAYS`] goes for good.
@@ -180,11 +180,7 @@ pub async fn purge_expired(pool: &PgPool) -> Result<usize> {
 
 /// Trash older than `days` goes for good (the setting `trash_days`, #54).
 pub async fn purge_expired_after(pool: &PgPool, days: i64) -> Result<usize> {
-    purge_older_than(
-        pool,
-        &format!("trashed_at < now() - interval '{days} days'"),
-    )
-    .await
+    purge_older_than(pool, Some(days)).await
 }
 
 /// Worker tick: note versions past [`NOTE_VERSION_DAYS`] or beyond [`NOTE_VERSIONS_MAX`] go for good.
@@ -201,14 +197,17 @@ pub async fn purge_note_versions(pool: &PgPool) -> Result<u64> {
     Ok(done.rows_affected())
 }
 
-async fn purge_older_than(pool: &PgPool, cond: &str) -> Result<usize> {
+/// `days`: `None` empties the trash whatever the age of its rows.
+async fn purge_older_than(pool: &PgPool, days: Option<i64>) -> Result<usize> {
     // The rows are locked while listed: one restored in the meantime is no longer in the list.
     let mut count = 0;
     let mut tx = pool.begin().await?;
-    let tasks: Vec<i64> = sqlx::query_scalar(&format!(
-        "SELECT id FROM tasks WHERE trashed_at IS NOT NULL AND NOT purged AND {cond}
-         ORDER BY id FOR UPDATE"
-    ))
+    let tasks: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM tasks WHERE trashed_at IS NOT NULL AND NOT purged
+           AND ($1 IS NULL OR trashed_at < now() - $1 * interval '1 day')
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(days)
     .fetch_all(&mut *tx)
     .await?;
     for id in tasks {
@@ -216,10 +215,12 @@ async fn purge_older_than(pool: &PgPool, cond: &str) -> Result<usize> {
     }
     tx.commit().await?;
     let mut tx = pool.begin().await?;
-    let events: Vec<i64> = sqlx::query_scalar(&format!(
-        "SELECT id FROM events WHERE trashed_at IS NOT NULL AND NOT purged AND {cond}
-         ORDER BY id FOR UPDATE"
-    ))
+    let events: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM events WHERE trashed_at IS NOT NULL AND NOT purged
+           AND ($1 IS NULL OR trashed_at < now() - $1 * interval '1 day')
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(days)
     .fetch_all(&mut *tx)
     .await?;
     for id in events {
@@ -227,9 +228,12 @@ async fn purge_older_than(pool: &PgPool, cond: &str) -> Result<usize> {
     }
     tx.commit().await?;
     let mut tx = pool.begin().await?;
-    let items: Vec<i64> = sqlx::query_scalar(&format!(
-        "SELECT id FROM items WHERE status = 'trashed' AND {cond} ORDER BY id FOR UPDATE"
-    ))
+    let items: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM items WHERE status = 'trashed'
+           AND ($1 IS NULL OR trashed_at < now() - $1 * interval '1 day')
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(days)
     .fetch_all(&mut *tx)
     .await?;
     for id in items {
@@ -246,17 +250,17 @@ pub async fn archive_past_events(pool: &PgPool, now: DateTime<Utc>, days: i64) -
     let cutoff = now - chrono::Duration::days(days);
     // Lock, then decide: the UPDATE reads the tasks again, a task just made is seen.
     let mut tx = pool.begin().await?;
-    let ids: Vec<i64> = sqlx::query_scalar(&format!(
+    let ids: Vec<i64> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT e.id FROM events e WHERE {PAST_EVENT_FILTER} ORDER BY e.id FOR UPDATE"
-    ))
+    )))
     .bind(cutoff)
     .bind(DateTime::UNIX_EPOCH)
     .fetch_all(&mut *tx)
     .await?;
-    let done = sqlx::query(&format!(
+    let done = sqlx::query(AssertSqlSafe(format!(
         "UPDATE events AS e SET archived = true, decided_at = $3
          WHERE e.id = ANY($4) AND {PAST_EVENT_FILTER}"
-    ))
+    )))
     .bind(cutoff)
     .bind(DateTime::UNIX_EPOCH)
     .bind(now)
@@ -357,15 +361,19 @@ mod tests {
         ] {
             let pool = pool().await;
             let old = format!("INSERT INTO {table} {row} now() - interval '40 days')");
-            sqlx::query(&old).execute(&pool).await.unwrap();
+            sqlx::query(AssertSqlSafe(old))
+                .execute(&pool)
+                .await
+                .unwrap();
             let restore = format!("UPDATE {table} SET trashed_at = NULL");
             crate::testdb::save_during(&pool, &restore, purge_expired_after(&pool, 30))
                 .await
                 .unwrap();
-            let left: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+            let left: i64 =
+                sqlx::query_scalar(AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
             assert_eq!(left, 1, "{table}");
         }
     }

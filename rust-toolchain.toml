@@ -1,3 +1,5 @@
+# A server compiles its updates itself (scripts/self-update.sh): rustup reads this file and fetches the version by
+# itself. "stable" would keep the old one that is installed. Raise it in a release, never below rust-version of Cargo.toml.
 [toolchain]
-channel = "stable"
+channel = "1.100"
 components = ["rustfmt", "clippy"]

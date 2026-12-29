@@ -4,16 +4,16 @@
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 
 /// SQL condition (alias `i`) selecting the inbox.
 pub const INBOX_WHERE: &str = "i.status IN ('new', 'read') AND i.kind NOT IN ('document', 'note')";
 
 /// `(new, total)` items in the inbox.
 pub async fn counts(pool: &PgPool) -> Result<(i64, i64)> {
-    Ok(sqlx::query_as(&format!(
+    Ok(sqlx::query_as(AssertSqlSafe(format!(
         "SELECT count(*) FILTER (WHERE i.status = 'new'), count(*) FROM items i WHERE {INBOX_WHERE}"
-    ))
+    )))
     .fetch_one(pool)
     .await?)
 }

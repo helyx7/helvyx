@@ -9,7 +9,7 @@ use helvyx_core::inbox::INBOX_WHERE;
 use helvyx_core::lang::tr;
 use helvyx_core::stamp::Stamp;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgExecutor, PgPool};
+use sqlx::{AssertSqlSafe, PgExecutor, PgPool};
 
 /// Longest snippet, in characters.
 const SNIPPET: usize = 300;
@@ -242,7 +242,7 @@ async fn rows(
     limit: i64,
     filters: &Filters,
 ) -> Result<Vec<Hit>, sqlx::Error> {
-    sqlx::query_as(&search_all_sql(kinds, mode, filters))
+    sqlx::query_as(AssertSqlSafe(search_all_sql(kinds, mode, filters)))
         .bind(query)
         .bind(limit)
         .bind(filters.from)
@@ -481,7 +481,7 @@ mod tests {
                 "EXPLAIN {}",
                 search_all_sql(&[kind], Mode::Words, &Filters::default())
             );
-            let plan: Vec<String> = sqlx::query_scalar(&sql)
+            let plan: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
                 .bind("reseau")
                 .bind(20_i64)
                 .fetch_all(&pool)
@@ -521,7 +521,7 @@ mod tests {
                 "EXPLAIN {}",
                 search_all_sql(&[kind], Mode::Close, &Filters::default())
             );
-            let plan: Vec<String> = sqlx::query_scalar(&sql)
+            let plan: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
                 .bind("photosyntese")
                 .bind(CLOSE_LIMIT)
                 .fetch_all(&mut *tx)

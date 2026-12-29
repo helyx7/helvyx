@@ -17,7 +17,7 @@ use helvyx_core::recurrence::{RRule, Series, Stored, to_utc};
 use helvyx_core::stamp::Stamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Serialize)]
@@ -349,7 +349,7 @@ pub async fn list(
     }
     // The page gets only its period; the events just outside it are read to find the overlaps at both ends.
     let (before, after) = (from - CONFLICT_MARGIN, to + CONFLICT_MARGIN);
-    let rows: Vec<Event> = sqlx::query_as(&in_range_sql())
+    let rows: Vec<Event> = sqlx::query_as(AssertSqlSafe(in_range_sql()))
         .bind(q.include_hidden)
         .bind(q.include_hidden)
         .bind(after)
@@ -401,10 +401,10 @@ async fn matching(
         &["title", "location", "description"]
     };
     let found = search_sql("$1", "search", columns);
-    let ids: Vec<i64> = sqlx::query_scalar(&format!(
+    let ids: Vec<i64> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT id FROM events
          WHERE NOT purged AND trashed_at IS NULL AND ($2 OR NOT archived) AND {found}"
-    ))
+    )))
     .bind(text)
     .bind(include_archived)
     .fetch_all(pool)
@@ -439,13 +439,13 @@ async fn with_origin(pool: &PgPool, events: &mut [EventView]) -> Result<(), sqlx
 }
 
 async fn fetch(pool: &PgPool, id: i64) -> Result<Event, AppError> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {EVENT_COLUMNS},
          (SELECT i.source_id FROM items i WHERE i.id = item_id) AS source_id,
          (SELECT s.name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_name,
          (SELECT CASE WHEN s.color IN ('185','350','22','42','285','205','150') THEN CAST(s.color AS bigint) END FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = item_id) AS source_color
          FROM events WHERE id = $1"
-    ))
+    )))
         .bind(id)
         .fetch_optional(pool)
         .await?
@@ -1094,10 +1094,10 @@ pub async fn past(
 
 async fn inbox_rows(pool: &PgPool, days: i64) -> Result<Vec<Event>, sqlx::Error> {
     let now = Utc::now();
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "{EVENT_SELECT} AS e WHERE {} ORDER BY e.start_at DESC, e.id DESC LIMIT 500",
         helvyx_core::trash::PAST_EVENT_FILTER
-    ))
+    )))
     .bind(now)
     .bind(now - Duration::days(days))
     .fetch_all(pool)
@@ -1113,8 +1113,6 @@ pub struct Decide {
     #[serde(default)]
     title: Option<String>,
 }
-
-const NOW_SQL: &str = "now()";
 
 pub async fn decide(
     State(state): State<AppState>,
@@ -1163,33 +1161,29 @@ pub async fn decide(
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
-            sqlx::query(&format!(
-                "UPDATE events SET decided_at = {NOW_SQL} WHERE id = $1"
-            ))
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+            sqlx::query("UPDATE events SET decided_at = now() WHERE id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
             tx.commit().await?;
             let task = crate::tasks::load(pool, state.notifier.timezone(), task_id).await?;
             json!({ "ok": true, "task": task })
         }
         "archive" => {
             for id in with_moved(pool, id).await? {
-                sqlx::query(&format!(
-                    "UPDATE events SET archived = true, decided_at = {NOW_SQL} WHERE id = $1"
-                ))
-                .bind(id)
-                .execute(pool)
-                .await?;
+                sqlx::query("UPDATE events SET archived = true, decided_at = now() WHERE id = $1")
+                    .bind(id)
+                    .execute(pool)
+                    .await?;
             }
             json!({ "ok": true })
         }
         "trash" => {
             for id in with_moved(pool, id).await? {
                 helvyx_ingest::reminders::cancel_event_reminders(pool, id).await?;
-                sqlx::query(&format!(
-                    "UPDATE events SET trashed_at = {NOW_SQL}, decided_at = {NOW_SQL} WHERE id = $1"
-                ))
+                sqlx::query(
+                    "UPDATE events SET trashed_at = now(), decided_at = now() WHERE id = $1",
+                )
                 .bind(id)
                 .execute(pool)
                 .await?;
@@ -1247,12 +1241,10 @@ pub async fn decide_all(
         .execute(&mut *tx)
         .await?;
     for id in &ids {
-        sqlx::query(&format!(
-            "UPDATE events SET archived = true, decided_at = {NOW_SQL} WHERE id = $1"
-        ))
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("UPDATE events SET archived = true, decided_at = now() WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await?;
     let _ = state.tx.send("refresh".into());
@@ -1278,14 +1270,15 @@ mod tests {
         .await
         .unwrap();
         let from = utc("2026-05-01T00:00:00Z").unwrap();
-        let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {}", in_range_sql()))
-            .bind(false)
-            .bind(false)
-            .bind(from + Duration::days(7))
-            .bind(from)
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+        let plan: Vec<String> =
+            sqlx::query_scalar(AssertSqlSafe(format!("EXPLAIN {}", in_range_sql())))
+                .bind(false)
+                .bind(false)
+                .bind(from + Duration::days(7))
+                .bind(from)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
         let plan = plan.join("\n");
         assert!(plan.contains("Bitmap Index Scan on events_span"), "{plan}");
         assert!(plan.contains("Index Cond: (span && "), "{plan}");

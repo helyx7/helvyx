@@ -5,7 +5,7 @@ use axum::http::{Request, StatusCode, header};
 use helvyx_core::{auth, config::Config, db::MIGRATOR};
 use helvyx_server::{build_state, router};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use tower::ServiceExt;
 
 #[tokio::test]
@@ -14,7 +14,10 @@ async fn damaged_lists_are_emptied_then_refused() {
         .await
         .unwrap();
     for migration in MIGRATOR.iter().filter(|m| m.version < 12) {
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     sqlx::raw_sql(
         r#"INSERT INTO notes (title, tags) VALUES ('a', 'oops'), ('b', '{}'), ('c', '["cours"]'), ('d', '[]');
@@ -25,10 +28,16 @@ async fn damaged_lists_are_emptied_then_refused() {
     .await
     .unwrap();
     let migration = MIGRATOR.iter().find(|m| m.version == 12).unwrap();
-    sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(migration.sql.clone())
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let column = async |sql: &str| -> Vec<String> {
-        sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap()
+        sqlx::query_scalar(AssertSqlSafe(sql))
+            .fetch_all(&pool)
+            .await
+            .unwrap()
     };
     let cleaned = ["[]", "[]", r#"["cours"]"#, "[]"];
     assert_eq!(column("SELECT tags FROM notes ORDER BY id").await, cleaned);
@@ -41,7 +50,10 @@ async fn damaged_lists_are_emptied_then_refused() {
     for (table, list) in [("notes", "tags"), ("tasks", "labels")] {
         let sql = format!("INSERT INTO {table} (title, {list}) VALUES ('x', $1)");
         for bad in ["oops", "", "{}", "123", "null", r#"["a""#] {
-            let error = sqlx::query(&sql).bind(bad).execute(&pool).await;
+            let error = sqlx::query(AssertSqlSafe(sql.as_str()))
+                .bind(bad)
+                .execute(&pool)
+                .await;
             let error = error.expect_err(bad).into_database_error().unwrap();
             assert!(error.is_check_violation(), "{table} {bad}: {error}");
             assert_eq!(
@@ -50,7 +62,11 @@ async fn damaged_lists_are_emptied_then_refused() {
             );
         }
         for good in ["[]", r#"["a"]"#] {
-            sqlx::query(&sql).bind(good).execute(&pool).await.unwrap();
+            sqlx::query(AssertSqlSafe(sql.as_str()))
+                .bind(good)
+                .execute(&pool)
+                .await
+                .unwrap();
         }
     }
 }
@@ -86,7 +102,7 @@ async fn the_partial_indexes_are_used() {
             "SELECT id FROM notes WHERE document_id = 7",
         ),
     ] {
-        let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {sql}"))
+        let plan: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!("EXPLAIN {sql}")))
             .fetch_all(&mut *tx)
             .await
             .unwrap();
@@ -123,7 +139,10 @@ impl App {
             .await
             .unwrap();
         let token = auth::create_agent_token(&pool).await.unwrap();
-        sqlx::raw_sql(sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(AssertSqlSafe(sql))
+            .execute(&pool)
+            .await
+            .unwrap();
         Self {
             dir,
             router: router(state),

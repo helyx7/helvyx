@@ -583,3 +583,25 @@ languages ("jury" and "juries", "colonies" and "colony"). Rarer French words wer
 
 **Consequence**: the migration rewrites `notes`, `tasks`, `documents`, `events` and `items` once, so the first start is longer:
 55 s for 20,000 items and 3,000 notes on a busy development machine. The search columns and their indexes grow by about 5 %.
+
+## ADR-026 — sqlx 0.9 and SQL text built at run time
+
+**Date:** 2026-12-29. **Status:** accepted.
+
+**Context** (#166): two advisories stayed in `Cargo.lock` through sqlx 0.8.6, `rsa` (RUSTSEC-2023-0071) and
+`libsqlite3-sys` (RUSTSEC-2026-0459). Neither crate is compiled in Helvyx. sqlx 0.8 allowed no fixed version.
+
+**Decision**: sqlx 0.9.1, with `libsqlite3-sys` 0.40.0 chosen in the lock file, because the range of sqlx also accepts the
+old one. Rust 1.94 is the minimum, as sqlx 0.9 asks. `cargo audit` runs without an ignore list.
+
+sqlx 0.9 takes only fixed text or `AssertSqlSafe(...)`. The rules here:
+
+- A fixed text comes first, when it repeats no SQL.
+- `AssertSqlSafe` is written at the call, never hidden in a helper, so a review finds every one with a search.
+- Its text holds only constants of the code and choices from a fixed list. What a user types or sets goes in `bind`, numbers
+  too. One exception: the two delays of the task list (`RecentWindows` in `tasks.rs`) are `i64` in a text for
+  `QueryBuilder`, which asks for no `AssertSqlSafe`. A review searches for `format!` beside `QueryBuilder` as well.
+
+**Consequence**: `rust-toolchain.toml` names the version of Rust instead of `stable`. A server that builds Helvyx with rustup
+fetches it by itself at the next update (tried with rustup 1.29; only 1.28.0 does not). Without rustup, Rust must be 1.94 or
+later.

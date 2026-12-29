@@ -5,6 +5,7 @@ use axum::http::{Request, StatusCode, header};
 use helvyx_core::{auth, config::Config};
 use helvyx_server::{build_state, router};
 use serde_json::Value;
+use sqlx::AssertSqlSafe;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
@@ -41,7 +42,10 @@ impl App {
             .await
             .unwrap();
         let token = auth::create_agent_token(&pool).await.unwrap();
-        sqlx::raw_sql(sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(AssertSqlSafe(sql))
+            .execute(&pool)
+            .await
+            .unwrap();
         Self {
             dir,
             router: router(state),
@@ -395,9 +399,9 @@ async fn the_stored_vectors_of_events_and_items_use_their_index() {
     )
     .await;
     for table in ["events", "items"] {
-        let plan: Vec<String> = sqlx::query_scalar(&format!(
+        let plan: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "EXPLAIN SELECT id FROM {table} WHERE search @@ (SELECT search_query($1))"
-        ))
+        )))
         .bind("reseau")
         .fetch_all(&app.pool)
         .await

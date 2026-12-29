@@ -13,6 +13,7 @@ use helvyx_core::models::Item;
 use helvyx_core::stamp::Stamp;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sqlx::AssertSqlSafe;
 
 #[derive(Deserialize)]
 pub struct InboxQuery {
@@ -26,11 +27,11 @@ pub async fn list(
     Query(q): Query<InboxQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     let (limit, offset) = page(q.limit, q.offset, 500);
-    let items: Vec<Item> = sqlx::query_as(&format!(
+    let items: Vec<Item> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {} FROM items i WHERE {INBOX_WHERE} AND ($1 IS NULL OR i.source_id = $2)
          ORDER BY (i.status = 'new') DESC, i.fetched_at DESC, i.id DESC LIMIT $3 OFFSET $4",
         crate::ITEM_COLUMNS
-    ))
+    )))
     .bind(q.source)
     .bind(q.source)
     .bind(limit)
@@ -38,12 +39,12 @@ pub async fn list(
     .fetch_all(&state.pool)
     .await?;
     // Groups: one per source, items without a source under "Autres".
-    let sources: Vec<(Option<i64>, String, i64, i64)> = sqlx::query_as(&format!(
+    let sources: Vec<(Option<i64>, String, i64, i64)> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT i.source_id, coalesce(s.name, 'Autres'), count(*), count(*) FILTER (WHERE i.status = 'new')
          FROM items i LEFT JOIN sources s ON s.id = i.source_id
          WHERE {INBOX_WHERE} GROUP BY i.source_id, s.name
          ORDER BY lower(coalesce(s.name, 'Autres'))"
-    ))
+    )))
     .fetch_all(&state.pool)
     .await?;
     let (new, total) = helvyx_core::inbox::counts(&state.pool)
@@ -89,8 +90,6 @@ pub struct ActionBody {
     /// `plan`: the day (AAAA-MM-JJ) the task is due.
     due_date: Option<String>,
 }
-
-const NOW: &str = "now()";
 
 pub async fn action(
     State(state): State<AppState>,
@@ -138,35 +137,35 @@ pub async fn action(
     let mut tasks = Vec::new();
     for id in &body.ids {
         let changed = match body.action.as_str() {
-            "read" => sqlx::query(&format!(
-                "UPDATE items AS i SET status = 'read', read_at = {NOW}, updated_at = {NOW}
-                 WHERE i.status = 'new' AND i.kind NOT IN ('document', 'note') AND i.id = $1"
-            ))
+            "read" => sqlx::query(
+                "UPDATE items AS i SET status = 'read', read_at = now(), updated_at = now()
+                 WHERE i.status = 'new' AND i.kind NOT IN ('document', 'note') AND i.id = $1",
+            )
             .bind(id)
             .execute(&mut *tx)
             .await?
             .rows_affected(),
-            "archive" => sqlx::query(&format!(
-                "UPDATE items AS i SET status = 'archived', decided_at = {NOW}, updated_at = {NOW}
+            "archive" => sqlx::query(AssertSqlSafe(format!(
+                "UPDATE items AS i SET status = 'archived', decided_at = now(), updated_at = now()
                  WHERE {in_inbox}"
-            ))
+            )))
             .bind(id)
             .execute(&mut *tx)
             .await?
             .rows_affected(),
-            "trash" => sqlx::query(&format!(
-                "UPDATE items AS i SET status = 'trashed', trashed_at = {NOW}, updated_at = {NOW}
+            "trash" => sqlx::query(AssertSqlSafe(format!(
+                "UPDATE items AS i SET status = 'trashed', trashed_at = now(), updated_at = now()
                  WHERE {in_inbox}"
-            ))
+            )))
             .bind(id)
             .execute(&mut *tx)
             .await?
             .rows_affected(),
-            "restore" => sqlx::query(&format!(
-                "UPDATE items SET status = 'new', trashed_at = NULL, decided_at = NULL, updated_at = {NOW}
+            "restore" => sqlx::query(
+                "UPDATE items SET status = 'new', trashed_at = NULL, decided_at = NULL, updated_at = now()
                  WHERE id = $1 AND status IN ('trashed', 'archived', 'sorted')
-                   AND kind NOT IN ('document', 'note')"
-            ))
+                   AND kind NOT IN ('document', 'note')",
+            )
             .bind(id)
             .execute(&mut *tx)
             .await?
@@ -201,25 +200,26 @@ async fn make_task(
     id: i64,
     due: Option<&(Stamp, bool)>,
 ) -> Result<Option<i64>, AppError> {
-    let found: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(&format!(
-        "SELECT i.title, i.summary, i.category FROM items i WHERE {INBOX_WHERE} AND i.id = $1"
-    ))
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await?;
+    let found: Option<(String, Option<String>, Option<String>)> =
+        sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT i.title, i.summary, i.category FROM items i WHERE {INBOX_WHERE} AND i.id = $1"
+        )))
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
     let Some((title, summary, category)) = found else {
         return Ok(None);
     };
     let title = clean_title(&title.chars().take(240).collect::<String>())?;
-    let created: Option<(i64,)> = sqlx::query_as(&format!(
+    let created: Option<(i64,)> = sqlx::query_as(
         "INSERT INTO tasks
          (item_id, title, description, due_at, due_all_day, category, status,
           managed_by_source, origin, position, updated_at)
          SELECT $1, $2, $3, $4, $5, $6, 'open', false, 'manual',
-                (SELECT coalesce(max(position), 0) + 1 FROM tasks), {NOW}
+                (SELECT coalesce(max(position), 0) + 1 FROM tasks), now()
          WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE item_id = $7)
-         RETURNING id"
-    ))
+         RETURNING id",
+    )
     .bind(id)
     .bind(title)
     .bind(summary)
@@ -239,9 +239,9 @@ async fn make_task(
                 .0
         }
     };
-    sqlx::query(&format!(
-        "UPDATE items SET status = 'sorted', decided_at = {NOW}, updated_at = {NOW} WHERE id = $1"
-    ))
+    sqlx::query(
+        "UPDATE items SET status = 'sorted', decided_at = now(), updated_at = now() WHERE id = $1",
+    )
     .bind(id)
     .execute(&mut **tx)
     .await?;

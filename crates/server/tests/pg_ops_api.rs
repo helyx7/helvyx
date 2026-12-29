@@ -7,6 +7,7 @@ use helvyx_core::models::Source;
 use helvyx_core::{auth, config::Config, db};
 use helvyx_server::{AppState, build_state, listen_for_refresh, router};
 use serde_json::Value;
+use sqlx::AssertSqlSafe;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -63,9 +64,9 @@ async fn a_waiting_listener_outlives_the_idle_limit_of_the_server() {
         .fetch_one(&state.pool)
         .await
         .unwrap();
-    sqlx::raw_sql(&format!(
+    sqlx::raw_sql(AssertSqlSafe(format!(
         "ALTER DATABASE {name} SET idle_session_timeout = '500ms'"
-    ))
+    )))
     .execute(&state.pool)
     .await
     .unwrap();

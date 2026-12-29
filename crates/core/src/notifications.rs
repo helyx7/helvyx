@@ -7,7 +7,7 @@ use crate::db;
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 
 /// Effective settings: `config.toml` defaults overlaid by the saved runtime
 /// settings. A corrupt or invalid saved value is ignored (and logged).
@@ -109,10 +109,10 @@ pub async fn redeem_action_token(
     // once cannot both succeed (the second waits here, then finds its token burned).
     let mut tx = pool.begin().await?;
     for (table, column) in [("tasks", "task_id"), ("events", "event_id")] {
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             "SELECT 1 FROM {table}
              WHERE id = (SELECT {column} FROM notification_actions WHERE token_hash = $1) FOR UPDATE"
-        ))
+        )))
         .bind(hash_token(token))
         .execute(&mut *tx)
         .await?;

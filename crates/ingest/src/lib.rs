@@ -1627,7 +1627,10 @@ mod trash_sync_tests {
     }
 
     async fn run(pool: &sqlx::PgPool, sql: &str) {
-        sqlx::query(sql).execute(pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(pool)
+            .await
+            .unwrap();
     }
 
     fn same(a: &Stamp, b: &IncomingItem) -> bool {
@@ -3163,7 +3166,10 @@ mod vault_sync_tests {
         }
 
         async fn run(&self, sql: &str) {
-            sqlx::query(sql).execute(&self.engine.pool).await.unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .execute(&self.engine.pool)
+                .await
+                .unwrap();
         }
 
         /// Id, title, status, day it is due.

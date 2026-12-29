@@ -2,7 +2,7 @@
 //! are dropped by the next one: they live in memory (`scripts/test-db.sh`).
 
 use sqlx::postgres::PgPoolOptions;
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tokio::sync::OnceCell;
@@ -28,7 +28,10 @@ pub async fn url() -> String {
         format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"),
         format!("CREATE DATABASE {name}"),
     ] {
-        sqlx::query(&sql).execute(&mut admin).await.unwrap();
+        sqlx::query(AssertSqlSafe(sql))
+            .execute(&mut admin)
+            .await
+            .unwrap();
     }
     admin.close().await.unwrap();
     format!("{server}/{name}")
@@ -46,7 +49,7 @@ async fn sweep(admin: &mut PgConnection) {
         let pid = name.split('_').nth(2).unwrap_or_default();
         if !std::path::Path::new("/proc").join(pid).exists() {
             // Another run may be dropping it too.
-            let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {name}"))
+            let _ = sqlx::query(AssertSqlSafe(format!("DROP DATABASE IF EXISTS {name}")))
                 .execute(&mut *admin)
                 .await;
         }
@@ -79,7 +82,10 @@ pub async fn save_twice_during<T>(
     job: impl Future<Output = T>,
 ) -> T {
     let mut user = pool.begin().await.unwrap();
-    sqlx::raw_sql(user_saves).execute(&mut *user).await.unwrap();
+    sqlx::raw_sql(AssertSqlSafe(user_saves))
+        .execute(&mut *user)
+        .await
+        .unwrap();
     let commit = async {
         while !sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
@@ -91,7 +97,10 @@ pub async fn save_twice_during<T>(
         {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        sqlx::raw_sql(then).execute(&mut *user).await.unwrap();
+        sqlx::raw_sql(AssertSqlSafe(then))
+            .execute(&mut *user)
+            .await
+            .unwrap();
         user.commit().await.unwrap();
     };
     tokio::time::timeout(Duration::from_secs(20), async {

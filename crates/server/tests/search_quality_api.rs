@@ -5,6 +5,7 @@ use axum::http::{Request, StatusCode, header};
 use helvyx_core::{auth, config::Config};
 use helvyx_server::{build_state, router};
 use serde_json::Value;
+use sqlx::AssertSqlSafe;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
@@ -42,7 +43,10 @@ impl App {
             .await
             .unwrap();
         let token = auth::create_agent_token(&pool).await.unwrap();
-        sqlx::raw_sql(sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(AssertSqlSafe(sql))
+            .execute(&pool)
+            .await
+            .unwrap();
         Self {
             dir,
             router: router(state),
@@ -539,7 +543,10 @@ async fn the_english_migration_keeps_every_row() {
         .unwrap();
     let migrations = || helvyx_core::db::MIGRATOR.iter();
     for migration in migrations().filter(|m| m.version < 17) {
-        sqlx::raw_sql(&migration.sql).execute(&pool).await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     sqlx::raw_sql(
         "INSERT INTO notes (title, body_md, tags) VALUES ('Companies', 'texte', '[\"cours\"]'), ('Été', '', '[]');
@@ -552,7 +559,10 @@ async fn the_english_migration_keeps_every_row() {
     .await
     .unwrap();
     let text = async |sql: &str| -> Vec<String> {
-        sqlx::query_scalar(sql).fetch_all(&pool).await.unwrap()
+        sqlx::query_scalar(AssertSqlSafe(sql))
+            .fetch_all(&pool)
+            .await
+            .unwrap()
     };
     let tables = ["notes", "tasks", "events", "items", "documents"];
     let rows = tables
@@ -563,10 +573,10 @@ async fn the_english_migration_keeps_every_row() {
     assert_eq!(before.len(), 7);
     let migration = migrations().find(|m| m.version == 17).unwrap();
     // As in a restore: every name of the file is qualified.
-    sqlx::raw_sql(&format!(
+    sqlx::raw_sql(AssertSqlSafe(format!(
         "BEGIN; SET LOCAL search_path = ''; {} COMMIT;",
-        migration.sql
-    ))
+        migration.sql.as_str()
+    )))
     .execute(&pool)
     .await
     .unwrap();
@@ -594,7 +604,10 @@ async fn the_english_rules_are_the_same_in_the_c_locale() {
             "CREATE DATABASE {name} TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'"
         ),
     ] {
-        sqlx::query(&sql).execute(&admin).await.unwrap();
+        sqlx::query(AssertSqlSafe(sql))
+            .execute(&admin)
+            .await
+            .unwrap();
     }
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
     helvyx_core::db::MIGRATOR.run(&pool).await.unwrap();

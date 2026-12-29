@@ -15,6 +15,7 @@ use helvyx_core::models::Note;
 use helvyx_core::stamp::Stamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sqlx::AssertSqlSafe;
 use std::collections::HashSet;
 
 const MAX_BODY: usize = 200_000;
@@ -196,7 +197,7 @@ pub async fn list(
         .as_deref()
         .map(str::trim)
         .filter(|c| !c.is_empty());
-    let mut found: Vec<(i64, String, bool)> = sqlx::query_as(&list_sql(text, order))
+    let mut found: Vec<(i64, String, bool)> = sqlx::query_as(AssertSqlSafe(list_sql(text, order)))
         .bind(text)
         .bind(&tag)
         .bind(&tag)
@@ -223,10 +224,10 @@ pub async fn list(
         .take(limit as usize)
         .map(|n| n.0)
         .collect();
-    let notes: Vec<Note> = sqlx::query_as(&format!(
+    let notes: Vec<Note> = sqlx::query_as(AssertSqlSafe(format!(
         "{NOTE_SELECT} JOIN unnest($1::bigint[]) WITH ORDINALITY AS page(id, place) ON page.id = n.id
          ORDER BY page.place"
-    ))
+    )))
     .bind(ids)
     .fetch_all(&state.pool)
     .await?;
@@ -291,7 +292,7 @@ pub async fn create(
 }
 
 async fn load(db: impl sqlx::PgExecutor<'_>, id: i64) -> Result<Note, AppError> {
-    sqlx::query_as(&format!("{NOTE_SELECT} WHERE n.id = $1"))
+    sqlx::query_as(AssertSqlSafe(format!("{NOTE_SELECT} WHERE n.id = $1")))
         .bind(id)
         .fetch_optional(db)
         .await?
@@ -412,9 +413,9 @@ pub async fn versions(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<Vec<Version>>, AppError> {
-    let found = sqlx::query_as(&format!(
+    let found = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {VERSION_COLUMNS} FROM note_versions v WHERE v.note_id = $1 ORDER BY v.id DESC"
-    ))
+    )))
     .bind(id)
     .fetch_all(&state.pool)
     .await?;
@@ -423,12 +424,12 @@ pub async fn versions(
 
 /// The deleted notes that can come back: the newest version of each, last deleted first.
 pub async fn deleted(State(state): State<AppState>) -> Result<Json<Vec<Version>>, AppError> {
-    let found = sqlx::query_as(&format!(
+    let found = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {VERSION_COLUMNS} FROM note_versions v
          WHERE v.id IN (SELECT max(id) FROM note_versions GROUP BY note_id)
            AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.id = v.note_id)
          ORDER BY v.id DESC"
-    ))
+    )))
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(found))
@@ -449,9 +450,9 @@ pub async fn version(
     State(state): State<AppState>,
     Path(version_id): Path<i64>,
 ) -> Result<Json<VersionText>, AppError> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {VERSION_COLUMNS}, v.body_md, v.tags, v.category FROM note_versions v WHERE v.id = $1"
-    ))
+    )))
     .bind(version_id)
     .fetch_optional(&state.pool)
     .await?
@@ -520,7 +521,7 @@ pub async fn restore(
         ]
     };
     for sql in steps {
-        sqlx::query(sql).bind(version_id).execute(&mut *tx).await?;
+        sqlx::query(*sql).bind(version_id).execute(&mut *tx).await?;
     }
     // The cleanup may remove the restored version: the next edit must keep this text, whatever the 10 minutes.
     sqlx::query("UPDATE note_versions SET in_session = false WHERE note_id = $1 AND in_session")
@@ -780,13 +781,13 @@ mod tests {
         let pool = helvyx_core::testdb::pool().await;
         // One connection: the setting and the prepared query belong to it.
         let mut db = pool.acquire().await.unwrap();
-        sqlx::raw_sql(&format!(
+        sqlx::raw_sql(AssertSqlSafe(format!(
             "INSERT INTO notes (title, body_md) SELECT 'Note ' || i, repeat(md5(i::text) || ' ', 20) FROM generate_series(1, 2000) i;
              ANALYZE notes;
              SET plan_cache_mode = force_generic_plan;
              PREPARE notes_list (text, text, text, bigint, bigint, text, text) AS {}",
             list_sql(Some("reseau"), "n.id")
-        ))
+        )))
         .execute(&mut *db)
         .await
         .unwrap();

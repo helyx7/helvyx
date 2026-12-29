@@ -9,7 +9,7 @@ use chrono::DateTime;
 use helvyx_core::lang::{plural, tr};
 use helvyx_core::{config::Config, models::Source, recurrence::RRule, stamp::Stamp};
 use serde::Serialize;
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use std::path::{Path, PathBuf};
 
 use crate::sources::caldav_discovery::{self, Calendar};
@@ -487,14 +487,14 @@ async fn existing(
     field: &str,
     value: &str,
 ) -> Result<Option<i64>, SourceError> {
-    let sql = format!(
-        "SELECT id FROM sources WHERE kind = $1 AND json_field(config, '{field}') = $2 LIMIT 1"
-    );
-    let row: Option<(i64,)> = sqlx::query_as(&sql)
-        .bind(kind)
-        .bind(value)
-        .fetch_optional(pool)
-        .await?;
+    let row: Option<(i64,)> = sqlx::query_as(
+        "SELECT id FROM sources WHERE kind = $1 AND json_field(config, $3) = $2 LIMIT 1",
+    )
+    .bind(kind)
+    .bind(value)
+    .bind(field)
+    .fetch_optional(pool)
+    .await?;
     Ok(row.map(|r| r.0))
 }
 
@@ -929,17 +929,18 @@ const VIEW_SQL: &str = "SELECT s.id, s.kind, s.name, s.config, s.enabled, s.last
      FROM sources s";
 
 pub async fn list_views(pool: &PgPool) -> Result<Vec<SourceView>, SourceError> {
-    let rows: Vec<SourceRow> = sqlx::query_as(&format!("{VIEW_SQL} ORDER BY s.id"))
+    let rows: Vec<SourceRow> = sqlx::query_as(AssertSqlSafe(format!("{VIEW_SQL} ORDER BY s.id")))
         .fetch_all(pool)
         .await?;
     Ok(rows.into_iter().map(to_view).collect())
 }
 
 pub async fn view(pool: &PgPool, id: i64) -> Result<SourceView, SourceError> {
-    let row: Option<SourceRow> = sqlx::query_as(&format!("{VIEW_SQL} WHERE s.id = $1"))
-        .bind(id)
-        .fetch_optional(pool)
-        .await?;
+    let row: Option<SourceRow> =
+        sqlx::query_as(AssertSqlSafe(format!("{VIEW_SQL} WHERE s.id = $1")))
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
     row.map(to_view).ok_or(SourceError::NotFound)
 }
 

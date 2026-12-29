@@ -572,7 +572,10 @@ mod tests {
     }
 
     async fn sql(pool: &PgPool, query: &str) {
-        sqlx::raw_sql(query).execute(pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(query))
+            .execute(pool)
+            .await
+            .unwrap();
     }
 
     /// The fixed data set. Its figures are counted by hand, here and nowhere else.

@@ -41,7 +41,10 @@ impl App {
             .await
             .unwrap();
         let token = auth::create_agent_token(&state.pool).await.unwrap();
-        sqlx::raw_sql(sql).execute(&state.pool).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&state.pool)
+            .await
+            .unwrap();
         Self {
             dir,
             router: router(state),
