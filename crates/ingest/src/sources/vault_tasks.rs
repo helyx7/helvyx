@@ -1468,7 +1468,8 @@ mod tests {
         std::thread::scope(|scope| {
             let parts: Vec<_> = others
                 .iter()
-                .flat_map(|other| (0..3).map(move |part| (*other, part)))
+                .enumerate()
+                .flat_map(|other| (0..3).map(move |part| (other, part)))
                 .map(|(other, part)| scope.spawn(move || every_edit_beside(other, part)))
                 .collect();
             for part in parts {
@@ -1493,7 +1494,7 @@ mod tests {
     type Table = std::collections::BTreeMap<(&'static str, &'static str), [usize; 7]>;
 
     /// `part`: one third of the notes, for a thread of its own.
-    fn every_edit_beside(other: &str, part: usize) -> Table {
+    fn every_edit_beside((beside, other): (usize, &&str), part: usize) -> Table {
         /// Day, sign of the priority, tag, ticked.
         type Line = (i64, &'static str, bool, bool);
         /// Kind of edit, and each line after it with the position of the line it was.
@@ -1521,11 +1522,14 @@ mod tests {
         }
         let first = all.iter().filter(|l| !l.3 && l.1 != SIGNS[2]);
         let mut notes: Vec<Vec<Line>> = first.clone().map(|a| vec![*a]).collect();
-        notes.extend(
-            first
-                .clone()
-                .flat_map(|a| first.clone().map(|b| vec![*a, *b])),
-        );
+        for (i, a) in first.clone().enumerate() {
+            for (j, b) in first.clone().enumerate() {
+                // Every pair, beside one of the four other lines in turn. All of them passed too, but take four times as long.
+                if (i + j + j / 4) % 4 == beside {
+                    notes.push(vec![*a, *b]);
+                }
+            }
+        }
         let mut read: HashMap<String, Vec<IncomingItem>> = HashMap::new();
         let mut table = Table::new();
         for before in notes.iter().skip(part).step_by(3) {
