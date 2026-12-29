@@ -98,7 +98,8 @@ chevauche jamais, ni deux événements qui se touchent seulement.
 - Boutons ntfy : « Ouvrir », « Rappeler 10 min » (le même message, l'événement ne bouge pas) et
   « Ignorer » (plus de rappel pour cette occurrence, table `event_reminder_dismissals`).
 - Un événement masqué, archivé ou à la corbeille n'envoie rien. Un rappel bloqué jusqu'au début
-  de l'événement (journée entière : jusqu'à la fin du jour) est abandonné, jamais envoyé en retard.
+  de l'événement (journée entière : jusqu'à la fin du jour) est abandonné, jamais envoyé en retard. Deux exceptions : un rappel
+  à 0 minute part encore jusqu'à 10 minutes après le début, et un « Rappeler 10 min » jusqu'à 60 minutes après son heure.
 - Un événement changé pendant qu'un rappel attend : voir [tasks.md](tasks.md#notifications-dune-tâche).
 - Dans le résumé du matin (#145), un événement de plusieurs jours ou à cheval sur la nuit apparaît chaque jour qu'il recouvre (« jusqu'à <jour> Titre » pour une journée entière, fin exclusive ; « jusqu'à HH:MM Titre » avec heure).
 
