@@ -3,6 +3,23 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.8.0] - 2026-12-29
+
+**Version**: +0.0.1.0, a new feature: the search reads PDF files.
+
+**Before you update**
+
+- Install `pdftotext` on the server: package `poppler-utils` on Debian and Ubuntu, `poppler` on Arch. It is already in the Docker image. Without it nothing breaks: a PDF is found by its title only, and `helvyx doctor` says so.
+
+**What is new**
+
+- **Search finds a PDF of a local folder by the words in it**, labelled "Found in the text". PDF files imported before are read up to 50 at each sync (#128).
+- `pdftotext` runs in its own process, with limits on memory, time and size. A slow or damaged PDF does not delay the other sources. A reading stopped by a busy computer is tried three times (#128).
+
+**Known limit**: encrypted, damaged and scanned files stay without text.
+
+**Coming soon**: repairs of the morning digest and of tasks from notes.
+
 ## [0.5.7.2] - 2026-12-29
 
 **Version**: +0.0.0.1, an internal change: safer dependencies.
