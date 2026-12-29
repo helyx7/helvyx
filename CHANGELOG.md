@@ -3,6 +3,19 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.3.0] - 2026-12-29
+
+**Version**: +0.0.1.0, new features of the "New" panel and the Agenda.
+
+Nothing to do before you update.
+
+- **The "New" panel** keeps what was typed when it closes by Escape, Back or a click beside it. The next "New" shows it again, with "Clear the form".
+- **Agenda**: the key `N` opens "New" on Event. A click on an empty hour in Day, or on the empty part of a day in Week, starts an event there.
+- "Synced (calendrier)" is translated.
+- **PWA cache**: `helvyx-shell-v47`.
+
+**Coming soon**: the tokens and the desktop widget as commands of the program.
+
 ## [0.5.2.1] - 2026-12-29
 
 **Version**: +0.0.0.1, a repair of the quick add.
