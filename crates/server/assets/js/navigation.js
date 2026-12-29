@@ -5,6 +5,8 @@
   // Each entry holds { view, depth }: depth is the number of layers open above that page.
   const backLayers = [];
   const viewScroll = {}; // where each page was scrolled when it was left
+  let placeToFind = 0; // where the page being opened goes once it is drawn, by whichever refresh draws it
+  let focusNext = null; // moves the focus once the page is drawn, by whichever refresh draws it (leadOn)
   let traveling = false; // our own history.go() has not landed yet
   let wantedPage = null; // page entry to write once no layer entry is left above the current page
   function settleHistory() {
@@ -186,12 +188,12 @@
     root.querySelector("[data-more]")?.setAttribute("aria-current", ["documents", "notes", "stats", "trash", "settings"].includes(view) ? "page" : "false");
     const main = root.querySelector(".app-main");
     if (main) {
-      if (root.dataset.shownView) viewScroll[root.dataset.shownView] = main.scrollTop;
+      if (root.dataset.shownView) viewScroll[root.dataset.shownView] = placeToFind || main.scrollTop;
       main.scrollTop = 0;
+      placeToFind = scroll;
     }
     root.dataset.shownView = view;
     await refresh();
-    if (scroll && main && state.view === view) main.scrollTop = scroll;
   }
 
   function primaryAction() {
@@ -205,15 +207,32 @@
   // and skipped entirely while the user is typing or has a form open.
   // background: nobody waits for it, so it lets a running movement end before it draws (superseded, in motion.js).
   async function refresh({ quiet = false, background = false } = {}) {
-    if (quiet && !LIVE_VIEWS.includes(state.view) && state.view !== "stats") return;
+    if (quiet && !LIVE_VIEWS.includes(state.view) && state.view !== "stats") {
+      focusNext = null;
+      return;
+    }
     if (quiet && userIsEditing()) {
+      focusNext = null;
       state.refreshPending = true; // run once the user is done (see flushPendingRefresh)
       return;
     }
     state.refreshPending = false;
+    if (!quiet) state.pageOpening = true;
     const seq = ++state.refreshSeq;
     const main = root.querySelector(".app-main");
-    const scrollTop = main ? main.scrollTop : 0;
+    let scrollTop = main ? main.scrollTop : 0;
+    const follow = () => { scrollTop = main.scrollTop; }; // the user may read on while the answer is on its way
+    main?.addEventListener("scroll", follow, { passive: true });
+    // Drawing empties the page for a moment, and the browser scrolls it up: from there on it is not the user who scrolls.
+    // The place is kept for the refresh that ends the drawing, if a newer one takes over.
+    const drawing = new MutationObserver(() => {
+      main.removeEventListener("scroll", follow);
+      if (quiet) placeToFind ||= scrollTop;
+      if (document.querySelector("#pageView > .skeleton-shape")) return;
+      drawing.disconnect();
+      state.pageOpening = false; // the page is in place, even if its rows still come or a newer refresh takes over
+    });
+    if (main) drawing.observe(document.getElementById("pageView"), { childList: true });
     // The render replaces every row: remember which descriptions the user opened, and reopen them.
     const openDescriptions = quiet
       ? new Set([...root.querySelectorAll("details.desc[open][data-desc-key]")].map((el) => el.dataset.descKey))
@@ -234,14 +253,17 @@
     };
     try {
       await (loaders[state.view] || viewToday)(seq);
-      if (seq !== state.refreshSeq) return;
+      if (seq !== state.refreshSeq || seq === state.refreshHeld) return;
+      state.pageOpening = false;
       if (!quiet && state.view !== "today") loadTrashCount();
       hidePendingRows();
       if (openDescriptions?.size) {
         root.querySelectorAll("details.desc[data-desc-key]").forEach((el) => { el.open = openDescriptions.has(el.dataset.descKey); });
       }
-      if (quiet && main) main.scrollTop = scrollTop;
+      if (main && (quiet || placeToFind)) main.scrollTop = placeToFind || scrollTop;
+      placeToFind = 0;
       if (focusKey) restoreFocus(focusKey);
+      focusNext?.();
       paintCooldown();
     } catch (failure) {
       if (seq !== state.refreshSeq) return;
@@ -249,10 +271,14 @@
       if (quiet) {
         if (!failure.offline && !failure.unauthorized) toast(t("Mise à jour impossible : {0}", [failure.message]));
       } else {
+        state.pageOpening = false;
         renderError(failure);
       }
     } finally {
+      drawing.disconnect();
+      main?.removeEventListener("scroll", follow);
       if (seq === state.refreshSeq) {
+        focusNext = null;
         state.quietRefresh = false;
         clearTimeout(skeletonTimer);
         skeletonTimer = null;
@@ -265,9 +291,9 @@
   function focusSignature(element) {
     const view = document.getElementById("pageView");
     if (!element || !view || !view.contains(element) || element === view) return null;
-    const row = element.closest("[data-source-id], [data-task-id], [data-event-id], section[id]");
+    const row = element.closest("[data-source-id], [data-task-id], [data-event-id], [data-past-event-id], section[id]");
     return {
-      row: row ? `[${row.dataset.sourceId ? "data-source-id" : row.dataset.taskId ? "data-task-id" : row.dataset.eventId ? "data-event-id" : "id"}="${row.dataset.sourceId || row.dataset.taskId || row.dataset.eventId || row.id}"]` : null,
+      row: row ? `[${row.dataset.sourceId ? "data-source-id" : row.dataset.taskId ? "data-task-id" : row.dataset.eventId ? "data-event-id" : row.dataset.pastEventId ? "data-past-event-id" : "id"}="${row.dataset.sourceId || row.dataset.taskId || row.dataset.eventId || row.dataset.pastEventId || row.id}"]` : null,
       tag: element.tagName,
       name: element.getAttribute("name"),
       handler: element.getAttribute("onchange") || element.getAttribute("onclick"),

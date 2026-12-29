@@ -160,26 +160,90 @@
     let saving = Promise.resolve();
     let pending = 0;
     let changed = false;
-    const patch = (body, label = t("Enregistré.")) => {
+    const refuse = (message) => { if (sheet.open) error.textContent = message; else toast(message); };
+    // Returns why it was not saved, or nothing.
+    const patch = (body, { label = t("Enregistré."), keepalive = false } = {}) => {
       error.textContent = "";
       status.textContent = t("Enregistrement…");
       pending += 1;
-      saving = saving.then(async () => {
+      const send = async () => {
         try {
-          const updated = await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify(body) });
+          const updated = await api(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify(body), keepalive });
           if (updated && updated.id) Object.assign(task, updated);
           changed = true;
           if (pending === 1) status.textContent = label;
+          return "";
         } catch (failure) {
           status.textContent = "";
-          error.textContent = failure.message;
+          refuse(failure.message);
+          return failure.message;
         } finally {
           pending -= 1;
         }
-      });
-      return saving;
+      };
+      const sent = keepalive ? send() : saving.then(send); // a page that goes away cannot wait its turn
+      saving = Promise.all([saving, sent]);
+      return sent;
     };
-    const saveDue = () => patch(duePatch(form.elements.due_date.value, form.elements.due_time.value));
+    // The browser sends "change" at each digit of a typed date: year 0002, 0020… A typed date or hour is saved when the field
+    // is left, on Enter, or when the sheet or the page closes; a picked one at once, unless the field was typed in before.
+    const { due_date: dueDate, due_time: dueTime } = form.elements;
+    const kept = new Map([dueDate, dueTime].map((field) => [field, field.value]));
+    let typing = null; // the field being typed in
+    let typed = false; // it holds a change that is not saved yet
+    let digits = 0; // typed one after the other
+    let notSaved = ""; // why the last date was not saved
+    let unsaved = 0; // requests that the end of the page would stop
+    const saveDue = ({ keepalive = false } = {}) => {
+      if (!typing) typed = false;
+      notSaved = "";
+      [dueDate, dueTime].forEach((field) => { if (field !== typing) kept.set(field, field.value); });
+      if (!keepalive) unsaved += 1;
+      patch(duePatch(kept.get(dueDate), kept.get(dueTime)), { keepalive }).then((reason) => {
+        notSaved = reason;
+        if (!keepalive) unsaved -= 1;
+        if (typing && typing.value === kept.get(typing)) typed = false;
+      });
+    };
+    const dueReady = (field) => !field.validity.badInput && (field !== dueDate || !field.value || /^2[01]\d\d-/.test(field.value));
+    const settleDue = () => {
+      const field = typing;
+      if (!field || (sheet.open && document.activeElement === field)) return; // another window came in front: the user may go on
+      if (!dueReady(field)) {
+        notSaved = error.textContent = t("Date ou heure incomplète : elle n’est pas enregistrée.");
+        field.value = ""; // half a date shows an empty value: without this, the same value again changes nothing
+        field.value = kept.get(field);
+        typed = false;
+      }
+      typing = null;
+      if (typed) saveDue();
+    };
+    // A hidden page may never come back. Day and month typed before the old year make a whole date too, and an hour may still
+    // get its minutes: only a date typed in one go, all 8 digits, is known to be finished. Else what was kept before stays.
+    // It counts as typed until the answer: Firefox may stop this script, or drop its request, when the page goes, and the next
+    // event (pagehide, then visibilitychange) sends it again.
+    const leaving = () => {
+      const finished = typed && typing === dueDate && digits === 8 && dueReady(dueDate);
+      if (finished) kept.set(dueDate, dueDate.value);
+      if (finished || unsaved) saveDue({ keepalive: true });
+    };
+    const hidden = () => { if (document.hidden) leaving(); };
+    window.addEventListener("pagehide", leaving);
+    document.addEventListener("visibilitychange", hidden);
+    for (const field of [dueDate, dueTime]) {
+      const restart = () => { digits = 0; }; // another part of the field, or a correction
+      field.addEventListener("focus", restart);
+      field.addEventListener("pointerdown", restart);
+      field.addEventListener("keydown", (event) => {
+        const shortcut = event.ctrlKey || event.altKey || event.metaKey || event.key === "Shift"; // they type nothing: Ctrl+1 is another tab
+        if (!shortcut) digits = /^\d$/.test(event.key) ? digits + 1 : 0;
+        if (event.key === "Enter" && typing) {
+          field.blur(); // Firefox tells a year that is half typed only when the field is left
+          field.focus();
+        } else if (!["Enter", "Tab", "Escape", "Shift", "Alt", " ", "F4"].includes(event.key) && !event.altKey) typing = field; // Space, F4, Alt+Down: the calendar
+      });
+      field.addEventListener("focusout", settleDue);
+    }
     const title = form.elements.title;
     form.addEventListener("change", (event) => {
       const field = event.target;
@@ -188,7 +252,8 @@
         if (!value) { error.textContent = t("Le titre ne peut pas être vide."); field.value = task.title; return; }
         if (value !== task.title) patch({ title: value });
       } else if (field.name === "due_date" || field.name === "due_time") {
-        saveDue();
+        if (typing === field) typed = true;
+        else if (dueReady(field)) saveDue();
       } else if (field.name === "priority") {
         patch({ priority: Number(field.value) });
       } else if (field.name === "category") {
@@ -229,31 +294,53 @@
       if (!button.dataset.date) form.elements.due_time.value = "";
       saveDue();
     }));
-    // Checklist: each action is its own request; the list re-renders from the server's answer.
-    const checklistCall = async (path, options, label) => {
+    // Checklist: each action is its own request, sent after the one before. Rows that stay are kept, not drawn again: a tick
+    // pressed while an answer arrives still counts, and the words being typed for the next item stay.
+    const paintChecklist = () => {
+      const list = sheet.querySelector("#checklistItems");
+      if (!list || !sheet.isConnected) return;
+      const fresh = document.createElement("div");
+      fresh.innerHTML = checklistEditor(task, removing);
+      sheet.querySelector("#checklistHeading").innerHTML = fresh.querySelector("#checklistHeading").innerHTML;
+      const rows = [...fresh.querySelectorAll("[data-check-id]")];
+      const key = (row) => `${row.dataset.checkId} ${row.querySelector("label").textContent}`;
+      const shown = new Map([...list.children].map((row) => [key(row), row]));
+      const kept = new Set(rows.map(key));
+      const focused = document.activeElement;
+      shown.forEach((row, name) => { if (!kept.has(name)) row.remove(); });
+      rows.forEach((row, index) => {
+        const own = shown.get(key(row)) || row;
+        own.querySelector("[data-check-toggle]").checked = row.querySelector("[data-check-toggle]").checked;
+        const moves = row.querySelectorAll("[data-check-move]");
+        own.querySelectorAll("[data-check-move]").forEach((button, at) => { button.disabled = moves[at].disabled; });
+        if (list.children[index] !== own) list.insertBefore(own, list.children[index] || null);
+      });
+      if (list.contains(focused)) focused.focus({ preventScroll: true }); // a row that moved lost it
+    };
+    let asked = 0;
+    const checklistCall = (path, options, label) => {
       error.textContent = "";
-      try {
-        const updated = await api(`/api/tasks/${task.id}/checklist${path}`, options);
-        if (updated && updated.id) Object.assign(task, updated);
-        const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
-        if (section) section.outerHTML = checklistEditor(task, removing);
-        bindChecklist();
-        changed = true;
-        status.textContent = label;
-        return true;
-      } catch (failure) {
-        error.textContent = failure.message;
-        return false;
-      }
+      asked += 1;
+      const call = saving.then(async () => {
+        try {
+          const updated = await api(`/api/tasks/${task.id}/checklist${path}`, options);
+          if (updated && updated.id) Object.assign(task, updated);
+          changed = true;
+          status.textContent = label;
+          return true;
+        } catch (failure) {
+          error.textContent = failure.message;
+          return false;
+        } finally {
+          asked -= 1;
+          if (!asked) paintChecklist(); // an older answer does not know the ticks made since
+        }
+      });
+      saving = call;
+      return call;
     };
     // Removal is deferred: the row hides at once, DELETE is sent when the undo bar closes (or on another toast or page leave).
-    const rerenderChecklist = () => {
-      if (!sheet.isConnected) return;
-      const section = sheet.querySelector("#checklistItems")?.closest(".sheet-section");
-      if (section) section.outerHTML = checklistEditor(task, removing);
-      bindChecklist();
-    };
-    const undoRemovals = () => { removing.clear(); rerenderChecklist(); status.textContent = t("Rétabli."); };
+    const undoRemovals = () => { removing.clear(); paintChecklist(); status.textContent = t("Rétabli."); };
     const commitRemovals = async ({ keepalive = false } = {}) => {
       const ids = [...removing.keys()];
       if (!ids.length) return;
@@ -266,48 +353,56 @@
       }
       ids.forEach((id) => removing.delete(id));
       changed = true;
-      if (sheet.open) { rerenderChecklist(); status.textContent = t("Élément supprimé."); } else refresh();
+      if (sheet.open) { paintChecklist(); status.textContent = t("Élément supprimé."); } else refresh({ quiet: true });
     };
-    const bindChecklist = () => {
-      const list = sheet.querySelector("#checklistItems");
-      if (!list) return;
-      list.querySelectorAll("[data-check-toggle]").forEach((box) => box.addEventListener("change", (event) => {
-        event.stopPropagation();
-        checklistCall(`/${box.dataset.checkToggle}`, { method: "PATCH", body: JSON.stringify({ done: box.checked }) }, box.checked ? t("Coché.") : t("Décoché."));
-      }));
-      list.querySelectorAll("[data-check-remove]").forEach((button) => button.addEventListener("click", () => {
+    const checklist = sheet.querySelector("#checklistItems");
+    checklist?.addEventListener("change", (event) => {
+      event.stopPropagation();
+      const box = event.target;
+      checklistCall(`/${box.dataset.checkToggle}`, { method: "PATCH", body: JSON.stringify({ done: box.checked }) }, box.checked ? t("Coché.") : t("Décoché."));
+    });
+    checklist?.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-check-remove], [data-check-move]");
+      if (!button) return;
+      if (button.dataset.checkRemove) {
         const id = Number(button.dataset.checkRemove);
         const item = (task.checklist || []).find((entry) => entry.id === id);
         if (!item || removing.has(id)) return; // already hidden: a second click does nothing
         removing.set(id, item);
-        rerenderChecklist();
+        paintChecklist();
         const count = removing.size;
         const label = count === 1 ? t("« {0} »", [item.text]) : plural(count, "élément");
         toast(t("{0} supprimé{1}.", [label, count > 1 ? "s" : ""]), { key: `checklist-${task.id}`, label: t("Annuler|undo"), run: undoRemovals, commit: commitRemovals });
-      }));
-      list.querySelectorAll("[data-check-move]").forEach((button) => button.addEventListener("click", () => {
-        const ids = [...list.querySelectorAll("[data-check-id]")].map((li) => Number(li.dataset.checkId));
-        const from = ids.indexOf(Number(button.dataset.checkMove));
-        const to = from + Number(button.dataset.dir);
-        if (to < 0 || to >= ids.length) return;
-        [ids[from], ids[to]] = [ids[to], ids[from]];
-        checklistCall("/order", { method: "PUT", body: JSON.stringify({ ids }) }, t("Ordre enregistré."));
-      }));
-      // A div, not a nested <form>: the sheet is already a form and HTML drops nested forms.
-      const addItem = () => {
-        const input = sheet.querySelector("#checklistNew");
-        const text = input.value.trim();
-        if (!text) return;
-        checklistCall("", { method: "POST", body: JSON.stringify({ text }) }, t("Élément ajouté.")).then(() => sheet.querySelector("#checklistNew")?.focus());
-      };
-      sheet.querySelector("[data-check-add]")?.addEventListener("click", addItem);
-      sheet.querySelector("#checklistNew")?.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") { event.preventDefault(); addItem(); }
-      });
+        return;
+      }
+      const ids = [...checklist.children].map((li) => Number(li.dataset.checkId));
+      const from = ids.indexOf(Number(button.dataset.checkMove));
+      const to = from + Number(button.dataset.dir);
+      if (to < 0 || to >= ids.length) return;
+      [ids[from], ids[to]] = [ids[to], ids[from]];
+      checklistCall("/order", { method: "PUT", body: JSON.stringify({ ids }) }, t("Ordre enregistré."));
+    });
+    // A div, not a nested <form>: the sheet is already a form and HTML drops nested forms.
+    const newItem = sheet.querySelector("#checklistNew");
+    const addItem = async () => {
+      const text = newItem.value.trim();
+      newItem.focus();
+      if (!text) return;
+      newItem.value = ""; // free for the next one while this one is sent
+      if (!await checklistCall("", { method: "POST", body: JSON.stringify({ text }) }, t("Élément ajouté."))) newItem.value = [text, newItem.value].filter(Boolean).join(" ");
     };
-    bindChecklist();
+    sheet.querySelector("[data-check-add]")?.addEventListener("click", addItem);
+    newItem?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") { event.preventDefault(); addItem(); }
+    });
     sheet.querySelectorAll("[data-snooze]").forEach((button) => button.addEventListener("click", async () => {
       error.textContent = "";
+      await saving; // a date that is saved after the reminder erases it
+      if (notSaved) { // said once: the next press sets the reminder without that date
+        refuse(notSaved);
+        notSaved = "";
+        return;
+      }
       try {
         const updated = await api(`/api/tasks/${task.id}/action`, { method: "POST", body: JSON.stringify({ action: "snooze", preset: button.dataset.snooze }) });
         sheet.close();
@@ -353,7 +448,11 @@
       taskAction(task.id, action, null, "list");
     }));
     sheet.addEventListener("close", async () => {
+      settleDue();
+      if (notSaved && !toastState?.action) toast(notSaved); // never in the place of an "Annuler"
       await saving;
+      window.removeEventListener("pagehide", leaving);
+      document.removeEventListener("visibilitychange", hidden);
       if (changed) refresh({ quiet: true });
     }, { once: true });
     sheet.showModal();

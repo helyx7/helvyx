@@ -284,6 +284,7 @@
     "« {0} » a changé entre-temps : ton action faite avant la fermeture n’a pas été appliquée.": "“{0}” changed in the meantime: the action you took before closing was not applied.",
     "Trop tard : l’action est déjà envoyée.": "Too late: the action has already been sent.",
     "Action annulée. Rien n’a changé.": "Action cancelled. Nothing changed.",
+    "Date ou heure incomplète : elle n’est pas enregistrée.": "Date or time not complete: it is not saved.",
     "Choisis une date et une heure.": "Choose a date and a time.",
     "Tâche mise à jour.": "Task updated.",
     "Rappel : {0}.": "Reminder: {0}.",

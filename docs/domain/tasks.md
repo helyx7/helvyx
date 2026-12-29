@@ -80,6 +80,10 @@ migration 0018 ou supprimées pour de bon n'en ont pas toujours.
 Aucune n'agit sur une tâche à la corbeille. Toutes sauf `reopen` demandent une tâche active (`open` ou `late`).
 Chaque changement annule les notifications encore en attente de la tâche, sauf `reopen`.
 
+Au clavier, une décision prise sur une ligne mène à la même action de la ligne suivante, ou de la précédente en fin de liste.
+Dans le volet à côté de la liste, « Reporter » et « Me rappeler » **restent sur la même tâche** tant qu'elle est encore dans la
+liste, pour que la nouvelle date se voie ; le volet passe à la suivante seulement quand la tâche quitte la liste.
+
 Pendant un report de rappel, la tâche sort d'Aujourd'hui et des vues `active`, `review` et `late` de
 l'API jusqu'à `remind_at`. L'écran Tâches (`view=all`) la montre toujours. À l'heure choisie, une
 notification « Rappel : … » part et `remind_at` est effacé. Préréglages : 1 h, ce soir 18:00 (demain si l'heure est passée),

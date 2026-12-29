@@ -161,8 +161,8 @@ try {
       await js(`HelvyxUI.navigate("settings").then(() => HelvyxUI.showSettingsSection("sync"))`);
       await until(() => js(`!!document.querySelector('[data-source-id="70"]')`));
       const warning = (id) => shown(`[data-source-id="${id}"] .settings-error.is-warn`);
-      check(`${width} px, ${lang}: the source counts two such events`, await warning(70) === says.source(says.counts[1]), await warning(70));
-      check(`${width} px, ${lang}: the source counts one such event`, await warning(72) === says.source(says.counts[0]), await warning(72));
+      check(`${width} px, ${lang}: the source counts two such events`, await until(async () => await warning(70) === says.source(says.counts[1])), await warning(70));
+      check(`${width} px, ${lang}: the source counts one such event`, await until(async () => await warning(72) === says.source(says.counts[0])), await warning(72));
       check(`${width} px, ${lang}: a source with none says nothing`, await warning(71) === null, await warning(71));
     }
   }

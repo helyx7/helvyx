@@ -256,7 +256,7 @@
       status: healthPane(health, settings),
     };
     setHealthDot(health);
-    if (seq !== state.refreshSeq) return; // a newer refresh owns the page
+    if (await superseded(seq)) return; // a newer refresh owns the page, or the user is typing
     const shown = state.settingsSection || "general";
     // A save triggers a background re-render: carry the "Enregistré" lines over it.
     const saveLines = state.quietRefresh ? ["notifySaveStatus", "syncScheduleStatus", "cleanupSaveStatus", "appearanceSaveStatus"].map((id) => [id, document.getElementById(id)?.textContent]) : [];
