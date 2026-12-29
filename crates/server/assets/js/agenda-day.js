@@ -1,7 +1,7 @@
   // ---------- Agenda: Jour ----------
   // What has hours goes in the grid, cut at midnight. Beside it, above it on the phone: whole days and due tasks. Beside it, today, also what comes next.
+  const HOUR = 56; // px
   function dayGrid(day, events, tasks, linkedItems) {
-    const HOUR = 56; // px
     const LOW = PHONE.matches ? 46 : 26; // px, the lowest block: with its gap, a touch target of 44 on the phone
     const from = day.getTime();
     const to = addDays(day, 1).getTime();
@@ -100,6 +100,16 @@
       ${side ? `<aside class="day-whole grid grid-cols-[minmax(0,1fr)] gap-5 rounded-card bg-card p-4 max-tablet:order-first" aria-label="${t("Le jour en bref")}">${side}</aside>` : ""}
     </div>`;
   }
+
+  // An empty hour of Jour, or the empty part of a day in Semaine (which shows no hours), starts an event there.
+  // The browser sends no click for a scroll or a slide of the finger. By keyboard: "n".
+  document.addEventListener("click", ({ target, clientY, detail }) => {
+    const place = target.closest?.("#pageView :is([data-hours], [data-new-on])");
+    if (!place || detail > 1 || target.closest("li, h2 > *, .event-card, .agenda-task")) return;
+    const { hours, from, newOn } = place.dataset;
+    const hour = Number(from) + Math.floor((clientY - place.getBoundingClientRect().top) / HOUR);
+    openEditor({ at: hours ? { date: hours, time: `${String(hour).padStart(2, "0")}:00` } : { date: newOn } });
+  });
 
   const setAgendaDay = (day) => { state.agendaDay = sameDay(day, new Date()) ? null : startOfLocalDay(day).toISOString(); };
   const focusMonthDay = (value) => document.querySelector(`#pageView [data-day="${value}"]`)?.focus();

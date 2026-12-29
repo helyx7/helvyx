@@ -53,6 +53,19 @@ Le titre d'un nouvel événement est lu comme celui d'une tâche ([tasks.md](tas
   dans le titre : « Sport tous les lundis » avec un mercredi choisi à la main, « Loyer 3 mars le 12 du mois »,
   « le 31 du mois » dans un mois de 30 jours. La ligne rapide de l'API refuse la phrase avec un message.
 
+## Panneau « Nouveau »
+
+- Fermé sans « Ajouter » (clic à côté, Échap, Retour), le panneau garde ce qui y est écrit : le prochain « Nouveau » le
+  montre tel qu'il était, avec son type, et « Vider le formulaire ». Un panneau sans texte ne garde rien ; un ajout réussi non plus.
+- Un panneau ouvert depuis un élément ou un événement passé ne revient que là, avec son lien, même si
+  l'élément a changé. Les autres reviennent au prochain « Nouveau », le dernier fermé d'abord. « Vider le formulaire »
+  rend les valeurs avec lesquelles le panneau a été ouvert : vide, ou le titre de l'élément, de l'événement passé ou de la ligne rapide.
+- Fermé pendant l'enregistrement, il ne revient que si le serveur refuse ; le refus est alors affiché.
+- Ces textes restent dans la page ouverte : la recharger ou changer d'utilisateur les efface.
+- Dans l'Agenda, « Nouveau » et la touche `n` l'ouvrent sur « Événement » ; ailleurs, sur « Tâche ». Un texte gardé revient avec son type.
+- Un clic sur une heure vide de Jour l'ouvre sur « Événement », ce jour, à cette heure, pour une heure. Semaine n'affiche pas
+  d'heures : la partie vide d'un jour donne ce jour, à 10:00. Un texte gardé prend le jour et l'heure cliqués.
+
 ## Chevauchement
 
 `GET /api/events` marque `conflict = true` deux événements avec une heure qui partagent du temps. L'autre

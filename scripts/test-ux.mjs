@@ -24,6 +24,11 @@ const freePort = () => new Promise((done) => { const probe = createServer().list
 const PORT = Number(process.env.PORT) || await freePort();
 const CDP_PORT = Number(process.env.CDP_PORT) || await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
+const PARTS = ["base", "history", "phone", "theme", "look", "shell", "sources", "month", "day", "agenda-cards", "agenda-look", "event-form", "create-panel", "actions"];
+if (process.env.UX_ONLY && !PARTS.includes(process.env.UX_ONLY)) { // it would run nothing, and pass
+  console.error(`UX_ONLY=${process.env.UX_ONLY} is not a part. Parts: ${PARTS.join(", ")}`);
+  process.exit(1);
+}
 const WIDTHS = [[320, 640], [360, 780], [390, 844], [768, 1024], [1024, 768], [1280, 800], [1440, 900], [1920, 1080], [2560, 1440], [3840, 2160]];
 const VIEWS = ["today", "tasks", "calendar", "inbox", "documents", "notes", "stats", "trash", "settings"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -180,7 +185,7 @@ try {
   await size(1280, 800);
   await go(`${BASE}/`);
   await evaluate(`localStorage.setItem("helvyx-lang", "fr"); fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "ux", password: "ux-check-password" }) }).then((r) => r.status)`);
-  const only = process.env.UX_ONLY; // one part; nothing set runs everything
+  const only = process.env.UX_ONLY; // one of PARTS; nothing set runs everything
   const picked = (name, all) => (process.env[name] ? process.env[name].split(",") : all);
   for (const [w, h] of only && only !== "base" ? [] : WIDTHS.filter(([w]) => picked("UX_WIDTHS", [String(w)]).includes(String(w)))) {
     await step(`${w}-resize`, () => size(w, h));
@@ -1157,6 +1162,19 @@ try {
     }
   }
 
+  // A synced event without a category: the sentence is in one language.
+  if (!only || only === "event-form") await step("event-form-synced", async () => {
+    await login(); await evaluate(`localStorage.setItem("helvyx-lang", "en")`); await go(`${BASE}/?view=calendar`);
+    sql("UPDATE events SET category = NULL WHERE uid = 'e1'");
+    await evaluate(`fetch("/api/events?from=" + new Date(Date.now() - 864e5).toISOString() + "&to=" + new Date(Date.now() + 2 * 864e5).toISOString()).then((r) => r.json()).then((list) => HelvyxUI.openEventDialog(list.find((event) => event.title === "Cours réseau").id))`);
+    await until('document.querySelector("#eventDialog[open]")');
+    const says = await evaluate(`document.querySelector("#eventDialog .field-hint").textContent`);
+    await evaluate(`document.querySelector("#eventDialog").close()`);
+    sql("UPDATE events SET category = 'Études' WHERE uid = 'e1'");
+    await evaluate(`localStorage.setItem("helvyx-lang", "fr")`);
+    record("event-form-synced", { ok: says.includes("(calendar)") && !says.includes("calendrier"), says });
+  });
+
   // ---------- one panel for events and tasks, tasks in the Agenda, settings of each kind ----------
   if (!only || only === "create-panel") {
     const press = (selector) => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el?.click(); return Boolean(el); })()`);
@@ -1512,6 +1530,264 @@ try {
         await evaluate(`fetch("/api/notifications/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: '{"event_lead_minutes":[30]}' })`);
         record(`create-panel-${width}`, { ok: !faults.length, faults });
       });
+
+      // From here on the mouse, the keys and the finger are real ones: the finger on the phone, the mouse elsewhere.
+      const phone = width < 768;
+      const finger = (type, points) => send("Input.dispatchTouchEvent", { type, touchPoints: points });
+      const pressAt = async (x, y) => {
+        if (phone) { await finger("touchStart", [{ x, y }]); await finger("touchEnd", []); }
+        else for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+        await sleep(500);
+      };
+      const middle = (selector) => evaluate(`(async () => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "center", behavior: "instant" }); let r, top; do { top = r?.top; await new Promise((done) => setTimeout(done, 100)); r = el.getBoundingClientRect(); } while (r.top !== top); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      const tap = async (selector) => { const at = await middle(selector); if (at) await pressAt(...at); };
+      const KEYS = { n: ["KeyN", 78], Enter: ["Enter", 13], Escape: ["Escape", 27] };
+      const hit = async (name) => { const text = { n: "n", Enter: "\r" }[name]; for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, code: KEYS[name][0], windowsVirtualKeyCode: KEYS[name][1], ...(text && type === "keyDown" ? { text } : {}) }); await sleep(400); };
+      const write = async (text) => { await send("Input.insertText", { text }); await sleep(100); };
+      const opened = () => evaluate(`Boolean(document.querySelector("#eventDialog[open]"))`);
+      const newPanel = async () => { await hit("n"); await until('document.querySelector("#eventDialog[open]")'); await sleep(300); };
+      const words = () => evaluate(`(() => { const form = document.querySelector("#eventDialog[open] form"), empty = form?.querySelector("[data-empty]"); return form && [form.elements.title.value, form.elements.description.value, Boolean(empty?.getClientRects().length)]; })()`);
+      const begin = async (view) => { await size(width, height(width)); await send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: 5 }); await go(`${BASE}/`); await login(); await go(`${BASE}/?view=${view}`); };
+
+      await step(`create-panel-kept-${width}`, async () => {
+        await begin("tasks");
+        const faults = [];
+        const same = (what, seen, wanted) => { if (JSON.stringify(seen) !== JSON.stringify(wanted)) faults.push([what, seen, wanted]); };
+        const titled = async (title) => (await get("/api/tasks?view=all")).filter((task) => task.title === title).length;
+        const typed = [`Idée ${width} demain`, "Deux lignes", true];
+        await newPanel();
+        same("a new panel has nothing to empty", await words(), ["", "", false]);
+        await write(typed[0]);
+        await tap('#eventDialog [name="description"]'); await write(typed[1]);
+        const beside = async () => pressAt(...await evaluate(`(() => { const r = document.querySelector("#eventDialog").getBoundingClientRect(); return r.top > 12 ? [innerWidth / 2, r.top / 2] : r.left > 12 ? [r.left / 2, innerHeight / 2] : [innerWidth / 2, (r.bottom + innerHeight) / 2]; })()`));
+        for (const [how, close] of Object.entries({ "a click beside": beside, Escape: () => hit("Escape"), Back: async () => { await evaluate("history.back()"); await sleep(600); } })) {
+          await close();
+          same(`${how} closes`, await opened(), false);
+          await newPanel();
+          same(`the words are back after ${how}`, await words(), typed);
+        }
+        if (faults.length) return record(`create-panel-kept-${width}`, { ok: false, faults }); // the rest needs the words back
+        same("the button is large enough", await small("#eventDialog [data-empty]"), []);
+        await shot(`create-panel-kept-${width}`);
+        // Saving an event that exists leaves them alone.
+        await hit("Escape");
+        const other = await evaluate(`fetch("/api/events", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Autre ${width}", start_at: "2031-01-10T10:00:00Z", end_at: "2031-01-10T11:00:00Z" }) }).then((r) => r.json()).then((made) => made.id)`);
+        await evaluate(`HelvyxUI.openEventDialog(${other})`); await until('document.querySelector("#eventDialog[open]")');
+        await tap('#eventDialog [type="submit"]'); await until('!document.querySelector("#eventDialog[open]")');
+        await newPanel();
+        same("still there after another event is saved", await words(), typed);
+        await tap("#eventDialog [data-empty]");
+        await until('document.querySelector("#eventDialog[open]")');
+        same("emptied", await words(), ["", "", false]);
+        await hit("Escape"); await newPanel();
+        same("an empty panel leaves nothing", await words(), ["", "", false]);
+        // Added after a way out and back: nothing comes back.
+        await write(`Gardé ${width}`); await hit("Escape"); await newPanel(); await hit("Enter");
+        await until('!document.querySelector("#eventDialog[open]")');
+        await newPanel();
+        same("nothing after Ajouter", [await words(), await titled(`Gardé ${width}`)], [["", "", false], 1]);
+        // Closed while the server saves: added once, and nothing comes back.
+        await evaluate(`(() => { window.realFetch = fetch; window.fetch = async (url, options) => { const answer = await realFetch(url, options); if (url === "/api/tasks" && options?.method === "POST") await new Promise((done) => setTimeout(done, 2500)); return answer; }; })()`);
+        await write(`Parti ${width}`); await hit("Enter");
+        for (let i = 0; i < 40 && !await titled(`Parti ${width}`); i++) await sleep(100);
+        await hit("Escape"); await sleep(3000);
+        await evaluate("window.fetch = realFetch");
+        await newPanel();
+        same("nothing after an answer that comes late", [await words(), await titled(`Parti ${width}`)], [["", "", false], 1]);
+        await hit("Escape");
+        // The quick line of Today opens the same panel.
+        await go(`${BASE}/?view=today`);
+        await tap("#quickLineText"); await write(`Ligne ${width}`); await hit("Enter");
+        await until('document.querySelector("#eventDialog[open]")'); await sleep(300);
+        await write("Bis "); await hit("Escape"); // the caret is before the words of the line
+        await evaluate("document.activeElement.blur()"); await newPanel();
+        same("from the quick line", (await words())?.[0], `Bis Ligne ${width}`);
+        await hit("Enter"); await until('!document.querySelector("#eventDialog[open]")');
+        same("the quick line is empty once added", await evaluate(`document.querySelector("#quickLineText").value`), "");
+        await evaluate(`Promise.all([fetch("/api/events/${other}", { method: "DELETE" }), fetch("/api/tasks?view=all").then((r) => r.json()).then((tasks) => Promise.all(tasks.filter((task) => /^(Gardé|Parti|Bis Ligne) ${width}/.test(task.title)).map((task) => fetch("/api/tasks/" + task.id, { method: "DELETE" }))))]).then(() => 0)`);
+        record(`create-panel-kept-${width}`, { ok: !faults.length, faults });
+      });
+
+      // Which kept panel comes back where.
+      await step(`create-panel-places-${width}`, async () => {
+        sql(`INSERT INTO events (uid, title, start_at, end_at, manual) VALUES ('gone-${width}', 'Fini ${width}', now() - interval '3 hours', now() - interval '2 hours', 1)`);
+        await begin("today");
+        const faults = [];
+        const same = (what, seen, wanted) => { if (JSON.stringify(seen) !== JSON.stringify(wanted)) faults.push([what, seen, wanted]); };
+        const past = (await get("/api/events/past")).find((event) => event.title === `Fini ${width}`)?.id;
+        const shut = async () => { for (let i = 0; i < 2 && await opened(); i++) await hit("Escape"); await sleep(300); };
+        const forget = async () => { await go(`${BASE}/?view=tasks`); }; // a reload empties what is kept
+        const fromPalette = async (text) => {
+          for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
+          await until('document.querySelector("dialog[open] .palette-head input, dialog[open] input[role=combobox]")'); await sleep(300);
+          await write(text); await until(`[...document.querySelectorAll("dialog[open] [role=option]")].some((entry) => entry.textContent.includes("Nouvelle tâche : « ${text}"))`); await sleep(500);
+          await evaluate(`[...document.querySelectorAll("dialog[open] [role=option]")].find((entry) => entry.textContent.includes("Nouvelle tâche : « ")).setAttribute("data-new-task", "")`);
+          await tap("[data-new-task]"); await until('document.querySelector("#eventDialog[open]")'); await sleep(400);
+        };
+
+        // A panel made from an item or a past event comes back there, and only there.
+        // Its title, category and date may change in the meantime: the words still come back.
+        const places = {
+          "an item": ["HelvyxUI.createTaskFromItem(501)", "UPDATE items SET title = 'Cours changé', due_at = now() + interval '9 days' WHERE id = 501"],
+          "a past event": [`HelvyxUI.createTaskFromPastEvent(${past})`, `UPDATE events SET title = 'Fini, changé ${width}', category = 'Admin' WHERE uid = 'gone-${width}'`],
+        };
+        for (const [what, [call, change]] of Object.entries(places)) {
+          await go(`${BASE}/?view=today`);
+          await evaluate(`(${call}, 0)`); await until('document.querySelector("#eventDialog[open]")'); await sleep(300);
+          await tap('#eventDialog [name="description"]'); await write("À garder"); await shut();
+          await newPanel(); same(`New after ${what}`, await words(), ["", "", false]); await shut();
+          await evaluate(`localStorage.setItem("helvyx-agenda-mode", "day")`);
+          await evaluate(`HelvyxUI.navigate("calendar").then(() => HelvyxUI.openAgendaDay("2031-04-07")).then(() => 0)`); await until('document.querySelector(\'[data-hours="2031-04-07"]\')'); await sleep(400);
+          await pressAt(...await evaluate(`(async () => { const grid = document.querySelector("#pageView [data-hours]"); const y = () => grid.getBoundingClientRect().top + (13.5 - Number(grid.dataset.from)) * 56; document.querySelector(".app-main").scrollTop += y() - innerHeight / 2; await new Promise((done) => setTimeout(done, 200)); return [innerWidth / 2, y()]; })()`));
+          same(`an empty hour after ${what}`, [await words(), await evaluate(`document.querySelector("#eventDialog[open]")?.dataset.kind`)], [["", "", false], "event"]); await shut();
+          sql(change);
+          await evaluate(`HelvyxUI.navigate("today").then(() => 0)`); await sleep(400);
+          await evaluate(`(${call}, 0)`); await until('document.querySelector("#eventDialog[open]")'); await sleep(300);
+          same(`back from ${what}`, [(await words())?.[1], await evaluate(`document.querySelector("#eventDialog[open]")?.dataset.kind`)], ["À garder", "task"]); await shut();
+        }
+        sql(`UPDATE items SET title = 'Cours réseau', due_at = NULL WHERE id = 501`);
+        await evaluate(`localStorage.removeItem("helvyx-agenda-mode")`);
+
+        // Words typed in the palette are typed words.
+        await forget();
+        await fromPalette(`Palette ${width}`); await shut();
+        await newPanel(); same("a title typed in the palette", (await words())?.[0], `Palette ${width}`); await shut();
+        // Two texts wait: the last one first, and "Vider le formulaire" shows none.
+        await go(`${BASE}/?view=today`);
+        await newPanel(); await write(`Un ${width}`); await shut();
+        await tap("#quickLineText"); await write(`Deux ${width}`); await hit("Enter");
+        await until('document.querySelector("#eventDialog[open]")'); await sleep(300);
+        await write("Les "); await shut(); await evaluate("document.activeElement.blur()");
+        await newPanel(); same("the last text first", (await words())?.[0], `Les Deux ${width}`);
+        await tap("#eventDialog [data-empty]"); await sleep(800);
+        same("emptied while another text waits", await words(), ["", "", false]);
+        await write(`Trois ${width}`); await shut();
+        await newPanel(); same("the text written after emptying", (await words())?.[0], `Trois ${width}`);
+        await tap("#eventDialog [data-empty]"); await sleep(800); await shut();
+        await newPanel(); same("the text that waited", (await words())?.[0], `Un ${width}`);
+
+        // The answer of Ajouter comes late: what is written meanwhile stays.
+        await forget();
+        const late = (failing) => evaluate(`(() => { window.realFetch ||= fetch; window.fetch = async (url, options) => { if (url !== "/api/tasks" || options?.method !== "POST") return realFetch(url, options); const answer = ${failing} ? new Response(JSON.stringify({ error: "refusé" }), { status: 500, headers: { "Content-Type": "application/json" } }) : await realFetch(url, options); await new Promise((done) => setTimeout(done, 3500)); window.answered = true; return answer; }; window.answered = false; })()`);
+        await late(false);
+        await newPanel(); await write(`Lent ${width}`); await hit("Enter"); await sleep(700); await shut();
+        await newPanel(); await write(" et la suite"); await until("window.answered"); await sleep(700);
+        same("a late answer leaves the open panel", (await words())?.[0]?.endsWith(" et la suite"), true);
+        same("added once", (await get("/api/tasks?view=all")).filter((task) => task.title === `Lent ${width}`).length, 1);
+        await forget(); await late(true);
+        await newPanel(); await write(`Refus ${width}`); await hit("Enter"); await sleep(700); await shut();
+        await until("window.answered"); await sleep(700);
+        same("a late refusal is said", (await evaluate(`document.querySelector("#helvyxToast").textContent`)).includes("refusé"), true);
+        await newPanel(); same("the words refused are back", (await words())?.[0], `Refus ${width}`); await shut();
+
+        // The help says what "n" does in the Agenda, in both languages.
+        for (const [lang, said] of [["fr", "nouvel événement dans l’Agenda"], ["en", "new event in the Calendar"]]) {
+          await evaluate(`localStorage.setItem("helvyx-lang", "${lang}")`); await forget();
+          await send("Input.dispatchKeyEvent", { type: "keyDown", key: "?", text: "?" }); await send("Input.dispatchKeyEvent", { type: "keyUp", key: "?" }); await sleep(500);
+          same(`help, ${lang}`, await evaluate(`document.querySelector("dialog.shortcut-sheet")?.innerText.includes("${said}")`), true);
+          await shot(`create-panel-help-${lang}-${width}`);
+        }
+        await evaluate(`localStorage.setItem("helvyx-lang", "fr")`);
+        await evaluate(`fetch("/api/tasks?view=all").then((r) => r.json()).then((tasks) => Promise.all(tasks.filter((task) => /^Lent ${width}/.test(task.title)).map((task) => fetch("/api/tasks/" + task.id, { method: "DELETE" })))).then(() => 0)`);
+        sql(`DELETE FROM events WHERE uid = 'gone-${width}'`);
+        await go(`${BASE}/`); // nothing open, nothing kept
+        record(`create-panel-places-${width}`, { ok: !faults.length, faults });
+      });
+
+      await step(`create-panel-agenda-${width}`, async () => {
+        await begin("tasks");
+        const faults = [];
+        const same = (what, seen, wanted) => { if (JSON.stringify(seen) !== JSON.stringify(wanted)) faults.push([what, seen, wanted]); };
+        const kindShown = () => evaluate(`document.querySelector("#eventDialog[open]")?.dataset.kind`);
+        const when = () => evaluate(`(() => { const form = document.querySelector("#eventDialog[open] form"); return form && [form.closest("dialog").dataset.kind, ...["date", "start", "end_date", "end"].map((name) => form.elements[name].value)].join(" "); })()`);
+        const shut = async () => { if (await opened()) await hit("Escape"); await sleep(300); };
+        // The key "n": an event in the Agenda, a task elsewhere, a letter in a field.
+        await newPanel(); same("n in Tâches", await kindShown(), "task"); await shut();
+        await go(`${BASE}/?view=today`); await tap("#quickLineText"); await hit("n");
+        same("n in a field", [await opened(), await evaluate(`document.querySelector("#quickLineText").value`)], [false, "n"]);
+        for (const mode of ["month", "list", "week", "day"]) {
+          await evaluate(`localStorage.setItem("helvyx-agenda-mode", "${mode}")`); await go(`${BASE}/?view=calendar`);
+          await newPanel(); same(`n in ${mode}`, await kindShown(), "event");
+          await hit("n"); same(`n in the open panel, ${mode}`, (await words())?.[0], "n");
+          await tap('#eventDialog [name="description"]');
+          await evaluate(`(() => { const form = document.querySelector("#eventDialog form"); form.elements.title.value = ""; })()`); await shut();
+        }
+
+        // Monday 10 March 2031 holds one event, 10:00 to 11:00; the other days are empty.
+        const at = (hour) => `'${new Date(2031, 2, 10, hour).toISOString()}'`;
+        sql(`INSERT INTO events (uid, title, start_at, end_at, manual) VALUES ('new-${width}', 'Pris ${width}', ${at(10)}, ${at(11)}, 1)`);
+        const view = async (mode) => { await evaluate(`HelvyxUI.openAgendaDay("2031-03-10").then(() => HelvyxUI.setAgendaMode("${mode}"))`); await until(`document.querySelector(".agenda-${mode}")?.innerText.includes("Pris ${width}")`); await sleep(400); };
+        // The middle of an hour of the grid, once in view.
+        const hourAt = (hour) => evaluate(`(async () => { const grid = document.querySelector("[data-hours]"), main = document.querySelector(".app-main"); const y = () => grid.getBoundingClientRect().top + (${hour} - Number(grid.dataset.from) + 0.5) * 56; main.scrollTop += y() - innerHeight / 2; await new Promise((done) => setTimeout(done, 200)); return [innerWidth / 2, y()]; })()`);
+        const swipe = async ([x, y], dx, dy) => {
+          await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+          await finger("touchStart", [{ x, y }]);
+          for (let i = 1; i <= 6; i++) { await finger("touchMove", [{ x: x + dx * i / 6, y: y + dy * i / 6 }]); await sleep(20); }
+          await finger("touchEnd", []); await sleep(500);
+          await send("Emulation.setTouchEmulationEnabled", { enabled: phone, maxTouchPoints: 5 });
+        };
+        await view("day");
+        await pressAt(...await hourAt(15));
+        same("an empty hour", await when(), "event 2031-03-10 15:00 2031-03-10 16:00");
+        await shot(`create-panel-hour-${width}`);
+        if (await opened()) await write(`Heure ${width}`);
+        await sleep(600);
+        same("a title without an hour keeps it", await when(), "event 2031-03-10 15:00 2031-03-10 16:00");
+        if (await opened()) { await hit("Enter"); await until('!document.querySelector("#eventDialog[open]")'); }
+        await until(`document.querySelector("[data-hours]").innerText.includes("Heure ${width}")`).catch(() => faults.push("the new event is not in its hour"));
+        await pressAt(...await hourAt(10));
+        same("an event opens itself", await evaluate(`document.querySelector("#eventDialog[open] form")?.elements.title.value`), `Pris ${width}`);
+        await shut();
+        // A double click opens one panel and leaves it open, whether the server answers at once or late.
+        const twice = async (x, y, gap) => {
+          for (const clickCount of [1, 2]) {
+            if (phone) { await finger("touchStart", [{ x, y }]); await finger("touchEnd", []); }
+            else for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount });
+            if (clickCount === 1) await sleep(gap);
+          }
+        };
+        for (const [wait, gap] of [[0, 0], [0, 200], [1200, 0], [1200, 200]]) {
+          await evaluate(`(() => { window.realFetch ||= fetch; window.fetch = async (url, options) => { if (url === "/api/notifications/settings") await new Promise((done) => setTimeout(done, ${wait})); return realFetch(url, options); }; window.panels = 0; window.counting = new MutationObserver((changes) => { panels += changes.flatMap((change) => [...change.addedNodes]).filter((node) => node.id === "eventDialog").length; }); counting.observe(document.body, { childList: true }); })()`);
+          await twice(...await hourAt(13), gap); await sleep(wait * 2 + 800);
+          same(`a double click in ${gap} ms, answer after ${wait} ms`, [await evaluate("panels"), await when()], [1, "event 2031-03-10 13:00 2031-03-10 14:00"]);
+          await shut();
+          same(`closed by one Escape, ${gap} ms, answer after ${wait} ms`, await opened(), false);
+          await evaluate("counting.disconnect(); window.fetch = realFetch");
+        }
+        // The second click falls beside the panel that the first one opened.
+        const edge = await evaluate(`(async () => { const grid = document.querySelector("[data-hours]"), main = document.querySelector(".app-main"); const top = main.getBoundingClientRect().top; main.scrollTop += grid.getBoundingClientRect().top + (13.5 - Number(grid.dataset.from)) * 56 - top - 40; await new Promise((done) => setTimeout(done, 200)); const r = grid.getBoundingClientRect(); return [r.left + 20, r.top + (13.5 - Number(grid.dataset.from)) * 56]; })()`);
+        await twice(...edge, 300); await sleep(800);
+        const beside = await evaluate(`(() => { const r = document.querySelector("#eventDialog")?.getBoundingClientRect(); return r && (${edge[0]} < r.left || ${edge[1]} < r.top); })()`);
+        same("a double click beside the panel leaves it open", [await when(), phone || beside], ["event 2031-03-10 13:00 2031-03-10 14:00", true]);
+        await shut();
+        await swipe(await hourAt(13), 0, -120); same("a scroll opens nothing", await opened(), false); await shut();
+        await swipe(await hourAt(13), 90, 4); same("a slide opens nothing", await opened(), false); await shut();
+        // Words that wait come back at the hour that was picked, as an event.
+        await evaluate(`HelvyxUI.navigate("tasks")`); await sleep(600);
+        await newPanel(); await write(`Attend ${width} demain 9h`); await sleep(600); await shut();
+        await evaluate(`HelvyxUI.navigate("calendar")`); await until(`document.querySelector("[data-hours]")`); await sleep(400);
+        await pressAt(...await hourAt(17)); await sleep(600);
+        same("words that wait, at the hour picked", [(await words())?.[0], await when()], [`Attend ${width} demain 9h`, "event 2031-03-10 17:00 2031-03-10 18:00"]);
+        await tap("#eventDialog [data-empty]"); await sleep(600);
+        same("emptied, the hour stays", [(await words())?.[0], await when()], ["", "event 2031-03-10 17:00 2031-03-10 18:00"]);
+        await shut();
+
+        await view("week");
+        const tuesday = '[data-new-on="2031-03-11"]';
+        const free = (selector) => evaluate(`(async () => { const day = document.querySelector(${JSON.stringify(selector)}); if (!day) return [5, 5]; day.scrollIntoView({ block: "center", behavior: "instant" }); await new Promise((done) => setTimeout(done, 200)); const r = day.getBoundingClientRect(); return [r.right - 14, r.top + Math.min(r.height / 2, 120)]; })()`);
+        await pressAt(...await free(tuesday));
+        same("the empty part of a day", await when(), "event 2031-03-11 10:00 2031-03-11 11:00");
+        await shut();
+        await tap("#agenda-day-2 .agenda-day-num"); same("the title of a day", await opened(), false); await shut();
+        await tap("#agenda-day-1 .event-card-title");
+        same("an event of the week opens itself", await evaluate(`document.querySelector("#eventDialog[open] form")?.elements.title.value`), `Pris ${width}`);
+        await shut();
+        await swipe(await free(tuesday), 0, -120); same("a scroll of the week opens nothing", await opened(), false); await shut();
+        sql(`DELETE FROM events WHERE title IN ('Pris ${width}', 'Heure ${width}')`);
+        await evaluate(`localStorage.removeItem("helvyx-agenda-mode")`);
+        record(`create-panel-agenda-${width}`, { ok: !faults.length, faults });
+      });
+      await send("Emulation.setTouchEmulationEnabled", { enabled: false });
     }
   }
 
