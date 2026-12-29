@@ -995,4 +995,61 @@ mod tests {
             ["t f f f f 2026-12-25", "t t f 2026-12-24"]
         );
     }
+
+    /// 0019 on a database in use, with an empty search_path as in a restore: a task whose line is gone keeps its
+    /// state and loses the old label, in the search too. The same word written by hand stays.
+    #[tokio::test]
+    async fn missing_label_migration_keeps_the_state_and_the_labels_of_the_user() {
+        let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
+        let before = Migrator {
+            migrations: MIGRATOR
+                .iter()
+                .filter(|m| m.version < 19)
+                .cloned()
+                .collect(),
+            ..Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+        sqlx::raw_sql(
+            r#"INSERT INTO tasks (title, origin, source_missing_since, labels) VALUES
+                 ('gone', 'source', '2026-12-01T08:00Z', '["obsidian", "due", "absente de la note"]'),
+                 ('only', 'source', '2026-12-01T08:00Z', '["absente de la note"]'),
+                 ('taken out by the user', 'source', '2026-12-01T08:00Z', '["mine"]'),
+                 ('there', 'source', NULL, '["obsidian"]'),
+                 ('by hand', 'manual', NULL, '["absente de la note", "mine"]');"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let migration = MIGRATOR.iter().find(|m| m.version == 19).expect("0019");
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "BEGIN; SET LOCAL search_path = ''; {} COMMIT;",
+            migration.sql.as_str()
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let rows: Vec<(String, bool, String, bool)> = sqlx::query_as(
+            "SELECT title, coalesce(source_missing_since = '2026-12-01T08:00Z', false),
+                    (SELECT coalesce(string_agg(value, ',' ORDER BY value), '') FROM json_list(labels) AS value),
+                    search @@ search_query('absente')
+             FROM tasks ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let row = |title: &str, gone, labels: &str, found| {
+            (title.to_string(), gone, labels.to_string(), found)
+        };
+        assert_eq!(
+            rows,
+            [
+                row("gone", true, "due,obsidian", false),
+                row("only", true, "", false),
+                row("taken out by the user", true, "mine", false),
+                row("there", false, "obsidian", false),
+                row("by hand", false, "absente de la note,mine", true),
+            ]
+        );
+    }
 }

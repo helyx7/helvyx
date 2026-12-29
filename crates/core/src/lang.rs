@@ -125,8 +125,6 @@ mod tests {
         ("server/src/quick_add.rs", "repeat_at"),
         ("notify/src/lib.rs", "SECRET_MARKERS"),
         // Stored: names of categories, labels, titles, and what older versions wrote.
-        ("ingest/src/lib.rs", "MISSING_LABEL"),
-        ("ingest/src/sources/vault_tasks.rs", "deadline"),
         ("ingest/src/sources/vault_tasks.rs", "distinct_keys"),
         ("ingest/src/sources/vault_tasks.rs", "items"),
         ("ingest/src/sources/vault_tasks.rs", "table_row"),

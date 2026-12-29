@@ -105,7 +105,8 @@
 
   // Days written in the Obsidian note: when to work on it. The due date stays the one that counts, so never red.
   const dayLabel = (day) => formatDate(`${day}T12:00`, { dateOnly: true }); // noon: no time zone moves the day
-  const plannedTag = (task) => (task.scheduled_date ? `<span class="tag is-quiet is-planned" title="${t("Jour prévu dans ta note Obsidian")}">${icons.calendar}${t("Prévue {0}", [dayLabel(task.scheduled_date)])}</span>` : "");
+  const missingTag = (task) => (task.source_missing ? `<span class="tag is-quiet">${t("absente de la note")}</span>` : "");
+  const plannedTag = (task) => missingTag(task) + (task.scheduled_date ? `<span class="tag is-quiet is-planned" title="${t("Jour prévu dans ta note Obsidian")}">${icons.calendar}${t("Prévue {0}", [dayLabel(task.scheduled_date)])}</span>` : "");
 
   // Cards: the same words as the list.
   function priorityMark(task) {
@@ -502,7 +503,7 @@
       [t("Priorité"), PRIORITY_LABEL[Number(task.priority) || 0]],
       [t("Catégorie"), esc(task.category || "")],
       [t("Étiquettes"), taskTags(task).map((tag) => `#${esc(tag)}`).join(", ")],
-      [t("Origine"), originChip(task, "task")],
+      [t("Origine"), originChip(task, "task") + missingTag(task)],
     ].filter(([, value]) => value);
     pane.innerHTML = `<h2>${esc(task.title)}</h2>
       <dl class="pane-facts">${facts.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join("")}</dl>

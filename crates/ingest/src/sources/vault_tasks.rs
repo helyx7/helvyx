@@ -403,8 +403,8 @@ fn deadline(key: String, title: String, mark: Mark, found: Fields, tz: Tz) -> Op
     }
     let mut labels = found.tags;
     match mark {
-        Mark::InProgress => labels.push("en cours".into()),
-        Mark::Forwarded => labels.push("transférée".into()),
+        Mark::InProgress => labels.push(tr("in progress", "en cours").into()),
+        Mark::Forwarded => labels.push(tr("forwarded", "transférée").into()),
         _ => {}
     }
     Some(Deadline {
@@ -774,6 +774,16 @@ mod tests {
             assert_eq!(labels, [["obsidian", "échéance"], ["obsidian", "échéance"]]);
         });
         assert_eq!(in_both(default_category), ["School", "École"]);
+        // The state of the box is a word of the hub too (#196).
+        let states = || {
+            let items = lines("Home.md", "- [/] A 📅 2099-12-08\n- [>] B 📅 2099-12-09");
+            items
+                .iter()
+                .map(|i| i.labels[2].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(states(), ["in progress", "forwarded"]);
+        assert_eq!(with_lang(Lang::Fr, states), ["en cours", "transférée"]);
     }
 
     fn days(found: &[Deadline]) -> Vec<(String, String)> {
@@ -850,7 +860,7 @@ mod tests {
             "# Projet\n## À faire\n1. [/] Rendre [[Plan#Fin|le plan]] ⏫ #cours/bd 📅 2026-12-16 ⏳ 2026-12-14 🛫 2026-12-10 🔁 every week [salle:: B12]\n   - [ ] Relire\n     - [x] Page 1\n   Une remarque",
         )[0];
         assert_eq!(item.title, "Rendre le plan");
-        assert_eq!(item.labels, ["obsidian", "due", "cours/bd", "en cours"]);
+        assert_eq!(item.labels, ["obsidian", "due", "cours/bd", "in progress"]);
         assert_eq!(
             item.body_md.as_deref(),
             Some(

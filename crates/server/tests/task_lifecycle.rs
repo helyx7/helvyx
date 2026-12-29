@@ -512,3 +512,43 @@ async fn a_task_shows_the_days_written_in_its_note() {
     assert_eq!(find(planned)["start_date"], "2030-03-09");
     assert_eq!(find(plain)["scheduled_date"], Value::Null);
 }
+
+/// #196: the page writes the name of the state in its own language, so it needs the state, not a label.
+#[tokio::test]
+async fn a_task_says_that_its_line_is_gone_from_its_note() {
+    let temp = TestDir::new();
+    let mut cfg = Config::default();
+    cfg.paths.data_dir = temp.0.join("data");
+    cfg.database.url = helvyx_core::testdb::url().await;
+    let state = build_state(cfg).await.unwrap();
+    auth::create_user(&state.pool, "u", "test-password-123")
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO sources (id, kind, name, config) VALUES (1, 'local', 'Notes', '{}');
+         INSERT INTO items (id, source_id, external_id, kind, title)
+             VALUES (1, 1, 'a', 'task', 'A'), (2, 1, 'b', 'task', 'B');
+         INSERT INTO tasks (id, item_id, title, source_missing_since) VALUES (1, 1, 'A', now()), (2, 2, 'B', NULL);
+         INSERT INTO tasks (id, title) VALUES (3, 'C');",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    let app = router(state);
+    let account = json!({"username":"u","password":"test-password-123"});
+    let login = send(&app, "POST", "/api/login", None, Some(account)).await;
+    let cookie = login.headers()[header::SET_COOKIE].to_str().unwrap();
+    let cookie = cookie.split(';').next().unwrap().to_string();
+    let list = body_json(send(&app, "GET", "/api/tasks?view=all", Some(&cookie), None).await).await;
+    let mut found: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["id"].as_i64().unwrap(), t["source_missing"].clone()))
+        .collect();
+    found.sort_by_key(|(id, _)| *id);
+    assert_eq!(
+        found,
+        [(1, json!(true)), (2, json!(false)), (3, json!(false))]
+    );
+}

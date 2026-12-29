@@ -66,6 +66,8 @@ pub struct TaskView {
     /// Days written in an Obsidian note: `2026-12-24`, or null.
     pub scheduled_date: Option<NaiveDate>,
     pub start_date: Option<NaiveDate>,
+    /// Its line is gone from its Obsidian note.
+    pub source_missing: bool,
     /// Where a synced task came from (`None` for a manual task): shown as a chip in the UI.
     pub source_id: Option<i64>,
     pub source_name: Option<String>,
@@ -125,6 +127,7 @@ fn view(t: Task, checklist: Vec<ChecklistItem>, tz: Tz) -> TaskView {
         trashed_at: t.trashed_at,
         scheduled_date: t.scheduled_date,
         start_date: t.start_date,
+        source_missing: false,
         source_id: None,
         source_name: None,
         source_kind: None,
@@ -168,7 +171,8 @@ pub(crate) async fn views(
                 })
                 .collect();
             let mut v = view(t, items, tz);
-            if let Some((_, item_kind, source_id, source_name, source_kind)) = origin {
+            if let Some((_, item_kind, source_id, source_name, source_kind, missing)) = origin {
+                v.source_missing = missing;
                 v.item_kind = Some(item_kind);
                 v.source_id = source_id;
                 v.source_name = source_name;
@@ -179,16 +183,25 @@ pub(crate) async fn views(
         .collect())
 }
 
-type Origin = (i64, String, Option<i64>, Option<String>, Option<String>);
+type Origin = (
+    i64,
+    String,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    bool,
+);
 
-/// Item kind and source of each linked item: (item id, item kind, source id, name, kind).
+/// Item kind and source of each linked item: (item id, item kind, source id, name, kind, line gone from its note).
 async fn origins(pool: &PgPool, tasks: &[Task]) -> Result<Vec<Origin>, sqlx::Error> {
     let ids: Vec<i64> = tasks.iter().filter_map(|t| t.item_id).collect();
     if ids.is_empty() {
         return Ok(Vec::new());
     }
     let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(
-        "SELECT i.id, i.kind, s.id, s.name, s.kind FROM items i LEFT JOIN sources s ON s.id = i.source_id WHERE i.id IN (",
+        "SELECT i.id, i.kind, s.id, s.name, s.kind,
+                EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = i.id AND t.source_missing_since IS NOT NULL)
+         FROM items i LEFT JOIN sources s ON s.id = i.source_id WHERE i.id IN (",
     );
     let mut sep = qb.separated(", ");
     for id in ids {

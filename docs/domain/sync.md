@@ -68,11 +68,12 @@ dossier caché, et n'importe pas un fichier de plus de 50 Mo.
 Les notes Markdown donnent des tâches : lignes d'un tableau sous un titre « Échéances », et cases
 avec `📅 AAAA-MM-JJ` ou `@due(AAAA-MM-JJ)`. Les échéances de plus de 7 jours sont ignorées.
 Corriger la date, la priorité ou le titre d'une ligne met à jour la même tâche. Deux lignes de même titre à des dates
-différentes sont deux tâches. Une ligne disparue ne supprime rien : la tâche reste, marquée « absente de la note », et la
-marque part si la ligne revient. Un dossier vide ou lu à moitié ne marque rien. Helvyx n'écrit jamais dans le coffre.
+différentes sont deux tâches. Une ligne disparue ne supprime rien : la tâche reste, marquée « absente de la note » (« missing from its note »), et la
+marque part si la ligne revient. Cette marque est `tasks.source_missing_since`, pas une étiquette : modifier les étiquettes n'y change rien (#196). Un dossier vide ou lu à moitié ne marque rien. Helvyx n'écrit jamais dans le coffre.
 La catégorie de ces tâches est celle de la source. Sans catégorie sur la source, une tâche déjà importée garde la sienne à
 chaque synchro ; une nouvelle prend « School » ou « École », celle que le hub utilise déjà, sinon celle de la langue du serveur.
 Une nouvelle tâche reçoit aussi l'étiquette « due » ou « échéance » selon cette langue, jamais les deux ; une tâche déjà importée garde la sienne.
+Une ligne `- [/]` donne l'étiquette « in progress » ou « en cours », une ligne `- [>]` « forwarded » ou « transférée », selon la langue du serveur.
 Format exact : `crates/ingest/src/sources/obsidian_parse.rs` (lecture) et `vault_tasks.rs` (suivi des lignes).
 
 Pour la recherche plein texte (#128), Helvyx extrait aussi le texte des fichiers Word (`.docx`) et des tableurs (`.xlsx`, `.ods`) jusqu'à 200 000 caractères (les anciens `.xls` restent cherchés par titre seulement) (50 Mio décompressés et 5 000 entrées ZIP au plus ; 15 Mio en entrée, 8 feuilles et 50 000 cellules pour les tableurs). Un fichier corrompu, chiffré ou trop lourd est importé sans texte et n'arrête jamais la synchro.

@@ -115,6 +115,7 @@
             <label class="form-field">${t("Heure (facultative)")}<input name="due_time" type="time" value="${task.due_all_day ? "" : timeInputValue(task.due_at)}" ${editable ? "" : "disabled"}></label>
           </div>
           ${editable ? dueShortcuts("sheet") : ""}
+          ${task.source_missing ? `<p class="field-hint">${t("Sa ligne est absente de la note Obsidian.")}</p>` : ""}
           ${task.scheduled_date || task.start_date ? `<p class="field-hint">${[task.scheduled_date ? t("Prévue le {0}.", [dayLabel(task.scheduled_date)]) : "", task.start_date ? t("Commence le {0}.", [dayLabel(task.start_date)]) : "", t("Vient de ta note Obsidian.")].filter(Boolean).join(" ")}</p>` : ""}
           ${editable ? `<div class="snooze-row" aria-label="${t("Me rappeler plus tard")}"><span class="agenda-tasks-label">${t("Me rappeler")}</span>${[["1h", t("Dans 1 h")], ["evening", t("Ce soir 18:00")], ["tomorrow", t("Demain 08:00")], ["monday", t("Lundi 08:00")]].map(([preset, label]) => `<button type="button" data-snooze="${preset}">${label}</button>`).join("")}</div>` : ""}
         </section>
