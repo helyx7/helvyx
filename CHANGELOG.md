@@ -3,6 +3,20 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.5.1] - 2026-12-29
+
+**Version**: +0.0.0.1, repairs of labels, large screens and words.
+
+Nothing to do before you update.
+
+- A label that stretches no longer covers its neighbour. Without room, the name is a tooltip (#184).
+- From 2400 px, all texts are larger, not only the list of tasks (#184).
+- **Acid style**: on the login page, long dates are no longer cut and the title stays inside its panel (#184).
+- **English hub**: the conflict copy is named "my version", and new tasks from notes get "School" and "due". Existing tasks keep their words (#186).
+- **PWA cache**: `helvyx-shell-v48`.
+
+**Coming soon**: no typed word lost while the page saves.
+
 ## [0.5.5.0] - 2026-12-29
 
 **Version**: +0.0.1.0, a new command: `helvyx widget`.
