@@ -181,7 +181,7 @@ change a.md x ''; expect "message vide" 1 'message vide'
 change a.md x wip; expect "message wip seul" 1 'ne dit rien'
 change a.md x 'wip(db): verrous'; expect "travail en cours : signalé" 0 'attention :'
 change VERSION 2; expect "version" 1 'CHANGELOG.md = 1.0.0.0'
-# The section of the next version comes before VERSION: one step of release.sh (fix, feature, big), nothing else.
+# The section of the next version comes before VERSION: one step of release.sh (build, patch, minor), nothing else.
 section() { # $1 = VERSION, $2 = version en haut de CHANGELOG.md, $3 = code attendu, $4 = texte attendu
   git checkout -qb t; echo "$1" > VERSION; printf '## [Non publié]\n\n## [%s] - 2026-01-02\n\n- x\n' "$2" > CHANGELOG.md
   git commit -qam 'docs: changelog'; expect "VERSION $1, section $2" "$3" "$4"

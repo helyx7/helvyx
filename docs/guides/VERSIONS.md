@@ -1,29 +1,35 @@
 # Versions
 
-Une version s'écrit en quatre chiffres : `X.Y.Z.W`, lue dans le fichier `VERSION`.
+Une version s'écrit en quatre chiffres : `MAJOR.MINOR.PATCH.BUILD`, lue dans le fichier `VERSION`.
 Elle est affichée dans le hub (État, À propos), dans `helvyx --version` et envoyée dans le
 user-agent. Le `Cargo.toml` reste en `0.0.1` : Cargo n'accepte que trois chiffres.
 
 | Chiffre | Quand le monter | Exemple |
 |---|---|---|
-| 1er (`X`) | Réservé : `1.0.0.0` n'est pas défini pour l'instant | — |
-| 2e (`Y`) | Gros changement : refonte, migration de données | `0.1.0.0` |
-| 3e (`Z`) | Fonctionnalité ou écran nouveau | `0.0.1.0` |
-| 4e (`W`) | Correctif ou petit changement | `0.0.0.1` |
+| `MAJOR` | Jamais pour l'instant : il reste `0` tant que le mainteneur n'a pas décidé la version 1.0 | — |
+| `MINOR` | Fonctionnalité nouvelle ou changement important | `0.5.2.0` → `0.6.0.0` |
+| `PATCH` | Correctif compatible | `0.6.0.0` → `0.6.1.0` |
+| `BUILD` | Changement interne ou de compilation, sans effet visible | `0.6.1.0` → `0.6.1.1` |
 
-Un chiffre monté remet à zéro tous les chiffres de droite (`0.0.3.2` + feature = `0.0.4.0`).
+- **Un seul pas** : chaque version monte un seul chiffre, de 1 exactement. Ceux de droite reviennent à zéro.
+- **Souvent** : plusieurs petites versions plutôt qu'une grande.
+- **Avec la raison** : la section de `CHANGELOG.md` porte une ligne `**Version**: MINOR, …` (ou `PATCH`, `BUILD`)
+  qui dit pourquoi ce chiffre monte.
+
+Jusqu'à `0.5.0.2`, une fonctionnalité montait le troisième chiffre et un correctif le quatrième.
 
 ## Publier
 
 ```sh
-scripts/release.sh fix        # ou feature, ou big
+scripts/release.sh minor        # ou patch, ou build
 ```
 
 Avant : fusionne les PR de la version, écris sa section dans `CHANGELOG.md`, pousse `main` et attends
 la fin des contrôles. Le script lit GitHub avec `gh`, n'y écrit jamais, et s'arrête avec une phrase quand :
 
 - la branche n'est pas `main`, ou `main` n'est pas au même commit que sur GitHub (en retard ou en avance) ;
-- `CHANGELOG.md` n'a pas de section remplie pour la nouvelle version ;
+- `CHANGELOG.md` n'a pas de section remplie pour la nouvelle version, ou elle ne dit pas pourquoi ce chiffre monte ;
+- le premier chiffre n'est pas `0`, ou `VERSION` n'est pas la dernière version publiée ;
 - les contrôles du commit sur GitHub ne sont pas tous finis et verts ;
 - une PR encore ouverte est citée (`#123` ou son adresse) dans cette section, ou dans le texte du jalon
   GitHub dont le titre porte la version ;

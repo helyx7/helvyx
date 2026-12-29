@@ -61,7 +61,7 @@ jamais `dashboard.css` (ADR-019).
 
 ## Versions
 
-Les numéros suivent `X.Y.Z.W` (fichier `VERSION`). Les règles et le script de publication
+Les numéros suivent `0.MINOR.PATCH.BUILD` (fichier `VERSION`). Les règles et le script de publication
 sont dans [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md). Ne modifie pas `VERSION` dans une PR :
 c'est le mainteneur qui publie.
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Publie une version : scripts/release.sh fix|feature|big
+# Publie une version : scripts/release.sh minor|patch|build
 # Bump du fichier VERSION (voir docs/guides/VERSIONS.md), commit « release: vX.Y.Z.W », tag
-# annoté signé « vX.Y.Z.W ». Ne pousse jamais : affiche la commande à lancer.
+# annoté signé « v0.Y.Z.W ». Ne pousse jamais : affiche la commande à lancer.
 # S'arrête si la version n'est pas prête sur GitHub (lu avec gh, jamais modifié).
 set -euo pipefail
 
 kind=${1:-}
 case "$kind" in
-  fix|feature|big) ;;
-  *) echo "usage: $0 fix|feature|big" >&2; exit 2 ;;
+  minor|patch|build) ;;
+  *) echo "usage: $0 minor|patch|build" >&2; exit 2 ;;
 esac
 
 cd "$(dirname "$0")/.."
@@ -20,24 +20,30 @@ branch=$(git branch --show-current)
 git config --get user.signingkey >/dev/null || { echo "!! pas de clé de signature : git config user.signingkey" >&2; exit 1; }
 
 current=$(tr -d '[:space:]' < VERSION)
-IFS=. read -r major big feature fix <<< "$current"
-[[ "$major.$big.$feature.$fix" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+IFS=. read -r major minor patch build <<< "$current"
+[[ "$major.$minor.$patch.$build" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] \
   || { echo "!! VERSION invalide : $current" >&2; exit 1; }
 
-# Un bump remet à zéro les chiffres de droite.
+[ "$major" = 0 ] || stop "VERSION = $current : la version 1.0 n'est pas décidée, le premier chiffre reste 0"
+
+# Un seul pas, sur un seul chiffre ; ceux de droite reviennent à zéro.
 case "$kind" in
-  fix)     fix=$((fix + 1)) ;;
-  feature) feature=$((feature + 1)); fix=0 ;;
-  big)     big=$((big + 1)); feature=0; fix=0 ;;
+  build) build=$((build + 1)) ;;
+  patch) patch=$((patch + 1)); build=0 ;;
+  minor) minor=$((minor + 1)); patch=0; build=0 ;;
 esac
-next="$major.$big.$feature.$fix"
+next="$major.$minor.$patch.$build"
 tag="v$next"
 
 git rev-parse -q --verify "refs/tags/$tag" >/dev/null && { echo "!! le tag $tag existe déjà" >&2; exit 1; }
+last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
+[ -z "$last" ] || [ "$last" = "v$current" ] || stop "VERSION = $current, mais la dernière version publiée est $last"
 
 # Le texte de la version dans CHANGELOG.md, sans son titre.
 section=$(awk -v title="## [$next]" '/^## /{on = index($0, title) == 1; next} on' CHANGELOG.md)
 [[ "$section" =~ [^[:space:]] ]] || stop "CHANGELOG.md n'a pas de section « ## [$next] » remplie"
+grep -qE "^\*\*Version\*\*: ${kind^^}, .+" <<< "$section" \
+  || stop "la section « ## [$next] » ne dit pas pourquoi ce chiffre monte : « **Version**: ${kind^^}, la raison »"
 
 # Une seule lecture de GitHub : commit de main, état de ses contrôles, PR ouvertes, texte du jalon de la version.
 # shortcut: 100 PR ouvertes et 100 jalons au plus, paginer si le dépôt en a davantage.
