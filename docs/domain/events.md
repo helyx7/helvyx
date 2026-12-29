@@ -84,6 +84,13 @@ message et « Abandonner mes changements ». Si l'événement a changé ailleurs
 touché prend la nouvelle valeur ; un champ changé des deux côtés garde la sienne, le message donne celle du serveur, et
 « Enregistrer » la remplace. Le jour et les heures sont annoncés ensemble, comme un seul champ.
 
+La même règle vaut quand l'événement change ailleurs (autre onglet, synchro) pendant que le panneau est ouvert : le message
+arrive sans fermer le panneau, et une heure à moitié tapée reste en place. « Enregistrer » n'envoie que les champs changés ici,
+avec la `version` lue (`base_version` de `PATCH /api/events/{id}`). Si elle n'est plus celle de la base, le serveur répond 409 et
+n'écrit rien ; le panneau relit l'événement et enregistre de nouveau, sauf si un champ a changé des deux côtés. Un message que
+l'utilisateur n'a pas encore eu à l'écran est montré d'abord ; un second « Enregistrer » remet sa version. Sans `base_version`,
+l'API écrit sans comparer.
+
 Une date ou une heure incomplète ne fait perdre rien d'autre : à la fermeture, sa dernière valeur complète la remplace et un
 message le dit. « Enregistrer » (ou « Ajouter ») la refuse avec un message, et rien n'est envoyé. Les heures cachées par
 « Journée entière » ne comptent pas.
