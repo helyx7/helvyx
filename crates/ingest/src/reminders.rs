@@ -1871,7 +1871,8 @@ pub async fn cancel_event_reminders(db: impl sqlx::PgExecutor<'_>, event_id: i64
 
 /// Something changed: drops every push not out yet whose key starts with `prefix` (a LIKE pattern), and frees its key, so the
 /// next cycle writes again what is still wanted. One being sent only becomes `failed` for now: its key must
-/// stay if it arrives, and [`dispatch_notifications`] deletes it if it does not (#198).
+/// stay if it arrives, and [`dispatch_notifications`] deletes it if it does not (#198). It has no error until then:
+/// that tells it apart from one given up, also for a snooze that comes after.
 pub async fn drop_unsent(db: impl sqlx::PgExecutor<'_>, prefix: &str) -> sqlx::Result<()> {
     // Locked first, in one statement: the dispatcher may take a push or give it back meanwhile.
     // One silenced by a snooze is dropped too; without an error, its send has not ended.
@@ -1884,14 +1885,10 @@ pub async fn drop_unsent(db: impl sqlx::PgExecutor<'_>, prefix: &str) -> sqlx::R
              ORDER BY id FOR UPDATE),
          dropped AS (
              DELETE FROM notifications n USING unsent u WHERE n.id = u.id AND NOT u.under_way)
-         UPDATE notifications n SET status = 'failed', error = $2
+         UPDATE notifications n SET status = 'failed', error = NULL
          FROM unsent u WHERE n.id = u.id AND u.under_way",
     )
     .bind(format!("{prefix}%"))
-    .bind(tr(
-        "the task or the event has changed",
-        "la tâche ou l'événement a changé",
-    ))
     .execute(db)
     .await?;
     Ok(())
@@ -1900,17 +1897,20 @@ pub async fn drop_unsent(db: impl sqlx::PgExecutor<'_>, prefix: &str) -> sqlx::R
 /// A snooze or a cancel: every push already tried, or being sent, is over. It becomes `skipped` and keeps its
 /// key, so no cycle writes it again. One never tried is deleted: an automatic one comes back.
 pub async fn silence_unsent(db: impl sqlx::PgExecutor<'_>, prefix: &str) -> sqlx::Result<()> {
-    // Locked first, as above. No error yet on the one being sent: its send will write it.
+    // Locked first, as above. No error yet on the one being sent: its send will write it. One that a change has made
+    // `failed` during its send has none either: a snooze ends it too.
     sqlx::query(
         "WITH unsent AS MATERIALIZED (
              SELECT id, status, attempts FROM notifications
-             WHERE dedupe_key LIKE $1 AND status IN ('pending', 'sending') ORDER BY id FOR UPDATE),
+             WHERE dedupe_key LIKE $1
+               AND (status IN ('pending', 'sending') OR (status = 'failed' AND error IS NULL))
+             ORDER BY id FOR UPDATE),
          dropped AS (
              DELETE FROM notifications n USING unsent u
              WHERE n.id = u.id AND u.status = 'pending' AND u.attempts = 0)
          UPDATE notifications n SET status = 'skipped',
              error = CASE WHEN u.status = 'pending' THEN n.error END
-         FROM unsent u WHERE n.id = u.id AND (u.status = 'sending' OR u.attempts > 0)",
+         FROM unsent u WHERE n.id = u.id AND (u.status <> 'pending' OR u.attempts > 0)",
     )
     .bind(format!("{prefix}%"))
     .execute(db)
