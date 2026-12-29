@@ -12,15 +12,14 @@
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { createServer as httpServer } from "node:http";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { freePort } from "./test-ports.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const BIN = process.env.HELVYX_BIN || join(ROOT, "target/debug/helvyx");
 const OUT = resolve(process.argv[2] || join(tmpdir(), "helvyx-ux-shots"));
 // A free port unless given, so two checkouts can run side by side.
-const freePort = () => new Promise((done) => { const probe = createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => done(port)); }); });
 const PORT = Number(process.env.PORT) || await freePort();
 const CDP_PORT = Number(process.env.CDP_PORT) || await freePort();
 const BASE = `http://127.0.0.1:${PORT}`;

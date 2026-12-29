@@ -6,13 +6,12 @@
 // Throwaway server, database and browser profile. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks another binary.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { freePort } from "./test-ports.mjs";
 
 const BIN = process.env.HELVYX_BIN || resolve(import.meta.dirname, "../target/debug/helvyx");
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-const freePort = () => new Promise((done) => { const probe = createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => done(port)); }); });
 const until = async (test, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) { const value = await test(); if (value) return value; } return null; };
 const tmp = mkdtempSync(join(tmpdir(), "helvyx-repeat-"));
 const [port, cdp] = [await freePort(), await freePort()];
@@ -158,7 +157,10 @@ try {
       const row = (id) => shown(`#pageView button[onclick="HelvyxUI.openEventDialog(${id})"] .repeat-partial`);
       check(`${width} px, ${lang}, today: the row of a rule that is not read says it`, await row(980) === says.card, await row(980));
       check(`${width} px, ${lang}, today: another event says nothing`, await js(`!!document.querySelector('#pageView button[onclick="HelvyxUI.openEventDialog(981)"]')`) && await row(981) === null, await row(981));
-      await js(`HelvyxUI.navigate("settings").then(() => HelvyxUI.showSettingsSection("sync"))`);
+      // The navigation can end before the page is drawn, when a refresh in the background overtakes it.
+      await js(`HelvyxUI.navigate("settings")`);
+      await until(() => js(`!!document.querySelector(".settings-layout")`));
+      await js(`HelvyxUI.showSettingsSection("sync")`);
       await until(() => js(`!!document.querySelector('[data-source-id="70"]')`));
       const warning = (id) => shown(`[data-source-id="${id}"] .settings-error.is-warn`);
       check(`${width} px, ${lang}: the source counts two such events`, await until(async () => await warning(70) === says.source(says.counts[1])), await warning(70));

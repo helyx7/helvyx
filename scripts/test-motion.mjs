@@ -9,9 +9,9 @@
 // MOTION_WIDTHS=1280,390 picks the widths. Run it alone: another busy program makes frames late. Exit code 1 when a check fails.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { freePort } from "./test-ports.mjs";
 
 const BIN = process.env.HELVYX_BIN || resolve(import.meta.dirname, "../target/debug/helvyx");
 const LONGEST_FRAME = 34; // two frames of a 60 Hz screen
@@ -51,7 +51,6 @@ const BEFORE = {
 };
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-const freePort = () => new Promise((done) => { const probe = createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => done(port)); }); });
 const until = async (test, ms = 10000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) { const value = await test(); if (value) return value; } return null; };
 const tmp = mkdtempSync(join(tmpdir(), "helvyx-motion-"));
 const [port, cdp] = [await freePort(), await freePort()];
