@@ -694,11 +694,14 @@ impl Engine {
             Option<DateTime<Utc>>,
             bool,
             bool,
+            bool,
         );
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT i.id, i.external_id, i.title, i.raw, i.due_at,
                     EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = i.id AND t.origin = 'source'
                             AND t.status IN ('open', 'late') AND t.trashed_at IS NULL AND NOT t.purged),
+                    EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = i.id AND t.origin = 'source'
+                            AND t.status IN ('done', 'dismissed')),
                     EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = i.id
                             AND t.source_missing_since IS NOT NULL)
              FROM items i WHERE i.source_id = $1 AND i.kind = 'task' ORDER BY i.id FOR UPDATE",
@@ -724,13 +727,14 @@ impl Engine {
         let known: Vec<Known> = rows
             .into_iter()
             .map(
-                |(item_id, external_id, title, raw, due_at, active, missing)| Known {
+                |(item_id, external_id, title, raw, due_at, active, ended, missing)| Known {
                     item_id,
                     external_id,
                     title,
                     raw,
                     due_at,
                     active,
+                    ended,
                     missing,
                 },
             )
@@ -3608,6 +3612,67 @@ mod vault_sync_tests {
         tasks.push(row(3, "Report", "open", "30.01"));
         assert_eq!(vault.tasks().await, tasks);
         assert_eq!(vault.missing().await, [(1, true), (2, true), (3, false)]);
+    }
+
+    #[tokio::test]
+    async fn two_lines_with_the_same_title_keep_their_tasks_when_the_priorities_change() {
+        let vault = Vault::new("same-title-priorities").await;
+        vault.write(
+            "Home.md",
+            "- [ ] Report 📅 2099-01-10\n- [ ] Report ⏫ 📅 2099-01-20",
+        );
+        vault.sync().await;
+        vault.write(
+            "Home.md",
+            "- [ ] Report 🔽 📅 2099-01-10\n- [ ] Report 📅 2099-01-20",
+        );
+        for _ in 0..2 {
+            vault.sync().await;
+            let tasks = [
+                row(1, "Report", "open", "10.01"),
+                row(2, "Report", "open", "20.01"),
+            ];
+            assert_eq!(vault.tasks().await, tasks);
+            assert_eq!(vault.missing().await, [(1, false), (2, false)]);
+        }
+    }
+
+    /// A finished or retired task keeps its day: the line on another day is a new round, unless it is ticked.
+    #[tokio::test]
+    async fn a_finished_task_never_takes_a_new_deadline() {
+        let vault = Vault::new("new-round").await;
+        vault.write("Home.md", "- [ ] Report 📅 2099-01-10");
+        vault.sync().await;
+        vault
+            .run("UPDATE tasks SET status = 'done', done_at = now()")
+            .await;
+        vault.write("Home.md", "Texte");
+        vault.sync().await;
+        vault.write("Home.md", "- [ ] Report 📅 2099-01-17");
+        let mut tasks = vec![
+            row(1, "Report", "done", "10.01"),
+            row(2, "Report", "open", "17.01"),
+        ];
+        for _ in 0..2 {
+            vault.sync().await;
+            assert_eq!(vault.tasks().await, tasks);
+            assert_eq!(vault.missing().await, [(1, false), (2, false)]);
+        }
+        vault
+            .run("UPDATE tasks SET status = 'dismissed', dismissed_at = now() WHERE id = 2")
+            .await;
+        vault.write("Home.md", "- [ ] Report 📅 2099-01-24");
+        vault.sync().await;
+        tasks[1].2 = "dismissed".into();
+        tasks.push(row(3, "Report", "open", "24.01"));
+        assert_eq!(vault.tasks().await, tasks);
+        // Ticked, then its date corrected: the same task.
+        vault.write("Home.md", "- [x] Report 📅 2099-01-24");
+        vault.sync().await;
+        vault.write("Home.md", "- [x] Report 📅 2099-01-25");
+        vault.sync().await;
+        tasks[2] = row(3, "Report", "done", "25.01");
+        assert_eq!(vault.tasks().await, tasks);
     }
 
     #[tokio::test]
