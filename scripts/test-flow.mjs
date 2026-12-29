@@ -742,6 +742,22 @@ try {
         await closed();
       }
       check(`${width} px: nothing of the night was sent`, local((await event(night)).end_at) === "2031-03-11 10:00", (await event(night)).end_at);
+      // Its last day emptied by hand: the night still ends on the next day, after Escape and with Enter.
+      const emptied = async () => {
+        await half("end_date");
+        for (let part = 0; part < 2; part++) { await page.press("ArrowRight"); await page.press("Backspace"); }
+        await sleep(100);
+        return (await values("end_date"))[0];
+      };
+      await shows(night);
+      const blank = await emptied();
+      span = await reopened(night);
+      check(`${width} px: a night whose last day is emptied has it again after Escape`, blank === "" && span.join() === "2031-03-10,22:00,2031-03-11,10:00", [blank, span]);
+      await emptied();
+      await page.press("Enter");
+      await sleep(600);
+      check(`${width} px: Enter in the emptied last day of a night saves the night`, await refusal() === "" && local((await event(night)).end_at) === "2031-03-11 10:00", [await refusal(), (await event(night)).end_at]);
+      if (await js(`Boolean(document.querySelector("#eventDialog[open]"))`)) { await page.press("Escape"); await closed(); }
       // No end hour, and half of one typed: nothing to keep, but a word.
       const { id: endless } = await api("/api/events", "POST", { title: "Open", start_at: at("2031-03-10T09:00") });
       await js(`document.querySelector("#helvyxToast .toast-msg").textContent = ""`);

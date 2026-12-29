@@ -504,7 +504,7 @@
     const shift = (value, days) => isoDate(addDays(noon(value), days));
     const gap = () => Math.round((noon(last.value) - noon(date.value)) / 86400000);
     const overnight = () => (!allDay.checked && end.value && end.value < (start.value || "09:00") ? 1 : 0);
-    let follows = gap() === overnight();
+    let follows = !last.value || gap() === overnight();
     let first = date.value;
     const initial = { date: date.value, start: start.value };
     const picked = new Set(); // by hand: "day", "start", "end", "whole"
@@ -599,7 +599,7 @@
         if (allDay.checked) return { all_day: true, start_at: date.value, end_at: last.value && last.value !== date.value ? last.value : null };
         if (!end.value && last.value && last.value !== date.value) return { error: t("Choisis l’heure de fin.") };
         const from = combineDue(date.value, start.value || "09:00");
-        const to = end.value ? combineDue(last.value || date.value, end.value) : null;
+        const to = end.value ? combineDue(last.value || shift(date.value, overnight()), end.value) : null;
         if (to && new Date(to) <= new Date(from)) return { error: t("La fin doit être après le début.") };
         return { all_day: false, start_at: from, end_at: to };
       },
