@@ -1,7 +1,10 @@
 # Widget : tâches et agenda du jour dans la barre
 
-Un script affiche ta journée dans Waybar (Linux, NixOS), dans Noctalia ou dans la barre de menus de macOS avec SwiftBar. Il lit Helvyx
-et ne modifie rien. Il lui faut Python 3.9 ou plus, sans rien d'autre à installer.
+La commande `helvyx widget` affiche ta journée dans Waybar (Linux, NixOS), dans Noctalia ou dans la barre de menus de macOS
+avec SwiftBar. Elle lit Helvyx par le réseau et ne modifie rien. Il faut le programme `helvyx` sur l'ordinateur qui a la barre,
+même si le serveur est ailleurs ; elle n'ouvre pas de base de données et ne lit pas `config.toml`.
+
+Les textes sont en anglais par défaut, et en français avec `lang = fr` dans `widget.conf`. Ce guide montre les textes français.
 
 | Ce que tu vois | Classe CSS | Quand |
 |---|---|---|
@@ -26,28 +29,36 @@ Ce jeton peut lire presque toutes tes données, pas seulement la journée.
    mkdir -p ~/.config/helvyx
    [ -e ~/.config/helvyx/widget.conf ] || install -m 600 /dev/null ~/.config/helvyx/widget.conf
    ```
-2. Ouvre-le dans ton éditeur et écris ces deux lignes :
+2. Ouvre-le dans ton éditeur et écris ces trois lignes :
    ```ini
    url = https://helvyx.example.org
    token = <ton jeton>
+   lang = fr
    ```
-3. Essaie, depuis le dossier du dépôt :
+3. Crée la petite commande que les barres lancent. Une barre ne connaît pas toujours ton `PATH` : écris le chemin complet
+   de `helvyx` s'il est ailleurs (`command -v helvyx` le donne).
    ```bash
-   scripts/widget/helvyx_widget.py
+   mkdir -p ~/.local/bin
+   cat > ~/.local/bin/helvyx-widget <<'EOF'
+   #!/bin/sh
+   exec "$HOME/.local/bin/helvyx" widget "$@"
+   EOF
+   chmod 755 ~/.local/bin/helvyx-widget
    ```
+4. Essaie :
+   ```bash
+   ~/.local/bin/helvyx-widget
+   ```
+
+**Tu avais l'ancien script Python ?** Refais l'étape 3 (elle le remplace) et ajoute `lang = fr` à `widget.conf`. Le reste ne change pas.
 
 Prends l'adresse en HTTPS. En `http://`, le jeton passe en clair sur le réseau : garde-le pour la même machine.
 Le widget joint Helvyx directement et ignore les variables de proxy (`http_proxy`…) : un proxy pourrait lire le jeton.
 Les variables `HELVYX_WIDGET_URL` et `HELVYX_WIDGET_TOKEN` passent avant le fichier ; `HELVYX_WIDGET_CONFIG` donne un
-autre chemin de fichier.
+autre chemin de fichier. La ligne `lang` du fichier compte
+aussi quand l'adresse et le jeton viennent des variables ; `HELVYX_LANG=fr` passe avant elle.
 
 ## 2. Waybar
-
-Copie le script :
-
-```bash
-install -Dm 755 scripts/widget/helvyx_widget.py ~/.local/bin/helvyx-widget
-```
 
 Dans la configuration de Waybar, ajoute `"custom/helvyx"` à une liste de modules, puis ce bloc :
 
@@ -60,7 +71,7 @@ Dans la configuration de Waybar, ajoute `"custom/helvyx"` à une liste de module
 }
 ```
 
-N'ajoute pas `"escape": true` : le script protège déjà les titres. Pour le style :
+N'ajoute pas `"escape": true` : la commande protège déjà les titres. Pour le style :
 
 ```css
 #custom-helvyx.late { color: #ff6f66; }
@@ -69,11 +80,11 @@ N'ajoute pas `"escape": true` : le script protège déjà les titres. Pour le st
 
 ### NixOS
 
-Avec Home Manager, garde le script à côté de ta configuration :
+Avec Home Manager, donne le chemin de `helvyx` :
 
 ```nix
 programs.waybar.settings.mainBar."custom/helvyx" = {
-  exec = "${pkgs.python3}/bin/python3 ${./helvyx_widget.py}";
+  exec = "/chemin/vers/helvyx widget";
   return-type = "json";
   interval = 300;
 };
@@ -84,10 +95,10 @@ ou utilise `sops-nix` ou `agenix` avec `HELVYX_WIDGET_CONFIG`.
 
 ## 3. SwiftBar (macOS)
 
-Copie le script dans le dossier des plugins de SwiftBar sous le nom `helvyx.5m.py` (`5m` : toutes les 5 minutes) et
-rends-le exécutable. SwiftBar est reconnu tout seul. Le fichier de réglage est le même.
+Copie `~/.local/bin/helvyx-widget` dans le dossier des plugins de SwiftBar sous le nom `helvyx.5m.sh` (`5m` : toutes les
+5 minutes). SwiftBar est reconnu tout seul. Le fichier de réglage est le même.
 
-Pas encore essayé sur un Mac : seule la sortie du script a été vérifiée.
+Pas encore essayé sur un Mac : seule la sortie de la commande a été vérifiée.
 
 ## 4. Noctalia
 
@@ -96,7 +107,6 @@ et un petit panneau au clic.
 Fais d'abord l'étape 1, puis depuis le dossier du dépôt :
 
 ```bash
-install -Dm 755 scripts/widget/helvyx_widget.py ~/.local/bin/helvyx-widget
 mkdir -p ~/.local/share/noctalia/plugins/helvyx
 cp -r scripts/widget/noctalia/. ~/.local/share/noctalia/plugins/helvyx/
 noctalia msg plugins enable local/helvyx
@@ -118,9 +128,11 @@ commence par `https://` ou `http://`). Sans adresse, le panneau s'affiche mais s
 - Le panneau montre d'abord les données déjà lues, puis les relit. La barre relit toutes les 5 minutes.
 - Il ne modifie rien : on ne peut pas cocher une tâche.
 
-Pour mettre à jour, recopie le script **et** le dossier avec les commandes ci-dessus.
+Pour mettre à jour, mets `helvyx` à jour **et** recopie le dossier avec les commandes ci-dessus.
+Les textes propres au plugin (boutons, « Chargement… ») restent en français, quelle que soit la langue.
 Si tu avais déjà le plugin, remets l'adresse, cette fois dans les réglages du **plugin**.
-Vérifier le plugin sans Noctalia : `lua scripts/widget/test_noctalia.lua`.
+Vérifier le plugin sans Noctalia : `lua scripts/widget/test_noctalia.lua` (il lance aussi `helvyx widget --panel`
+par `cargo test`).
 
 ## Limites
 
@@ -129,5 +141,7 @@ Vérifier le plugin sans Noctalia : `lua scripts/widget/test_noctalia.lua`.
 - Un agenda que tu as masqué dans Helvyx apparaît quand même : ce choix est gardé dans ton navigateur, pas sur le serveur.
 - Une tâche avec un rappel « Me rappeler » à venir n'apparaît pas avant l'heure du rappel.
 - Terminer une tâche depuis la barre n'est pas possible : le jeton est en lecture seule.
+- En HTTPS, le certificat doit venir d'une autorité publique (Let's Encrypt, Tailscale…). Une autorité privée ajoutée à ton
+  ordinateur n'est pas reconnue : le widget affiche « Helvyx inaccessible ».
 
-Vérifier le script sans serveur : `scripts/widget/helvyx_widget.py --self-check`.
+Vérifier la commande sans serveur : `cargo test -p helvyx-cli`.

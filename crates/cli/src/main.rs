@@ -1,4 +1,5 @@
 mod token;
+mod widget;
 
 use anyhow::{Context, Result, bail};
 use helvyx_core::lang::{plural, tr};
@@ -71,6 +72,12 @@ enum Cmd {
     Token {
         #[command(subcommand)]
         cmd: token::TokenCmd,
+    },
+    /// Print today's tasks and events for a desktop bar (see docs/guides/WIDGET.md).
+    Widget {
+        /// JSON of the Noctalia plugin instead of Waybar or SwiftBar.
+        #[arg(long)]
+        panel: bool,
     },
 }
 
@@ -146,14 +153,17 @@ enum SourceCmd {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "helvyx=info,tower_http=warn".into()),
-        )
-        .init();
-
     let cli = Cli::try_parse().unwrap_or_else(|e| token::parse_error(e));
+    // The logs go to stdout, where a desktop bar reads the JSON of the widget.
+    if !matches!(cli.cmd, Cmd::Widget { .. }) {
+        tracing_subscriber::fmt()
+            .with_env_filter(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| "helvyx=info,tower_http=warn".into()),
+            )
+            .init();
+    }
+
     match cli.cmd {
         Cmd::Serve { bind, port } => serve(bind, port).await,
         Cmd::User { cmd } => user(cmd).await,
@@ -164,6 +174,7 @@ async fn main() -> Result<()> {
         Cmd::Notify { cmd } => notify(cmd).await,
         Cmd::Agent { cmd } => agent(cmd).await,
         Cmd::Token { cmd } => token::run(cmd),
+        Cmd::Widget { panel } => widget::run(panel).await,
     }
 }
 

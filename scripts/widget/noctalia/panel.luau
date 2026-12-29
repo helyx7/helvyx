@@ -173,7 +173,8 @@ local function day()
         table.insert(part, text(section.empty[2], 12, colors.ink2, { maxWidth = 340, maxLines = 2 }))
       end
     end
-    local waits = section.title == "À décider" and #section.rows > 0
+    -- The first section is always "to decide", in every language.
+    local waits = s == 1 and #section.rows > 0
     table.insert(out, card({ key = "section" .. s, gap = 6, border = waits and colors.mark or colors.card, borderWidth = 2 }, part))
   end
   return out
