@@ -10,8 +10,8 @@ Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/core/s
 |---|---|---|
 | `open` | active | listes ; dans « À décider » si l'échéance est passée |
 | `late` | l'utilisateur a choisi « Garder en retard » (ou a reporté le rappel d'une tâche déjà en retard) | « Gardées en retard », sans nouvelle question |
-| `done` | terminée, datée par `done_at` | barrée dans les listes pendant `done_task_days`, puis Corbeille › Terminées |
-| `dismissed` | retirée de Helvyx, source intacte | masquée par défaut ; visible sous le filtre « Retirées » de Tâches pendant `retired_task_days` (3 jours par défaut) ; voir [trash.md](trash.md) |
+| `done` | terminée, datée par `done_at` | barrée dans les listes pendant `done_task_days` ([délais](trash.md#délais)), puis Corbeille › Terminées |
+| `dismissed` | retirée de Helvyx, source intacte | masquée par défaut ; visible sous le filtre « Retirées » de Tâches pendant `retired_task_days` ; voir [trash.md](trash.md#délais) |
 
 La corbeille n'est pas un statut : c'est `trashed_at`, à côté du statut.
 
@@ -24,7 +24,7 @@ Tout changement de statut passe par elle ; une tâche est toujours créée `open
 stateDiagram-v2
     [*] --> open : création
     open --> late : keep_overdue ou snooze, si l'échéance est passée
-    late --> open : reschedule, « Reporter d'un jour » (ntfy), PATCH de l'échéance, date repoussée par la source
+    late --> open : reschedule, « Reporter d'un jour » (ntfy), PATCH de l'échéance, date repoussée ou retirée par la source
     open --> done : complete, case cochée ou ticket fermé dans la source
     late --> done : complete, case cochée ou ticket fermé dans la source
     open --> dismissed : dismiss, ligne annulée dans la source, suppression définitive (tâche de source)
@@ -106,7 +106,7 @@ Chaque champ a son propriétaire ([ADR-016](../decisions/DECISIONS.md#adr-016--�
   `source_due_at`, la date de l'utilisateur est gardée, et l'élément revient dans la Boîte de
   réception (`items.status = 'new'`) pour que le changement ne passe pas inaperçu.
 - Une nouvelle date de la source sur une tâche `late` : la tâche redevient `open` si la date est
-  dans le futur (prolongation), reste `late` sinon. Un rappel demandé (`remind_at`) est gardé.
+  dans le futur (prolongation) ou retirée, reste `late` si elle est passée. Un rappel demandé (`remind_at`) est gardé.
 
 | Situation dans Helvyx | Nouvelle date de la source | Test (`crates/ingest/src/lib.rs`) |
 |---|---|---|
@@ -114,7 +114,7 @@ Chaque champ a son propriétaire ([ADR-016](../decisions/DECISIONS.md#adr-016--�
 | « Me rappeler », tâche pas en retard | appliquée, rappel gardé | `source_date_change_applies_after_a_reminder_snooze` |
 | échéance changée à la main | ignorée, élément remis dans la Boîte de réception | `source_date_change_keeps_a_date_the_user_changed_and_shows_it` |
 | titre, priorité, catégorie ou étiquettes modifiés | appliquée | `source_date_change_applies_after_a_title_priority_category_or_labels_edit` |
-| `late` (« Garder en retard », ou rappel après l'échéance) | appliquée ; `open` si elle est dans le futur | `source_extension_takes_a_late_task_back_to_open` |
+| `late` (« Garder en retard », ou rappel après l'échéance) | appliquée ; `open` si elle est dans le futur ou retirée | `source_extension_takes_a_late_task_back_to_open` |
 
 - **Titre, catégorie, étiquettes**, et pour une note la priorité et les jours prévu et de début :
   la synchro les met à jour seulement si `managed_by_source` est vrai **et** `status = 'open'`.
@@ -177,6 +177,8 @@ Seules les tâches `open` reçoivent les rappels automatiques (`lead_days`, 7, 3
 7 jours au plus). Une tâche `late` ne reçoit que le
 rappel demandé. Une tâche importée avec une échéance déjà passée ne déclenche pas
 « En retard ». « Me rappeler » sur une tâche `open` ne suspend pas ces rappels automatiques.
+`tasks_enabled = false` arrête les rappels automatiques des tâches, sans toucher à ceux des événements, et retire ceux qui
+attendent. Un « Me rappeler » part quand même.
 
 Un rappel en attente ne montre jamais un ancien titre, une ancienne description, une ancienne salle ou une ancienne
 heure, que le changement vienne de la page, de l'API ou d'une synchro, et même s'il attend la fin des heures calmes ou
