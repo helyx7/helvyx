@@ -115,12 +115,33 @@
     const when = () => [...WHEN_FIELDS.map((name) => whole(elements[name])), elements.all_day.checked].join("|");
     return Object.fromEntries(EVENT_PARTS.filter(([part]) => elements[part === "when" ? "date" : part]).map(([part]) => [part, part === "when" ? when() : elements[part].value]));
   }
-  function writePart({ elements }, part, text) {
+  function writePart(form, part, text) {
+    const { elements } = form;
+    if (part === "rrule" && ![...elements.rrule].some((radio) => radio.value === text)) form.querySelector(".pick-field .pick-chips").insertAdjacentHTML("beforeend", repeatChip(text, t("Personnalisée"), false));
+    if (elements[part] instanceof RadioNodeList) return elements[part].forEach((radio) => { radio.checked = radio.value === text; });
     if (part !== "when") return void (elements[part].value = text);
     const [whole, ...values] = text.split("|").reverse();
     values.reverse().forEach((value, index) => { elements[WHEN_FIELDS[index]].value = value; });
     elements.all_day.checked = whole === "true";
   }
+
+  const repeatChip = (value, label, checked) => `<label class="pick-chip"><input class="visually-hidden" type="radio" name="rrule" value="${esc(value)}" ${checked ? "checked" : ""}><span>${label}</span></label>`;
+  // The days and hours of an event, as its four fields say them.
+  function whenValues({ start_at: start, end_at: end, all_day: whole }) {
+    // The last day, as said by a person: the end of a whole day is stored at the next midnight.
+    const lastDay = end ? dateInputValue(whole ? addDays(new Date(end), -1) : end) : dateInputValue(start);
+    return [dateInputValue(start), whole ? "09:00" : timeInputValue(start), lastDay, whole ? "10:00" : end ? timeInputValue(end) : ""];
+  }
+  // What the form would hold of this event: written in a copy, so that each field reads it in its own way.
+  function partsOf(event, form) {
+    const copy = form.cloneNode(true);
+    const text = (part) => (part === "when" ? [...whenValues(event), Boolean(event.all_day)].join("|") : part === "reminders" ? JSON.stringify(event.reminders ?? null) : event[part] || "");
+    Object.keys(readParts(form)).forEach((part) => writePart(copy, part, text(part)));
+    return readParts(copy);
+  }
+
+  // Asks the open panel of an event to read it again; shell.js calls it when something changed on the server.
+  let freshenEvent = () => {};
 
   // Panels closed with words in them, the last one last. A new one: the panel itself is kept, with all that was picked in it.
   // An event that exists: what was in its form (`typed`), the parts that differ from the server (`mine`) and what it had before (`was`), shown again over what it has by then.
@@ -159,8 +180,7 @@
     const base = at ? new Date(`${at.date}T00:00`) : state.agendaDay && creating ? new Date(state.agendaDay) : startOfDay(0);
     const start = event ? event.start_at : combineDue(isoDate(base), at?.time || "10:00");
     const end = event?.end_at || (event ? null : new Date(new Date(start).getTime() + 3600000).toISOString());
-    // The last day, as said by a person: the end of a whole day is stored at the next midnight.
-    const lastDay = end ? dateInputValue(event?.all_day ? addDays(new Date(end), -1) : end) : dateInputValue(start);
+    const [firstDay, startHour, lastDay, endHour] = whenValues({ start_at: start, end_at: end, all_day: event?.all_day });
     const field = (label, html, wide = false) => `<label class="form-field${wide ? " is-wide" : ""}">${label}${html}</label>`;
     const only = (type) => (creating ? `data-only="${type}"` : "");
     const color = (event?.color || "").toLowerCase();
@@ -203,16 +223,16 @@
           ${event && repeatPartial(event) ? `<p class="repeat-partial is-note" tabindex="-1">${icons.alert}<span>${t("Helvyx ne lit pas toute la répétition de cet événement. Des dates peuvent manquer. Vérifie-les dans l’agenda d’origine.")}</span></p>` : ""}
           ${editable ? `<label class="switch-field is-inline"><span>${t("Journée entière")}</span><span class="switch"><input type="checkbox" role="switch" name="all_day" ${event?.all_day ? "checked" : ""}><span class="visually-hidden">${t("Journée entière")}</span></span></label>
           <div class="event-span${TWELVE_HOURS ? " is-12h" : ""}">
-            ${field(t("Début"), `<input name="date" type="date" value="${dateInputValue(start)}">`)}
-            ${field(t("Heure de début"), `<input name="start" type="time" value="${event?.all_day ? "09:00" : timeInputValue(start)}">`)}
+            ${field(t("Début"), `<input name="date" type="date" value="${firstDay}">`)}
+            ${field(t("Heure de début"), `<input name="start" type="time" value="${startHour}">`)}
             ${field(t("Fin"), `<input name="end_date" type="date" aria-describedby="eventEndDay" value="${lastDay}">`)}
-            ${field(t("Heure de fin"), `<input name="end" type="time" aria-describedby="eventEndDay" value="${end && !event?.all_day ? timeInputValue(end) : event?.all_day ? "10:00" : ""}">`)}
+            ${field(t("Heure de fin"), `<input name="end" type="time" aria-describedby="eventEndDay" value="${endHour}">`)}
           </div>
           <p class="field-hint" id="eventEndDay" aria-live="polite"></p>
           ${dueShortcuts("event", { none: false })}
           <div class="due-shortcuts" aria-label="${t("Durée")}" data-hours>${[[30, "30 min"], [60, "1 h"], [90, "1 h 30"], [120, "2 h"]].map(([minutes, label]) => `<button type="button" data-duration="${minutes}">${label}</button>`).join("")}</div>
           <fieldset class="form-field pick-field"><legend>${t("Répétition")}</legend><div class="pick-chips">
-            ${[...EVENT_REPEAT, ...(event?.rrule && !EVENT_REPEAT.some(([value]) => value === event.rrule) ? [[event.rrule, t("Personnalisée")]] : [])].map(([value, label]) => `<label class="pick-chip"><input class="visually-hidden" type="radio" name="rrule" value="${esc(value)}" ${(event?.rrule || "") === value ? "checked" : ""}><span>${label}</span></label>`).join("")}
+            ${[...EVENT_REPEAT, ...(event?.rrule && !EVENT_REPEAT.some(([value]) => value === event.rrule) ? [[event.rrule, t("Personnalisée")]] : [])].map(([value, label]) => repeatChip(value, label, (event?.rrule || "") === value)).join("")}
             ${creating ? `<label class="pick-chip" data-other-repeat hidden><input class="visually-hidden" type="radio" name="rrule" value="other"><span>${t("Personnalisée")}</span></label>` : ""}
           </div></fieldset>`
           : `<p class="event-summary">${icons.clock}${esc(relativeWhen({ ...event, start_at: occStart(event), end_at: occEnd(event) }, new Date()))}${event.location ? ` · ${icons.pin}${esc(event.location)}` : ""}</p>`}
@@ -265,28 +285,49 @@
     rememberWhole(form);
     let known = creating ? null : readParts(form); // what the server has: what differs from it is kept
     let was = known; // the same, or what it had before a change made on both sides: what the user is told
-    if (kept) {
-      const now = known;
-      const mine = EVENT_PARTS.filter(([part]) => kept.mine.includes(part));
-      const theirs = EVENT_PARTS.filter(([part]) => now[part] !== kept.was[part] && now[part] !== kept.typed[part]);
-      const both = theirs.filter((entry) => mine.includes(entry));
+    let version = event?.version; // the one that `known` was read in
+    const taken = new Set(); // the parts that took a value from elsewhere
+    let warned = ""; // the changes made on both sides, whole: the panel cuts a long text
+    let unread = false; // they were not on screen yet: "Enregistrer" shows them first
+    const onScreen = new IntersectionObserver((entries) => { if (entries.at(-1).isIntersecting) unread = false; }, { threshold: 0.5 });
+    // The server has `now`. The parts in `mine` keep what is typed, the others take the new value; the panel says both. Returns the parts written.
+    const merge = (now, typed, mine) => {
+      const theirs = EVENT_PARTS.filter(([part]) => part in now && now[part] !== was[part] && now[part] !== typed[part]);
+      const both = theirs.filter(([part]) => mine.includes(part));
+      theirs.forEach(([part]) => taken.add(part));
+      both.forEach(([part]) => taken.delete(part));
       const words = (part) => {
         if (part === "color") return "";
-        if (part === "reminders") return JSON.parse(now.reminders) ? says(JSON.parse(now.reminders), Boolean(event.all_day)) : t("réglage commun");
-        if (part === "rrule") return form.querySelector('[name="rrule"]:checked')?.parentElement.textContent.trim() || now.rrule;
+        if (part === "reminders") return JSON.parse(now.reminders) ? says(JSON.parse(now.reminders), now.when ? now.when.endsWith("true") : Boolean(event.all_day)) : t("réglage commun");
+        if (part === "rrule") return EVENT_REPEAT.find(([value]) => value === now.rrule)?.[1] ?? t("Personnalisée");
         if (part !== "when") return now[part].trim().slice(0, 120) || t("vide");
         const [date, hour, last, end, whole] = now.when.split("|");
         const dateOnly = whole === "true";
         return [[date, hour], [last, end]].filter(([day]) => day).map(([day, time]) => formatDate(`${day}T${(!dateOnly && time) || "12:00"}`, { weekday: "long", dateOnly })).join(" – ");
       };
       const listed = (parts) => parts.map(([part, label]) => { const text = words(part); return text ? t("{0} « {1} »", [label, esc(text)]) : label; }).join(", ");
-      const news = theirs.filter((entry) => !both.includes(entry));
-      const note = [t("Tes changements non enregistrés sont de retour."),
-        both.length ? t("Changé ailleurs entre-temps : {0}. « Enregistrer » y remet ta version.", [listed(both)]) : "",
-        news.length ? t("Repris d’ailleurs : {0}.", [listed(news)]) : ""].filter(Boolean).join(" ");
-      form.querySelector(".sheet-body").insertAdjacentHTML("afterbegin", `<p class="repeat-partial is-note" id="eventKept" tabindex="-1">${icons.alert}<span>${note}</span></p>`);
-      mine.forEach(([part]) => writePart(form, part, kept.typed[part]));
-      both.forEach(([part]) => { was = { ...was, [part]: kept.was[part] }; });
+      const warning = both.length ? t("Changé ailleurs entre-temps : {0}. « Enregistrer » y remet ta version.", [listed(both)]) : "";
+      const text = [kept ? t("Tes changements non enregistrés sont de retour.") : "", warning,
+        taken.size ? t("Repris d’ailleurs : {0}.", [listed(EVENT_PARTS.filter(([part]) => taken.has(part)))]) : ""].filter(Boolean).join(" ");
+      form.querySelector("#eventKept")?.remove();
+      onScreen.disconnect();
+      if (text) {
+        form.querySelector(".sheet-body").insertAdjacentHTML("afterbegin", `<p class="repeat-partial is-note" id="eventKept" role="status" tabindex="-1">${icons.alert}<span>${text}</span></p>`);
+        onScreen.observe(form.querySelector("#eventKept"));
+      }
+      const change = both.length ? JSON.stringify(both.map(([part]) => [part, now[part]])) : "";
+      unread = Boolean(change) && (unread || change !== warned);
+      warned = change;
+      was = { ...now, ...Object.fromEntries(both.map(([part]) => [part, was[part]])) };
+      known = now;
+      const shown = readParts(form);
+      const written = Object.keys(now).filter((part) => shown[part] !== (mine.includes(part) ? typed : now)[part]);
+      written.forEach((part) => writePart(form, part, (mine.includes(part) ? typed : now)[part]));
+      return written;
+    };
+    if (kept) {
+      was = kept.was;
+      merge(known, kept.typed, kept.mine);
       form.dataset.dirty = "1";
       keptPanels.delete(kept);
     }
@@ -359,6 +400,26 @@
       };
     };
     if (kept) offerEmpty({ id });
+    let busy = false;
+    let asked = 0;
+    // Takes the event as the server has it now.
+    const freshen = async () => {
+      const turn = ++asked;
+      const fresh = await optionalApi(`/api/events/${Number(id)}`);
+      if (turn !== asked || !fresh?.version || fresh.version === version) return;
+      version = fresh.version;
+      const typed = readParts(form);
+      const mine = Object.keys(typed).filter((part) => typed[part] !== known[part] || (part === "when" && halfTyped(form)));
+      const written = merge(partsOf(fresh, form), typed, mine);
+      if (warned) offerEmpty({ id });
+      // What each field paints beside itself.
+      if (written.includes("when")) span.taken();
+      for (const part of ["title", "category"]) if (written.includes(part)) form.elements[part].dispatchEvent(new Event("input"));
+      if (written.includes("reminders")) form.querySelector("[data-reminders]").dispatchEvent(new Event("reminders-repaint"));
+      if (written.includes("note")) noteTab(form.querySelector('[data-note-tab][aria-selected="true"]').dataset.noteTab);
+    };
+    // Not during a save: its own change comes back too.
+    if (id) freshenEvent = () => { if (dialog.open && !busy) freshen().catch(() => {}); };
     const reopen = (asked) => {
       Object.assign(seed, asked.seed);
       offerEmpty(asked);
@@ -378,7 +439,6 @@
       title.setSelectionRange(title.value.length, title.value.length);
     };
     if (seed.typed) form.dataset.dirty = "1";
-    let busy = false;
     let dropped = false; // by "Abandonner mes changements" or the deletion
     let left = false; // closed since the last "Ajouter"
     const panel = { from, tied, reopen };
@@ -403,22 +463,36 @@
       keep();
       if (errorBox.textContent) toast(errorBox.textContent); // refused after the panel was closed
     };
-    const send = async (path, options, message, sent) => {
+    const showWarning = () => { const box = form.querySelector("#eventKept"); box.scrollIntoView({ block: "center" }); box.focus({ preventScroll: true }); };
+    // `body`: a function, read again for each try.
+    const send = async (path, method, body, message, sent) => {
       if (busy) return;
       busy = true;
       errorBox.textContent = "";
+      const attempt = () => {
+        const read = version;
+        return api(path, { method, body: JSON.stringify(body()) }).catch(async (failure) => {
+          if (failure.status !== 409) throw failure;
+          // Changed elsewhere since it was read: saved over the new version, unless the panel has something to say first.
+          // The news may have come during the request: `version` is then newer already.
+          await freshen();
+          if (version === read || unread) throw failure;
+          return attempt();
+        });
+      };
       try {
-        await api(path, options);
+        await attempt();
         saved(message, sent);
       } catch (failure) {
-        errorBox.textContent = failure.message;
+        if (failure.status === 409 && unread && dialog.open) showWarning();
+        else errorBox.textContent = failure.message;
       } finally {
         answered();
       }
     };
     form.querySelector("[data-event-task]")?.addEventListener("click", () => { dialog.close(); createTaskFromEvent(event.id); });
     form.querySelector("[data-event-hide]")?.addEventListener("click", () =>
-      send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify({ hidden: !event.hidden }) }, event.hidden ? t("Événement de nouveau visible.") : t("Événement masqué. Tu peux le réafficher depuis l’agenda."), {}));
+      send(`/api/events/${event.id}`, "PATCH", () => ({ hidden: !event.hidden }), event.hidden ? t("Événement de nouveau visible.") : t("Événement masqué. Tu peux le réafficher depuis l’agenda."), {}));
     form.querySelector("[data-event-delete]")?.addEventListener("click", async () => {
       // Reversible: the event goes to the Corbeille, and "Annuler" in the toast restores it.
       try {
@@ -439,6 +513,7 @@
       const field = document.activeElement;
       if (field.matches(DAY_OR_HOUR)) { field.blur(); field.focus(); } // Firefox tells a value that is half typed only when the field is left
       errorBox.textContent = "";
+      if (unread) return showWarning();
       if (halfTyped(form)) { errorBox.textContent = t("Date ou heure incomplète : elle n’est pas enregistrée."); return; }
       if (creating) {
         // Never saved half read: the answer about the words of now comes first.
@@ -455,7 +530,7 @@
         if (!body.title) { errorBox.textContent = t("Écris le nom de la tâche (la date seule ne suffit pas)."); return; }
         const day = body.due_date ? formatDate(`${body.due_date}T12:00`, { weekday: "long", dateOnly: true }) : body.due_at ? formatDate(body.due_at, { weekday: "long" }) : "";
         const message = day ? t("Tâche ajoutée : {0}.", [day]) : t("Tâche ajoutée.");
-        if (!seed.decide_event) return send("/api/tasks", { method: "POST", body: JSON.stringify(body) }, message);
+        if (!seed.decide_event) return send("/api/tasks", "POST", () => body, message);
         if (busy) return;
         busy = true;
         return decideWithTask(seed.decide_event, body, errorBox, () => saved(message)).finally(answered);
@@ -465,15 +540,22 @@
         reminders: JSON.parse(form.elements.reminders.value),
         color: String(new FormData(form).get("color") || "") || null,
       };
-      if (!editable) return send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(own) }, t("Événement enregistré."), readParts(form));
+      // Of an event that exists, only the parts that were changed here.
+      const patch = (body, when = {}) => {
+        const typed = readParts(form);
+        const mine = Object.keys(typed).filter((part) => typed[part] !== known[part]);
+        const changes = Object.assign({}, ...mine.map((part) => (part === "when" ? when : { [part]: body[part] })));
+        return send(`/api/events/${event.id}`, "PATCH", () => ({ ...changes, base_version: version }), t("Événement enregistré."), Object.fromEntries(mine.map((part) => [part, typed[part]])));
+      };
+      if (!editable) return patch(own);
       const title = creating ? (timed.update(), timed.title()) : text("title");
       if (!title) { errorBox.textContent = t("Donne un titre à l’événement."); return; }
       if (text("url") && !webLink(text("url"))) { errorBox.textContent = t("Le lien doit commencer par https:// ou http://."); return; }
       const when = span.body();
       if (when.error) { errorBox.textContent = when.error; return; }
-      const body = { ...own, ...when, title, location: text("location"), url: text("url"), category: text("category"), description: text("description"), rrule: String(form.elements.rrule.value || "") || null };
-      if (creating) return send("/api/events", { method: "POST", body: JSON.stringify({ ...body, note_ids: links.notes.map((note) => note.id), document_ids: links.docs.map((doc) => doc.id) }) }, t("Événement ajouté."));
-      send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(body) }, t("Événement enregistré."), readParts(form));
+      const body = { ...own, title, location: text("location"), url: text("url"), category: text("category"), description: text("description"), rrule: String(form.elements.rrule.value || "") || null };
+      if (creating) return send("/api/events", "POST", () => ({ ...body, ...when, note_ids: links.notes.map((note) => note.id), document_ids: links.docs.map((doc) => doc.id) }), t("Événement ajouté."));
+      patch(body, when);
     });
     dialog.showModal();
     dialog.dispatchEvent(new Event("editor-shown"));
@@ -569,6 +651,8 @@
     }));
     paint();
     return {
+      // The fields were written with the days and hours of a change made elsewhere.
+      taken: () => { follows = !last.value || gap() === overnight(); first = date.value; wholeChanged(); },
       byHand: () => ["day", "start", "whole"].some((name) => picked.has(name)),
       get: () => ({ date: date.value, time: allDay.checked ? "" : start.value, end: allDay.checked || last.value !== date.value ? "" : end.value }),
       // From the task: a date without an hour is a whole day. The same start keeps the end chosen before.

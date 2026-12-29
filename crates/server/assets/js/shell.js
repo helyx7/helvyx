@@ -124,7 +124,7 @@
       state.user = user;
       if (state.offlineTimer) clearInterval(state.offlineTimer);
       state.offlineTimer = null;
-      if (onScreen) { sendStoredDecisions(); freshenNotes(); await refresh({ quiet: true }); } else await showApp();
+      if (onScreen) { sendStoredDecisions(); freshenNotes(); freshenEvent(); await refresh({ quiet: true }); } else await showApp();
       toast(t("Helvyx est reconnecté."));
     } catch (failure) {
       if (failure.unauthorized) {
@@ -304,6 +304,7 @@
         openStream();
         refresh({ quiet: true });
         freshenNotes();
+        freshenEvent();
       });
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "hidden") { flushNoteSave({ keepalive: true }); state.stream?.close(); }
@@ -313,6 +314,7 @@
           if (state.serverOnline) openStream();
           refresh({ quiet: true });
           freshenNotes();
+          freshenEvent();
         }
       });
       window.addEventListener("offline", () => setServerOnline(false));
@@ -355,6 +357,7 @@
     state.stream.addEventListener("refresh", () => {
       refresh({ quiet: true, background: true });
       freshenNotes();
+      freshenEvent();
     });
   }
 
@@ -370,7 +373,7 @@
       openStream();
       const stream = state.stream;
       // What changed meanwhile was not announced. Read at once, a stream that opens and ends would loop.
-      stream?.addEventListener("open", () => setTimeout(() => { if (state.stream === stream) { refresh({ quiet: true }); freshenNotes(); } }, 1000), { once: true });
+      stream?.addEventListener("open", () => setTimeout(() => { if (state.stream === stream) { refresh({ quiet: true }); freshenNotes(); freshenEvent(); } }, 1000), { once: true });
     }, wait);
   }
 

@@ -3,6 +3,19 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.9.0] - 2026-12-29
+
+**Version**: +0.0.1.0, an open event says what changes elsewhere.
+
+Nothing to do before you update.
+
+- **Event panel**: when an event changes in another tab, on the phone or by a sync while its panel is open, the panel takes the new values at once and says so. What you are typing stays.
+- **Save** sends only the parts you changed. When the same part changed on both sides, you see it first; a second Save keeps your version. Before, Save overwrote the other change without a word.
+- **For programs**: `GET /api/events/{id}` gives a `version`. Send it back as `base_version` with `PATCH`, and an old version is refused with 409. Without it, nothing changes for them.
+- **PWA cache**: `helvyx-shell-v53`.
+
+**Coming soon**: hours of the panel in the time zone of the hub, also when you travel.
+
 ## [0.5.8.10] - 2026-12-29
 
 **Version**: +0.0.0.1, note lines with the same title keep their own tasks.

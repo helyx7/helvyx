@@ -5,7 +5,7 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-flow.mjs
 //
 // Throwaway server, database and browser profile. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks another binary.
-// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,lead,typing,event,pane,clock,date runs some parts.
+// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,lead,typing,event,open,pane,clock,date runs some parts.
 // CLOCK=24 gives Chromium a 24-hour clock, for the part "clock".
 // SHOTS=/some/folder writes screenshots there.
 import { execFileSync, spawn } from "node:child_process";
@@ -61,7 +61,9 @@ async function chromium() {
   browser = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--remote-debugging-port=${remote}`, "--no-first-run", "--disable-gpu", `--user-data-dir=${join(tmp, "profile")}`, "about:blank"], { stdio: "ignore", detached: true, env: AMERICAN });
   if (!await until(() => fetch(`http://127.0.0.1:${remote}/json/version`).then(() => true, () => false), 30000)) throw new Error("chromium did not start");
   const target = await (await fetch(`http://127.0.0.1:${remote}/json/new?about:blank`, { method: "PUT" })).json();
-  const send = await connect(target.webSocketDebuggerUrl);
+  return chromiumTab(await connect(target.webSocketDebuggerUrl));
+}
+async function chromiumTab(send) {
   await send("Page.enable");
   const mouse = (type, x, y, button = "left") => send("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : button, buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
   const touch = (type, points) => send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y]) => ({ x, y })) });
@@ -84,6 +86,8 @@ async function chromium() {
     press: async (key) => { const [, code, text] = KEYS[key]; const event = { key, code: key, windowsVirtualKeyCode: code }; await send("Input.dispatchKeyEvent", { type: "keyDown", ...event, text }); await send("Input.dispatchKeyEvent", { type: "keyUp", ...event }); },
     hold: async (key, times) => { const [, code, text] = KEYS[key]; const event = { key, code: key, windowsVirtualKeyCode: code }; for (let i = 0; i < times; i++) { await send("Input.dispatchKeyEvent", { type: "keyDown", ...event, text, autoRepeat: i > 0 }); await sleep(40); } await send("Input.dispatchKeyEvent", { type: "keyUp", ...event }); },
     picture: async () => (await send("Page.captureScreenshot")).data,
+    // Another tab of the same browser, behind this one.
+    another: async () => chromiumTab(await connect(`ws://127.0.0.1:${remote}/devtools/page/${(await send("Target.createTarget", { url: "about:blank", background: true })).targetId}`)),
   };
 }
 async function firefox() {
@@ -96,6 +100,9 @@ async function firefox() {
   // A new tab: the one Firefox starts with never gets the focus of the window, and there Enter presses nothing.
   const { context } = await send("browsingContext.create", { type: "tab" });
   await send("browsingContext.activate", { context });
+  return firefoxTab(send, context);
+}
+function firefoxTab(send, context) {
   const act = (type, id, actions, parameters) => send("input.performActions", { context, actions: [{ type, id, actions, ...(parameters ? { parameters } : {}) }] });
   const keys = (list) => act("key", "keyboard", list.flatMap((value) => [{ type: "keyDown", value }, { type: "keyUp", value }]));
   return {
@@ -115,6 +122,7 @@ async function firefox() {
     // A second keyDown of a key that is still down is a repeat.
     hold: (key, times) => act("key", "keyboard", [...Array.from({ length: times }, () => [{ type: "keyDown", value: KEYS[key][0] }, { type: "pause", duration: 40 }]).flat(), { type: "keyUp", value: KEYS[key][0] }]),
     picture: async () => (await send("browsingContext.captureScreenshot", { context })).data,
+    another: async () => firefoxTab(send, (await send("browsingContext.create", { type: "tab", background: true })).context),
   };
 }
 
@@ -129,7 +137,7 @@ const DATA = `
 try {
   psql(`CREATE DATABASE ${DB}`);
   const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DATA_DIR: join(tmp, "data"), HELVYX_LANG: "en", HELVYX_DATABASE_URL: `postgres://postgres:test@127.0.0.1:55432/${DB}` };
-  writeFileSync(env.HELVYX_CONFIG, `[server]\nbind = "127.0.0.1"\nport = ${port}\n`);
+  writeFileSync(env.HELVYX_CONFIG, `[server]\nbind = "127.0.0.1"\nport = ${port}\n[calendar]\ntimezone = "${process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone}"\n`);
   execFileSync(BIN, ["user", "add", "ux", "--password-stdin"], { env, input: `${PASSWORD}\n`, stdio: ["pipe", "ignore", "inherit"] });
   psql(`\\c ${DB}\n${DATA}`);
   server = spawn(BIN, ["serve", "--port", String(port)], { env, stdio: "ignore" });
@@ -812,6 +820,176 @@ try {
       check(`${width} px: a new event with half an hour is refused`, /not complete/.test(await refusal()) && made === 0, [await refusal(), made]);
       await page.press("Escape");
       await closed();
+    }
+  });
+
+  // ---------- 7b. An event that changes in another tab while its panel is open ----------
+  await part("open", async () => {
+    const event = (id) => api(`/api/events/${id}`);
+    const field = (name) => `#eventDialog[open] [name="${name}"]`;
+    const values = (...names) => js(`${JSON.stringify(names)}.map((name) => document.querySelector("#eventDialog[open] form")?.elements[name].value)`);
+    const note = () => js(`document.querySelector("#eventDialog[open] #eventKept")?.textContent.trim() ?? ""`);
+    const isOpen = () => js(`Boolean(document.querySelector("#eventDialog[open]"))`);
+    const shows = async (id) => { await js(`HelvyxUI.openEventDialog(${id})`); await wait("the panel", `Boolean(document.querySelector("#eventDialog[open]"))`); await sleep(400); };
+    const gone = () => until(async () => !await isOpen(), 5000);
+    const other = await page.another();
+    await other.goto(`${BASE}/?view=calendar`);
+    if (!await until(() => other.js(`Boolean(window.HelvyxUI && document.querySelector("#pageView h1"))`))) throw new Error("no other tab");
+    // The same panel there, filled and saved.
+    const elsewhere = async (id, changes) => {
+      await other.js(`HelvyxUI.openEventDialog(${id})`);
+      if (!await until(() => other.js(`Boolean(document.querySelector("#eventDialog[open]"))`))) throw new Error("no panel in the other tab");
+      await other.js(`(() => { const form = document.querySelector("#eventDialog form"); for (const [name, value] of Object.entries(${JSON.stringify(changes)})) { form.elements[name].value = value; form.elements[name].dispatchEvent?.(new Event("input", { bubbles: true })); } form.requestSubmit(); })()`);
+      if (!await until(() => other.js(`!document.querySelector("#eventDialog[open]")`), 5000)) throw new Error("the other tab did not save");
+    };
+    // No news reaches this tab: only Save can find the change.
+    const deaf = (id) => js(`(() => { const real = window.fetch; let sent = false; window.fetch = (url, options) => { if (options?.method === "PATCH") sent = true; else if (!sent && String(url).endsWith("/api/events/${id}")) return new Promise(() => {}); return real(url, options); }; })()`);
+    // The news of a change is asked for, and its answer comes back only once Save is on its way.
+    const crossing = (id) => js(`(() => { const real = window.fetch; let send; const sent = new Promise((done) => { send = done; }); window.fetch = async (url, options) => { if (options?.method === "PATCH") { send(); await new Promise((done) => setTimeout(done, 300)); return real(url, options); } const answer = await real(url, options); if (String(url).endsWith("/api/events/${id}")) { window.newsHeld = true; await sent; } return answer; }; })()`);
+    for (const [width, height] of [[390, 844], [1280, 800]]) {
+      const press = async (selector) => { await js(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: "center" })`); await (width < 768 ? tap : click)(selector); };
+      const save = () => press('#eventDialog[open] [type="submit"]');
+      const title = async (more) => { await press(field("title")); await page.press("End"); await page.type(more); };
+      const make = async () => (await api("/api/events", "POST", { title: "Meeting", start_at: "2031-03-10T10:00:00Z", end_at: "2031-03-10T11:00:00Z", location: "Room 1" })).id;
+      await open(width, height, "calendar");
+
+      // The news arrives: the title was typed here too, the rest was not touched.
+      let id = await make();
+      await shows(id);
+      await title(" x");
+      await elsewhere(id, { title: "Theirs <b>", location: "Room 2", end_date: "2031-03-12", rrule: "FREQ=WEEKLY", note: "Bring it" });
+      const arrived = await until(async () => /Changed elsewhere/.test(await note()), 5000);
+      let seen = await values("title", "location", "end_date", "rrule", "note");
+      let said = await note();
+      check(`${width} px: the change of another tab arrives in the open panel`, arrived && seen.join() === "Meeting x,Room 2,2031-03-12,FREQ=WEEKLY,Bring it", [seen, said]);
+      check(`${width} px: and the panel says both`, said.includes("Changed elsewhere in the meantime: Title “Theirs <b>”. “Save” puts your version back.") && said.includes("Place “Room 2”") && !/unsaved changes are back/.test(said), said);
+      await shot(`event-open-${width}`);
+      await js(`document.querySelector("#eventDialog .sheet-body").scrollTo(0, 0)`);
+      await sleep(200);
+      await save();
+      await gone();
+      let stored = await event(id);
+      check(`${width} px: one Save, once it was read: this title, and the rest of the other tab`, !await isOpen() && [stored.title, stored.location, stored.rrule, stored.note].join() === "Meeting x,Room 2,FREQ=WEEKLY,Bring it" && stored.end_at.startsWith("2031-03-12"), stored);
+      await api(`/api/events/${id}`, "DELETE");
+
+      // It arrives above what is on screen: Save shows it first.
+      id = await make();
+      await shows(id);
+      await title(" x");
+      await press(field("description"));
+      await js(`(() => { const body = document.querySelector("#eventDialog .sheet-body"); body.scrollTo(0, body.scrollHeight); })()`);
+      await elsewhere(id, { title: "Theirs" });
+      await until(async () => /Changed elsewhere/.test(await note()), 5000);
+      await sleep(200);
+      await js(`document.querySelector("#eventDialog form").requestSubmit()`);
+      await sleep(600);
+      const visible = () => js(`(() => { const box = document.querySelector("#eventDialog[open] #eventKept"); if (!box) return false; const r = box.getBoundingClientRect(); return box.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()`);
+      check(`${width} px: a change that was out of sight is shown before Save writes over it`, await visible() && (await event(id)).title === "Theirs", [await note(), (await event(id)).title]);
+      if (await isOpen()) await save();
+      await gone();
+      check(`${width} px: the second Save writes it`, (await event(id)).title === "Meeting x", (await event(id)).title);
+      await api(`/api/events/${id}`, "DELETE");
+
+      // Save finds the change by itself.
+      id = await make();
+      await shows(id);
+      await deaf(id);
+      await title(" x");
+      await elsewhere(id, { title: "Theirs", location: "Room 2" });
+      await save();
+      await sleep(800);
+      said = await note();
+      seen = await values("title", "location");
+      stored = await event(id);
+      check(`${width} px: Save finds a change that nobody announced, and writes nothing`, stored.title === "Theirs" && seen.join() === "Meeting x,Room 2" && said.includes("Title “Theirs”") && await visible(), [stored.title, seen, said]);
+      if (await isOpen()) await save();
+      await gone();
+      stored = await event(id);
+      check(`${width} px: Save again puts this version back`, [stored.title, stored.location].join() === "Meeting x,Room 2", stored);
+      await api(`/api/events/${id}`, "DELETE");
+
+      // Nothing in common: one Save, and both changes are there.
+      await open(width, height, "calendar");
+      id = await make();
+      await shows(id);
+      await deaf(id);
+      await title(" x");
+      await elsewhere(id, { location: "Room 2" });
+      await save();
+      await gone();
+      stored = await event(id);
+      check(`${width} px: two changes with nothing in common are both saved, with one Save`, !await isOpen() && [stored.title, stored.location].join() === "Meeting x,Room 2", stored);
+      await api(`/api/events/${id}`, "DELETE");
+
+      // The same, when the news is read while Save is on its way.
+      await open(width, height, "calendar");
+      id = await make();
+      await shows(id);
+      await crossing(id);
+      await title(" x");
+      await elsewhere(id, { location: "Room 2" });
+      await until(() => js("Boolean(window.newsHeld)"), 5000);
+      await save();
+      await gone();
+      stored = await event(id);
+      check(`${width} px: news read during a Save does not refuse it`, !await isOpen() && [stored.title, stored.location].join() === "Meeting x,Room 2", [stored.title, stored.location, await js(`document.querySelector("#eventDialog[open] .form-error")?.textContent`)]);
+      await api(`/api/events/${id}`, "DELETE");
+
+      // A long text changes again elsewhere, after the letters that the message shows.
+      await open(width, height, "calendar");
+      id = await make();
+      await shows(id);
+      const long = "a".repeat(130);
+      await press(field("description"));
+      await page.type("Mine");
+      await elsewhere(id, { description: `${long}1` });
+      await until(async () => /Changed elsewhere/.test(await note()), 5000);
+      await js(`document.querySelector("#eventDialog .sheet-body").scrollTo(0, 0)`);
+      await sleep(300);
+      await js(`(() => { const body = document.querySelector("#eventDialog .sheet-body"); body.scrollTo(0, body.scrollHeight); window.firstNote = document.querySelector("#eventKept"); })()`);
+      await sleep(300);
+      await elsewhere(id, { description: `${long}2` });
+      await until(() => js(`document.querySelector("#eventKept") !== window.firstNote`), 5000);
+      await sleep(300);
+      await js(`document.querySelector("#eventDialog form").requestSubmit()`);
+      await sleep(600);
+      check(`${width} px: a second change of a long text is shown before Save writes over it`, await visible() && (await event(id)).description === `${long}2`, (await event(id)).description);
+      if (await isOpen()) await save();
+      await gone();
+      check(`${width} px: and then Save writes it`, (await event(id)).description === "Mine", (await event(id)).description);
+      await api(`/api/events/${id}`, "DELETE");
+
+      // An hour half typed here stays, and closing the panel keeps it apart from the other one.
+      await open(width, height, "calendar");
+      id = await make();
+      await shows(id);
+      const before = await values("start", "end");
+      await js(`document.querySelector(${JSON.stringify(field("start"))}).scrollIntoView({ block: "center" })`);
+      const [, y] = await place(field("start"));
+      await page.click(await js(`document.querySelector(${JSON.stringify(field("start"))}).getBoundingClientRect().left`) + 20, y);
+      await page.press("Backspace");
+      await elsewhere(id, { end: "23:15", location: "Room 2" });
+      await until(async () => /Changed elsewhere/.test(await note()), 5000);
+      seen = await values("start", "end", "location");
+      check(`${width} px: an hour being typed is left alone`, seen.join() === `,${before[1]},Room 2` && /in the meantime: When “.*(11|23):15/.test(await note()), [seen, await note()]);
+      await page.press("Escape");
+      await gone();
+      await sleep(400);
+      await api(`/api/events/${id}`, "DELETE");
+
+      // Nothing typed here: the panel follows, and keeps nothing once closed.
+      id = await make();
+      await shows(id);
+      await elsewhere(id, { title: "Theirs" });
+      const followed = await until(async () => (await values("title"))[0] === "Theirs", 5000);
+      await page.press("Escape");
+      await gone();
+      await sleep(400);
+      await shows(id);
+      check(`${width} px: an untouched panel follows the other tab, and keeps nothing`, followed && await note() === "" && (await values("title"))[0] === "Theirs", [followed, await note()]);
+      await page.press("Escape");
+      await gone();
+      await api(`/api/events/${id}`, "DELETE");
     }
   });
 

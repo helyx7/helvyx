@@ -261,3 +261,40 @@ async fn the_buttons_of_an_event_push_work_once_without_login() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+/// A page that read an old version changes nothing; of two saves at once from the same version, one is refused.
+#[tokio::test]
+async fn an_old_version_is_refused() {
+    let temp = TestDir::new();
+    let (_state, app, cookie) = setup(&temp).await;
+    let event = json!({"title": "Réunion", "start_at": "2031-03-10T10:00:00Z"});
+    let (_, made) = call(&app, &cookie, "POST", "/api/events", Some(event)).await;
+    let uri = format!("/api/events/{}", made["id"]);
+    let version = async || {
+        let (_, event) = call(&app, &cookie, "GET", &uri, None).await;
+        event["version"].as_str().unwrap().to_string()
+    };
+    let patch = async |body: Value| call(&app, &cookie, "PATCH", &uri, Some(body)).await.0;
+
+    let first = version().await;
+    assert_eq!(first, version().await, "reading changes nothing");
+    assert_eq!(
+        patch(json!({"title": "A", "base_version": first})).await,
+        StatusCode::OK
+    );
+    let old = json!({"title": "B", "base_version": first});
+    assert_eq!(patch(old).await, StatusCode::CONFLICT);
+    let (_, event) = call(&app, &cookie, "GET", &uri, None).await;
+    assert_eq!(event["title"], "A");
+    // Without a version (the other clients of the API), as before.
+    assert_eq!(patch(json!({"title": "C"})).await, StatusCode::OK);
+
+    for _ in 0..10 {
+        let base = version().await;
+        let save = |place: &str| patch(json!({"location": place, "base_version": base}));
+        let (one, two) = tokio::join!(save("1"), save("2"));
+        let mut both = [one, two];
+        both.sort();
+        assert_eq!(both, [StatusCode::OK, StatusCode::CONFLICT]);
+    }
+}
