@@ -16,6 +16,7 @@ métier sont dans [`docs/domain/`](docs/domain/).
 | événements, agenda, RRULE, flux ICS exporté | [`docs/domain/events.md`](docs/domain/events.md) |
 | corbeille, archives, suppression, délais de nettoyage | [`docs/domain/trash.md`](docs/domain/trash.md) |
 | synchro, dédup, flux ICS importé, dossiers locaux | [`docs/domain/sync.md`](docs/domain/sync.md) |
+| statistiques : chiffres, périodes | [`docs/domain/statistics.md`](docs/domain/statistics.md) |
 | nouvelle source | [`docs/guides/ADDING-A-SOURCE.md`](docs/guides/ADDING-A-SOURCE.md) |
 | crates, schéma, routes API, sécurité | [`docs/comprendre/ARCHITECTURE.md`](docs/comprendre/ARCHITECTURE.md) |
 | notifications | [`ARCHITECTURE.md`, « Notifications »](docs/comprendre/ARCHITECTURE.md#notifications), puis [`NTFY.md`](docs/exploitation/NTFY.md) |

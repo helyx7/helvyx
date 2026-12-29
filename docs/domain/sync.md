@@ -24,8 +24,8 @@ Helvyx garde ceux qui sont à la corbeille, archivés, masqués, annotés, ou li
 tâche, à une note ou à un document. Un flux vide, inchangé (304) ou avec un bloc illisible sans UID ne retire
 rien. Un bloc illisible dont l'UID est connu protège seulement son propre événement.
 
-Si une échéance disparaît de l'élément source, sa tâche perd la sienne si tu n'as pas changé la
-date, quel que soit son statut. Une tâche `late` redevient alors `open`.
+Une échéance qui disparaît de l'élément source est un changement de date comme un autre :
+[tasks.md](tasks.md#tâche-qui-suit-sa-source).
 
 Retirer une source de Helvyx efface ses éléments, événements, documents et toutes les tâches liées
 à ces éléments, même créées à la main depuis la Boîte de réception (« Inbox » en anglais). Cela ne passe pas par la corbeille (« Trash »).
@@ -65,8 +65,8 @@ Helvyx lit le dossier choisi et jusqu'à cinq niveaux de sous-dossiers. Il ignor
 cachés (nom commençant par un point) à l'intérieur du dossier choisi, qui peut lui-même se trouver sous un
 dossier caché, et n'importe pas un fichier de plus de 50 Mo.
 
-Les notes Markdown donnent des tâches : lignes d'un tableau sous un titre « Échéances », et cases
-avec `📅 AAAA-MM-JJ` ou `@due(AAAA-MM-JJ)`. Les échéances de plus de 7 jours sont ignorées.
+Les notes Markdown donnent des tâches : lignes d'un tableau sous un titre « Échéances », cases
+avec `📅 AAAA-MM-JJ`, `[due:: AAAA-MM-JJ]` ou `@due(AAAA-MM-JJ)`, et la note elle-même si ses propriétés ont `due`. Les échéances de plus de 7 jours sont ignorées.
 Corriger la date, la priorité ou le titre d'une ligne met à jour la même tâche, la date et la priorité ensemble aussi (#199).
 Pour la date et la priorité ensemble, il faut une seule tâche sans ligne et une seule ligne nouvelle, ouverte et datée, de même titre,
 mêmes étiquettes et mêmes autres champs dans la note, et aucune autre tâche de ce texte ne doit avoir changé de ligne ; sinon la ligne donne une nouvelle tâche. Deux lignes de même titre à des dates

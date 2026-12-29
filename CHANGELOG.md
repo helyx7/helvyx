@@ -3,6 +3,17 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.8.3] - 2026-12-29
+
+**Version**: +0.0.0.1, a repair of reminders, and the rules of tasks in one place.
+
+Nothing to do before you update.
+
+- A reminder whose send fails no longer comes back after you snoozed, cancelled, moved or finished the task, or removed the reminders of the event (#198).
+- **Inside**: the rules of a task action live in one module without web or database code (#84). 109 rules of the documents were compared with the code, 13 corrected (#83).
+
+**Coming soon**: faster filters by label.
+
 ## [0.5.8.2] - 2026-12-29
 
 **Version**: +0.0.0.1, repairs of tasks from notes.

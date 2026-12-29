@@ -1409,25 +1409,42 @@ pub async fn dispatch_notifications(
             Err(e) => {
                 tracing::warn!("notification {} failed: {e}", row.id);
                 let attempts = row.attempts + 1;
-                if attempts < MAX_ATTEMPTS {
+                // Still `sending`: the user has not stopped it meanwhile (#198).
+                let kept = if attempts < MAX_ATTEMPTS {
                     let retry = Utc::now() + Duration::minutes(10 * attempts);
                     sqlx::query(
                         "UPDATE notifications SET status = 'pending', scheduled_at = $1, error = $2
-                         WHERE id = $3",
+                         WHERE id = $3 AND status = 'sending'",
                     )
                     .bind(retry)
                     .bind(e.to_string())
                     .bind(row.id)
                     .execute(pool)
-                    .await?;
+                    .await?
                 } else {
                     sqlx::query(
-                        "UPDATE notifications SET status = 'failed', error = $1 WHERE id = $2",
+                        "UPDATE notifications SET status = 'failed', error = $1
+                         WHERE id = $2 AND status = 'sending'",
+                    )
+                    .bind(e.to_string())
+                    .bind(row.id)
+                    .execute(pool)
+                    .await?
+                };
+                if kept.rows_affected() == 0 {
+                    // Stopped meanwhile, and nobody got it. By a snooze: over, its key stays.
+                    sqlx::query(
+                        "UPDATE notifications SET error = $1 WHERE id = $2 AND status = 'skipped'",
                     )
                     .bind(e.to_string())
                     .bind(row.id)
                     .execute(pool)
                     .await?;
+                    // By any other change: the next cycle decides again.
+                    sqlx::query("DELETE FROM notifications WHERE id = $1 AND status = 'failed'")
+                        .bind(row.id)
+                        .execute(pool)
+                        .await?;
                 }
                 failed += 1;
             }
@@ -1838,24 +1855,66 @@ pub async fn ignore_event_occurrence(
     .bind(occurrence)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
-        "DELETE FROM notifications
-         WHERE status = 'pending' AND event_id = $1 AND occurrence_start = $2",
+    drop_unsent(
+        &mut *tx,
+        &format!("event:{event_id}:{}:", occurrence.to_rfc3339()),
     )
-    .bind(event_id)
-    .bind(occurrence)
-    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Drop pending reminders of an event (edited, moved by its source, hidden or deleted).
+/// Drop the reminders of an event that are not out yet (edited, moved by its source, hidden or deleted).
 pub async fn cancel_event_reminders(db: impl sqlx::PgExecutor<'_>, event_id: i64) -> Result<()> {
-    sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE $1")
-        .bind(format!("event:{event_id}:%"))
-        .execute(db)
-        .await?;
+    Ok(drop_unsent(db, &format!("event:{event_id}:")).await?)
+}
+
+/// Something changed: drops every push not out yet whose key starts with `prefix` (a LIKE pattern), and frees its key, so the
+/// next cycle writes again what is still wanted. One being sent only becomes `failed` for now: its key must
+/// stay if it arrives, and [`dispatch_notifications`] deletes it if it does not (#198).
+pub async fn drop_unsent(db: impl sqlx::PgExecutor<'_>, prefix: &str) -> sqlx::Result<()> {
+    // Locked first, in one statement: the dispatcher may take a push or give it back meanwhile.
+    // One silenced by a snooze is dropped too; without an error, its send has not ended.
+    sqlx::query(
+        "WITH unsent AS MATERIALIZED (
+             SELECT id, status = 'sending' OR (status = 'skipped' AND error IS NULL) AS under_way
+             FROM notifications
+             WHERE dedupe_key LIKE $1
+               AND (status IN ('pending', 'sending') OR (status = 'skipped' AND attempts > 0))
+             ORDER BY id FOR UPDATE),
+         dropped AS (
+             DELETE FROM notifications n USING unsent u WHERE n.id = u.id AND NOT u.under_way)
+         UPDATE notifications n SET status = 'failed', error = $2
+         FROM unsent u WHERE n.id = u.id AND u.under_way",
+    )
+    .bind(format!("{prefix}%"))
+    .bind(tr(
+        "the task or the event has changed",
+        "la tâche ou l'événement a changé",
+    ))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// A snooze or a cancel: every push already tried, or being sent, is over. It becomes `skipped` and keeps its
+/// key, so no cycle writes it again. One never tried is deleted: an automatic one comes back.
+pub async fn silence_unsent(db: impl sqlx::PgExecutor<'_>, prefix: &str) -> sqlx::Result<()> {
+    // Locked first, as above. No error yet on the one being sent: its send will write it.
+    sqlx::query(
+        "WITH unsent AS MATERIALIZED (
+             SELECT id, status, attempts FROM notifications
+             WHERE dedupe_key LIKE $1 AND status IN ('pending', 'sending') ORDER BY id FOR UPDATE),
+         dropped AS (
+             DELETE FROM notifications n USING unsent u
+             WHERE n.id = u.id AND u.status = 'pending' AND u.attempts = 0)
+         UPDATE notifications n SET status = 'skipped',
+             error = CASE WHEN u.status = 'pending' THEN n.error END
+         FROM unsent u WHERE n.id = u.id AND (u.status = 'sending' OR u.attempts > 0)",
+    )
+    .bind(format!("{prefix}%"))
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -2404,6 +2463,35 @@ mod tests {
         .fetch_all(pool)
         .await
         .unwrap()
+    }
+
+    /// A snooze has ended the push of the day, whose key says the day only. The source then moves the date
+    /// within that day: the new hour is announced, once.
+    #[tokio::test]
+    async fn a_date_moved_by_the_source_is_announced_after_a_snooze() {
+        let (url, seen) = fake_ntfy(vec!["500 Internal Server Error", "200 OK", "200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        let (engine, source) = engine(&pool, &notifier).await;
+        let day = notifier.local_now().date_naive() + Duration::days(3);
+        let due = |hour| Some(day.and_hms_opt(hour, 0, 0).unwrap().and_utc());
+        let (_, mut task) = synced(Utc::now());
+        task.due_at = due(12);
+        engine.upsert(&source, task.clone()).await.unwrap();
+        run_cycle(&pool, &notifier, BASE).await.unwrap();
+        silence_unsent(&pool, "task:").await.unwrap();
+        run_cycle(&pool, &notifier, BASE).await.unwrap();
+        assert_eq!(received(&seen, "task=").len(), 1, "ended by the snooze");
+
+        task.due_at = due(13);
+        engine.upsert(&source, task).await.unwrap();
+        for _ in 0..2 {
+            run_cycle(&pool, &notifier, BASE).await.unwrap();
+        }
+        let pushes = received(&seen, "task=");
+        assert_eq!(pushes.len(), 2, "{pushes:?}");
+        let hour = due(13).unwrap().with_timezone(&notifier.timezone());
+        let hour = hour.format("%H:%M").to_string();
+        assert!(pushes[1].contains(&hour), "{pushes:?}");
     }
 
     /// The sync changes one thing a push shows, while that push waits (quiet hours, or a send that failed):

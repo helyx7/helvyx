@@ -44,8 +44,8 @@ La synchro n'écrit jamais `trashed_at`, `decided_at`, `archived` ni `purged` (c
 événement : [events.md](events.md#manuel-ou-synchronisé)). Sur un élément de la Boîte de réception,
 elle écrit `decided_at` dans trois cas :
 
-- tu avais changé la date d'échéance, la source change la sienne, et les deux diffèrent : l'élément
-  revient en `new`, sans `decided_at` ;
+- la source change une date d'échéance que tu avais changée ([tasks.md](tasks.md#tâche-qui-suit-sa-source)) :
+  l'élément revient en `new`, sans `decided_at` ;
 - la ligne d'une tâche active disparaît d'une note : l'élément revient en `new`, sans `decided_at` ;
 - un ticket GitHub ou GitLab sans date est fermé : l'élément, s'il est `new` ou `read`, est archivé.
 
@@ -82,10 +82,10 @@ qui existent déjà.
 Le planificateur applique ces règles toutes les 5 minutes. Valeurs réglables dans Réglages ou
 par `PUT /api/defaults` ; `[cleanup]` de `config.toml` donne les valeurs de départ.
 
-| Clé | Défaut (jours) | Effet |
-|---|---|---|
-| `trash_days` | 30 | efface pour de bon le contenu de la corbeille |
-| `past_event_days` | 2 | archive les événements passés sans décision |
-| `read_item_days` | 7 | archive les éléments lus de la Boîte de réception |
-| `done_task_days` | 1 | une tâche terminée quitte les listes |
-| `retired_task_days` | 3 | une tâche retirée quitte les listes |
+| Clé | Défaut (jours) | Limites | Effet |
+|---|---|---|---|
+| `trash_days` | 30 | 1 à 365 | efface pour de bon le contenu de la corbeille |
+| `past_event_days` | 2 | 1 à 30 | archive les événements passés sans décision |
+| `read_item_days` | 7 | 1 à 365 | archive les éléments lus de la Boîte de réception |
+| `done_task_days` | 1 | 1 à 30 | une tâche terminée quitte les listes |
+| `retired_task_days` | 3 | 1 à 30 | une tâche retirée quitte les listes |

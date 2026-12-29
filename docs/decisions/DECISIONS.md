@@ -656,3 +656,36 @@ sqlx 0.9 takes only fixed text or `AssertSqlSafe(...)`. The rules here:
 **Consequence**: `rust-toolchain.toml` names the version of Rust instead of `stable`. A server that builds Helvyx with rustup
 fetches it by itself at the next update (tried with rustup 1.29; only 1.28.0 does not). Without rustup, Rust must be 1.94 or
 later.
+
+## ADR-027 — Only tasks get a module of rules, not events or reminders
+
+**Date:** 2026-12-29. **Status:** accepted.
+
+**Context** (#84): the rules of a task action were mixed with SQL in an HTTP handler. They now live in
+`crates/core/src/task.rs`, which needs neither axum nor sqlx, and the SQL in `crates/server/src/tasks.rs`. Do events and
+reminders follow the same path?
+
+**Measured**, before and after:
+
+| | Before | After |
+|---|---|---|
+| Lines of the task action handler | 137 | 20 |
+| Files to open for the rule of an action | 2 (`task.rs`, `lib.rs`), 3 for `complete` | 1 (`task.rs`) |
+| Files to open for the rule and what it saves | 2, 3 for `complete` | 2 (`task.rs`, `tasks.rs`) |
+
+What becomes of the pushes of the task is one more file, `crates/ingest/src/reminders.rs`, before and after.
+
+**Decision**: no. Events and reminders stay where they are.
+
+- **Events** have no status that goes from one value to another, only independent marks (`hidden`, `archived`,
+  `trashed_at`, `decided_at`). A decision on a past event is two files to open: `crates/core/src/trash.rs` says which events
+  wait (`PAST_EVENT_FILTER`) and archives them after some days, `crates/server/src/events.rs` saves the choice of the user.
+  Each rule is still written once. The hard part, the dates of a series, is already without SQL in
+  `crates/core/src/recurrence.rs`. A module would only move conditions that are SQL.
+- **Reminders** are decided in `crates/ingest/src/reminders.rs`. When one may go out is already said by functions without
+  SQL (`reminder_windows`, `reminder_due`). The rest is about rows changed by two programs at once: the rule is the SQL
+  statement, and to separate them would hide it. They are not one file: `crates/ingest/src/lib.rs` calls the same
+  function to drop waiting pushes, and `crates/core/src/trash.rs` has a statement of its own, as `core` cannot call
+  `ingest`.
+
+**Look again** when one rule of an event is written in two files, or when events get a real status.

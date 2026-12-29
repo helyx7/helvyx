@@ -1,8 +1,11 @@
 use crate::stamp::Stamp;
-use crate::task::TaskStatus;
+use crate::task::{TaskState, TaskStatus};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::FromRow;
+use sqlx::encode::IsNull;
+use sqlx::error::BoxDynError;
+use sqlx::postgres::{PgArgumentBuffer, PgTypeInfo, PgValueRef};
+use sqlx::{Decode, Encode, FromRow, Postgres, Type};
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct User {
@@ -234,6 +237,58 @@ pub struct Task {
     pub start_date: Option<chrono::NaiveDate>,
 }
 
+impl Task {
+    pub fn state(&self) -> TaskState {
+        TaskState::new(self.status, self.trashed_at.clone(), self.due_at.clone())
+    }
+}
+
+impl TaskState {
+    /// From the columns of a `tasks` row.
+    pub fn new(status: TaskStatus, trashed_at: Option<Stamp>, due_at: Option<Stamp>) -> Self {
+        Self {
+            status,
+            trashed_at: trashed_at.map(Into::into),
+            due_at: due_at.map(Into::into),
+        }
+    }
+}
+
+/// `tasks.status` is a `text` column.
+impl Type<Postgres> for TaskStatus {
+    fn type_info() -> PgTypeInfo {
+        <str as Type<Postgres>>::type_info()
+    }
+
+    fn compatible(ty: &PgTypeInfo) -> bool {
+        <str as Type<Postgres>>::compatible(ty)
+    }
+}
+
+impl Encode<'_, Postgres> for TaskStatus {
+    fn encode_by_ref(&self, buf: &mut PgArgumentBuffer) -> Result<IsNull, BoxDynError> {
+        let word = match self {
+            Self::Open => "open",
+            Self::Late => "late",
+            Self::Done => "done",
+            Self::Dismissed => "dismissed",
+        };
+        <&str as Encode<Postgres>>::encode(word, buf)
+    }
+}
+
+impl<'r> Decode<'r, Postgres> for TaskStatus {
+    fn decode(value: PgValueRef<'r>) -> Result<Self, BoxDynError> {
+        match <&str as Decode<Postgres>>::decode(value)? {
+            "open" => Ok(Self::Open),
+            "late" => Ok(Self::Late),
+            "done" => Ok(Self::Done),
+            "dismissed" => Ok(Self::Dismissed),
+            other => Err(format!("invalid value {other:?} for enum TaskStatus").into()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct Notification {
     pub id: i64,
@@ -314,4 +369,34 @@ pub struct CountRow {
 pub struct DayRow {
     pub day: String,
     pub count: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use TaskStatus::{Dismissed, Done, Late, Open};
+
+    #[tokio::test]
+    async fn json_and_sql_values_are_the_ones_already_stored() {
+        let pool = crate::testdb::pool().await;
+        for (status, text) in [
+            (Open, "open"),
+            (Late, "late"),
+            (Done, "done"),
+            (Dismissed, "dismissed"),
+        ] {
+            assert_eq!(serde_json::to_value(status).unwrap(), text);
+            assert_eq!(
+                serde_json::from_value::<TaskStatus>(text.into()).unwrap(),
+                status
+            );
+            let (stored, read): (String, TaskStatus) = sqlx::query_as("SELECT $1, $2")
+                .bind(status)
+                .bind(text)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!((stored.as_str(), read), (text, status));
+        }
+    }
 }

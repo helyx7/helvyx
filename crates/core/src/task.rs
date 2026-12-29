@@ -1,19 +1,16 @@
-//! Task rules: which action is allowed from which status and where it leads, plus the
-//! times offered by « Me le rappeler » and « Reporter d'un jour ». No query and no HTTP.
+//! Task rules: which action is allowed from which status and where it leads, what a request
+//! changes ([`decide`]), plus the times offered by « Me le rappeler » and « Reporter d'un jour ». No query and no HTTP.
 //! Diagram and invariants: `docs/domain/tasks.md`.
 
 use crate::lang::tr;
-use crate::models::Task;
 use crate::recurrence::to_utc;
-use crate::stamp::Stamp;
-use chrono::{DateTime, Datelike, Duration, NaiveDate, Timelike, Utc, Weekday};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, SubsecRound, Timelike, Utc, Weekday};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
 /// `tasks.status`. The trash is not a status: see [`TaskState::trashed_at`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum TaskStatus {
     Open,
     /// Kept overdue on purpose.
@@ -58,6 +55,13 @@ pub enum TaskRefusal {
     Trashed,
     Inactive,
     NotOverdue,
+    UnknownAction,
+    NoDueDate,
+    DueDatePast,
+    NoReminder,
+    ReminderPast,
+    UnknownSnooze,
+    InvalidDate,
 }
 
 impl std::fmt::Display for TaskRefusal {
@@ -75,28 +79,32 @@ impl std::fmt::Display for TaskRefusal {
                 "this task is not overdue yet",
                 "cette tâche n'est pas encore en retard",
             ),
+            Self::UnknownAction => tr("invalid task action", "action de tâche invalide"),
+            Self::NoDueDate => tr("choose a new due date", "choisis une nouvelle échéance"),
+            Self::DueDatePast => tr(
+                "the new due date must be in the future",
+                "la nouvelle échéance doit être dans le futur",
+            ),
+            Self::NoReminder => tr("choose when to be reminded", "choisis quand te le rappeler"),
+            Self::ReminderPast => tr(
+                "the reminder must be in the future",
+                "le rappel doit être dans le futur",
+            ),
+            Self::UnknownSnooze => tr(
+                "invalid reminder time (1h, evening, tomorrow, monday)",
+                "report invalide (1h, evening, tomorrow, monday)",
+            ),
+            Self::InvalidDate => tr(
+                "invalid date: use an ISO date with timezone",
+                "date invalide : utilise une date ISO avec fuseau",
+            ),
         })
     }
 }
 
 impl std::error::Error for TaskRefusal {}
 
-impl Task {
-    pub fn state(&self) -> TaskState {
-        TaskState::new(self.status, self.trashed_at.clone(), self.due_at.clone())
-    }
-}
-
 impl TaskState {
-    /// From the columns of a `tasks` row.
-    pub fn new(status: TaskStatus, trashed_at: Option<Stamp>, due_at: Option<Stamp>) -> Self {
-        Self {
-            status,
-            trashed_at: trashed_at.map(Into::into),
-            due_at: due_at.map(Into::into),
-        }
-    }
-
     pub fn require_not_trashed(&self) -> Result<(), TaskRefusal> {
         if self.trashed_at.is_some() {
             return Err(TaskRefusal::Trashed);
@@ -182,6 +190,98 @@ pub fn transition(
     }
 }
 
+/// What the user asks of a task: the body of `POST /api/tasks/{id}/action`.
+#[derive(Deserialize)]
+pub struct TaskActionRequest {
+    action: String,
+    due_at: Option<String>,
+    /// For `snooze`: an exact time to be reminded at...
+    remind_at: Option<String>,
+    /// ...or a preset: 1h | evening | tomorrow | monday.
+    #[serde(default)]
+    preset: Option<String>,
+}
+
+/// What an accepted [`TaskActionRequest`] changes, with the new status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskChange {
+    /// Already so.
+    Nothing,
+    Complete,
+    KeepOverdue(TaskStatus),
+    /// The new due date.
+    Reschedule(TaskStatus, DateTime<Utc>),
+    Dismiss(TaskStatus),
+    /// When to remind. The original due date is kept, the task leaves the
+    /// active lists until then.
+    Snooze(TaskStatus, DateTime<Utc>),
+    CancelReminder,
+    Reopen(TaskStatus),
+}
+
+/// What `req` changes, or why it is refused. The state is checked before the rest of the request.
+pub fn decide(
+    state: &TaskState,
+    req: &TaskActionRequest,
+    now: DateTime<Utc>,
+    tz: Tz,
+) -> Result<TaskChange, TaskRefusal> {
+    let next_status = |action| transition(state, action, now);
+    let unless_same = |status, change| {
+        if status == state.status {
+            TaskChange::Nothing
+        } else {
+            change
+        }
+    };
+    Ok(match req.action.as_str() {
+        "complete" => unless_same(next_status(TaskAction::Complete)?, TaskChange::Complete),
+        "keep_overdue" => {
+            let status = next_status(TaskAction::KeepOverdue)?;
+            unless_same(status, TaskChange::KeepOverdue(status))
+        }
+        "reschedule" => {
+            let status = next_status(TaskAction::Reschedule)?;
+            let due_at = parse_time(req.due_at.as_deref().ok_or(TaskRefusal::NoDueDate)?)?;
+            if due_at <= now {
+                return Err(TaskRefusal::DueDatePast);
+            }
+            TaskChange::Reschedule(status, due_at)
+        }
+        "dismiss" => {
+            let status = next_status(TaskAction::Dismiss)?;
+            unless_same(status, TaskChange::Dismiss(status))
+        }
+        "snooze" => {
+            let status = next_status(TaskAction::Snooze)?;
+            let remind = match (req.preset.as_deref(), req.remind_at.as_deref()) {
+                (Some(preset), _) => Snooze::parse(preset)?.target(now, tz),
+                (None, Some(raw)) => parse_time(raw)?,
+                (None, None) => return Err(TaskRefusal::NoReminder),
+            };
+            if remind <= now {
+                return Err(TaskRefusal::ReminderPast);
+            }
+            TaskChange::Snooze(status, remind)
+        }
+        "cancel_reminder" => {
+            next_status(TaskAction::CancelReminder)?;
+            TaskChange::CancelReminder
+        }
+        "reopen" => {
+            let status = next_status(TaskAction::Reopen)?;
+            unless_same(status, TaskChange::Reopen(status))
+        }
+        _ => return Err(TaskRefusal::UnknownAction),
+    })
+}
+
+/// A time as the API takes it, to the second.
+pub fn parse_time(raw: &str) -> Result<DateTime<Utc>, TaskRefusal> {
+    let date = DateTime::parse_from_rfc3339(raw).map_err(|_| TaskRefusal::InvalidDate)?;
+    Ok(date.with_timezone(&Utc).trunc_subsecs(0))
+}
+
 /// Snooze presets shared by the API (`action: "snooze"`) and ntfy buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Snooze {
@@ -196,13 +296,13 @@ pub enum Snooze {
 }
 
 impl Snooze {
-    pub fn parse(raw: &str) -> Result<Self, UnknownSnooze> {
+    pub fn parse(raw: &str) -> Result<Self, TaskRefusal> {
         match raw {
             "1h" => Ok(Self::Hour),
             "evening" => Ok(Self::Evening),
             "tomorrow" => Ok(Self::Tomorrow),
             "monday" => Ok(Self::Monday),
-            _ => Err(UnknownSnooze),
+            _ => Err(TaskRefusal::UnknownSnooze),
         }
     }
 
@@ -247,21 +347,6 @@ impl Snooze {
         }
     }
 }
-
-/// Preset outside [`Snooze`]; the text is shown to the user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UnknownSnooze;
-
-impl std::fmt::Display for UnknownSnooze {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(tr(
-            "invalid reminder time (1h, evening, tomorrow, monday)",
-            "report invalide (1h, evening, tomorrow, monday)",
-        ))
-    }
-}
-
-impl std::error::Error for UnknownSnooze {}
 
 /// Next due date for "Reporter d'un jour": one day later, keeping the time
 /// of day, and at least an hour ahead. The hour matters: the reminder key of
@@ -577,31 +662,58 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn json_and_sql_values_are_the_ones_already_stored() {
-        let pool = crate::testdb::pool().await;
-        for (status, text) in [
-            (Open, "open"),
-            (Late, "late"),
-            (Done, "done"),
-            (Dismissed, "dismissed"),
+    const TZ: Tz = chrono_tz::Europe::Zurich;
+
+    #[test]
+    fn a_request_is_decided_from_the_state_then_from_its_time() {
+        let ask = |status, action: &str, at: Option<&str>| {
+            let state = TaskState {
+                status,
+                trashed_at: None,
+                due_at: PAST.map(Into::into),
+            };
+            let req = TaskActionRequest {
+                action: action.into(),
+                due_at: at.map(Into::into),
+                remind_at: at.map(Into::into),
+                preset: None,
+            };
+            decide(&state, &req, now(), TZ)
+        };
+        let soon = now() + Duration::seconds(1);
+        for (status, action, at, expected) in [
+            (
+                Open,
+                "reschedule",
+                FUTURE,
+                Ok(TaskChange::Reschedule(Open, soon)),
+            ),
+            (Open, "snooze", FUTURE, Ok(TaskChange::Snooze(Late, soon))),
+            (Late, "keep_overdue", None, Ok(TaskChange::Nothing)),
+            (Late, "reopen", None, Ok(TaskChange::Nothing)),
+            // Right now is not in the future.
+            (
+                Open,
+                "reschedule",
+                Some("2026-12-18T12:00:00.9Z"),
+                Err(TaskRefusal::DueDatePast),
+            ),
+            (
+                Open,
+                "snooze",
+                Some("2026-12-18T12:00:00.9Z"),
+                Err(TaskRefusal::ReminderPast),
+            ),
+            (Done, "snooze", None, Err(Inactive)),
+            (Done, "supprimer", None, Err(TaskRefusal::UnknownAction)),
         ] {
-            assert_eq!(serde_json::to_value(status).unwrap(), text);
             assert_eq!(
-                serde_json::from_value::<TaskStatus>(text.into()).unwrap(),
-                status
+                ask(status, action, at),
+                expected,
+                "{action} from {status:?}"
             );
-            let (stored, read): (String, TaskStatus) = sqlx::query_as("SELECT $1, $2")
-                .bind(status)
-                .bind(text)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-            assert_eq!((stored.as_str(), read), (text, status));
         }
     }
-
-    const TZ: Tz = chrono_tz::Europe::Zurich;
 
     fn local(s: &str) -> DateTime<Utc> {
         to_utc(

@@ -169,8 +169,9 @@ Toutes les réponses d'erreur sont `{ "error": "message" }`, en anglais ou en fr
   `Click`, `Actions` ; supporte un token bearer et un serveur auto-hébergé.
 - **bureau** : `notify-send` (Linux) ; limites dans [NTFY.md](../exploitation/NTFY.md#6-pièges-connus).
 - **heures calmes** : fenêtre `HH:MM` (fuseau `calendar.timezone`) qui peut
-  traverser minuit ; **rien** ne part pendant la fenêtre, tout part à la fin.
-  Seul le test manuel passe outre.
+  traverser minuit ; ce qui est dû pendant la fenêtre part à la fin. Passent outre :
+  le test manuel et, si `tasks_pierce_quiet` est vrai (faux par défaut), les rappels
+  des tâches très importantes.
 
 Le worker (`helvyx_ingest::reminders::run_cycle`) tourne chaque minute dans
 `helvyx serve` :

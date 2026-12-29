@@ -1174,13 +1174,7 @@ impl Engine {
                     Utc::now(),
                 )
             {
-                sqlx::query(
-                    "DELETE FROM notifications
-                     WHERE status = 'pending' AND dedupe_key LIKE $1",
-                )
-                .bind(format!("task:{task_id}:%"))
-                .execute(&self.pool)
-                .await?;
+                reminders::drop_unsent(&self.pool, &format!("task:{task_id}:")).await?;
                 sqlx::query(
                     "UPDATE tasks SET status = $1,
                      done_at = CASE WHEN $1 = 'done' THEN now() END,
@@ -1262,14 +1256,9 @@ impl Engine {
         let state = TaskState::new(status, trashed_at, new_due.map(Into::into));
         // Done or dismissed: the date follows, the status does not move.
         let status = transition(&state, TaskAction::SourceDueChange, Utc::now()).unwrap_or(status);
-        // Not a « Me rappeler » already queued: `drop_outdated` gives it back to the task.
-        sqlx::query(
-            "DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE $1
-             AND dedupe_key NOT LIKE 'task:%:remind:%'",
-        )
-        .bind(format!("task:{task_id}:%"))
-        .execute(&mut *tx)
-        .await?;
+        // Only the keys that start with a date (`AAAA-`), not a « Me rappeler » already queued (`remind:`):
+        // `drop_outdated` gives that one back to the task.
+        reminders::drop_unsent(&mut *tx, &format!("task:{task_id}:____-")).await?;
         sqlx::query(
             // The title too, by the rule of `upsert`: a push never shows the new date with the old title.
             "UPDATE tasks SET due_at = $1, source_due_at = $2, due_all_day = $3, status = $4,

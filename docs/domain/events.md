@@ -45,8 +45,8 @@ Le début de l'événement est toujours la première date, et compte dans `COUNT
 - Une série synchronisée se répète dans le fuseau que nomme son calendrier (`events.rrule_tz` ; `UTC`
   pour un début en `…Z`). Vide : le fuseau de l'utilisateur, comme pour un événement créé dans Helvyx.
   L'affichage et les rappels restent dans le fuseau de l'utilisateur.
-- Une série mensuelle **saute** les mois sans ce jour, et `COUNT` ne les compte pas. Une tâche mensuelle, elle, prend le
-  dernier jour du mois.
+- Une série mensuelle **saute** les mois sans ce jour, et `COUNT` ne les compte pas. Une tâche mensuelle suit
+  [une autre règle](tasks.md#répétition).
 - `exdates` retire des occurrences. Une occurrence déplacée par la source est une ligne à part,
   d'UID `<UID>#<instant d'origine>` ; mettre la série à la corbeille, l'archiver ou la
   restaurer l'emporte aussi.
@@ -93,13 +93,13 @@ chevauche jamais, ni deux événements qui se touchent seulement.
   (07:00 par défaut). Dans la liste d'un événement, un nombre entier de jours part à la même heure ;
   une autre valeur compte avant minuit.
 - Si plusieurs rappels sont ouverts en même temps, seul le plus proche du début part.
-- `events_enabled = false` arrête tous les rappels d'événements, sans toucher à ceux des tâches, et retire
-  ceux qui attendent. `tasks_enabled` fait de même pour les tâches. Un « Rappeler 10 min » ou un
-  « Me rappeler » déjà demandé part quand même.
+- `events_enabled = false` arrête tous les rappels d'événements, sans toucher à ceux des [tâches](tasks.md#notifications-dune-tâche),
+  et retire ceux qui attendent. Un « Rappeler 10 min » déjà demandé part quand même.
 - Boutons ntfy : « Ouvrir », « Rappeler 10 min » (le même message, l'événement ne bouge pas) et
   « Ignorer » (plus de rappel pour cette occurrence, table `event_reminder_dismissals`).
 - Un événement masqué, archivé ou à la corbeille n'envoie rien. Un rappel bloqué jusqu'au début
-  de l'événement (journée entière : jusqu'à la fin du jour) est abandonné, jamais envoyé en retard.
+  de l'événement (journée entière : jusqu'à la fin du jour) est abandonné, jamais envoyé en retard. Deux exceptions : un rappel
+  à 0 minute part encore jusqu'à 10 minutes après le début, et un « Rappeler 10 min » jusqu'à 60 minutes après son heure.
 - Un événement changé pendant qu'un rappel attend : voir [tasks.md](tasks.md#notifications-dune-tâche).
 - Dans le résumé du matin (#145), un événement de plusieurs jours ou à cheval sur la nuit apparaît chaque jour qu'il recouvre (« jusqu'à <jour> Titre » pour une journée entière, fin exclusive ; « jusqu'à HH:MM Titre » avec heure).
 
@@ -113,8 +113,7 @@ Il entre dans « À décider » s'il est terminé et n'est ni répété (dates `
 ni archivé, ni à la corbeille, sans décision ni tâche liée. Choix possibles (`POST /api/events/{id}/decide`) : `task`
 crée une tâche manuelle liée, `archive` archive, `trash` met à la corbeille.
 
-Sans décision, il est archivé après `past_event_days` (2 jours par défaut, de 1 à 30, réglable dans
-Réglages ; voir [trash.md](trash.md#délais)). Sans paramètre `days`, `GET /api/events/past` et
+Sans décision, il est archivé après `past_event_days` ([délais](trash.md#délais)). Sans paramètre `days`, `GET /api/events/past` et
 `POST /api/events/past/decide-all` utilisent le plus grand entre 14 jours et `past_event_days`
 (60 au maximum ; un `days` explicite reste prioritaire jusqu'à 60).
 Filtre unique : `PAST_EVENT_FILTER` (`crates/core/src/trash.rs`).
