@@ -102,10 +102,11 @@
   // One that is on screen: the hours of a whole day, or the fields of the other type, do not count.
   const halfTyped = (form) => [...form.querySelectorAll(DAY_OR_HOUR)].some((field) => isHalf(field) && !field.closest("[hidden]"));
   // The last whole value of each date and hour: it stands for one that is left half typed. An empty one counts only once it was left so.
+  const keepWhole = (field) => { if (field.value && !isHalf(field)) field.dataset.whole = field.value; };
   function rememberWhole(form) {
-    for (const type of ["focusin", "input"]) form.addEventListener(type, ({ target }) => {
-      if (target.matches(DAY_OR_HOUR) && !isHalf(target) && (target.value || type === "focusin")) target.dataset.whole = target.value;
-    });
+    form.querySelectorAll(DAY_OR_HOUR).forEach(keepWhole);
+    form.addEventListener("input", ({ target }) => { if (target.matches(DAY_OR_HOUR)) keepWhole(target); });
+    form.addEventListener("focusin", ({ target }) => { if (target.matches(DAY_OR_HOUR) && !isHalf(target)) target.dataset.whole = target.value; });
   }
   // { part: text }
   function readParts(form) {
@@ -351,6 +352,7 @@
       form.querySelector("[data-empty]").hidden = false;
       form.querySelector("[data-empty]").onclick = () => {
         delete form.dataset.dirty;
+        dropped = true;
         dialog.close();
         openEditor({ ...asked, fresh: true });
       };
@@ -376,6 +378,7 @@
     };
     if (seed.typed) form.dataset.dirty = "1";
     let busy = false;
+    let dropped = false; // by "Abandonner mes changements" or the deletion
     let left = false; // closed since the last "Ajouter"
     const panel = { from, tied, reopen };
     const keep = () => {
@@ -389,8 +392,9 @@
     };
     dialog.addEventListener("close", () => {
       left = true;
+      if (form.contains(document.activeElement)) document.activeElement.blur(); // Firefox may still be in the field, and tells half a value only after it
       keep();
-      if (!creating && form.dataset.dirty && halfTyped(form) && !toastState?.action) toast(t("Date ou heure incomplète : elle n’est pas enregistrée.")); // never in the place of an "Annuler"
+      if (!creating && !dropped && halfTyped(form) && !toastState?.action) toast(t("Date ou heure incomplète : elle n’est pas enregistrée.")); // never in the place of an "Annuler"
     });
     const answered = () => {
       busy = false;
@@ -419,6 +423,7 @@
       try {
         await api(`/api/events/${event.id}`, { method: "DELETE" });
         delete form.dataset.dirty;
+        dropped = true;
         dialog.close();
         toast(t("Mis à la corbeille."), { label: t("Annuler|undo"), run: () => restoreTrashItem("event", event.id) });
         refresh({ quiet: true });
@@ -504,23 +509,33 @@
     const initial = { date: date.value, start: start.value };
     const picked = new Set(); // by hand: "day", "start", "end", "whole"
     let length = null; // minutes, once a duration is picked
+    // Being typed, or left half typed. Firefox tells half a value only when the field is left: until then it is just empty.
+    const unsure = (field) => isHalf(field) || (!field.value && document.activeElement === field);
     const paint = () => {
-      if (date.value && follows) last.value = shift(date.value, overnight());
-      last.min = date.value;
+      const waits = unsure(date) || document.activeElement === last || (!allDay.checked && (unsure(start) || unsure(end)));
+      if (date.value && follows && !waits) last.value = shift(date.value, overnight());
+      if (!isHalf(date) && last.min !== date.value) last.min = date.value; // written again, even the same, it empties a half-typed field in Chromium
+      [date, start, last, end].forEach(keepWhole); // also what this script has written
       for (const field of [start, end]) field.closest(".form-field").hidden = allDay.checked;
       form.querySelector("[data-hours]").hidden = allDay.checked;
-      const days = date.value && last.value ? gap() : 0;
+      const days = date.value && last.value && !isHalf(date) && !isHalf(last) ? gap() : 0;
       const text = days > 0 && !allDay.checked ? days === 1 ? t("Finit le lendemain, {0}.", [formatDay(noon(last.value))]) : t("Finit le {0}.", [formatDay(noon(last.value))]) : days > 0 ? `${plural(days + 1, "jour")}.` : "";
       const hint = form.querySelector("#eventEndDay");
       if (hint.textContent !== text) hint.textContent = text;
     };
     const moved = () => {
-      if (!follows && first && date.value && last.value) last.value = shift(last.value, Math.round((noon(date.value) - noon(first)) / 86400000));
-      if (date.value) first = date.value;
+      if (date.value && !isHalf(date)) {
+        const from = isHalf(last) ? last.dataset.whole : last.value;
+        if (!follows && first && from) last.value = shift(from, Math.round((noon(date.value) - noon(first)) / 86400000));
+        first = date.value;
+      }
       paint();
     };
     date.addEventListener("input", () => { picked.add("day"); moved(); });
-    last.addEventListener("input", () => { picked.add("end"); follows = !last.value; paint(); });
+    last.addEventListener("input", () => { picked.add("end"); if (last.value) follows = false; paint(); });
+    // Left empty, the last day follows the first one again.
+    last.addEventListener("focusout", () => { if (!last.value && !isHalf(last)) follows = true; setTimeout(paint, 0); });
+    for (const field of [start, end]) field.addEventListener("focusout", () => setTimeout(paint, 0)); // once it is no longer the active one
     start.addEventListener("input", () => { picked.add("start"); paint(); });
     end.addEventListener("input", () => { picked.add("end"); paint(); });
     const wholeChanged = () => {

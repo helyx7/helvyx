@@ -694,6 +694,63 @@ try {
       await press('#eventDialog[open] [type="submit"]');
       await closed();
       check(`${width} px: and it is saved, without a word of refusal`, (await event(other)).all_day && await toasted() === "Event saved.", [await event(other), await toasted()]);
+      // An event over several days, whose days and hours are half typed one after the other.
+      const local = (value) => new Date(value).toLocaleString("sv").slice(0, 16);
+      const at = (text) => new Date(text).toISOString();
+      const reopened = async (of) => { await page.press("Escape"); await closed(); await shows(of); return values("date", "start", "end_date", "end"); };
+      const into = async (name, text) => {
+        await js(`document.querySelector(${JSON.stringify(field(name))}).scrollIntoView({ block: "center" })`);
+        const [, y] = await place(field(name));
+        await page.click(await js(`document.querySelector(${JSON.stringify(field(name))}).getBoundingClientRect().left`) + 20, y);
+        for (const key of text) { await page.type(key); await sleep(20); }
+        await sleep(100);
+      };
+      const { id: trip } = await api("/api/events", "POST", { title: "Trip", start_at: at("2031-03-10T09:00"), end_at: at("2031-03-12T17:00") });
+      await shows(trip);
+      await into("date", "031020");
+      let span = await reopened(trip);
+      check(`${width} px: part of a year in the first day leaves the last day`, span.join() === "2031-03-10,09:00,2031-03-12,17:00", span);
+      await into("date", "03102032");
+      span = await values("date", "end_date");
+      check(`${width} px: once the year is complete, the last day moves by as many days`, span.join() === "2032-03-10,2032-03-12", span);
+      await into("date", "031020");
+      span = await reopened(trip);
+      check(`${width} px: part of another year after it: the last whole days stay`, span.join() === "2032-03-10,09:00,2032-03-12,17:00", span);
+      await half("end_date");
+      span = await reopened(trip);
+      check(`${width} px: a half-typed last day too`, span.join() === "2032-03-10,09:00,2032-03-12,17:00", span);
+      await page.press("Escape");
+      await closed();
+      const { id: holiday } = await api("/api/events", "POST", { title: "Whole", all_day: true, start_at: "2031-03-10", end_at: "2031-03-12" });
+      const length = JSON.stringify([(await event(holiday)).start_at, (await event(holiday)).end_at]);
+      await shows(holiday);
+      await into("date", "031020");
+      span = await reopened(holiday);
+      await press('#eventDialog[open] [type="submit"]');
+      await closed();
+      const after = await event(holiday);
+      check(`${width} px: a whole-day event keeps its length after Save`, span[0] === "2031-03-10" && span[2] === "2031-03-12" && JSON.stringify([after.start_at, after.end_at]) === length, [span, after.start_at, after.end_at, length]);
+      // A night: its last day follows from the two hours.
+      const { id: night } = await api("/api/events", "POST", { title: "Night", start_at: at("2031-03-10T22:00"), end_at: at("2031-03-11T10:00") });
+      for (const name of ["start", "end"]) {
+        await shows(night);
+        await half(name);
+        await press(field("location")); // left half typed
+        span = await reopened(night);
+        check(`${width} px: a night whose ${name} hour is half typed keeps its last day`, span.join() === "2031-03-10,22:00,2031-03-11,10:00", span);
+        await page.press("Escape");
+        await closed();
+      }
+      check(`${width} px: nothing of the night was sent`, local((await event(night)).end_at) === "2031-03-11 10:00", (await event(night)).end_at);
+      // No end hour, and half of one typed: nothing to keep, but a word.
+      const { id: endless } = await api("/api/events", "POST", { title: "Open", start_at: at("2031-03-10T09:00") });
+      await js(`document.querySelector("#helvyxToast .toast-msg").textContent = ""`);
+      await shows(endless);
+      await into("end", "1");
+      await page.press("Escape");
+      await closed();
+      check(`${width} px: half an hour typed where there was none: a message says so`, /not complete/.test(await toasted()), await toasted());
+      for (const each of [trip, holiday, night, endless]) await api(`/api/events/${each}`, "DELETE");
       // Back to the first title after a change on both sides.
       await shows(other);
       await press(field("title"));
