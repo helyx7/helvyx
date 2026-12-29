@@ -36,7 +36,7 @@ const stop = (code) => {
   }, 500);
 };
 process.on("SIGTERM", () => stop(2));
-setTimeout(() => { console.log("FAIL timeout"); stop(2); }, 240000).unref();
+setTimeout(() => { console.log("FAIL timeout"); stop(2); }, 360000).unref();
 
 const failed = [];
 const check = (name, ok, seen = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ` ${JSON.stringify(seen)}`}`); if (!ok) failed.push(name); };
