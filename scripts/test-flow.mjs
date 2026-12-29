@@ -703,7 +703,7 @@ try {
       })`);
       const wide = await js(`(() => { const body = document.querySelector("#eventDialog .sheet-body"); return body.scrollWidth > body.clientWidth; })()`);
       if (twelve) check(`${skin}, ${width} px: the hours are whole with AM or PM`, seen.every(([has, need]) => need > 120 && has >= need - 0.5) && !wide, [seen, wide]);
-      else check(`${skin}, ${width} px: a 24-hour clock keeps its two columns, 3 for 2`, seen.every(([hour, need, day, line]) => need < 120 && line && Math.abs(hour * 1.5 - day) < 1) && !wide, [seen, wide]);
+      else check(`${skin}, ${width} px: the hours are whole with a 24-hour clock${width < 360 ? "" : ", in two columns, 3 for 2"}`, seen.every(([has, need, day, line]) => need < 120 && has >= need - 0.5 && (width < 360 ? !line : line && Math.abs(has * 1.5 - day) < 1)) && !wide, [seen, wide]);
       await js(`document.querySelector('#eventDialog .event-span').scrollIntoView({ block: "center" })`);
       await shot(`clock-${process.env.CLOCK || 12}-${skin}-${width}`);
     }
