@@ -1869,7 +1869,7 @@ pub async fn cancel_event_reminders(db: impl sqlx::PgExecutor<'_>, event_id: i64
     Ok(drop_unsent(db, &format!("event:{event_id}:")).await?)
 }
 
-/// Something changed: drops every push not out yet whose key starts with `prefix`, and frees its key, so the
+/// Something changed: drops every push not out yet whose key starts with `prefix` (a LIKE pattern), and frees its key, so the
 /// next cycle writes again what is still wanted. One being sent only becomes `failed` for now: its key must
 /// stay if it arrives, and [`dispatch_notifications`] deletes it if it does not (#198).
 pub async fn drop_unsent(db: impl sqlx::PgExecutor<'_>, prefix: &str) -> sqlx::Result<()> {
@@ -2463,6 +2463,35 @@ mod tests {
         .fetch_all(pool)
         .await
         .unwrap()
+    }
+
+    /// A snooze has ended the push of the day, whose key says the day only. The source then moves the date
+    /// within that day: the new hour is announced, once.
+    #[tokio::test]
+    async fn a_date_moved_by_the_source_is_announced_after_a_snooze() {
+        let (url, seen) = fake_ntfy(vec!["500 Internal Server Error", "200 OK", "200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        let (engine, source) = engine(&pool, &notifier).await;
+        let day = notifier.local_now().date_naive() + Duration::days(3);
+        let due = |hour| Some(day.and_hms_opt(hour, 0, 0).unwrap().and_utc());
+        let (_, mut task) = synced(Utc::now());
+        task.due_at = due(12);
+        engine.upsert(&source, task.clone()).await.unwrap();
+        run_cycle(&pool, &notifier, BASE).await.unwrap();
+        silence_unsent(&pool, "task:").await.unwrap();
+        run_cycle(&pool, &notifier, BASE).await.unwrap();
+        assert_eq!(received(&seen, "task=").len(), 1, "ended by the snooze");
+
+        task.due_at = due(13);
+        engine.upsert(&source, task).await.unwrap();
+        for _ in 0..2 {
+            run_cycle(&pool, &notifier, BASE).await.unwrap();
+        }
+        let pushes = received(&seen, "task=");
+        assert_eq!(pushes.len(), 2, "{pushes:?}");
+        let hour = due(13).unwrap().with_timezone(&notifier.timezone());
+        let hour = hour.format("%H:%M").to_string();
+        assert!(pushes[1].contains(&hour), "{pushes:?}");
     }
 
     /// The sync changes one thing a push shows, while that push waits (quiet hours, or a send that failed):

@@ -684,8 +684,8 @@ What becomes of the pushes of the task is one more file, `crates/ingest/src/remi
   `crates/core/src/recurrence.rs`. A module would only move conditions that are SQL.
 - **Reminders** are decided in `crates/ingest/src/reminders.rs`. When one may go out is already said by functions without
   SQL (`reminder_windows`, `reminder_due`). The rest is about rows changed by two programs at once: the rule is the SQL
-  statement, and to separate them would hide it. They are not one file: `crates/core/src/trash.rs` and, in two places,
-  `crates/ingest/src/lib.rs` also delete waiting pushes, with a statement of their own. That is a repeated statement. Its
-  cure is one shared function, not a module without SQL.
+  statement, and to separate them would hide it. They are not one file: `crates/ingest/src/lib.rs` calls the same
+  function to drop waiting pushes, and `crates/core/src/trash.rs` has a statement of its own, as `core` cannot call
+  `ingest`.
 
 **Look again** when one rule of an event is written in two files, or when events get a real status.
