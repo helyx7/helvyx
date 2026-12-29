@@ -70,7 +70,9 @@ avec `📅 AAAA-MM-JJ`, `[due:: AAAA-MM-JJ]` ou `@due(AAAA-MM-JJ)`, et la note e
 Corriger la date, la priorité ou le titre d'une ligne met à jour la même tâche, la date et la priorité ensemble aussi (#199).
 Pour la date et la priorité ensemble, il faut une seule tâche sans ligne et une seule ligne nouvelle, ouverte et datée, de même titre,
 mêmes étiquettes et mêmes autres champs dans la note (les dates prévue et de début ne comptent pas), et aucune autre tâche de ce texte ne doit avoir changé de ligne ; sinon la ligne donne une nouvelle tâche. Deux lignes de même titre à des dates
-différentes sont deux tâches. Une ligne disparue ne supprime rien : la tâche reste, marquée « absente de la note » (« missing from its note »), et la
+différentes sont deux tâches : si seules leurs priorités changent, chaque tâche garde la ligne de sa date.
+Une tâche terminée ou retirée ne prend une ligne à un autre jour que si cette ligne est cochée (ou annulée) ; une ligne ouverte à un autre jour donne une nouvelle tâche.
+Une ligne disparue ne supprime rien : la tâche reste, marquée « absente de la note » (« missing from its note »), et la
 marque part si la ligne revient. Cette marque est `tasks.source_missing_since`, pas une étiquette : modifier les étiquettes n'y change rien (#196). Un dossier vide ou lu à moitié ne marque rien. Helvyx n'écrit jamais dans le coffre.
 La catégorie de ces tâches est celle de la source. Sans catégorie sur la source, une tâche déjà importée garde la sienne à
 chaque synchro ; une nouvelle prend « School » ou « École », celle que le hub utilise déjà, sinon celle de la langue du serveur.

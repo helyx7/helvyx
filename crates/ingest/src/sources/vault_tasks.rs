@@ -440,6 +440,8 @@ pub struct Known {
     pub due_at: Option<DateTime<Utc>>,
     /// Its task comes from the note and is not finished, retired or in the trash.
     pub active: bool,
+    /// That task is finished or retired.
+    pub ended: bool,
     /// Its line was already gone at the last sync.
     pub missing: bool,
 }
@@ -457,6 +459,17 @@ pub struct Plan {
 /// note is moved, as long as only one task can be meant: any doubt leaves both as they are.
 /// `notes` are the notes just read; tasks of any other note are gone, unless moved.
 pub fn reconcile(known: &[Known], lines: &[IncomingItem], notes: &HashSet<String>) -> Plan {
+    matching(known, lines, notes, true)
+}
+
+/// `strict` is false in the tests only: the passes without the two rules for lines with the same title,
+/// [`only_priorities`] and [`new_round`], to prove that these change nothing else.
+fn matching(
+    known: &[Known],
+    lines: &[IncomingItem],
+    notes: &HashSet<String>,
+    strict: bool,
+) -> Plan {
     let mut owner: Vec<Option<usize>> = vec![None; lines.len()];
     let mut taken = vec![false; known.len()];
     // Each pass pairs a line with a task when their value is the same and unique on both sides.
@@ -509,10 +522,7 @@ pub fn reconcile(known: &[Known], lines: &[IncomingItem], notes: &HashSet<String
                 (k.active && !k.missing)
                     .then(|| undated(&k.external_id, &k.title, k.raw.as_deref()))?
             },
-            &|i| {
-                let makes_a_task = !i.done && !i.vault.as_ref()?.only_known;
-                makes_a_task.then(|| undated(&i.external_id, &i.title, i.raw.as_deref()))?
-            },
+            &|i| makes_a_task(i).then(|| undated(&i.external_id, &i.title, i.raw.as_deref()))?,
         ),
     ];
     let last = passes.len() - 1;
@@ -531,7 +541,16 @@ pub fn reconcile(known: &[Known], lines: &[IncomingItem], notes: &HashSet<String
             same && ((new - other) - (other - old)).num_hours().abs() <= 2
         })
     };
+    // Finished tasks whose line is a new round, and these lines: only the last pass, for open tasks, sees them.
+    let mut ended = vec![false; known.len()];
+    let mut fresh = vec![false; lines.len()];
     for (pass, (of_known, of_line)) in passes.into_iter().enumerate() {
+        if strict && pass == SAME_KEY {
+            for (line, row) in only_priorities(known, lines, &owner, &taken) {
+                owner[line] = Some(row);
+                taken[row] = true;
+            }
+        }
         // The last pass guesses nothing about a text whose other task was given another line than its own.
         let moved: HashSet<String> = owner
             .iter()
@@ -545,7 +564,11 @@ pub fn reconcile(known: &[Known], lines: &[IncomingItem], notes: &HashSet<String
             })
             .collect();
         let mut rows: HashMap<String, Vec<usize>> = HashMap::new();
-        for (at, k) in known.iter().enumerate().filter(|(at, _)| !taken[*at]) {
+        for (at, k) in known
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !taken[*at] && !ended[*at])
+        {
             if let Some(value) = of_known(k) {
                 rows.entry(value).or_default().push(at);
             }
@@ -554,7 +577,7 @@ pub fn reconcile(known: &[Known], lines: &[IncomingItem], notes: &HashSet<String
         for (at, line) in lines
             .iter()
             .enumerate()
-            .filter(|(at, _)| owner[*at].is_none())
+            .filter(|(at, _)| owner[*at].is_none() && (!fresh[*at] || pass == last))
         {
             if let Some(value) = of_line(line) {
                 found.entry(value).or_default().push(at);
@@ -566,6 +589,10 @@ pub fn reconcile(known: &[Known], lines: &[IncomingItem], notes: &HashSet<String
                 && !(pass == last
                     && all_moved(&owner, &value, known[*row].due_at, lines[*line].due_at))
             {
+                if strict && new_round(&known[*row], &lines[*line]) {
+                    (ended[*row], fresh[*line]) = (true, true);
+                    continue;
+                }
                 owner[*line] = Some(*row);
                 taken[*row] = true;
             }
@@ -593,6 +620,90 @@ pub fn reconcile(known: &[Known], lines: &[IncomingItem], notes: &HashSet<String
         }
     }
     plan
+}
+
+/// Position in `passes` of « Same key: the date changed ».
+const SAME_KEY: usize = 2;
+
+/// An open line that makes a task.
+fn makes_a_task(line: &IncomingItem) -> bool {
+    !line.done && line.vault.as_ref().is_some_and(|v| !v.only_known)
+}
+
+/// Lines with the same text whose keys were exchanged: when each task still has one line on its own date,
+/// and each new line is on the date of a task, only the priorities changed. Pairs of line and task.
+fn only_priorities(
+    known: &[Known],
+    lines: &[IncomingItem],
+    owner: &[Option<usize>],
+    taken: &[bool],
+) -> Vec<(usize, usize)> {
+    type Group = (Vec<usize>, Vec<usize>);
+    let mut groups: HashMap<String, Group> = HashMap::new();
+    for (at, k) in known.iter().enumerate().filter(|(at, _)| !taken[*at]) {
+        if let (Some(_), Some(text)) = (
+            k.due_at,
+            undated(&k.external_id, &k.title, k.raw.as_deref()),
+        ) {
+            groups.entry(text).or_default().0.push(at);
+        }
+    }
+    for (at, i) in lines
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| owner[*at].is_none())
+    {
+        if let Some(text) = undated(&i.external_id, &i.title, i.raw.as_deref()) {
+            groups.entry(text).or_default().1.push(at);
+        }
+    }
+    let mut out = Vec::new();
+    for (rows, found) in groups.into_values() {
+        let exchanged = found.iter().any(|line| {
+            rows.iter().any(|row| {
+                base(&known[*row].external_id) == base(&lines[*line].external_id)
+                    && known[*row].due_at != lines[*line].due_at
+            })
+        });
+        let pairs: Vec<(usize, usize)> = found
+            .iter()
+            .flat_map(|line| rows.iter().map(move |row| (*line, *row)))
+            .filter(|(line, row)| known[*row].due_at == lines[*line].due_at)
+            .collect();
+        let once_line = |at: &usize| pairs.iter().filter(|(line, _)| line == at).count();
+        let once_row = |at: &usize| pairs.iter().filter(|(_, row)| row == at).count();
+        if exchanged
+            && found
+                .iter()
+                .all(|at| once_line(at) == 1 || once_line(at) == 0 && !makes_a_task(&lines[*at]))
+            && rows.iter().all(|at| {
+                let k = &known[*at];
+                once_row(at) == 1 || once_row(at) == 0 && (k.missing || !k.active)
+            })
+        {
+            out.extend(pairs);
+        }
+    }
+    out
+}
+
+/// A finished or retired task does not take a new deadline: the line is open and on another day.
+fn new_round(k: &Known, line: &IncomingItem) -> bool {
+    // The day as written: a new time zone or a new hour is not another day.
+    let day = |raw: &Option<String>| {
+        let raw: serde_json::Value = serde_json::from_str(raw.as_deref()?).ok()?;
+        Some(fields(raw["line"].as_str()?).due?.0)
+    };
+    let (Some(old), Some(new)) = (k.due_at, line.due_at) else {
+        return false;
+    };
+    k.ended
+        && makes_a_task(line)
+        && match (day(&k.raw), day(&line.raw)) {
+            (Some(old), Some(new)) => old != new,
+            // A table or a property. A day may have 23 hours.
+            _ => (new - old).num_hours().abs() >= 23,
+        }
 }
 
 /// What a checkbox line says without its dates and its priority: note, title, tags and other fields.
@@ -999,6 +1110,7 @@ mod tests {
             raw: line.raw.clone(),
             due_at: line.due_at,
             active: true,
+            ended: false,
             missing: false,
         }
     }
@@ -1083,6 +1195,7 @@ mod tests {
             raw: after[0].raw.clone(),
             due_at: after[1].due_at,
             active: true,
+            ended: false,
             missing: false,
         };
         let found = reconcile(&[row], &after, &HashSet::from(["Home.md".to_string()]));
@@ -1092,7 +1205,16 @@ mod tests {
 
     /// The task (position in `before`) that each line gets.
     fn owners(before: &[Known], after: &[IncomingItem]) -> Vec<Option<usize>> {
-        let plan = reconcile(before, after, &HashSet::from(["Home.md".to_string()]));
+        owners_by(before, after, true)
+    }
+
+    fn owners_by(before: &[Known], after: &[IncomingItem], strict: bool) -> Vec<Option<usize>> {
+        let plan = matching(
+            before,
+            after,
+            &HashSet::from(["Home.md".to_string()]),
+            strict,
+        );
         let id = |k: &Known| {
             let new = plan.renamed.iter().find(|(id, _)| *id == k.item_id);
             new.map_or(k.external_id.clone(), |(_, name)| name.clone())
@@ -1104,11 +1226,6 @@ mod tests {
                 .position(|k| kept(k) && id(k) == l.external_id)
         };
         after.iter().map(owner).collect()
-    }
-
-    /// A dated open line: the ones that make a task.
-    fn makes_a_task(line: &IncomingItem) -> bool {
-        !line.done && !line.vault.as_ref().unwrap().only_known
     }
 
     fn rows(text: &str) -> Vec<Known> {
@@ -1139,11 +1256,11 @@ mod tests {
         );
         let two = "- [ ] Report 📅 2026-12-10\n- [ ] Report ⏫ 📅 2026-12-17";
         check(two, "- [ ] Report 🔽 📅 2026-12-19", &[None]);
-        // The old passes move task 1 to the 17th: task 2 does not take the 10th in exchange.
+        // Only the priorities changed, and one key went from a line to the other: the dates tell.
         check(
             two,
             "- [ ] Report 🔽 📅 2026-12-10\n- [ ] Report 📅 2026-12-17",
-            &[None, Some(0)],
+            &[Some(0), Some(1)],
         );
         check(
             two,
@@ -1244,7 +1361,7 @@ mod tests {
                     let lines = read
                         .entry(after.clone())
                         .or_insert_with(|| lines("Home.md", &after));
-                    let old = owners(&inactive, lines);
+                    let old = owners_by(&inactive, lines, false);
                     let mut expected = old.clone();
                     for tag in [false, true] {
                         let has = |raw: &Option<String>| {
@@ -1285,7 +1402,7 @@ mod tests {
                             joined += 1;
                         }
                     }
-                    let found = owners(&active, lines);
+                    let found = owners_by(&active, lines, false);
                     let story = format!("\n{}\n->\n{after}\n{edit:?}", text(before));
                     assert_eq!(found, expected, "{story}");
                     // Two tasks with the same text: the last pass never gives one the line of the other. The first
@@ -1305,5 +1422,217 @@ mod tests {
             }
         }
         assert!(joined > 0);
+    }
+
+    /// The table, the properties and an hour have their own way to say a day.
+    #[test]
+    fn a_finished_task_takes_another_day_only_with_a_ticked_line() {
+        let row =
+            |day: &str| format!("## Échéances\n| Quand | Quoi |\n|---|---|\n| {day} | Report |");
+        let one = "- [ ] Report 📅 2026-12-10";
+        for (before, after, kept) in [
+            (one, "- [ ] Report 📅 2026-12-17", false),
+            (one, "- [ ] Report ⏫ 📅 2026-12-17", false),
+            (one, "- [x] Report 📅 2026-12-17", true),
+            (one, "- [-] Report 📅 2026-12-17", true),
+            (one, "- [ ] Report", true),
+            (one, "- [ ] Report 📅 2026-12-10 08:00", true),
+            (one, "- [ ] Report 📅 2026-12-11 08:00", false),
+            (&row("10.12.2026"), &row("10.12.2026 08:00"), true),
+            (&row("10.12.2026"), &row("11.12.2026"), false),
+            (
+                "---\ndue: 2026-12-10\n---",
+                "---\ndue: 2026-12-17\n---",
+                false,
+            ),
+        ] {
+            let mut tasks = rows(before);
+            (tasks[0].active, tasks[0].ended) = (false, true);
+            let found = owners(&tasks, &lines("Home.md", after));
+            assert_eq!(found, [kept.then_some(0)], "\n{before}\n->\n{after}");
+        }
+    }
+
+    /// Every note of one or two dated lines with the same title, their tasks open or finished, beside a line
+    /// without a task, and every edit of it. Unlike `reconcile`, this test knows which line was which.
+    #[test]
+    fn a_line_never_takes_the_task_of_another_one() {
+        // `cargo test -p helvyx-ingest never_takes -- --nocapture` shows the table.
+        let others = [
+            "Texte",
+            "- [ ] Report",
+            "- [-] Report 📅 2026-12-20",
+            "- [ ] Report 📅 2026-11-01",
+        ];
+        let mut table = Table::new();
+        std::thread::scope(|scope| {
+            let parts: Vec<_> = others
+                .iter()
+                .enumerate()
+                .flat_map(|other| (0..3).map(move |part| (other, part)))
+                .map(|(other, part)| scope.spawn(move || every_edit_beside(other, part)))
+                .collect();
+            for part in parts {
+                for (row, counts) in part.join().unwrap() {
+                    let sum = table.entry(row).or_default();
+                    (0..7).for_each(|at| sum[at] += counts[at]);
+                }
+            }
+        });
+        println!(
+            "| edit | tasks | right | new task | wrong task | right now | new now | wrong now | of these, between dated lines |"
+        );
+        println!("|---|---|---|---|---|---|---|---|---|");
+        for ((edit, tasks), n) in &table {
+            let n = n.map(|n| n.to_string()).join(" | ");
+            println!("| {edit} | {tasks} | {n} |");
+        }
+    }
+
+    /// Edit and state of the tasks: lines right, new task, wrong task without the two rules, the same with them,
+    /// and the last wrong ones where the line without a task has no part.
+    type Table = std::collections::BTreeMap<(&'static str, &'static str), [usize; 7]>;
+
+    /// `part`: one third of the notes, for a thread of its own.
+    fn every_edit_beside((beside, other): (usize, &&str), part: usize) -> Table {
+        /// Day, sign of the priority, tag, ticked.
+        type Line = (i64, &'static str, bool, bool);
+        /// Kind of edit, and each line after it with the position of the line it was.
+        type Edit = (&'static str, Vec<(usize, Line)>);
+        const SIGNS: [&str; 3] = ["", "⏫ ", "🔽 "];
+        const RIGHT: usize = 0;
+        const NEW: usize = 1;
+        const WRONG: usize = 2;
+        let text = |lines: &[Line]| {
+            let mut out = other.to_string();
+            for (day, sign, tag, ticked) in lines {
+                let mark = if *ticked { 'x' } else { ' ' };
+                let tag = if *tag { "#maths " } else { "" };
+                out += &format!("\n- [{mark}] Report {sign}{tag}📅 2026-12-{day:02}");
+            }
+            out
+        };
+        let mut all: Vec<Line> = Vec::new();
+        for day in [8, 15, 22] {
+            for sign in SIGNS {
+                for tag in [false, true] {
+                    all.extend([(day, sign, tag, false), (day, sign, tag, true)]);
+                }
+            }
+        }
+        let first = all.iter().filter(|l| !l.3 && l.1 != SIGNS[2]);
+        let mut notes: Vec<Vec<Line>> = first.clone().map(|a| vec![*a]).collect();
+        for (i, a) in first.clone().enumerate() {
+            for (j, b) in first.clone().enumerate() {
+                // Every pair, beside one of the four other lines in turn. All of them passed too, but take four times as long.
+                if (i + j + j / 4) % 4 == beside {
+                    notes.push(vec![*a, *b]);
+                }
+            }
+        }
+        let mut read: HashMap<String, Vec<IncomingItem>> = HashMap::new();
+        let mut table = Table::new();
+        for before in notes.iter().skip(part).step_by(3) {
+            let same: Vec<(usize, Line)> = before.iter().copied().enumerate().collect();
+            let mut edits: Vec<Edit> = Vec::new();
+            for at in 0..before.len() {
+                for new in all.iter().filter(|new| **new != before[at]) {
+                    let mut after = same.clone();
+                    after[at].1 = *new;
+                    edits.push(("one line changed", after));
+                }
+                let left = same.iter().filter(|(n, _)| *n != at).copied().collect();
+                edits.push(("one line deleted", left));
+            }
+            if let [a, b] = before.as_slice() {
+                for (x, y) in SIGNS.iter().flat_map(|x| SIGNS.map(|y| (*x, y))) {
+                    if x != a.1 && y != b.1 {
+                        let after = vec![(0, (a.0, x, a.2, a.3)), (1, (b.0, y, b.2, b.3))];
+                        edits.push(("both priorities changed", after));
+                    }
+                }
+            }
+            for days in [-7, -1, 1, 7] {
+                let after = same.iter().map(|(n, l)| (*n, (l.0 + days, l.1, l.2, l.3)));
+                edits.push(("all lines moved", after.collect()));
+            }
+            // The same note after two different edits: nothing can tell them apart.
+            let mut alike: HashMap<String, Vec<Edit>> = HashMap::new();
+            for edit in edits {
+                let after: Vec<Line> = edit.1.iter().map(|(_, line)| *line).collect();
+                alike.entry(text(&after)).or_default().push(edit);
+            }
+            let open = rows(&text(before));
+            for finished in 0..1 << before.len() {
+                let ended = |at: usize| finished >> at & 1 == 1;
+                let mut tasks = open.clone();
+                for (at, task) in tasks.iter_mut().enumerate() {
+                    (task.active, task.ended) = (!ended(at), ended(at));
+                }
+                let state = ["all open", "one or two finished"][usize::from(finished > 0)];
+                for (after, edits) in &alike {
+                    let lines = read
+                        .entry(after.clone())
+                        .or_insert_with(|| lines("Home.md", after));
+                    let results = |found: &[Option<usize>], edit: &[(usize, Line)]| -> Vec<usize> {
+                        let (others, found) = found.split_at(found.len() - edit.len());
+
+                        let result = |((was, line), got): (&(usize, Line), &Option<usize>)| {
+                            let new_round =
+                                |at: usize| ended(at) && !line.3 && line.0 != before[at].0;
+                            let Some(got) = *got else {
+                                return if new_round(*was) { RIGHT } else { NEW };
+                            };
+                            // Two lines that were equal, or are now, are the same.
+                            let twin = edit.contains(&(got, *line)) || before[got] == before[*was];
+                            if (got == *was || twin) && !new_round(got) {
+                                RIGHT
+                            } else {
+                                WRONG
+                            }
+                        };
+                        // The line without a task takes none.
+                        let other = others
+                            .iter()
+                            .map(|got| if got.is_none() { RIGHT } else { WRONG });
+                        edit.iter().zip(found).map(result).chain(other).collect()
+                    };
+                    let old = owners_by(&tasks, lines, false);
+                    let now = owners_by(&tasks, lines, true);
+                    let was_right = |(_, edit): &Edit| !results(&old, edit).contains(&WRONG);
+                    let story = || {
+                        let before = text(before);
+                        format!(
+                            "\n{before}\n->\n{after}\nfinished {finished:02b}, {old:?} then {now:?}\n{edits:?}"
+                        )
+                    };
+                    // What was right for one of the edits stays exactly as it was.
+                    let keep = edits.iter().any(was_right);
+                    assert!(!keep || old == now, "{}", story());
+                    for (kind, edit) in edits {
+                        let counts = table.entry((*kind, state)).or_default();
+                        let is = results(&now, edit);
+                        for (was, is) in results(&old, edit).into_iter().zip(&is) {
+                            counts[was] += 1;
+                            counts[3 + is] += 1;
+                        }
+                        let dated = is[..edit.len()].iter().filter(|r| **r == WRONG);
+                        counts[6] += dated.count();
+                        // The two faults. On one day, nothing says which of the two lines is which.
+                        let days = edit.len() == 2 && before[0].0 != before[1].0;
+                        if *kind == "both priorities changed" && days {
+                            assert!(!is.contains(&WRONG), "{}", story());
+                        }
+                        let found = &now[now.len() - edit.len()..];
+                        for ((_, line), got) in edit.iter().zip(found) {
+                            let new_round =
+                                |at: usize| ended(at) && !line.3 && line.0 != before[at].0;
+                            assert!(!got.is_some_and(new_round), "{}", story());
+                        }
+                    }
+                }
+            }
+        }
+        table
     }
 }

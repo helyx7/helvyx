@@ -3,6 +3,18 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.8.10] - 2026-12-29
+
+**Version**: +0.0.0.1, note lines with the same title keep their own tasks.
+
+Nothing to do before you update.
+
+- **Two lines with the same title**, for example two "Report" on different days: when you change only their priorities, each task keeps its own day. Before, they could swap, or both land on the same day.
+- **A finished task stays finished on its own day.** An open line with the same title on another day is a new task. Before, it could go onto the finished one, and you never saw it. One case is left: a line that loses its date, is synced, and gets a new date.
+- Not repaired, because the note itself does not say which line is which: two lines with the same title on the same day, and two lines both moved by exactly the days between them.
+
+**Coming soon**: an event that changes elsewhere while its panel is open.
+
 ## [0.5.8.9] - 2026-12-29
 
 **Version**: +0.0.0.1, a rare repair of reminders.
