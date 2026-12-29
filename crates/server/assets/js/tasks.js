@@ -494,6 +494,7 @@
     if (!task) return void (pane.innerHTML = `<p class="pane-empty">${t("Choisis une tâche pour la lire ici.")}</p>`);
     const focused = pane.contains(document.activeElement) && document.activeElement.matches(":focus-visible") ? sameAction(document.activeElement) : "";
     const id = Number(task.id);
+    if (pane.querySelector(`#reschedule-pane-${id}:not([hidden])`)) return; // the date being typed there stays
     const active = task.status === "open" || task.status === "late";
     const checks = Array.isArray(task.checklist) ? [...task.checklist].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)) : [];
     const facts = [

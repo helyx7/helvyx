@@ -5,7 +5,7 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-flow.mjs
 //
 // Throwaway server, database and browser profile. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks another binary.
-// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,lead,typing,event,date runs some parts.
+// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,lead,typing,event,pane,date runs some parts.
 // SHOTS=/some/folder writes screenshots there.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -640,7 +640,47 @@ try {
     }
   });
 
-  // ---------- 8. A date typed by keyboard is saved once, when it is complete ----------
+  // ---------- 8. Beside the list, a date typed in "Reschedule" outlives an Undo and a refusal ----------
+  await part("pane", async () => {
+    for (const [width, height, press] of [[1280, 800, click], [820, 1100, tap]]) {
+      const [first, second] = [await add("Pane A"), await add("Pane B")];
+      const date = `#reschedule-date-pane-${second}`;
+      const row = (id) => `#taskList .task-row[data-task-id="${id}"]`;
+      // A is finished, then a date is typed for B.
+      const type = async () => {
+        await open(width, height, "tasks");
+        await js(`(() => { const real = window.fetch; window.fetch = async (url, options) => String(url).includes("/api/tasks/${first}/action") ? new Response(JSON.stringify({ error: "Refused by the server" }), { status: 400, headers: { "Content-Type": "application/json" } }) : real(url, options); })()`);
+        await press(`${row(second)} .task-title`);
+        await wait("B beside the list", `document.querySelector("#taskInspector h2")?.textContent === "Pane B"`);
+        await press(`${row(first)} button.task-mark`);
+        await wait("A gone", `document.querySelector(${JSON.stringify(row(first))})?.hidden`);
+        await press("#taskInspector [onclick*=toggleReschedule]");
+        const [left, middle] = await js(`(() => { const box = document.querySelector("${date}").getBoundingClientRect(); return [box.left, box.top + box.height / 2]; })()`);
+        await page.click(left + 20, middle);
+        await page.type("0123");
+        await js(`window.typedIn = document.querySelector("${date}")`);
+        return js(`window.typedIn.value`);
+      };
+      const stays = (typed) => js(`(() => { const now = document.querySelector("${date}"); return [now === window.typedIn, now?.value === ${JSON.stringify(typed)}, now?.checkVisibility() ?? false, document.querySelector(${JSON.stringify(row(first))})?.hidden]; })()`);
+      let typed = await type();
+      await press("#helvyxToast .toast-action");
+      await wait("A back", `document.querySelector(${JSON.stringify(row(first))})?.hidden === false`);
+      let seen = await stays(typed);
+      check(`${width} px: the date typed beside the list stays after an Undo`, /-01-23T/.test(typed) && seen.join() === "true,true,true,false", [typed, seen]);
+      await press(`${row(second)} .task-title`);
+      seen = await stays(typed);
+      check(`${width} px: and after a click on the same task`, seen.join() === "true,true,true,false", seen);
+      typed = await type();
+      await wait("the refusal", `document.querySelector("#helvyxToast .toast-msg")?.textContent.includes("Refused by the server")`, 20000);
+      seen = await stays(typed);
+      check(`${width} px: and after a refusal of the server`, /-01-23T/.test(typed) && seen.join() === "true,true,true,false", [typed, seen]);
+      await press(`${row(first)} .task-title`);
+      check(`${width} px: another task takes its place`, await until(() => js(`document.querySelector("#taskInspector h2")?.textContent === "Pane A"`), 3000));
+      for (const id of [first, second]) await api(`/api/tasks/${id}`, "DELETE");
+    }
+  });
+
+  // ---------- 9. A date typed by keyboard is saved once, when it is complete ----------
   await part("date", async () => {
     const year = new Date().getFullYear() + 1;
     const sent = () => js(`window.sent.length`);
