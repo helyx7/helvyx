@@ -163,7 +163,8 @@
     const lastDay = end ? dateInputValue(event?.all_day ? addDays(new Date(end), -1) : end) : dateInputValue(start);
     const field = (label, html, wide = false) => `<label class="form-field${wide ? " is-wide" : ""}">${label}${html}</label>`;
     const only = (type) => (creating ? `data-only="${type}"` : "");
-    const color = event?.color || "";
+    const color = (event?.color || "").toLowerCase();
+    const colors = [...new Set([...EVENT_COLORS, color].filter(Boolean))]; // the event may have a colour of its own
     const says = (values, allDay) => (values?.length ? values.map((value) => reminderLabel(value, allDay)).join(", ").toLowerCase() : t("aucun rappel"));
     const settings = shared?.settings || {};
     const sharedWords = (allDay) => (settings.events_enabled === false ? t("rappels d’événements en pause")
@@ -235,7 +236,7 @@
         <section class="sheet-section" ${only("event")}>
           <fieldset class="form-field color-field"><legend>${t("Couleur")}</legend><div class="color-swatches">
             <label title="${t("Celle de l’agenda")}"><input type="radio" name="color" value="" ${color ? "" : "checked"}><span class="swatch is-auto">A</span></label>
-            ${EVENT_COLORS.map((hex) => `<label title="${hex}"><input type="radio" name="color" value="${hex}" ${color.toLowerCase() === hex ? "checked" : ""}><span class="swatch" style="--swatch:${hex}"></span></label>`).join("")}
+            ${colors.map(esc).map((hex) => `<label title="${hex}"><input type="radio" name="color" value="${hex}" ${color === hex ? "checked" : ""}><span class="swatch" style="--swatch:${hex}"></span></label>`).join("")}
           </div></fieldset>
         </section>
         <section class="sheet-section event-note-field" ${only("event")}>
