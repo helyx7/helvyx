@@ -2015,7 +2015,6 @@ async fn notification_action(
             return Err(AppError::bad(tr("unknown action", "action inconnue")));
         }
     };
-    tasks::cancel_pending_task_reminders(&state.pool, task_id).await?;
     tracing::info!("notification action {action} on task {task_id}");
     let _ = state.tx.send("refresh".into());
     Ok(Json(

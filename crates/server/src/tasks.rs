@@ -1292,7 +1292,7 @@ async fn save(
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-            cancel_pending_task_reminders(&mut *tx, id).await?;
+            silence_task_reminders(&mut *tx, id).await?;
             tx.commit().await?;
         }
         TaskChange::Reopen(status) => {
@@ -1332,17 +1332,25 @@ pub(crate) async fn snooze_until(
         .bind(task_id)
         .execute(&mut *tx)
         .await?;
-    cancel_pending_task_reminders(&mut *tx, task_id).await?;
+    silence_task_reminders(&mut *tx, task_id).await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Stops every push of a task that is not out yet.
-pub(crate) async fn cancel_pending_task_reminders(
+/// After a snooze or a cancel: see [`helvyx_ingest::reminders::silence_unsent`].
+async fn silence_task_reminders(
     db: impl sqlx::PgExecutor<'_>,
     task_id: i64,
 ) -> Result<(), sqlx::Error> {
-    helvyx_ingest::reminders::stop_unsent(db, &format!("task:{task_id}:")).await
+    helvyx_ingest::reminders::silence_unsent(db, &format!("task:{task_id}:")).await
+}
+
+/// After a change of the task: see [`helvyx_ingest::reminders::drop_unsent`].
+async fn cancel_pending_task_reminders(
+    db: impl sqlx::PgExecutor<'_>,
+    task_id: i64,
+) -> Result<(), sqlx::Error> {
+    helvyx_ingest::reminders::drop_unsent(db, &format!("task:{task_id}:")).await
 }
 
 // ---------- completion + recurrence ----------

@@ -359,9 +359,9 @@ async fn startup_marks_interrupted_sends_failed() {
     assert_eq!(error.as_deref(), Some("interrompu avant envoi"));
 }
 
-/// How many pushes a fake ntfy gets in two cycles, when the user does `act` while it holds the first one.
+/// How many pushes a fake ntfy gets in some cycles, when the user does `act` while it holds the first one.
 /// It answers `status` to all; a failed push is due again at once.
-async fn pushes_when(state: &AppState, status: u16, act: impl AsyncFn()) -> usize {
+async fn pushes_when(state: &AppState, cycles: usize, status: u16, act: impl AsyncFn()) -> usize {
     let (arrived, mut arrivals) = tokio::sync::mpsc::unbounded_channel();
     let ntfy = axum::Router::new().fallback(move || {
         let arrived = arrived.clone();
@@ -387,8 +387,8 @@ async fn pushes_when(state: &AppState, status: u16, act: impl AsyncFn()) -> usiz
     );
     let server = tokio::spawn(async move { axum::serve(listener, ntfy).await });
     let mut pushes = 0;
-    let cycles = async {
-        for _ in 0..2 {
+    let worker = async {
+        for _ in 0..cycles {
             helvyx_ingest::run_cycle(&state.pool, &notifier, "https://h.test")
                 .await
                 .unwrap();
@@ -407,7 +407,7 @@ async fn pushes_when(state: &AppState, status: u16, act: impl AsyncFn()) -> usiz
             answer.send(()).unwrap();
         }
     };
-    tokio::select! { () = cycles => {}, () = user => {} }
+    tokio::select! { () = worker => {}, () = user => {} }
     server.abort();
     pushes
 }
@@ -461,7 +461,7 @@ async fn a_push_that_fails_while_the_user_acts_is_not_sent_again() {
         .unwrap();
 
         let uri = format!("/api/tasks/{id}{path}");
-        let pushes = pushes_when(&state, ntfy_status, async || {
+        let pushes = pushes_when(&state, 2, ntfy_status, async || {
             let done = send(&app, method, &uri, Some(&cookie), body.clone()).await;
             assert_eq!(done.status(), StatusCode::OK);
         })
@@ -489,15 +489,16 @@ async fn a_snooze_stops_a_push_that_changes_hands_at_the_same_moment() {
         .unwrap();
     for (before, after, left) in [
         ("pending", "sending", Some("skipped")),
-        ("sending", "pending", None),
+        // Given back after a failed send: it was tried, so it is over too.
+        ("sending", "pending", Some("skipped")),
     ] {
         sqlx::query("DELETE FROM notifications")
             .execute(&state.pool)
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO notifications (task_id, title, status, dedupe_key)
-             VALUES ($1, 'r', $2, 'task:' || $1 || ':remind:x')",
+            "INSERT INTO notifications (task_id, title, status, dedupe_key, attempts)
+             VALUES ($1, 'r', $2, 'task:' || $1 || ':remind:x', 1)",
         )
         .bind(id)
         .bind(before)
@@ -557,7 +558,7 @@ async fn an_event_push_that_fails_while_the_user_acts_follows_the_event() {
         .fetch_one(&state.pool)
         .await
         .unwrap();
-        let got = pushes_when(&state, ntfy_status, async || match &request {
+        let got = pushes_when(&state, 2, ntfy_status, async || match &request {
             Some((method, body)) => {
                 let uri = format!("/api/events/{id}");
                 let done = send(&app, method, &uri, Some(&cookie), body.clone()).await;
@@ -577,15 +578,12 @@ async fn an_event_push_that_fails_while_the_user_acts_follows_the_event() {
     }
 }
 
-/// The reminder of the day has one key per day: moved to another hour while its push fails, the task is
-/// still announced, with the new hour.
-#[tokio::test]
-async fn a_task_moved_within_its_day_while_its_push_fails_is_still_announced() {
-    let temp = TestDir::new();
-    let (state, app, cookie) = setup(&temp).await;
+/// An open task due at 12:00 UTC in some days, so with an automatic push now, and that day.
+async fn open_task_due_in(state: &AppState, days: i64) -> (i64, String) {
     let day = (chrono::Utc::now().with_timezone(&chrono_tz::Europe::Zurich)
-        + chrono::Duration::days(3))
-    .date_naive();
+        + chrono::Duration::days(days))
+    .date_naive()
+    .to_string();
     let (id,): (i64,) = sqlx::query_as(
         "INSERT INTO tasks (title, due_at) VALUES ('Devoir', $1::text::timestamptz) RETURNING id",
     )
@@ -593,12 +591,97 @@ async fn a_task_moved_within_its_day_while_its_push_fails_is_still_announced() {
     .fetch_one(&state.pool)
     .await
     .unwrap();
-    let uri = format!("/api/tasks/{id}");
-    let body = json!({"due_at": format!("{day}T13:00:00Z")});
-    let pushes = pushes_when(&state, 500, async || {
-        let done = send(&app, "PATCH", &uri, Some(&cookie), Some(body.clone())).await;
+    (id, day)
+}
+
+/// The key of a push says the day, not the hour, and an « Annuler » gives the same task back: whatever
+/// the user changes while the push fails, the task is announced as long as it is still wanted.
+#[tokio::test]
+async fn a_push_still_wanted_after_a_change_is_sent_again() {
+    let temp = TestDir::new();
+    let (state, app, cookie) = setup(&temp).await;
+    let moved = |day: &str, hour: &str| {
+        let due = format!("{day}T{hour}:00:00Z");
+        ("PATCH", "", json!({"due_at": due}))
+    };
+    let action = |body: Value| ("POST", "/action", body);
+    let (_, day) = open_task_due_in(&state, 3).await;
+    let snooze = || action(json!({"action":"snooze","preset":"1h"}));
+    for requests in [
+        vec![moved(&day, "13")],
+        vec![moved(&day, "13"), moved(&day, "12")],
+        vec![moved(&day, "12")],
+        vec![
+            action(json!({"action":"complete"})),
+            action(json!({"action":"reopen"})),
+        ],
+        // The last word wins over a snooze.
+        vec![snooze(), moved(&day, "13")],
+    ] {
+        sqlx::raw_sql("DELETE FROM tasks; DELETE FROM notifications")
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        let (id, _) = open_task_due_in(&state, 3).await;
+        let pushes = pushes_when(&state, 2, 500, async || {
+            for (method, path, body) in &requests {
+                let uri = format!("/api/tasks/{id}{path}");
+                let done = send(&app, method, &uri, Some(&cookie), Some(body.clone())).await;
+                assert_eq!(done.status(), StatusCode::OK);
+            }
+        })
+        .await;
+        assert_eq!(pushes, 2, "{requests:?}");
+    }
+}
+
+/// A push that has failed once waits for its next try. A snooze or a cancel ends it, on an open task too:
+/// the next cycle must not write the same one again. A new date does.
+#[tokio::test]
+async fn a_snooze_or_a_cancel_ends_a_failed_push_of_an_open_task() {
+    let temp = TestDir::new();
+    let (state, app, cookie) = setup(&temp).await;
+    let snooze = json!({"action":"snooze","preset":"1h"});
+    let cancel = json!({"action":"cancel_reminder"});
+    for steps in [
+        vec![Some(&snooze), Some(&cancel)],
+        vec![Some(&cancel)],
+        // The button of an older push.
+        vec![None],
+    ] {
+        sqlx::raw_sql("DELETE FROM tasks; DELETE FROM notifications")
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        let (id, day) = open_task_due_in(&state, 1).await;
+        assert_eq!(pushes_when(&state, 1, 500, async || {}).await, 1);
+        for step in &steps {
+            let (uri, body) = match step {
+                Some(body) => (format!("/api/tasks/{id}/action"), (*body).clone()),
+                None => {
+                    let button = notifications::ACTION_SNOOZE_HOUR;
+                    let token = notifications::create_action_token(&state.pool, id, button)
+                        .await
+                        .unwrap();
+                    ("/api/notifications/action".into(), json!({"token": token}))
+                }
+            };
+            let done = send(&app, "POST", &uri, Some(&cookie), Some(body)).await;
+            assert_eq!(done.status(), StatusCode::OK);
+            assert_eq!(
+                pushes_when(&state, 2, 200, async || {}).await,
+                0,
+                "{step:?}"
+            );
+        }
+        let uri = format!("/api/tasks/{id}");
+        let moved = json!({"due_at": format!("{day}T13:00:00Z")});
+        let done = send(&app, "PATCH", &uri, Some(&cookie), Some(moved)).await;
         assert_eq!(done.status(), StatusCode::OK);
-    })
-    .await;
-    assert_eq!(pushes, 2);
+        assert_eq!(
+            pushes_when(&state, 2, 200, async || {}).await,
+            1,
+            "{steps:?}"
+        );
+    }
 }

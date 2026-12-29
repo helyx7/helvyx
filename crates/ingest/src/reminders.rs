@@ -1432,15 +1432,19 @@ pub async fn dispatch_notifications(
                     .await?
                 };
                 if kept.rows_affected() == 0 {
-                    // Stopped, and nobody got it: its key is free when the next pass must decide again, for an event
-                    // or a task that has changed. A snoozed task has not: its key stays, so this push is over.
-                    sqlx::query(AssertSqlSafe(format!(
-                        "DELETE FROM notifications AS n WHERE id = $1 AND status = 'skipped'
-                           AND (n.dedupe_key LIKE 'event:%' OR NOT ({still_true}))"
-                    )))
+                    // Stopped meanwhile, and nobody got it. By a snooze: over, its key stays.
+                    sqlx::query(
+                        "UPDATE notifications SET error = $1 WHERE id = $2 AND status = 'skipped'",
+                    )
+                    .bind(e.to_string())
                     .bind(row.id)
                     .execute(pool)
                     .await?;
+                    // By any other change: the next cycle decides again.
+                    sqlx::query("DELETE FROM notifications WHERE id = $1 AND status = 'failed'")
+                        .bind(row.id)
+                        .execute(pool)
+                        .await?;
                 }
                 failed += 1;
             }
@@ -1851,7 +1855,7 @@ pub async fn ignore_event_occurrence(
     .bind(occurrence)
     .execute(&mut *tx)
     .await?;
-    stop_unsent(
+    drop_unsent(
         &mut *tx,
         &format!("event:{event_id}:{}:", occurrence.to_rfc3339()),
     )
@@ -1862,27 +1866,53 @@ pub async fn ignore_event_occurrence(
 
 /// Drop the reminders of an event that are not out yet (edited, moved by its source, hidden or deleted).
 pub async fn cancel_event_reminders(db: impl sqlx::PgExecutor<'_>, event_id: i64) -> Result<()> {
-    Ok(stop_unsent(db, &format!("event:{event_id}:")).await?)
+    Ok(drop_unsent(db, &format!("event:{event_id}:")).await?)
 }
 
-/// Stops every push not out yet whose key starts with `prefix`. One being sent keeps its row and its key, marked
-/// `skipped`: a send that succeeds marks it `sent`, one that fails does not put it back in the queue (#198).
-pub async fn stop_unsent(db: impl sqlx::PgExecutor<'_>, prefix: &str) -> sqlx::Result<()> {
+/// Something changed: drops every push not out yet whose key starts with `prefix`, and frees its key, so the
+/// next cycle writes again what is still wanted. One being sent only becomes `failed` for now: its key must
+/// stay if it arrives, and [`dispatch_notifications`] deletes it if it does not (#198).
+pub async fn drop_unsent(db: impl sqlx::PgExecutor<'_>, prefix: &str) -> sqlx::Result<()> {
     // Locked first, in one statement: the dispatcher may take a push or give it back meanwhile.
+    // One silenced by a snooze is dropped too; without an error, its send has not ended.
     sqlx::query(
         "WITH unsent AS MATERIALIZED (
-             SELECT id, status FROM notifications
-             WHERE status IN ('pending', 'sending') AND dedupe_key LIKE $1 ORDER BY id FOR UPDATE),
+             SELECT id, status = 'sending' OR (status = 'skipped' AND error IS NULL) AS under_way
+             FROM notifications
+             WHERE dedupe_key LIKE $1
+               AND (status IN ('pending', 'sending') OR (status = 'skipped' AND attempts > 0))
+             ORDER BY id FOR UPDATE),
          dropped AS (
-             DELETE FROM notifications n USING unsent u WHERE n.id = u.id AND u.status = 'pending')
-         UPDATE notifications n SET status = 'skipped', error = $2
-         FROM unsent u WHERE n.id = u.id AND u.status = 'sending'",
+             DELETE FROM notifications n USING unsent u WHERE n.id = u.id AND NOT u.under_way)
+         UPDATE notifications n SET status = 'failed', error = $2
+         FROM unsent u WHERE n.id = u.id AND u.under_way",
     )
     .bind(format!("{prefix}%"))
     .bind(tr(
         "the task or the event has changed",
         "la tâche ou l'événement a changé",
     ))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// A snooze or a cancel: every push already tried, or being sent, is over. It becomes `skipped` and keeps its
+/// key, so no cycle writes it again. One never tried is deleted: an automatic one comes back.
+pub async fn silence_unsent(db: impl sqlx::PgExecutor<'_>, prefix: &str) -> sqlx::Result<()> {
+    // Locked first, as above. No error yet on the one being sent: its send will write it.
+    sqlx::query(
+        "WITH unsent AS MATERIALIZED (
+             SELECT id, status, attempts FROM notifications
+             WHERE dedupe_key LIKE $1 AND status IN ('pending', 'sending') ORDER BY id FOR UPDATE),
+         dropped AS (
+             DELETE FROM notifications n USING unsent u
+             WHERE n.id = u.id AND u.status = 'pending' AND u.attempts = 0)
+         UPDATE notifications n SET status = 'skipped',
+             error = CASE WHEN u.status = 'pending' THEN n.error END
+         FROM unsent u WHERE n.id = u.id AND (u.status = 'sending' OR u.attempts > 0)",
+    )
+    .bind(format!("{prefix}%"))
     .execute(db)
     .await?;
     Ok(())
