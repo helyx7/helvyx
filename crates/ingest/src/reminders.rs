@@ -106,7 +106,7 @@ fn event_shown() -> String {
 
 /// True while a waiting push `n` still says the truth: its task is active, its event is shown, and what it
 /// shows of them has not changed. A push of an older version has no fingerprint: only the state counts.
-/// Other pushes (digest, health) always pass.
+/// Other pushes always pass: health, and the digest, which [`refresh_digest`] has just written again.
 fn still_true() -> String {
     format!(
         "CASE
@@ -932,6 +932,16 @@ pub struct Digest {
     pub overdue: usize,
 }
 
+impl Digest {
+    fn tags(&self) -> &'static str {
+        if self.overdue > 0 {
+            "sunny,warning"
+        } else {
+            "sunny"
+        }
+    }
+}
+
 /// Build today's digest (local day in the notifier timezone), or `None` when
 /// there is nothing to say.
 pub async fn build_digest(
@@ -1124,11 +1134,6 @@ pub async fn enqueue_daily_digest(
     let Some(digest) = build_digest(pool, tz, &settings.kinds, now).await? else {
         return Ok(false);
     };
-    let tags = if digest.overdue > 0 {
-        "sunny,warning"
-    } else {
-        "sunny"
-    };
     let result = sqlx::query(
         "INSERT INTO notifications
          (kind, title, body, channel, priority, tags, click, dedupe_key, status)
@@ -1138,12 +1143,41 @@ pub async fn enqueue_daily_digest(
     .bind(&digest.title)
     .bind(&digest.body)
     .bind(digest.priority)
-    .bind(tags)
+    .bind(digest.tags())
     .bind(today_link(base_url))
     .bind(key)
     .execute(pool)
     .await?;
     Ok(result.rows_affected() > 0)
+}
+
+/// Writes a waiting digest again with the state of now, just before it is sent. One without any line
+/// left is skipped, not deleted: its key stays, so the day gets no second digest.
+async fn refresh_digest(pool: &PgPool, notifier: &Notifier, id: i64) -> Result<()> {
+    let kinds = notifier.settings().kinds;
+    let Some(digest) = build_digest(pool, notifier.timezone(), &kinds, Utc::now()).await? else {
+        sqlx::query(
+            "UPDATE notifications SET status = 'skipped', error = $2
+             WHERE id = $1 AND status = 'pending'",
+        )
+        .bind(id)
+        .bind(tr("nothing left to say", "plus rien à annoncer"))
+        .execute(pool)
+        .await?;
+        return Ok(());
+    };
+    sqlx::query(
+        "UPDATE notifications SET title = $2, body = $3, priority = $4, tags = $5
+         WHERE id = $1 AND status = 'pending'",
+    )
+    .bind(id)
+    .bind(&digest.title)
+    .bind(&digest.body)
+    .bind(digest.priority)
+    .bind(digest.tags())
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Turn a stored row into a push: tags, click link, "Ouvrir" and, for tasks,
@@ -1275,6 +1309,20 @@ pub async fn dispatch_notifications(
     ))
     .execute(pool)
     .await?;
+    // Several digests can wait after a stop of the server: they would all say the same, so only the newest
+    // goes out. The keys hold the day.
+    sqlx::query(
+        "UPDATE notifications AS n SET status = 'skipped', error = $1
+         WHERE status = 'pending' AND dedupe_key LIKE 'digest:%' AND EXISTS (
+             SELECT 1 FROM notifications newer WHERE newer.dedupe_key LIKE 'digest:%'
+               AND newer.dedupe_key COLLATE \"C\" > n.dedupe_key COLLATE \"C\")",
+    )
+    .bind(tr(
+        "a newer digest replaces it",
+        "remplacé par un résumé plus récent",
+    ))
+    .execute(pool)
+    .await?;
     // A switch turned off also empties the queue, except what the user asked for by hand:
     // « Me rappeler » and « Rappeler 10 min ». Deleted, so turning it on again can queue what is still useful.
     let kinds = notifier.settings().kinds;
@@ -1313,19 +1361,32 @@ pub async fn dispatch_notifications(
     let mut sent = 0usize;
     let mut failed = 0usize;
     for row in rows {
+        if row.kind == "digest"
+            && let Err(e) = refresh_digest(pool, notifier, row.id).await
+        {
+            // A digest that cannot be written again must not hold the pushes after it.
+            tracing::error!("digest {}: {e:#}", row.id);
+            continue;
+        }
         // The words come back from the claim: those are the ones it has just checked.
-        let claimed: Option<(String, Option<String>)> = sqlx::query_as(AssertSqlSafe(format!(
+        let claimed: Option<(String, Option<String>, i64, Option<String>)> = sqlx::query_as(AssertSqlSafe(format!(
             "UPDATE notifications AS n SET status = 'sending', attempts = attempts + 1
-             WHERE id = $1 AND status = 'pending' AND {still_true} RETURNING title, body"
+             WHERE id = $1 AND status = 'pending' AND {still_true} RETURNING title, body, priority, tags"
         )))
         .bind(row.id)
         .fetch_optional(pool)
         .await?;
-        let Some((title, body)) = claimed else {
-            // Its task or event has just changed: the next pass decides.
+        let Some((title, body, priority, tags)) = claimed else {
+            // Its task or event has just changed: the next pass decides. Or an empty digest.
             continue;
         };
-        let row = PendingRow { title, body, ..row };
+        let row = PendingRow {
+            title,
+            body,
+            priority,
+            tags,
+            ..row
+        };
 
         let result = match notice_for_row(pool, notifier, base_url, &row).await {
             Ok(notice) => notifier.send(&notice).await,
@@ -1451,7 +1512,7 @@ pub fn test_notice(base_url: &str) -> Notice {
     .tag("white_check_mark")
     .click(today_link(base))
     .action(Action::View {
-        label: "Ouvrir".into(),
+        label: tr("Open", "Ouvrir").into(),
         url: today_link(base),
         clear: true,
     })
@@ -1479,7 +1540,7 @@ pub async fn send_digest_now(
         .tag("sunny")
         .click(link.clone())
         .action(Action::View {
-            label: "Ouvrir".into(),
+            label: tr("Open", "Ouvrir").into(),
             url: link,
             clear: true,
         });
@@ -3461,6 +3522,117 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen[0].1["click"], format!("{BASE}/?view=today"));
         assert!(seen[0].1["actions"].as_array().unwrap().len() == 1);
+    }
+
+    /// #194: the digest waits (quiet hours) while one of its two tasks is finished: the push shows what is left.
+    #[tokio::test]
+    async fn a_waiting_digest_shows_the_state_of_the_moment_it_is_sent() {
+        let (url, seen) = fake_ntfy(vec!["200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        let done = waiting_digest(&pool, &notifier).await;
+        sqlx::query("UPDATE tasks SET status = 'done' WHERE id = $1")
+            .bind(done)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let sent = dispatch_notifications(&pool, &notifier, BASE).await;
+        assert_eq!(sent.unwrap(), (1, 0));
+        let push = seen.lock().unwrap()[0].1.clone();
+        assert_eq!(push["title"], "Your day: 1 overdue");
+        assert_eq!(push["message"], "Overdue:\n• Still open");
+        // The history keeps the words that went out.
+        let kept: (String, String) = sqlx::query_as("SELECT title, body FROM notifications")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kept.0, "Your day: 1 overdue");
+        assert_eq!(kept.1, "Overdue:\n• Still open");
+    }
+
+    #[tokio::test]
+    async fn a_waiting_digest_without_any_line_left_is_not_sent() {
+        let (url, seen) = fake_ntfy(vec!["200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        waiting_digest(&pool, &notifier).await;
+        sqlx::query("UPDATE tasks SET status = 'done'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let sent = dispatch_notifications(&pool, &notifier, BASE).await;
+        assert_eq!(sent.unwrap(), (0, 0));
+        assert!(seen.lock().unwrap().is_empty());
+        let status: String = sqlx::query_scalar("SELECT status FROM notifications")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(status, "skipped");
+    }
+
+    /// The server was down since yesterday: today has its own digest, so the old one is not sent beside it.
+    #[tokio::test]
+    async fn of_two_waiting_digests_only_the_newest_is_sent() {
+        let (url, seen) = fake_ntfy(vec!["200 OK", "200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        let now = Utc::now();
+        add_task(&pool, "Overdue", now - Duration::days(2)).await;
+        for at in [now - Duration::days(1), now] {
+            queue_digest(&pool, &notifier, at).await;
+        }
+        let sent = dispatch_notifications(&pool, &notifier, BASE).await;
+        assert_eq!(sent.unwrap(), (1, 0));
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let rows: Vec<String> =
+            sqlx::query_scalar("SELECT status FROM notifications ORDER BY dedupe_key")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, ["skipped", "sent"]);
+    }
+
+    /// A digest set in the evening, held by quiet hours over midnight: it goes out with the state of the morning.
+    #[tokio::test]
+    async fn an_evening_digest_goes_out_after_the_night() {
+        let (url, seen) = fake_ntfy(vec!["200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        let evening = Utc::now() - Duration::days(1);
+        let done = add_task(&pool, "Finished meanwhile", evening - Duration::hours(1)).await;
+        add_task(&pool, "Still open", evening - Duration::hours(2)).await;
+        queue_digest(&pool, &notifier, evening).await;
+        quiet_now(&notifier, true);
+        let held = dispatch_notifications(&pool, &notifier, BASE).await;
+        assert_eq!(held.unwrap(), (0, 0));
+        sqlx::query("UPDATE tasks SET status = 'done' WHERE id = $1")
+            .bind(done)
+            .execute(&pool)
+            .await
+            .unwrap();
+        quiet_now(&notifier, false);
+        let sent = dispatch_notifications(&pool, &notifier, BASE).await;
+        assert_eq!(sent.unwrap(), (1, 0));
+        let push = seen.lock().unwrap()[0].1.clone();
+        assert_eq!(push["message"], "Overdue:\n• Still open");
+    }
+
+    /// Queues the digest of the day of `at`, set at that hour.
+    async fn queue_digest(pool: &PgPool, notifier: &Notifier, at: DateTime<Utc>) {
+        let mut s = notifier.settings();
+        let local = at.with_timezone(&notifier.timezone());
+        s.digest_time = local.format("%H:%M").to_string();
+        notifier.apply_settings(&s);
+        assert!(
+            enqueue_daily_digest(pool, notifier, BASE, at)
+                .await
+                .unwrap()
+        );
+    }
+
+    /// Queues a digest of two overdue tasks and gives the id of one of them.
+    async fn waiting_digest(pool: &PgPool, notifier: &Notifier) -> i64 {
+        let now = Utc::now();
+        let id = add_task(pool, "Finished meanwhile", now - Duration::hours(1)).await;
+        add_task(pool, "Still open", now - Duration::hours(2)).await;
+        queue_digest(pool, notifier, now).await;
+        id
     }
 
     /// A weekly series created months ago is in today's digest, at its hour of today; a deleted

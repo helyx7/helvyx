@@ -3,6 +3,18 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.8.1] - 2026-12-29
+
+**Version**: +0.0.0.1, repairs of the morning digest.
+
+Nothing to do before you update.
+
+- The morning digest shows the state of the moment it is sent. It is not sent when nothing is left (#194).
+- When several digests wait, only the newest goes out (#194).
+- On an English hub, the button of a test push and of a digest sent by hand says "Open".
+
+**Coming soon**: repairs of tasks from notes.
+
 ## [0.5.8.0] - 2026-12-29
 
 **Version**: +0.0.1.0, a new feature: the search reads PDF files.

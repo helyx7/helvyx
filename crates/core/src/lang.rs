@@ -229,7 +229,7 @@ mod tests {
         const WORDS: &str = " le la les un une des du de au aux et est pas pour dans sur avec sans \
             aucun aucune ou par en ce cette ces invalide invalides illisible introuvable injoignable \
             impossible refus requis inconnu inconnue manquant manquante erreur dossier fichier \
-            hors sauvegarde venir jeton adresse tâche synchro hier demain lundi jour jours mois semaine vide oui non ";
+            hors sauvegarde ouvrir fermer ajouter modifier supprimer annuler terminer reporter rappeler ignorer venir jeton adresse tâche synchro hier demain lundi jour jours mois semaine vide oui non ";
         text.contains(" : ")
             || text.contains(" ; ")
             || text.chars().any(|c| "àâçéèêëîïôùûœÀÉÈÊ«»".contains(c))
