@@ -594,6 +594,42 @@ async fn open_task_due_in(state: &AppState, days: i64) -> (i64, String) {
     (id, day)
 }
 
+/// The user moves the date, takes it back, and then snoozes, all while one push is being sent and fails. The snooze is the
+/// last word: that push is over. Found by a model checker, not by reading (#198).
+#[tokio::test]
+async fn a_snooze_after_a_change_taken_back_still_stops_the_push() {
+    let temp = TestDir::new();
+    let (state, app, cookie) = setup(&temp).await;
+    for last in [
+        json!({"action":"snooze","preset":"1h"}),
+        json!({"action":"cancel_reminder"}),
+    ] {
+        sqlx::raw_sql("DELETE FROM tasks; DELETE FROM notifications")
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        let (id, day) = open_task_due_in(&state, 1).await;
+        let task = format!("/api/tasks/{id}");
+        let pushes = pushes_when(&state, 3, 500, async || {
+            for due in ["2099-02-01T08:00:00Z", &format!("{day}T12:00:00Z")] {
+                let body = Some(json!({"due_at": due}));
+                let done = send(&app, "PATCH", &task, Some(&cookie), body).await;
+                assert_eq!(done.status(), StatusCode::OK);
+            }
+            let uri = format!("{task}/action");
+            let done = send(&app, "POST", &uri, Some(&cookie), Some(last.clone())).await;
+            assert_eq!(done.status(), StatusCode::OK);
+        })
+        .await;
+        assert_eq!(pushes, 1, "{last}");
+        let left: Vec<(String,)> = sqlx::query_as("SELECT status FROM notifications")
+            .fetch_all(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(left, [("skipped".to_string(),)], "{last}");
+    }
+}
+
 /// The key of a push says the day, not the hour, and an « Annuler » gives the same task back: whatever
 /// the user changes while the push fails, the task is announced as long as it is still wanted.
 #[tokio::test]
