@@ -1,4 +1,5 @@
 //! Quick add: one line of French or English text becomes a task or an event (`POST /api/quick-add`).
+//! The panel of the page asks how a title reads, and nothing is saved (`POST /api/quick-add/preview`).
 //! The parser is pure (fixed `now` in tests); the handler hands the result to the
 //! existing task and event creation, so validation and storage stay in one place.
 
@@ -16,10 +17,11 @@ use chrono::{
 use chrono_tz::Tz;
 use helvyx_core::lang::tr;
 use helvyx_core::recurrence::{Freq, RRule, RecurFrom, Recurrence, to_utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     Task,
     Event,
@@ -37,10 +39,17 @@ pub enum When {
 pub struct Quick {
     pub kind: Kind,
     pub title: String,
+    /// For the preview only: the title when a task is made an event by hand. An event has no tag and
+    /// no level, so those words stay in it.
+    pub event_title: String,
     /// Task: due date or time. Event: start.
     pub when: Option<When>,
+    /// The text names a day or a repeat, not only an hour.
+    pub day_named: bool,
     /// Event only: local end time.
     pub end: Option<NaiveDateTime>,
+    /// For the preview only: the second hour of a range that makes no event ("17h-1h", "14h-13h").
+    pub rejected_end: Option<NaiveTime>,
     pub tags: Vec<String>,
     /// 0..=3, as tasks store it. "!", "urgent" and "!1" give 3, "!2" gives 2, "!3" gives 1.
     pub priority: i64,
@@ -103,11 +112,13 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
     });
 
     let mut kept: Vec<&str> = Vec::new();
+    let mut kept_by_event: Vec<&str> = Vec::new();
     let mut day: Option<NaiveDate> = None;
     // A written date wins over a weekday name: "lundi 5 mai", "5 mai 28 lundi".
     let mut day_is_weekday = false;
     let mut start: Option<NaiveTime> = None;
     let mut end: Option<NaiveTime> = None;
+    let mut rejected_end: Option<NaiveTime> = None;
     let mut tags: Vec<String> = Vec::new();
     let mut priority = 0;
     let mut repeat: Option<Recurrence> = None;
@@ -126,9 +137,13 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             });
         let Some((used, piece)) = found else {
             kept.push(toks[i].orig);
+            kept_by_event.push(toks[i].orig);
             i += 1;
             continue;
         };
+        if matches!(piece, Piece::Tag(_) | Piece::Priority(_)) {
+            kept_by_event.extend(toks[i..i + used].iter().map(|t| t.orig));
+        }
         match piece {
             Piece::Day(d) => {
                 let named = toks[i..i + used].iter().any(|t| weekday_of(&t.n).is_some());
@@ -148,7 +163,9 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
             Piece::Range(a, b) => {
                 start = Some(a);
                 // "22h-2h" is overnight (an evening start); "14h-13h" stays a plain task, as before.
-                end = (b > a || (b < a && a.hour() >= 18)).then_some(b);
+                let fits = b > a || (b < a && a.hour() >= 18);
+                end = fits.then_some(b);
+                rejected_end = (!fits).then_some(b);
             }
             Piece::Tag(t) => tags.push(t),
             Piece::Priority(p) => priority = priority.max(p),
@@ -164,8 +181,10 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         start = start.or_else(|| NaiveTime::from_hms_opt(19, 0, 0));
     }
     let title = kept.join(" ");
+    let event_title = kept_by_event.join(" ");
     // A repeat without a date starts on its first occurrence (next matching day), or today.
     let explicit_day = day.is_some();
+    let day_named = explicit_day || repeat.is_some();
     let day = day
         .or(repeat_start)
         .or_else(|| repeat.as_ref().map(|_| today));
@@ -184,12 +203,15 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         (Some(s), Some(e)) => Quick {
             kind: Kind::Event,
             title,
+            event_title,
             when: Some(When::At(date.and_time(s))),
+            day_named,
             end: Some(if e > s {
                 date.and_time(e)
             } else {
                 date.and_time(e) + Duration::days(1)
             }),
+            rejected_end,
             tags,
             priority,
             recurrence: repeat.clone(),
@@ -198,8 +220,11 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         (Some(s), None) => Quick {
             kind: Kind::Task,
             title,
+            event_title,
             when: Some(When::At(date.and_time(s))),
+            day_named,
             end: None,
+            rejected_end,
             tags,
             priority,
             recurrence: repeat.clone(),
@@ -208,8 +233,11 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         (None, _) => Quick {
             kind: Kind::Task,
             title,
+            event_title,
             when: day.map(When::Day),
+            day_named,
             end: None,
+            rejected_end,
             tags,
             priority,
             recurrence: repeat,
@@ -303,7 +331,7 @@ fn piece_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> 
     let t = toks.get(i)?;
     let n = t.n.as_str();
 
-    // "!1" is the most urgent, as on the page.
+    // "!1" is the most urgent.
     if let Some(level) = ["!3", "!2", "!1"].iter().position(|mark| *mark == n) {
         return Some((1, Piece::Priority(level as i64 + 1)));
     }
@@ -367,7 +395,7 @@ fn piece_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> 
         return piece_at(toks, i + 1, today).map(|(used, piece)| (used + 1, piece));
     }
     if let Some(wd) = weekday_of(n) {
-        // A weekday name is the next such day, never today ("aujourd'hui" says today). Same as the page.
+        // A weekday name is the next such day, never today ("aujourd'hui" says today).
         let days = match (wd.num_days_from_monday() as i64
             - today.weekday().num_days_from_monday() as i64)
             .rem_euclid(7)
@@ -554,7 +582,7 @@ fn other_month(toks: &[Tok], i: usize) -> bool {
 }
 
 /// Repeats: "tous les lundis", "chaque jour", "toutes les 2 semaines", "chaque mois",
-/// "le 1er du mois", "du lundi au vendredi". Same rules as the browser quick add.
+/// "le 1er du mois", "du lundi au vendredi".
 fn repeat_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)> {
     let w = |k: usize| toks.get(i + k).map(|t| t.n.as_str());
     // "le 12 du mois", "1er du mois", "14 h 12 du mois". Not "Top 10 du mois", and never
@@ -749,7 +777,7 @@ fn split_range(n: &str) -> Option<(NaiveTime, NaiveTime)> {
     Some((parse_time(a)?, parse_time(b)?))
 }
 
-/// A time at token `i`, also spaced out like on the page ("14 h", "14 h 30", "14h 30"):
+/// A time at token `i`, also spaced out ("14 h", "14 h 30", "14h 30"):
 /// how many tokens it uses, and the time.
 fn time_at(toks: &[Tok], i: usize) -> Option<(usize, NaiveTime)> {
     let mut text = toks.get(i)?.n.clone();
@@ -951,12 +979,10 @@ fn check_length(text: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Returns `{"kind": "task", "task": …}` or `{"kind": "event", "event": …}`. A task whose text
-/// holds an impossible date also has `"warning"`: the sentence to show.
-pub async fn create(
-    State(state): State<AppState>,
+fn read(
+    state: &AppState,
     body: Result<Json<QuickAddBody>, JsonRejection>,
-) -> Result<(StatusCode, Json<Value>), AppError> {
+) -> Result<Quick, AppError> {
     let Json(req) = body.map_err(|e| {
         AppError::bad(tr!(
             "invalid request: {}",
@@ -964,9 +990,71 @@ pub async fn create(
             e.body_text()
         ))
     })?;
-    let tz = state.notifier.timezone();
     check_length(&req.text)?;
-    let parsed = parse_quick_add(&req.text, Utc::now(), tz);
+    Ok(parse_quick_add(
+        &req.text,
+        Utc::now(),
+        state.notifier.timezone(),
+    ))
+}
+
+/// How a sentence reads, for the panel. Date and hours are local to the configured time zone.
+#[derive(Serialize)]
+pub struct Preview {
+    kind: Kind,
+    title: String,
+    /// The title when the panel is on "Event".
+    event_title: String,
+    date: Option<NaiveDate>,
+    day_named: bool,
+    time: Option<String>,
+    end_time: Option<String>,
+    /// The end that `kind` "task" leaves out, for a panel that is on "Event".
+    rejected_end: Option<String>,
+    recurrence: Option<Recurrence>,
+    priority: Option<i64>,
+    tags: Vec<String>,
+    impossible: Option<String>,
+}
+
+/// Reads the text and saves nothing.
+pub async fn preview(
+    State(state): State<AppState>,
+    body: Result<Json<QuickAddBody>, JsonRejection>,
+) -> Result<Json<Preview>, AppError> {
+    let read = read(&state, body)?;
+    let (date, time) = match read.when {
+        Some(When::At(t)) => (Some(t.date()), Some(t.format("%H:%M").to_string())),
+        Some(When::Day(d)) => (Some(d), None),
+        None => (None, None),
+    };
+    Ok(Json(Preview {
+        kind: read.kind,
+        event_title: match read.kind {
+            Kind::Event => read.title.clone(),
+            Kind::Task => read.event_title,
+        },
+        title: read.title,
+        date,
+        day_named: read.day_named,
+        time,
+        end_time: read.end.map(|e| e.format("%H:%M").to_string()),
+        rejected_end: read.rejected_end.map(|e| e.format("%H:%M").to_string()),
+        recurrence: read.recurrence,
+        priority: (read.priority > 0).then_some(read.priority),
+        tags: read.tags,
+        impossible: read.impossible,
+    }))
+}
+
+/// Returns `{"kind": "task", "task": …}` or `{"kind": "event", "event": …}`. A task whose text
+/// holds an impossible date also has `"warning"`: the sentence to show.
+pub async fn create(
+    State(state): State<AppState>,
+    body: Result<Json<QuickAddBody>, JsonRejection>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let tz = state.notifier.timezone();
+    let parsed = read(&state, body)?;
     let warning = parsed.warning();
     match parsed.kind {
         Kind::Task => {
@@ -1195,7 +1283,6 @@ mod tests {
         assert!(cases.len() >= 20);
     }
 
-    /// Shared with the page's parser (`scripts/test-quick-add.mjs`): same input, same answer.
     /// Both languages are read, whatever the language of the server.
     #[test]
     fn english_reads_like_french() {
@@ -1235,9 +1322,8 @@ mod tests {
     }
 
     #[test]
-    fn dates_agree_with_the_page() {
-        // One table for this test and scripts/test-quick-add.mjs. "server" or "page" overrides a field for that
-        // side only, with "why".
+    fn every_sentence_of_the_table() {
+        // A case with an "end" is an event, any other one a task.
         let table: Vec<Value> =
             serde_json::from_str(include_str!("../../../scripts/quick-add-cases.json")).unwrap();
         let mut wrong = Vec::new();
@@ -1246,7 +1332,6 @@ mod tests {
             let now = row["now"].as_str().unwrap_or("2026-12-14T10:00");
             let now = NaiveDateTime::parse_from_str(now, "%Y-%m-%dT%H:%M").unwrap();
             let q = parse_quick_add(text, to_utc(TZ, now).unwrap(), TZ);
-            let field = |key: &str| row["server"].get(key).unwrap_or(&row[key]).clone();
             let (date, time) = match &q.when {
                 None => (None, None),
                 Some(When::Day(d)) => (Some(d.to_string()), None),
@@ -1266,8 +1351,10 @@ mod tests {
                 }
                 s
             });
+            assert_eq!(q.kind == Kind::Event, q.end.is_some(), "{text}");
             for (key, got) in [
                 ("title", json!(q.title)),
+                ("end", json!(q.end.map(|e| e.format("%H:%M").to_string()))),
                 ("date", json!(date)),
                 ("time", json!(time)),
                 ("repeat", json!(repeat)),
@@ -1275,8 +1362,9 @@ mod tests {
                 ("priority", json!(q.priority)),
             ] {
                 // "priority" is checked only where the case gives it.
-                if got != field(key) && !(key == "priority" && field(key).is_null()) {
-                    wrong.push(format!("{text}: {key} {got}, expected {}", field(key)));
+                let expected = &row[key];
+                if got != *expected && !(key == "priority" && expected.is_null()) {
+                    wrong.push(format!("{text}: {key} {got}, expected {expected}"));
                 }
             }
         }

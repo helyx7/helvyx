@@ -3,6 +3,18 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.2.0] - 2026-12-29
+
+**Version**: +0.0.1.0, a new feature: one quick add for the whole hub.
+
+Nothing to do before you update.
+
+- **Quick add**: the server alone reads the title, so the preview shows exactly what is saved (#136).
+- A range of hours such as `14h-16h` makes an event, and a lone `!` means very important (#136).
+- **PWA cache**: `helvyx-shell-v45`.
+
+**Coming soon**: a quick add that loses no word.
+
 ## [0.5.1.0] - 2026-12-29
 
 **Version**: +0.0.1.0, a new feature: the history of notes.
