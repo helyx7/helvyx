@@ -33,7 +33,10 @@ cd "$T/repo"
 git init -q -b main
 cp "$src" scripts/release.sh
 echo 0.5.0.1 > VERSION
-changelog() { printf '# Changes\n\n## [%s] - 2026-01-02\n\n%s\n\n## [0.5.0.1] - 2026-01-01\n\n- Old (#7).\n' "$1" "$2" > CHANGELOG.md; }
+changelog() { # version, text, step given with the reason ("" for none)
+  local why="**Version**: ${3-+0.0.0.1}, a test."; [ -n "$2" ] && [ -n "${3-+0.0.0.1}" ] || why=''
+  printf '# Changes\n\n## [%s] - 2026-01-02\n\n%s\n\n%s\n\n## [0.5.0.1] - 2026-01-01\n\n**Version**: +0.0.0.1, old.\n\n- Old (#7).\n' "$1" "$why" "$2" > CHANGELOG.md
+}
 changelog 0.5.0.2 '- New (#12).'
 git add -A; git commit -q -m start; git tag start
 
@@ -83,6 +86,14 @@ for title in v0.5.0.2 "Version 0.5.0.2"; do
   fresh; github "$(git rev-parse HEAD)" '"SUCCESS"' 31 "[{\"title\": \"$title\", \"description\": \"Parts:\\n- #30\\n- #31\"}]"
   refused "an open pull request in the milestone « $title »" "la PR #31 "
 done
+fresh; changelog 0.5.0.2 '- New.' ''; commit c; refused "no reason for the number" "ne dit pas pourquoi"
+fresh; changelog 0.5.0.2 '- New.' +0.0.1.0; commit c; refused "the reason of another step" "« **Version**: +0.0.0.1, la raison »"
+fresh; echo 1.0.0.0 > VERSION; commit c; refused "a version 1" "le premier chiffre reste 0"
+fresh; echo 0.5.0.3 > VERSION; git tag v0.5.0.1; commit c; run
+[ "$rc" = 1 ] && grep -q "la dernière version publiée est v0.5.0.1" "$T/out" && [ "$(git tag -l 'v*')" = v0.5.0.1 ] || fail "a jump"
+echo "ok   refused: VERSION is not the last version"
+for kind in major minor big patch ''; do rc=0; bash scripts/release.sh "$kind" > "$T/out" 2>&1 || rc=$?; [ "$rc" = 2 ] || fail "kind « $kind »"; done
+echo "ok   refused: any other kind"
 fresh; touch "$T/offline"; run
 [ "$rc" = 1 ] && grep -q "GitHub n'a pas répondu" "$T/out" && [ -z "$(git tag -l 'v*')" ] || fail "no network"
 echo "ok   refused: no network"
@@ -94,4 +105,5 @@ fresh; released "everything ready" 0.5.0.2
 # Open, but not part of this version: another number, an old section, another milestone, a milestone without a text.
 fresh; github "$(git rev-parse HEAD)" '"SUCCESS"' '1, 2, 7, 99, 123' '[{"title": "v0.5.0.20", "description": "#99"}, {"title": "v0.5.0.2", "description": null}]'
 released "open pull requests of other versions" 0.5.0.2
-fresh; changelog 0.5.1.0 '- New.'; commit c; released "a feature" 0.5.1.0 feature
+fresh; changelog 0.5.1.0 '- New.' +0.0.1.0; commit c; released "a feature" 0.5.1.0 feature
+fresh; echo 0.5.9.4 > VERSION; git tag v0.5.9.4; git tag v0.5.0.1; changelog 0.5.10.0 '- New.' +0.0.1.0; commit c; released "0.5.10 after 0.5.9" 0.5.10.0 feature
