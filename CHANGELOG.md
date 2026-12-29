@@ -3,6 +3,23 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.8.6] - 2026-12-29
+
+**Version**: +0.0.0.1, a faster search for words with a sign.
+
+**Before you update**
+
+- Migration 0021 builds eight indexes: 7 to 9 seconds for 20,000 items, and about 10 % more disk. An older version cannot open the database afterwards: going back needs the backup made before the update.
+
+**What changed**
+
+- **Search**: a word with a sign (`doc-32`, `INF-204`, `b204.pdf`) is found 8 to 100 times faster with a lot of data, with the same results. With 20,000 items, `doc-32` goes from 2.2 to 0.15 seconds.
+- The inbox is archived in passes of 5,000 items, so a very large one no longer needs one long step.
+
+**Known limit**: a text without two letters or digits together, such as `C++`, is as slow as before.
+
+**Coming soon**: an event that keeps its own colour.
+
 ## [0.5.8.5] - 2026-12-29
 
 **Version**: +0.0.0.1, repairs of the event panel.
