@@ -656,3 +656,30 @@ sqlx 0.9 takes only fixed text or `AssertSqlSafe(...)`. The rules here:
 **Consequence**: `rust-toolchain.toml` names the version of Rust instead of `stable`. A server that builds Helvyx with rustup
 fetches it by itself at the next update (tried with rustup 1.29; only 1.28.0 does not). Without rustup, Rust must be 1.94 or
 later.
+
+## ADR-027 — Only tasks get a module of rules, not events or reminders
+
+**Date:** 2026-12-29. **Status:** accepted.
+
+**Context** (#84): the rules of a task action were mixed with SQL in an HTTP handler. They now live in
+`crates/core/src/task.rs`, which needs neither axum nor sqlx, and the SQL in `crates/server/src/tasks.rs`. Do events and
+reminders follow the same path?
+
+**Measured**, before and after:
+
+| | Before | After |
+|---|---|---|
+| Lines of the task action handler | 137 | 20 |
+| Files to open for the rule of an action | 2 (`task.rs`, `lib.rs`), 3 for `complete` | 1 (`task.rs`) |
+| Files to open for the rule and what it saves | 2, 3 for `complete` | 2 (`task.rs`, `tasks.rs`) |
+
+**Decision**: no. Events and reminders stay where they are.
+
+- **Events** have no status that goes from one value to another, only independent marks (`hidden`, `archived`,
+  `trashed_at`, `decided_at`). A decision on a past event is one file to open, `crates/server/src/events.rs`. The hard part,
+  the dates of a series, is already without SQL in `crates/core/src/recurrence.rs`.
+- **Reminders** are one file too, `crates/ingest/src/reminders.rs`. When one may go out is already decided by functions
+  without SQL (`reminder_windows`, `reminder_due`). The rest is about rows changed by two programs at once: the rule is the
+  SQL statement, and to separate them would hide it.
+
+**Look again** when one rule of an event has to be changed in two files, or when events get a real status.
