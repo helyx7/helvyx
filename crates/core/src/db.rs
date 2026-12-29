@@ -151,6 +151,12 @@ async fn set_time_zone(pool: &PgPool, tz: Tz) -> Result<()> {
              source_due_at = (source_due_at AT TIME ZONE $1) AT TIME ZONE $2 WHERE due_all_day = 1",
         "UPDATE events SET start_at = (start_at AT TIME ZONE $1) AT TIME ZONE $2,
              end_at = (end_at AT TIME ZONE $1) AT TIME ZONE $2 WHERE all_day = 1",
+        // The extra dates of whole days, in the text the sync writes.
+        r#"UPDATE events SET rdates = (
+               SELECT '["' || string_agg(to_char(((at::timestamptz AT TIME ZONE $1) AT TIME ZONE $2) AT TIME ZONE 'UTC',
+                                                 'YYYY-MM-DD"T"HH24:MI:SS"+00:00"'), '","' ORDER BY n) || '"]'
+               FROM json_array_elements_text(rdates::json) WITH ORDINALITY AS extra (at, n))
+           WHERE all_day = 1 AND rdates IS NOT NULL"#,
     ] {
         sqlx::query(sql)
             .bind(&old)
@@ -338,6 +344,33 @@ mod tests {
         );
         assert_eq!(&*event.0, "2026-12-24T15:00:00Z");
         assert_eq!((&*event.1, &*event.2), ("2026-12-25", "2026-12-26"));
+    }
+
+    #[tokio::test]
+    async fn extra_whole_days_keep_their_dates_when_the_time_zone_changes() {
+        let pool = crate::testdb::pool().await;
+        sqlx::raw_sql(
+            r#"INSERT INTO events (uid, title, start_at, all_day, rdates) VALUES
+                 ('jours', 'Congé', '2027-04-30T22:00:00Z', 1,
+                  '["2027-02-28T23:00:00+00:00","2027-05-01T22:00:00+00:00"]'),
+                 ('heure', 'Cours', '2027-04-30T08:00:00Z', 0, '["2027-05-01T22:00:00+00:00"]'),
+                 ('seul', 'Fête', '2027-04-30T22:00:00Z', 1, NULL);"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        set_time_zone(&pool, chrono_tz::America::New_York)
+            .await
+            .unwrap();
+        let rdates: Vec<Option<String>> =
+            sqlx::query_scalar("SELECT rdates FROM events ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        // 1 March and 2 May, at midnight in New York, written as the sync writes them.
+        let days = r#"["2027-03-01T05:00:00+00:00","2027-05-02T04:00:00+00:00"]"#;
+        let hour = r#"["2027-05-01T22:00:00+00:00"]"#;
+        assert_eq!(rdates, [Some(days.into()), Some(hour.into()), None]);
     }
 
     #[tokio::test]
@@ -688,20 +721,21 @@ mod tests {
         assert_eq!(event, ("FREQ=WEEKLY".into(), None));
     }
 
-    /// 0014 on a database that already synced with 0013: `RDATE` is only known once the calendars are read again.
+    /// 0014 and 0016, each on a database that already synced: `RDATE` is only known once the calendars are read again.
     #[tokio::test]
-    async fn rdate_migration_reads_the_calendars_again() {
-        let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
-        let before = Migrator {
-            migrations: MIGRATOR
-                .iter()
-                .filter(|m| m.version < 14)
-                .cloned()
-                .collect(),
-            ..Migrator::DEFAULT
-        };
-        before.run(&pool).await.unwrap();
-        sqlx::raw_sql(
+    async fn rdate_migrations_read_the_calendars_again() {
+        for first in [14, 16] {
+            let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
+            let before = Migrator {
+                migrations: MIGRATOR
+                    .iter()
+                    .filter(|m| m.version < first)
+                    .cloned()
+                    .collect(),
+                ..Migrator::DEFAULT
+            };
+            before.run(&pool).await.unwrap();
+            sqlx::raw_sql(
             "INSERT INTO sources (kind, name, config, http_etag, http_last_modified) VALUES
                  ('ics', 'agenda', '{}', 'v', 'lm'), ('rss', 'blog', '{}', 'v', 'lm');
              INSERT INTO events (uid, title, start_at) VALUES ('s', 'Cours', '2027-01-05T01:00:00Z');",
@@ -709,23 +743,25 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        MIGRATOR.run(&pool).await.unwrap();
-        let cached: Vec<(String, bool, bool)> = sqlx::query_as(
+            MIGRATOR.run(&pool).await.unwrap();
+            let cached: Vec<(String, bool, bool)> = sqlx::query_as(
             "SELECT name, http_etag IS NOT NULL, http_last_modified IS NOT NULL FROM sources ORDER BY id",
         )
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(
-            cached,
-            [("agenda".into(), false, false), ("blog".into(), true, true)]
-        );
-        let event: (String, Option<String>) =
-            sqlx::query_as("SELECT title, to_jsonb(e)->>'has_rdate' FROM events e")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(event, ("Cours".into(), Some("false".into())));
+            assert_eq!(
+                cached,
+                [("agenda".into(), false, false), ("blog".into(), true, true)],
+                "{first}"
+            );
+            let event: (String, Option<String>) =
+                sqlx::query_as("SELECT title, to_jsonb(e)->>'has_rdate' FROM events e")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(event, ("Cours".into(), Some("false".into())));
+        }
     }
 
     /// 0010 on a database in use, with or without `pg_trgm`: same rows, and the vectors have the new fields.

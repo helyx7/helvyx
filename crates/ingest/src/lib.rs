@@ -807,14 +807,16 @@ impl Engine {
                 .and_then(|v| v["rrule"].as_str().map(String::from));
             let rrule_tz = raw.as_ref().and_then(|v| v["rrule_tz"].as_str());
             let has_rdate = raw.as_ref().is_some_and(|v| v["has_rdate"] == true);
-            let exdates = raw
-                .as_ref()
-                .and_then(|v| v["exdates"].as_array().filter(|a| !a.is_empty()))
-                .map(|a| serde_json::Value::Array(a.clone()).to_string());
+            let dates = |key: &str| {
+                raw.as_ref()
+                    .and_then(|v| v[key].as_array().filter(|a| !a.is_empty()))
+                    .map(|a| serde_json::Value::Array(a.clone()).to_string())
+            };
+            let (rdates, exdates) = (dates("rdates"), dates("exdates"));
             // One transaction: a crash cannot leave the new dates with a reminder at the old hour.
             let mut tx = self.pool.begin().await?;
             let before: Option<EventDates> = sqlx::query_as(
-                "SELECT start_at, rrule, rrule_tz, exdates FROM events
+                "SELECT start_at, rrule, rrule_tz, rdates, exdates FROM events
                  WHERE md5(uid) = md5($1) AND uid = $1 FOR NO KEY UPDATE",
             )
             .bind(uid)
@@ -824,14 +826,14 @@ impl Engine {
             // No row when another source keeps the event.
             let written: Option<i64> = sqlx::query_scalar(
                 "INSERT INTO events
-                 (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule, exdates, rrule_tz, has_rdate)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $14, $15)
+                 (item_id, uid, title, description, start_at, end_at, all_day, location, category, labels, rrule, exdates, rrule_tz, has_rdate, rdates)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $14, $15, $16)
                  ON CONFLICT(md5(uid)) DO UPDATE SET item_id = excluded.item_id, title = excluded.title,
                  description = excluded.description, start_at = excluded.start_at,
                  end_at = excluded.end_at, all_day = excluded.all_day, location = excluded.location,
                  category = excluded.category, labels = excluded.labels, rrule = excluded.rrule,
                  exdates = excluded.exdates, rrule_tz = excluded.rrule_tz,
-                 has_rdate = excluded.has_rdate
+                 has_rdate = excluded.has_rdate, rdates = excluded.rdates
                  -- The first source keeps the event until it is switched off or removed; a manual one
                  -- (no item) is never overwritten.
                  WHERE events.item_id = excluded.item_id
@@ -854,13 +856,15 @@ impl Engine {
             .bind(source.enabled)
             .bind(rrule_tz)
             .bind(has_rdate)
+            .bind(&rdates)
             .fetch_optional(&mut *tx)
             .await?;
-            if let (Some(event_id), Some((old_start, old_rrule, old_tz, old_exdates))) =
+            if let (Some(event_id), Some((old_start, old_rrule, old_tz, old_rdates, old_exdates))) =
                 (written, before)
                 && (old_start != start_at
                     || old_rrule != rrule
                     || old_tz.as_deref() != rrule_tz
+                    || old_rdates != rdates
                     || deleted_dates(old_exdates.as_deref()) != deleted_dates(exdates.as_deref()))
             {
                 reminders::cancel_event_reminders(&mut *tx, event_id).await?;
@@ -874,8 +878,12 @@ impl Engine {
                 let occurrences = reminders::todays_all_day_occurrences(
                     self.notifier.timezone(),
                     start_at,
-                    rrule.as_deref(),
-                    exdates.as_deref(),
+                    helvyx_core::recurrence::Stored {
+                        rrule: rrule.as_deref(),
+                        rrule_tz,
+                        rdates: rdates.as_deref(),
+                        exdates: exdates.as_deref(),
+                    },
                     now,
                 );
                 if !occurrences.is_empty() {
@@ -1238,9 +1246,10 @@ pub fn resolve_path(data_dir: &Path, rel: &str) -> PathBuf {
     data_dir.join(rel)
 }
 
-/// What decides the dates of a stored event: start, rule, zone, deleted dates.
+/// What decides the dates of a stored event: start, rule, zone, extra dates, deleted dates.
 type EventDates = (
     DateTime<Utc>,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,

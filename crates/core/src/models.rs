@@ -150,7 +150,9 @@ pub struct Event {
     pub rrule: Option<String>,
     /// IANA zone the series is repeated in; `None`: the user's (see `recurrence::series_tz`).
     pub rrule_tz: Option<String>,
-    /// The calendar gives extra dates (`RDATE`), which are not shown.
+    /// Extra occurrences given one by one (`RDATE`): JSON array of RFC3339 instants.
+    pub rdates: Option<String>,
+    /// The calendar gives extra dates that could not be read, so they are not shown.
     #[serde(default)]
     pub has_rdate: bool,
     pub category: Option<String>,

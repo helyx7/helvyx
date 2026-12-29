@@ -3,6 +3,23 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.6.0] - 2026-12-29
+
+**Version**: +0.0.1.0, a new feature: more repeat rules and extra dates are read.
+
+**Before you update**
+
+- The first start adds one column, `events.rdates` (migration 0016). An older version cannot open the database afterwards: going back needs the backup made before the update.
+
+**What is new**
+
+- **Repeated events**: Helvyx now reads working days written as a daily rule, days counted from the end of the month, lists such as the 1st and 15th or the 1st and 3rd Monday, and extra dates given one by one (RDATE). They show in the Agenda, the reminders, the morning digest, the statistics and the exported calendar (#143).
+- A repeat that Helvyx still cannot read keeps its warning (#143).
+
+**Known limit**: a series that starts between 02:00 and 03:00 on the night the clocks go back, in the second of the two hours, is exported one hour early.
+
+**Coming soon**: a search that knows English word forms.
+
 ## [0.5.5.2] - 2026-12-29
 
 **Version**: +0.0.0.1, repairs of the everyday path: nothing typed or clicked is lost.

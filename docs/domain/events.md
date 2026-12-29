@@ -18,24 +18,34 @@ suivant), comme iCalendar. Exemple : du 24 au 26 décembre est stocké jusqu'au 
 
 ## Répétition
 
-`events.rrule` accepte `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`, `INTERVAL`, `BYDAY` (hebdomadaire, ou
-un rang mensuel ou annuel comme `2TU` = 2e mardi), `BYSETPOS`, `BYMONTHDAY`, et `COUNT` **ou**
-`UNTIL`. `BYMONTH` n'est accepté que pour une règle annuelle, et une règle annuelle qui a `BYDAY`
-ou `BYMONTHDAY` doit l'avoir.
+`events.rrule` accepte `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`, `INTERVAL`, et `COUNT` **ou** `UNTIL`, avec :
+
+- `BYDAY` quotidien (`MO,TU,WE,TH,FR` : les jours ouvrables) ou hebdomadaire ;
+- `BYDAY` mensuel ou annuel : une liste de rangs, de 1 à 5 ou -1 pour le dernier (`1MO,3MO`, `1SU,-1SU`) ;
+- `BYMONTHDAY` mensuel ou annuel : une liste de jours, de 1 à 31 ou de -31 à -1 (`1,15` ; `-1` = le dernier
+  jour du mois). Pas avec `BYDAY` ;
+- `BYSETPOS` seulement pour placer un seul jour mensuel (`BYDAY=TU;BYSETPOS=2` = `2TU`) ;
+- `BYMONTH` seulement pour une règle annuelle, qui doit l'avoir si elle a `BYDAY` ou `BYMONTHDAY`.
+
+Le début de l'événement est toujours la première date, et compte dans `COUNT`.
 
 - La base garde une ligne par série ; `GET /api/events` calcule les occurrences
   (`occurrence_start`, `occurrence_end`).
-- Une règle synchronisée hors de ce sous-ensemble n'affiche que sa première date, la seule qui a un
-  rappel (`rrule_supported = false`).
-- Les dates ajoutées une à une par l'agenda (`RDATE`, `events.has_rdate`) ne sont pas lues : `rrule_supported`
-  vaut aussi `false`, et les dates de la règle restent affichées. `GET /api/sources` donne le nombre de ces
+- Les dates d'une série sont celles de la règle et celles que l'agenda ajoute une à une (`RDATE`,
+  `events.rdates`), sans doublon, moins `exdates`. Une seule fonction les donne à l'agenda, aux rappels, au
+  résumé du matin et aux statistiques : `Series` (`crates/core/src/recurrence.rs`). Un `RDATE` sans heure prend
+  celle de la série.
+- Une règle synchronisée hors de ce sous-ensemble n'affiche que sa première date et les dates `RDATE`, les
+  seules qui ont un rappel (`rrule_supported = false`).
+- Un `RDATE` qui ne peut pas être lu (une période, `VALUE=PERIOD`) met `events.has_rdate` : `rrule_supported`
+  vaut aussi `false`, et les autres dates restent affichées. `GET /api/sources` donne le nombre de ces
   événements par source (`unsupported_repeats`).
-- Une synchronisation qui change le début, la règle, le fuseau ou les dates retirées d'un événement
-  efface ses rappels en attente ; ils sont recalculés.
+- Une synchronisation qui change le début, la règle, le fuseau, les dates ajoutées ou les dates retirées
+  d'un événement efface ses rappels en attente ; ils sont recalculés.
 - Une série synchronisée se répète dans le fuseau que nomme son calendrier (`events.rrule_tz` ; `UTC`
   pour un début en `…Z`). Vide : le fuseau de l'utilisateur, comme pour un événement créé dans Helvyx.
   L'affichage et les rappels restent dans le fuseau de l'utilisateur.
-- Une série mensuelle **saute** les mois sans ce jour. Une tâche mensuelle, elle, prend le
+- Une série mensuelle **saute** les mois sans ce jour, et `COUNT` ne les compte pas. Une tâche mensuelle, elle, prend le
   dernier jour du mois.
 - `exdates` retire des occurrences. Une occurrence déplacée par la source est une ligne à part,
   d'UID `<UID>#<instant d'origine>` ; mettre la série à la corbeille, l'archiver ou la

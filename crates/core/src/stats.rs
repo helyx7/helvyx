@@ -12,7 +12,7 @@ use chrono_tz::Tz;
 use serde::Serialize;
 use sqlx::PgPool;
 
-use crate::recurrence::{RRule, is_excluded, parse_exdates, series_tz, to_utc};
+use crate::recurrence::{Series, Stored, to_utc};
 
 /// Finished tasks with a due date needed before a percentage or an average is given.
 pub const MIN_SAMPLE: i64 = 5;
@@ -362,11 +362,12 @@ async fn coming(pool: &PgPool, days: &Days, hours: &[f64]) -> Result<Coming> {
     })
 }
 
-/// title, start, end, rrule, its zone, extra dates, category, exdates.
+/// title, start, end, rrule, its zone, extra dates, whether some are unread, category, exdates.
 type EventRow = (
     String,
     DateTime<Utc>,
     DateTime<Utc>,
+    Option<String>,
     Option<String>,
     Option<String>,
     bool,
@@ -398,11 +399,11 @@ async fn hours(
 
     // Archived events stay: Helvyx archives a past event by itself after a few days.
     let rows: Vec<EventRow> = sqlx::query_as(
-        "SELECT title, start_at, end_at, rrule, rrule_tz, has_rdate, NULLIF(trim(category), ''), exdates
+        "SELECT title, start_at, end_at, rrule, rrule_tz, rdates, has_rdate, NULLIF(trim(category), ''), exdates
          FROM events
          WHERE hidden = 0 AND trashed_at IS NULL AND purged = 0 AND all_day = 0
-           AND end_at > start_at AND start_at < $1
-           AND (rrule IS NOT NULL OR has_rdate OR end_at > $2)",
+           AND end_at > start_at AND (start_at < $1 OR rdates IS NOT NULL)
+           AND (rrule IS NOT NULL OR rdates IS NOT NULL OR has_rdate OR end_at > $2)",
     )
     .bind(to)
     .bind(from)
@@ -412,32 +413,21 @@ async fn hours(
     let mut modules: HashMap<Option<String>, f64> = HashMap::new();
     let mut coming = vec![0.0; COMING_DAYS as usize];
     let mut unread_series = 0;
-    for (title, start, end, rrule, rrule_tz, has_rdate, category, exdates) in rows {
-        let own_tz = series_tz(rrule_tz.as_deref(), days.tz);
-        let rule = rrule.as_deref().map(|r| RRule::parse(r, own_tz));
-        if has_rdate || matches!(rule, Some(Err(_))) {
+    for (title, start, end, rrule, rrule_tz, rdates, has_rdate, category, exdates) in rows {
+        let stored = Stored {
+            rrule: rrule.as_deref(),
+            rrule_tz: rrule_tz.as_deref(),
+            rdates: rdates.as_deref(),
+            exdates: exdates.as_deref(),
+        };
+        let series = Series::new(start, false, stored, days.tz);
+        if has_rdate || series.unread.is_some() {
             unread_series += 1;
         }
-        let starts = match rule {
-            // An occurrence can last longer than the first one (clock change): search a little further back.
-            Some(Ok(rule)) => rule.occurrences(
-                start,
-                end - start,
-                own_tz,
-                from - Duration::hours(2),
-                to,
-                usize::MAX,
-            ),
-            // No repeat, or one that cannot be read: the first date only.
-            _ => vec![start],
-        };
-        let excluded = parse_exdates(exdates.as_deref());
         let module = module_of(&title).or(category);
-        for at in starts {
-            if is_excluded(at, false, &excluded, own_tz) {
-                continue;
-            }
-            let until = end_of(start, end, at, own_tz);
+        // An occurrence can last longer than the first one (clock change): search a little further back.
+        for at in series.starts(end - start, from - Duration::hours(2), to) {
+            let until = end_of(start, end, at, series.tz);
             for (day, bounds) in midnights.windows(2).enumerate() {
                 let part = until.min(bounds[1]) - at.max(bounds[0]);
                 if part <= Duration::zero() {

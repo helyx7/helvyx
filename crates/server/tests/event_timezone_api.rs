@@ -448,14 +448,14 @@ async fn an_event_made_in_helvyx_keeps_the_hour_of_the_user() {
     );
 }
 
-/// Every working day, written as a rule Helvyx cannot read.
-const WORKDAYS: &str = "UID:workdays\r\nSUMMARY:Stand-up\r\n\
+/// Twice a day: a rule Helvyx cannot read.
+const TWICE: &str = "UID:twice\r\nSUMMARY:Stand-up\r\n\
     DTSTART;TZID=Europe/Zurich:20270104T090000\r\n\
-    RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR\r\n";
+    RRULE:FREQ=DAILY;BYHOUR=9,14\r\n";
 
 #[tokio::test]
 async fn an_unread_rule_shows_and_reminds_its_first_date_only() {
-    let app = App::with(calendar(&[WORKDAYS])).await;
+    let app = App::with(calendar(&[TWICE])).await;
     assert_eq!(
         app.starts("2027-01-01", "2027-02-01").await,
         ["Mon 4 Jan 09:00"]
@@ -489,12 +489,12 @@ async fn an_unread_rule_shows_and_reminds_its_first_date_only() {
 
 #[tokio::test]
 async fn a_source_counts_the_repeats_it_cannot_read() {
-    // Two dates given one by one, without a rule and next to one that is read.
+    // Dates given one by one as periods, without a rule and next to one that is read.
     let dates = "UID:dates\r\nSUMMARY:Dates\r\nDTSTART:20270104T080000Z\r\n\
-        RDATE:20270106T080000Z,20270113T080000Z\r\n";
+        RDATE;VALUE=PERIOD:20270106T080000Z/PT1H,20270113T080000Z/PT1H\r\n";
     let both = "UID:both\r\nSUMMARY:Both\r\nDTSTART:20270104T080000Z\r\n\
-        RRULE:FREQ=WEEKLY;COUNT=2\r\nRDATE;VALUE=DATE:20270106\r\n";
-    let app = App::with(calendar(&[WORKDAYS, dates, both, CALL])).await;
+        RRULE:FREQ=WEEKLY;COUNT=2\r\nRDATE;VALUE=PERIOD:20270106T080000Z/PT2H\r\n";
+    let app = App::with(calendar(&[TWICE, dates, both, CALL])).await;
     assert_eq!(app.unsupported_repeats().await, 3);
     let events = app.get("/api/events?from=2027-01-04&to=2027-01-06").await;
     let mut supported: Vec<(&str, bool)> = events
@@ -531,9 +531,12 @@ async fn a_source_counts_the_repeats_it_cannot_read() {
         .unwrap();
 
     // The calendar now writes rules that Helvyx reads.
-    let readable = WORKDAYS.replace("FREQ=DAILY", "FREQ=WEEKLY");
-    let dates = dates.replace("RDATE:20270106T080000Z,20270113T080000Z\r\n", "");
-    let both = both.replace("RDATE;VALUE=DATE:20270106\r\n", "");
+    let readable = TWICE.replace(";BYHOUR=9,14", "");
+    let dates = dates.replace(
+        "RDATE;VALUE=PERIOD:20270106T080000Z/PT1H,20270113T080000Z/PT1H\r\n",
+        "",
+    );
+    let both = both.replace("RDATE;VALUE=PERIOD:20270106T080000Z/PT2H\r\n", "");
     app.resync(calendar(&[&readable, &dates, &both, CALL]))
         .await;
     assert_eq!(app.unsupported_repeats().await, 0);
