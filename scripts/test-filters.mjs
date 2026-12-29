@@ -24,4 +24,22 @@ for (const line of ["const query = fold(typed);", "fold(parts.filter(Boolean).jo
 // The quick add cuts the text at positions found in fold(): same length for composed text.
 const fold = new Function(`${part(/^  const fold = .*$/m)} return fold;`)();
 assert.equal(fold("Rendre aujourd’hui à 18h").length, "Rendre aujourd’hui à 18h".length);
+// The mouse wheel moves a row of filters sideways, and leaves the wheel to the page when the row is at its end or not too wide.
+const wheel = new Function(`${part(/^  function wheelSideways\(row\) \{[\s\S]*?^  \}$/m)} return wheelSideways;`)();
+const turned = (left, room, event) => {
+  let listener, options, kept = false;
+  const row = { style: {}, addEventListener: (type, call, more) => { assert.equal(type, "wheel"); [listener, options] = [call, more]; }, get scrollLeft() { return left; }, set scrollLeft(to) { left = Math.min(Math.max(to, 0), room); } };
+  wheel(row);
+  assert.equal(options.passive, false, "a passive listener cannot keep the wheel");
+  listener({ deltaX: 0, deltaY: 0, preventDefault: () => { kept = true; }, ...event });
+  return [left, kept];
+};
+assert.deepEqual(turned(0, 200, { deltaY: 100 }), [100, true]);
+assert.deepEqual(turned(150, 200, { deltaY: 100 }), [200, true], "the last piece");
+assert.deepEqual(turned(200, 200, { deltaY: 100 }), [200, false], "at the end");
+assert.deepEqual(turned(200, 200, { deltaY: -100 }), [100, true], "back");
+assert.deepEqual(turned(0, 200, { deltaY: -100 }), [0, false], "at the start");
+assert.deepEqual(turned(0, 0, { deltaY: 100 }), [0, false], "nothing to scroll");
+for (const event of [{ deltaX: 30, deltaY: 5 }, { deltaY: 100, shiftKey: true }, { deltaY: 100, ctrlKey: true }]) assert.deepEqual(turned(0, 200, event), [0, false]);
+for (const row of ["filters", 'limitBox.querySelector(".pick-chips")']) assert.match(source, new RegExp(`\\[.*${row.replace(/[.()]/g, "\\$&")}.*\\]\\.forEach\\(wheelSideways\\)`));
 console.log("test-filters: ok");
