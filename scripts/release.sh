@@ -2,6 +2,7 @@
 # Publie une version : scripts/release.sh fix|feature|big
 # Bump du fichier VERSION (voir docs/guides/VERSIONS.md), commit « release: vX.Y.Z.W », tag
 # annoté signé « vX.Y.Z.W ». Ne pousse jamais : affiche la commande à lancer.
+# S'arrête si la version n'est pas prête sur GitHub (lu avec gh, jamais modifié).
 set -euo pipefail
 
 kind=${1:-}
@@ -11,7 +12,10 @@ case "$kind" in
 esac
 
 cd "$(dirname "$0")/.."
+stop() { echo "!! $1" >&2; exit 1; }
 
+branch=$(git branch --show-current)
+[ "$branch" = main ] || stop "une version part de main, pas de « ${branch:-un commit détaché} »"
 [ -z "$(git status --porcelain)" ] || { echo "!! arbre de travail non propre : commit ou stash d'abord" >&2; exit 1; }
 git config --get user.signingkey >/dev/null || { echo "!! pas de clé de signature : git config user.signingkey" >&2; exit 1; }
 
@@ -30,6 +34,32 @@ next="$major.$big.$feature.$fix"
 tag="v$next"
 
 git rev-parse -q --verify "refs/tags/$tag" >/dev/null && { echo "!! le tag $tag existe déjà" >&2; exit 1; }
+
+# Le texte de la version dans CHANGELOG.md, sans son titre.
+section=$(awk -v title="## [$next]" '/^## /{on = index($0, title) == 1; next} on' CHANGELOG.md)
+[[ "$section" =~ [^[:space:]] ]] || stop "CHANGELOG.md n'a pas de section « ## [$next] » remplie"
+
+# Une seule lecture de GitHub : commit de main, état de ses contrôles, PR ouvertes, texte du jalon de la version.
+# shortcut: 100 PR ouvertes et 100 jalons au plus, paginer si le dépôt en a davantage.
+# shellcheck disable=SC2016 # $owner et $name sont des variables GraphQL
+github=$(gh api graphql -F owner='{owner}' -F name='{repo}' -f query='
+  query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
+    ref(qualifiedName: "refs/heads/main") { target { oid ... on Commit { statusCheckRollup { state } } } }
+    pullRequests(states: OPEN, last: 100) { nodes { number } }
+    milestones(last: 100) { nodes { title description } }
+  } }' --jq '.data.repository
+    | .ref.target.oid, ([.pullRequests.nodes[].number | tostring] | join(" ")), (.ref.target.statusCheckRollup.state // "aucun"),
+      (.milestones.nodes[] | select(.title | test("(^|[^0-9.])v?'"${next//./\\\\.}"'($|[^0-9.])")) | .title, (.description // ""))') \
+  || stop "GitHub n'a pas répondu (réseau, ou « gh auth login ») : impossible de vérifier la version"
+{ read -r remote; read -r open; read -r checks; milestone=$(cat); } <<< "$github"
+
+[ "$(git rev-parse HEAD)" = "$remote" ] \
+  || stop "main n'est pas au même commit que sur GitHub : « git pull --ff-only », ou pousse tes commits et attends les contrôles"
+[ "$checks" = SUCCESS ] || stop "les contrôles de ce commit sur GitHub ne sont pas tous finis et verts (état : $checks)"
+for pr in $open; do
+  grep -qE "(#|/pull/)$pr([^0-9]|\$)" <<< "$section"$'\n'"$milestone" \
+    && stop "la PR #$pr fait partie de $tag mais elle est encore ouverte"
+done
 
 printf '%s\n' "$next" > VERSION
 git add VERSION

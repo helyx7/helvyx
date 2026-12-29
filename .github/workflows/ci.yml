@@ -40,6 +40,7 @@ jobs:
       - run: node scripts/test-quick-add.mjs
       - run: node scripts/test-spacing.mjs
       - run: bash scripts/test-verify-pr.sh
+      - run: bash scripts/test-release.sh
 
   # Private data in the commits of the pull request and in its files. Reads the branch itself, with its history,
   # not the merge that GitHub makes. The list of private words stays on the author's machine: not searched here.
