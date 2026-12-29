@@ -1012,10 +1012,13 @@ pub async fn update(
         qb.push(", managed_by_source = 0");
     }
     qb.push(" WHERE id = ").push_bind(id);
-    qb.build().execute(&state.pool).await?;
+    // Together: a dropped « Me rappeler » whose push still waits would be taken for one to give back.
+    let mut tx = state.pool.begin().await?;
+    qb.build().execute(&mut *tx).await?;
     if due_change.is_some() {
-        cancel_pending_task_reminders(&state.pool, id).await?;
+        cancel_pending_task_reminders(&mut *tx, id).await?;
     }
+    tx.commit().await?;
     let _ = state.tx.send("refresh".into());
     Ok(Json(
         load(&state.pool, state.notifier.timezone(), id).await?,
@@ -1282,6 +1285,7 @@ pub async fn reschedule_to(
 ) -> Result<(), AppError> {
     let id = task.id;
     let status = transition(&task.state(), TaskAction::Reschedule, Utc::now())?;
+    let mut tx = pool.begin().await?;
     let changed = sqlx::query(
         "UPDATE tasks SET due_at = $1, due_all_day = 0, status = $2, done_at = NULL,
          remind_at = NULL, managed_by_source = 0, updated_at = now()
@@ -1290,13 +1294,14 @@ pub async fn reschedule_to(
     .bind(due)
     .bind(status)
     .bind(id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
     if changed == 0 {
         return Err(TaskRefusal::Inactive.into());
     }
-    cancel_pending_task_reminders(pool, id).await?;
+    cancel_pending_task_reminders(&mut *tx, id).await?;
+    tx.commit().await?;
     let days = (due.with_timezone(&tz).date_naive() - Utc::now().with_timezone(&tz).date_naive())
         .num_days();
     sqlx::query(

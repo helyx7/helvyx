@@ -67,6 +67,8 @@ pub(crate) fn full_config(data_dir: &Path, source: &Source) -> Result<String> {
 
 /// Move the passwords older versions kept in `sources.config` to their files, then
 /// rewrite the table so no dead row still holds them (the server's WAL drops them in time). Run at startup.
+/// Limit: the table is rewritten once, so a write transaction open at that moment, in any database of the
+/// same PostgreSQL server, can leave an old password in a dead row until `sources` is rewritten again.
 pub async fn move_out_of_database(pool: &PgPool, data_dir: &Path) -> Result<usize> {
     let rows: Vec<(i64, String)> = sqlx::query_as(
         "SELECT id, config FROM sources
@@ -89,7 +91,7 @@ pub async fn move_out_of_database(pool: &PgPool, data_dir: &Path) -> Result<usiz
     }
     if !rows.is_empty() {
         // A plain UPDATE leaves the old row in the table's file.
-        // shortcut: a session opening at this very moment can keep it until the next vacuum.
+        // shortcut: one try, see the limit above; retry at the next start if servers are shared.
         // Run without the runtime pool's 8 s statement timeout so a concurrent dump does not cancel it.
         let mut conn = pool.acquire().await?;
         sqlx::query("SET statement_timeout = 0")
@@ -135,12 +137,17 @@ mod tests {
         assert!(holds(&file().await), "the check below can see it");
         assert_eq!(move_out_of_database(&pool, &dir).await.unwrap(), 1);
         // Other tests open sessions all the time: vacuum again until none protects the old row.
-        for attempt in 0.. {
+        // A write transaction of any database of this server does, so the wait is long.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
             sqlx::query("CHECKPOINT").execute(&pool).await.unwrap();
             if !holds(&file().await) {
                 break;
             }
-            assert!(attempt < 50, "a dead row keeps the password");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "a dead row keeps the password"
+            );
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             sqlx::query("VACUUM FULL sources")
                 .execute(&pool)
