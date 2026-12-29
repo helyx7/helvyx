@@ -456,6 +456,11 @@ pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> Result<Json<EventDetail>, AppError> {
+    // Before the event: a write between the two then gives an old version, which is refused, never the reverse.
+    let version: Option<String> = sqlx::query_scalar("SELECT xmin::text FROM events WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?;
     let mut event = series_view(&fetch(&state.pool, id).await?, state.notifier.timezone());
     with_origin(&state.pool, std::slice::from_mut(&mut event)).await?;
     let linked_notes = sqlx::query_as(
@@ -476,6 +481,7 @@ pub async fn get(
     .await?;
     Ok(Json(EventDetail {
         event,
+        version: version.unwrap_or_default(),
         linked_notes,
         linked_documents,
     }))
@@ -486,6 +492,8 @@ pub async fn get(
 pub struct EventDetail {
     #[serde(flatten)]
     event: EventView,
+    /// Changes with each write of the row. Opaque: compare it, nothing else.
+    version: String,
     linked_notes: Vec<LinkedNote>,
     linked_documents: Vec<LinkedDocument>,
 }
@@ -875,6 +883,9 @@ pub struct EventPatch {
     hidden: Option<bool>,
     #[serde(default, deserialize_with = "nullable")]
     note: Option<Option<String>>,
+    /// The `version` the page started from. Given and no longer the stored one: 409, nothing written.
+    #[serde(default)]
+    base_version: Option<String>,
 }
 
 impl EventPatch {
@@ -981,7 +992,22 @@ pub async fn update(
             .push_bind(clean_text(v, 5_000, "note")?);
     }
     qb.push(" WHERE id = ").push_bind(id);
-    qb.build().execute(&state.pool).await?;
+    // In the write itself: of two requests at once, the second sees the first.
+    let checked = p.base_version.is_some();
+    if let Some(base) = p.base_version {
+        qb.push(" AND xmin::text = ").push_bind(base);
+    }
+    let written = qb.build().execute(&state.pool).await?.rows_affected();
+    if checked && written == 0 {
+        return Err(AppError {
+            status: StatusCode::CONFLICT,
+            message: tr(
+                "this event was modified elsewhere: nothing was saved",
+                "cet événement a été modifié ailleurs : rien n'a été enregistré",
+            )
+            .into(),
+        });
+    }
     // Times, rule, reminder or visibility may have changed: the worker
     // re-creates the right pending reminders on its next tick.
     helvyx_ingest::reminders::cancel_event_reminders(&state.pool, id).await?;
