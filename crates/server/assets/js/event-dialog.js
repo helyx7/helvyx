@@ -96,11 +96,22 @@
   const EVENT_PARTS = [["title", t("Titre")], ["when", t("Quand")], ["rrule", t("Répétition")], ["reminders", t("Rappels")], ["location", t("Lieu")], ["url", t("Lien")],
     ["category", t("Catégorie")], ["description", t("Description")], ["color", t("Couleur")], ["note", t("Note personnelle")]];
   const WHEN_FIELDS = ["date", "start", "end_date", "end"];
-  const halfTyped = (form) => WHEN_FIELDS.some((name) => form.elements[name]?.validity.badInput);
-  // { part: text }. A date or an hour that is not complete counts as `known`.
-  function readParts(form, known) {
+  // A year being typed begins with zeros: 0002, 0020.
+  const isHalf = (field) => field.validity.badInput || (field.type === "date" && field.value.startsWith("0"));
+  const DAY_OR_HOUR = '[type="date"], [type="time"]';
+  // One that is on screen: the hours of a whole day, or the fields of the other type, do not count.
+  const halfTyped = (form) => [...form.querySelectorAll(DAY_OR_HOUR)].some((field) => isHalf(field) && !field.closest("[hidden]"));
+  // The last whole value of each date and hour: it stands for one that is left half typed. An empty one counts only once it was left so.
+  function rememberWhole(form) {
+    for (const type of ["focusin", "input"]) form.addEventListener(type, ({ target }) => {
+      if (target.matches(DAY_OR_HOUR) && !isHalf(target) && (target.value || type === "focusin")) target.dataset.whole = target.value;
+    });
+  }
+  // { part: text }
+  function readParts(form) {
     const { elements } = form;
-    const when = () => (halfTyped(form) ? known.when : [...WHEN_FIELDS.map((name) => elements[name].value), elements.all_day.checked].join("|"));
+    const whole = (field) => (isHalf(field) ? field.dataset.whole ?? "" : field.value);
+    const when = () => [...WHEN_FIELDS.map((name) => whole(elements[name])), elements.all_day.checked].join("|");
     return Object.fromEntries(EVENT_PARTS.filter(([part]) => elements[part === "when" ? "date" : part]).map(([part]) => [part, part === "when" ? when() : elements[part].value]));
   }
   function writePart({ elements }, part, text) {
@@ -111,10 +122,10 @@
   }
 
   // Panels closed with words in them, the last one last. A new one: the panel itself is kept, with all that was picked in it.
-  // An event that exists: what was in its form (`typed`) and what the server had (`was`), shown again over what it has by then.
+  // An event that exists: what was in its form (`typed`), the parts that differ from the server (`mine`) and what it had before (`was`), shown again over what it has by then.
   // One of an event, or made from an item or a past event (`tied`), comes back only there; the others come back with the next "Nouveau" too.
   // shortcut: they live in this page only, a reload empties them; keep them on the device (as note drafts) if that is missed.
-  const keptPanels = new Set(); // { from, tied, reopen, was, typed }
+  const keptPanels = new Set(); // { from, tied, reopen, typed, mine, was }
   let keptFor = null; // the user they belong to
 
   // `kind` is the type shown first when creating; `seed` fills a new task (title, due_at, category, item_id, decide_event), `typed` when its title was typed by hand; `saved` runs once it is created.
@@ -249,10 +260,12 @@
     const errorBox = form.querySelector("#editorError");
     // An error is said where the user looks, also when the form is longer than the screen.
     new MutationObserver(() => { if (errorBox.textContent) errorBox.scrollIntoView({ block: "center" }); }).observe(errorBox, { childList: true });
-    let was = creating ? null : readParts(form); // what the server has, as far as the user was told
+    rememberWhole(form);
+    let known = creating ? null : readParts(form); // what the server has: what differs from it is kept
+    let was = known; // the same, or what it had before a change made on both sides: what the user is told
     if (kept) {
-      const now = was;
-      const mine = EVENT_PARTS.filter(([part]) => kept.typed[part] !== kept.was[part]);
+      const now = known;
+      const mine = EVENT_PARTS.filter(([part]) => kept.mine.includes(part));
       const theirs = EVENT_PARTS.filter(([part]) => now[part] !== kept.was[part] && now[part] !== kept.typed[part]);
       const both = theirs.filter((entry) => mine.includes(entry));
       const words = (part) => {
@@ -327,7 +340,7 @@
     }));
     // `sent`: what was saved of an event; the words typed since then are kept.
     const saved = (message, sent) => {
-      if (sent) was = sent; else delete form.dataset.dirty;
+      if (sent) { known = { ...known, ...sent }; was = { ...was, ...sent }; } else delete form.dataset.dirty;
       dialog.close();
       // The quick line is emptied only while it still says what this panel was opened with.
       if (document.getElementById("quickLineText")?.value.trim() === seed.title) seed.saved?.();
@@ -367,9 +380,10 @@
     const panel = { from, tied, reopen };
     const keep = () => {
       keptPanels.delete(panel);
-      const typed = creating ? null : readParts(form, was);
-      Object.assign(panel, { was, typed });
-      const written = typed ? Object.keys(typed).some((part) => typed[part] !== was[part]) : ["title", "description", "location", "url", "category", "note"].some((name) => form.elements[name].value.trim());
+      const typed = creating ? null : readParts(form);
+      const mine = typed && Object.keys(typed).filter((part) => typed[part] !== known[part]);
+      Object.assign(panel, { typed, mine, was });
+      const written = typed ? mine.length > 0 : ["title", "description", "location", "url", "category", "note"].some((name) => form.elements[name].value.trim());
       // On its way to the server, it is not offered again: the answer would close it on newer words.
       if (!busy && form.dataset.dirty && written) keptPanels.add(panel);
     };
@@ -399,7 +413,7 @@
     };
     form.querySelector("[data-event-task]")?.addEventListener("click", () => { dialog.close(); createTaskFromEvent(event.id); });
     form.querySelector("[data-event-hide]")?.addEventListener("click", () =>
-      send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify({ hidden: !event.hidden }) }, event.hidden ? t("Événement de nouveau visible.") : t("Événement masqué. Tu peux le réafficher depuis l’agenda."), was));
+      send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify({ hidden: !event.hidden }) }, event.hidden ? t("Événement de nouveau visible.") : t("Événement masqué. Tu peux le réafficher depuis l’agenda."), {}));
     form.querySelector("[data-event-delete]")?.addEventListener("click", async () => {
       // Reversible: the event goes to the Corbeille, and "Annuler" in the toast restores it.
       try {
@@ -416,6 +430,10 @@
     let waiting = false;
     form.addEventListener("submit", async (submitEvent) => {
       submitEvent.preventDefault();
+      const field = document.activeElement;
+      if (field.matches(DAY_OR_HOUR)) { field.blur(); field.focus(); } // Firefox tells a value that is half typed only when the field is left
+      errorBox.textContent = "";
+      if (halfTyped(form)) { errorBox.textContent = t("Date ou heure incomplète : elle n’est pas enregistrée."); return; }
       if (creating) {
         // Never saved half read: the answer about the words of now comes first.
         if (waiting) return;
@@ -441,7 +459,7 @@
         reminders: JSON.parse(form.elements.reminders.value),
         color: String(new FormData(form).get("color") || "") || null,
       };
-      if (!editable) return send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(own) }, t("Événement enregistré."), readParts(form, was));
+      if (!editable) return send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(own) }, t("Événement enregistré."), readParts(form));
       const title = creating ? (timed.update(), timed.title()) : text("title");
       if (!title) { errorBox.textContent = t("Donne un titre à l’événement."); return; }
       if (text("url") && !webLink(text("url"))) { errorBox.textContent = t("Le lien doit commencer par https:// ou http://."); return; }
@@ -449,7 +467,7 @@
       if (when.error) { errorBox.textContent = when.error; return; }
       const body = { ...own, ...when, title, location: text("location"), url: text("url"), category: text("category"), description: text("description"), rrule: String(form.elements.rrule.value || "") || null };
       if (creating) return send("/api/events", { method: "POST", body: JSON.stringify({ ...body, note_ids: links.notes.map((note) => note.id), document_ids: links.docs.map((doc) => doc.id) }) }, t("Événement ajouté."));
-      send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(body) }, t("Événement enregistré."), readParts(form, was));
+      send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(body) }, t("Événement enregistré."), readParts(form));
     });
     dialog.showModal();
     dialog.dispatchEvent(new Event("editor-shown"));

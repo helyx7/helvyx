@@ -44,7 +44,7 @@ const check = (name, ok, seen = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${
 // A date field follows the language of the computer: here month, day, year.
 const AMERICAN = { ...process.env, LC_ALL: "C.UTF-8", LANGUAGE: process.env.CLOCK === "24" ? "en_GB" : "en_US" };
 // ---------- One hand for two browsers: DevTools in Chromium, WebDriver BiDi in Firefox ----------
-const KEYS = { Enter: ["\uE007", 13, "\r"], Escape: ["\uE00C", 27], Tab: ["\uE004", 9], ArrowLeft: ["\uE012", 37], ArrowRight: ["\uE014", 39], End: ["\uE010", 35], Home: ["\uE011", 36] };
+const KEYS = { Backspace: ["\uE003", 8], Enter: ["\uE007", 13, "\r"], Escape: ["\uE00C", 27], Tab: ["\uE004", 9], ArrowLeft: ["\uE012", 37], ArrowRight: ["\uE014", 39], End: ["\uE010", 35], Home: ["\uE011", 36] };
 async function connect(url) {
   const socket = new WebSocket(url);
   await new Promise((done, fail) => { socket.onopen = done; socket.onerror = () => fail(new Error(`no answer at ${url}`)); });
@@ -638,6 +638,96 @@ try {
       await page.press("Escape");
       await closed();
       await api(`/api/events/${id}`, "DELETE");
+
+      // One part of a date or an hour is emptied: the field is half typed, and nothing else is lost.
+      const half = async (name) => {
+        await js(`document.querySelector(${JSON.stringify(field(name))}).scrollIntoView({ block: "center" })`);
+        const [, y] = await place(field(name));
+        await page.click(await js(`document.querySelector(${JSON.stringify(field(name))}).getBoundingClientRect().left`) + 20, y);
+        await page.press("Backspace");
+        await sleep(100);
+      };
+      const toasted = () => js(`document.querySelector("#helvyxToast.is-visible .toast-msg")?.textContent ?? ""`);
+      const refusal = () => js(`document.querySelector("#eventDialog[open] #editorError")?.textContent ?? ""`);
+      const tomorrow = '#eventDialog[open] [data-due-target="event"] button:nth-child(2)';
+      const { id: other } = await api("/api/events", "POST", { title: "First", start_at: "2031-03-10T10:00:00Z", end_at: "2031-03-10T11:00:00Z" });
+      const before = JSON.stringify(await event(other));
+      await shows(other);
+      const [end] = await values("end");
+      await press(tomorrow);
+      const [day] = await values("date");
+      await half("end");
+      const empty = (await values("end"))[0];
+      await page.press("Escape");
+      await closed();
+      const told = await toasted();
+      await shows(other);
+      let again = await values("date", "end_date", "end");
+      check(`${width} px: a changed day stays when the end hour is half typed`, empty === "" && again.join() === [day, day, end].join() && await note() !== "" && /not complete/.test(told), [empty, again, day, end, await note(), told]);
+      // The day itself, half typed after it was changed: the changed one, not the first one.
+      await half("date");
+      await page.press("Escape");
+      await closed();
+      await shows(other);
+      again = await values("date", "end_date", "end");
+      check(`${width} px: a changed day that is then half typed too`, again.join() === [day, day, end].join(), again);
+      // "Save" with half an hour.
+      await half("end");
+      await press('#eventDialog[open] [type="submit"]');
+      await sleep(600);
+      check(`${width} px: Save refuses half an hour, and sends nothing`, /not complete/.test(await refusal()) && JSON.stringify(await event(other)) === before, [await refusal(), await event(other)]);
+      await shot(`event-half-${width}`);
+      await half("end");
+      await page.press("Enter");
+      await sleep(600);
+      check(`${width} px: Enter in that hour too`, /not complete/.test(await refusal()) && JSON.stringify(await event(other)) === before, [await refusal(), await event(other)]);
+      // The hour is hidden by "whole day": it does not count any more.
+      await press('#eventDialog[open] [name="all_day"]');
+      await page.press("Escape");
+      await closed();
+      await shows(other);
+      const all = await js(`document.querySelector('#eventDialog[open] [name="all_day"]').checked`);
+      check(`${width} px: whole day over half an hour: both changes stay`, all && (await values("date"))[0] === day, [all, await values("date")]);
+      await press('#eventDialog[open] [name="all_day"]');
+      await half("end");
+      await press('#eventDialog[open] [name="all_day"]');
+      await press('#eventDialog[open] [type="submit"]');
+      await closed();
+      check(`${width} px: and it is saved, without a word of refusal`, (await event(other)).all_day && await toasted() === "Event saved.", [await event(other), await toasted()]);
+      // Back to the first title after a change on both sides.
+      await shows(other);
+      await press(field("title"));
+      await page.press("End");
+      await page.type("s");
+      await page.press("Escape");
+      await closed();
+      await api(`/api/events/${other}`, "PATCH", { title: "Theirs" });
+      await shows(other);
+      await press(field("title"));
+      await page.press("End");
+      await page.press("Backspace");
+      await page.press("Escape");
+      await closed();
+      await shows(other);
+      check(`${width} px: the first title, typed again after a change elsewhere, is kept`, (await values("title"))[0] === "First" && (await note()).includes("Title “Theirs”"), [await values("title"), await note()]);
+      await press("#eventDialog[open] [data-empty]");
+      await wait("the event as it is", `document.querySelector("#eventDialog[open] #eventDialogTitle")?.value === "Theirs"`);
+      await sleep(400);
+      await page.press("Escape");
+      await closed();
+      await api(`/api/events/${other}`, "DELETE");
+      // A new event: the same refusal.
+      await shows();
+      await press(field("title"));
+      await page.type("Brand new");
+      await sleep(800);
+      await half("end");
+      await press('#eventDialog[open] [type="submit"]');
+      await sleep(600);
+      const made = (await api(`/api/events?from=${inDays(-2)}&to=${inDays(3)}`)).filter((entry) => entry.title === "Brand new").length;
+      check(`${width} px: a new event with half an hour is refused`, /not complete/.test(await refusal()) && made === 0, [await refusal(), made]);
+      await page.press("Escape");
+      await closed();
     }
   });
 

@@ -82,7 +82,11 @@ Fermé sans « Enregistrer » (clic à côté, Échap, Retour), il garde ce qui 
 rien n'est envoyé au serveur, et les changements reviennent à la prochaine ouverture de cet événement seulement, avec un
 message et « Abandonner mes changements ». Si l'événement a changé ailleurs entre-temps, un champ que l'utilisateur n'a pas
 touché prend la nouvelle valeur ; un champ changé des deux côtés garde la sienne, le message donne celle du serveur, et
-« Enregistrer » la remplace. Le jour et les heures comptent pour un seul champ. Une date ou une heure incomplète n'est pas gardée, et un message le dit.
+« Enregistrer » la remplace. Le jour et les heures sont annoncés ensemble, comme un seul champ.
+
+Une date ou une heure incomplète ne fait perdre rien d'autre : à la fermeture, sa dernière valeur complète la remplace et un
+message le dit. « Enregistrer » (ou « Ajouter ») la refuse avec un message, et rien n'est envoyé. Les heures cachées par
+« Journée entière » ne comptent pas.
 
 ## Chevauchement
 
