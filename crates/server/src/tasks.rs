@@ -547,7 +547,7 @@ pub(crate) fn search_sql(param: &str, search: &str, columns: &[&str]) -> String 
 }
 
 /// Rows with `text` as written anywhere in one of `columns`. Words alone also find the rows that have every
-/// one of them (start of a word or French stem, column `search`), whatever is between them; « 100% » or
+/// one of them (start of a word, French or English stem, column `search`), whatever is between them; « 100% » or
 /// « doc-12 » stay literal.
 pub(crate) fn push_search<'a>(
     qb: &mut QueryBuilder<'a, Postgres>,

@@ -3,6 +3,22 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.7.0] - 2026-12-29
+
+**Version**: +0.0.1.0, a new feature: the search knows English word forms.
+
+**Before you update**
+
+- Migration 0017 computes the search columns again, so the first start is longer: about 1 minute for 20,000 items and 3,000 notes. An older version cannot open the database afterwards: going back needs the backup made before the update.
+
+**What is new**
+
+- **Search**: English word forms are found as well as French ones ("company" finds "companies"), and English small words are ignored. When the two languages disagree, the French meaning wins (#163).
+
+**Known limit**: a word in `-ing` or `-ed` can also find a French word with the same beginning. ADR-024 gives the cases.
+
+**Coming soon**: a stricter database, and no known vulnerability in the dependencies.
+
 ## [0.5.6.0] - 2026-12-29
 
 **Version**: +0.0.1.0, a new feature: more repeat rules and extra dates are read.

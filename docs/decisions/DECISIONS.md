@@ -530,3 +530,56 @@ most once per note every 10 minutes; a deletion always keeps the last text. The 
 **Consequence**: private text stays in the database after it is removed from a note, until the
 [limits](../domain/trash.md#historique-des-notes) apply, and in the backups made
 meanwhile. Deleting the history of a note removes it from the database at once, not from the backups.
+
+## ADR-024 — Search in French and English
+
+**Date:** 2026-12-28. **Status:** accepted. Completes ADR-021.
+
+**Context**: words were reduced with the French rules only. "company" did not find "companies", and "the" had to be in the
+text (#163). The hub does not know the language of a text, and one text can have both.
+
+**Decision** (migration 0017): both languages are always on, without a setting. **When they disagree, the French meaning
+wins.**
+
+- Each word is indexed as written and with its French stem, as before. A word in plain letters that ends in `-y`, `-ies`,
+  `-ed` or `-ing` also gets its English stem. The French stem already joins the other plurals.
+- An English stem is stored after the mark `ǂ`, so the French stem of a question never matches it. Without the mark, "petit"
+  finds "petting", "fille" finds "filling" and "événements" finds "evenly": about 4,500 frequent French words gained such a
+  result. The mark protects French searches only: a question in `-ing` or `-ed` also looks for its English stem without the
+  mark, because "running" must find "run".
+- `not_english()` lists the words that get no English stem: frequent French words that have another meaning in English
+  ("planning", "camping", "parking", "pied", "tire", "file"), French nouns whose English stem is another French word
+  ("training" and "train", "dressing" and "dresser", "footing" and "foot"), and "evening" and "during", which are no verb forms.
+- Small words of both languages do not filter, unless the question has nothing else. "son", "ton", "pour" and "par" are small,
+  as before; "an", "as", "but" and "or", which are nouns in French, still filter. "These" also filters: it is "thèse" typed
+  without its accent. The English list has the articles, demonstratives, possessives and common prepositions, "and", "is",
+  "be", "it" and "you". Other words, such as "not" or "are", filter.
+- The limits do not change: 1,000 characters of the title, 4,000 of the tags, 145,000 of the text. A note accepts 200,000
+  characters: a word that is only after the first 145,000 is not found.
+- The rules name their letters, so they do not depend on the locale of the database.
+
+**Rejected**:
+
+- An English stem for every word, in the same space as the French ones: a French search gains thousands of wrong results.
+- "Small in one language is small in both": "but du jeu" would find every "jeu".
+
+**Checked** on the 50,132 forms, with and without accents, of the frequent French words of Lexique 3.83, against these words
+and 25,000 frequent English ones: no result is lost. 117 forms gain one, and it is the same word or the same family in both
+languages ("jury" and "juries", "colonies" and "colony"). Rarer French words were not checked.
+
+**Known limits**:
+
+- English verbs in `-e` whose stem loses the `e` are joined in one direction only or not at all. "managing" finds "manage",
+  but "manage" does not find "managing". Neither "organizing" nor "organize" finds the other, and the same is true for many
+  verbs in `-ate` and `-ize`: the English stem cuts more than the ending ("organ"). Short verbs work ("write", "writing").
+- An English question in `-ing` or `-ed` can find a French word with the same stem: "filling" finds "fille", "paying" finds "pays", "organizing"
+  finds "organe", "running" finds "rune". Of the 3,316 frequent English words
+  with these endings, 1,255 find at least one French word in this way,
+  often of the same family. The French words themselves do not find the English ones.
+- "tests" does not find "testing"; "test" does.
+- The words of `not_english()` lose their English forms: "building" does not find "build", nor "party" "parties".
+- "Thé" typed without its accent is the English small word: "the vert" also finds a text with only "vert".
+- "an exam" finds only the texts that also have a word starting with "an". Same for "as", "but" and "or".
+
+**Consequence**: the migration rewrites `notes`, `tasks`, `documents`, `events` and `items` once, so the first start is longer:
+55 s for 20,000 items and 3,000 notes on a busy development machine. The search columns and their indexes grow by about 5 %.

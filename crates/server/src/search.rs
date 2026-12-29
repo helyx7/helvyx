@@ -410,12 +410,18 @@ fn search_all_sql(kinds: &[&str], mode: Mode, filters: &Filters) -> String {
         .iter()
         .map(|kind| kind_sql(kind, mode, filters))
         .collect();
+    // One language at a time: English when the French stems do not find the words.
     // No start and stop marks: plain text.
-    let headline =
-        "coalesce(ts_headline('public.helvyx_fr', left(body, 145000), (SELECT search_query($1)),
-        'StartSel=\"\", StopSel=\"\", MaxWords=30, MinWords=12'), left(body, 300))";
+    let options = r#"'StartSel="", StopSel="", MaxWords=30, MinWords=12'"#;
+    let text = "left(body, 145000)";
+    let headline = format!(
+        "coalesce(CASE WHEN to_tsvector('public.helvyx_fr', {text}) @@ (SELECT search_query($1))
+             THEN ts_headline('public.helvyx_fr', {text}, (SELECT search_query($1)), {options})
+             ELSE ts_headline('public.helvyx_english', {text}, plainto_tsquery('public.helvyx_english', $1), {options})
+         END, left(body, 300))"
+    );
     let snippet = match mode {
-        Mode::Words => headline.to_owned(),
+        Mode::Words => headline,
         Mode::Close => "left(body, 300)".to_owned(),
         Mode::Written => {
             // Folding makes « œ » two letters. The folded lengths of the pieces of 150 characters give the piece
