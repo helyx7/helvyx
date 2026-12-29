@@ -16,8 +16,11 @@ Une tâche de source peut aussi y aller.
 
 L'écran Corbeille montre aussi toutes les tâches terminées et retirées, dès que leur délai « Annuler » est
 passé : les récentes viennent de `GET /api/tasks`, les plus anciennes de `GET /api/trash` (clés `done` et
-`dismissed`). « Rouvrir » les ramène dans les listes. Une note supprimée n'est pas dans
-la corbeille : elle revient par son [historique](#historique-des-notes).
+`dismissed`). « Rouvrir » les ramène dans les listes.
+
+Il montre enfin les notes supprimées (`GET /api/notes/deleted`), avec « Restaurer » et « Supprimer définitivement ».
+Elles viennent de leur [historique](#historique-des-notes) : elles y restent 180 jours, sans suivre `trash_days`, et
+« Vider la corbeille » ne les efface pas.
 
 ## Restaurer
 

@@ -161,6 +161,7 @@
       <section class="note-backlinks" id="noteBacklinks" aria-label="${t("Mentionné dans")}"></section>
       <div class="notes-details-actions">
         <button class="btn btn-small btn-quiet note-pin-toggle" type="button" id="notePin"></button>
+        <button class="btn btn-small btn-quiet" type="button" id="noteHistory" aria-haspopup="dialog">${t("Historique")}</button>
         <button class="btn btn-small btn-quiet source-remove" type="button" id="noteDelete">${t("Supprimer")}</button>
       </div>`);
   }
@@ -464,13 +465,15 @@
         if (notesUI.active === note.id) paintNotePin(held()); // the editor stays: the user may be typing again
       });
       document.getElementById("noteBack").addEventListener("click", async () => { await flushNoteSave(); await reload(); close(); keepNoteDrafts(); });
+      document.getElementById("noteHistory").addEventListener("click", () => openNoteHistory(note.id));
       document.getElementById("noteDelete").addEventListener("click", async () => {
-        const ok = await confirmDialog({ title: t("Supprimer « {0} » ?", [title.value || t("Sans titre")]), message: t("La note sera supprimée définitivement."), confirmLabel: t("Supprimer") });
+        const ok = await confirmDialog({ title: t("Supprimer « {0} » ?", [title.value || t("Sans titre")]), message: t("Tu la retrouveras dans la corbeille pendant {0} jours.", [NOTE_KEPT_DAYS]), confirmLabel: t("Supprimer") });
         if (!ok) return;
         try {
-          clearTimeout(notesUI.saveTimer);
+          await flushNoteSave(); // the last words come back with the note
+          if (notesUI.drafts.has(note.id)) throw new Error(t("La note est gardée : ce que tu as écrit n’est pas encore enregistré."));
+          // Words typed during this request stay a draft: its save finds no note and makes a new one.
           await api(`/api/notes/${note.id}`, { method: "DELETE" });
-          dropDraft(note.id);
           if (notesUI.total) notesUI.total -= 1; // a filtered list does not tell the new number
           toast(t("Note supprimée."));
           close();

@@ -113,3 +113,26 @@
   .notes-layout.has-active[data-details="open"] .notes-details { transition-duration: var(--t-panel-in); }
   .notes-layout[data-details="closed"] .notes-details { opacity: 0; translate: var(--from); }
 }
+
+/* ---------- The history of a note: a dialog, one line per old text, which opens under its line ---------- */
+.note-history .dialog-body { justify-items: stretch; align-content: start; gap: 0; }
+.note-history .dialog-body:focus, .note-version-text:focus { outline: 0; }
+.note-history .dialog-footer { justify-content: flex-end; }
+.note-version { min-width: 0; margin: 0; }
+.note-version:first-child { border-top: 0; }
+.note-version > summary { gap: var(--space-3); padding-block: var(--space-2); color: var(--ink); font: 500 16px/24px var(--font); font-variant-numeric: lining-nums tabular-nums; }
+.note-version > summary::before { flex: none; }
+.note-version > summary time { flex: 1; }
+.note-version > summary:hover time, .note-version[open] > summary time { text-decoration: underline; text-underline-offset: 4px; }
+.note-version > summary span { color: var(--ink2); font: 400 14px/20px var(--font); }
+.note-version-text { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding-block: var(--space-2) var(--space-5); }
+.note-version-text > * { margin: 0; }
+.note-version-text h3 { font: var(--h3); overflow-wrap: anywhere; }
+.note-old { max-width: 65ch; max-height: 40dvh; overflow: auto; color: var(--ink2); overflow-wrap: anywhere; padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--r-ctl); white-space: pre-wrap; }
+.note-version-tags { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.note-version-tags .tag { max-width: 100%; overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  /* Always two lines: the figures stand under the dates, whatever their length. */
+  .note-version > summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--space-3); }
+  .note-version > summary span { grid-column: 2; }
+}
