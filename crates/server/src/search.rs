@@ -262,7 +262,7 @@ async fn close_titles(
     limit: i64,
     filters: &Filters,
 ) -> Result<Vec<Hit>, AppError> {
-    // The titles of the inbox have no trigram index: a search would read every item ever imported.
+    // Without the inbox, as before: its titles have a trigram index only since 0021, and nobody has asked for this yet.
     let kinds: Vec<&str> = kinds.iter().copied().filter(|k| *k != "inbox").collect();
     if kinds.is_empty() {
         return Ok(Vec::new());

@@ -717,7 +717,8 @@ the whole table and folds (`unaccent`, `lower`) every text of it.
 - Labels and tags are JSON. `fold_list(labels)` gives their folded elements as one text, for the index only. The query
   still checks the elements one by one, so a question never matches across two labels.
 - `pg_trgm` stays optional: without it, the same results come from a read of the whole table.
-- A new column searched as written needs its index too. A test reads the plan of each kind.
+- A new column searched as written needs its index too. A test reads the plan of tasks, notes, events and documents, not of
+  the inbox.
 
 **Rejected**: looking for the words first and checking the text as written after. The search also finds « oc-3 » inside
 « doc-32 », and texts where folding makes the sign (« ½ » is « 1/2 »): these results would be lost.
@@ -730,4 +731,6 @@ indexes take 38 MB for 383 MB of data, and the migration takes 7 to 9 s.
 
 - A text without two letters or digits together (« C++ », « R&D ») gives no useful trigram: it still reads the whole table, in about
   the same time as before (1,685 and 1,790 ms). A condition that finds no row keeps PostgreSQL from choosing the index then.
+- Writing costs more: archiving 8,000 inbox items in one statement takes 3.2 s, and 9,000 took 0.5 s without the three indexes
+  of `items`; 1,000 new items take 0.9 s instead of 0.6 s. So one pass archives at most 5,000.
 - « l'examen » costs more than « examen » when thousands of texts have the word: each one is folded for its rank.

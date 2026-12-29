@@ -525,7 +525,7 @@ pub(crate) fn separate_words(text: &str) -> bool {
 
 /// The end of `fold_text(column) LIKE '%' || regexp_replace(fold_text(<text>`.
 /// Folded, then escaped: folding turns `％`, `＿` and `＼` into LIKE wildcards.
-pub(crate) const LIKE_ESCAPED: &str = r"), '([\\%_])', '\\\1', 'g') || '%'";
+const LIKE_ESCAPED: &str = r"), '([\\%_])', '\\\1', 'g') || '%'";
 
 /// Stands for the text searched in `as_written`.
 const TEXT: &str = "{text}";
@@ -582,6 +582,12 @@ pub(crate) fn push_search(qb: &mut QueryBuilder<Postgres>, text: &str, columns: 
             .push_bind(text)
             .push("))");
     }
+    push_literal(qb, text, columns);
+    qb.push(")");
+}
+
+/// Adds the rows with `text` as written in one of `columns` to a condition.
+pub(crate) fn push_literal(qb: &mut QueryBuilder<Postgres>, text: &str, columns: &[&str]) {
     qb.push(" OR ");
     for (nth, sql) in any_as_written(columns).split(TEXT).enumerate() {
         if nth > 0 {
@@ -589,7 +595,6 @@ pub(crate) fn push_search(qb: &mut QueryBuilder<Postgres>, text: &str, columns: 
         }
         qb.push(sql);
     }
-    qb.push(")");
 }
 
 /// First sort key of a search: the best match. A row found by a part of a word only has rank 0.
