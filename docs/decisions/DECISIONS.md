@@ -673,13 +673,19 @@ reminders follow the same path?
 | Files to open for the rule of an action | 2 (`task.rs`, `lib.rs`), 3 for `complete` | 1 (`task.rs`) |
 | Files to open for the rule and what it saves | 2, 3 for `complete` | 2 (`task.rs`, `tasks.rs`) |
 
+What becomes of the pushes of the task is one more file, `crates/ingest/src/reminders.rs`, before and after.
+
 **Decision**: no. Events and reminders stay where they are.
 
 - **Events** have no status that goes from one value to another, only independent marks (`hidden`, `archived`,
-  `trashed_at`, `decided_at`). A decision on a past event is one file to open, `crates/server/src/events.rs`. The hard part,
-  the dates of a series, is already without SQL in `crates/core/src/recurrence.rs`.
-- **Reminders** are one file too, `crates/ingest/src/reminders.rs`. When one may go out is already decided by functions
-  without SQL (`reminder_windows`, `reminder_due`). The rest is about rows changed by two programs at once: the rule is the
-  SQL statement, and to separate them would hide it.
+  `trashed_at`, `decided_at`). A decision on a past event is two files to open: `crates/core/src/trash.rs` says which events
+  wait (`PAST_EVENT_FILTER`) and archives them after some days, `crates/server/src/events.rs` saves the choice of the user.
+  Each rule is still written once. The hard part, the dates of a series, is already without SQL in
+  `crates/core/src/recurrence.rs`. A module would only move conditions that are SQL.
+- **Reminders** are decided in `crates/ingest/src/reminders.rs`. When one may go out is already said by functions without
+  SQL (`reminder_windows`, `reminder_due`). The rest is about rows changed by two programs at once: the rule is the SQL
+  statement, and to separate them would hide it. They are not one file: `crates/core/src/trash.rs` and, in two places,
+  `crates/ingest/src/lib.rs` also delete waiting pushes, with a statement of their own. That is a repeated statement. Its
+  cure is one shared function, not a module without SQL.
 
-**Look again** when one rule of an event has to be changed in two files, or when events get a real status.
+**Look again** when one rule of an event is written in two files, or when events get a real status.
