@@ -117,6 +117,15 @@ async fn quick_add_requires_login_and_creates_task_or_event() {
 
     assert!(body.get("warning").is_none());
 
+    // Words that no field keeps stay in the title.
+    for (text, kind, title) in [
+        ("TP #3 14h-16h", "event", "TP #3"),
+        ("Revue 14h-13h", "task", "Revue (until 13:00)"),
+    ] {
+        let saved = json_of(send(&app, Some(&cookie), json!({ "text": text })).await).await;
+        assert_eq!(saved[kind]["title"], title);
+    }
+
     // An impossible date never becomes another one, and the answer says so.
     let odd = send(
         &app,
@@ -144,7 +153,8 @@ async fn preview_reads_and_saves_nothing() {
     assert_eq!(read.status(), StatusCode::OK);
     assert_eq!(
         json_of(read).await,
-        json!({"kind": "event", "title": "Cours", "event_title": "Cours", "date": "2031-03-03", "day_named": true,
+        json!({"kind": "event", "title": "Cours", "event_title": "Cours",
+            "words": [["Cours", []], ["3", ["day"]], ["mars", ["day"]], ["2031", ["day"]], ["14h-16h", ["time", "end"]]], "date": "2031-03-03", "day_named": true,
             "time": "14:00", "end_time": "16:00", "rejected_end": null, "recurrence": null, "priority": null, "tags": [],
             "impossible": null})
     );
@@ -160,10 +170,10 @@ async fn preview_reads_and_saves_nothing() {
     assert_eq!(read["title"], "Dossier 31 février 14h");
     assert_eq!((&read["date"], &read["time"]), (&Value::Null, &Value::Null));
 
-    // An event picked by hand keeps the words that it has no field for; a range is an event already.
+    // Each type keeps the words that it has no field for, whichever is picked by hand.
     for (text, title, event_title) in [
-        ("Visit #lab !2 urgent", "Visit", "Visit #lab !2 urgent"),
-        ("TP #3 14h-16h", "TP", "TP"),
+        ("Visit #lab !2 urgent", "Visit !2", "Visit #lab !2 urgent"),
+        ("TP #3 14h-16h", "TP #3", "TP #3"),
     ] {
         let read = json_of(preview(&app, Some(&cookie), text).await).await;
         assert_eq!(
@@ -171,6 +181,19 @@ async fn preview_reads_and_saves_nothing() {
             (&json!(title), &json!(event_title))
         );
     }
+
+    let read = json_of(preview(&app, Some(&cookie), "Film ce soir #tv !2 !3").await).await;
+    assert_eq!(
+        read["words"],
+        json!([
+            ["Film", []],
+            ["ce", ["day", "time"]],
+            ["soir", ["day", "time"]],
+            ["#tv", ["tag"]],
+            ["!2", ["level"]],
+            ["!3", []]
+        ])
+    );
 
     // Not an event by itself, but the panel may be on "Event": the end is there, apart.
     let read = json_of(preview(&app, Some(&cookie), "Garde demain 17h-1h").await).await;

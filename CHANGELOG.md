@@ -3,6 +3,18 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.2.1] - 2026-12-29
+
+**Version**: +0.0.0.1, a repair of the quick add.
+
+Nothing to do before you update.
+
+- **No word is lost**: what no field saves (a second date or hour, a tag or a level on an event, the end of a range on a task) stays in the title (#136).
+- A repeat that does not fall on the chosen day stays in the title of the event, instead of repeating on another day (#136).
+- **PWA cache**: `helvyx-shell-v46`.
+
+**Coming soon**: a "New" panel that keeps your text.
+
 ## [0.5.2.0] - 2026-12-29
 
 **Version**: +0.0.1.0, a new feature: one quick add for the whole hub.

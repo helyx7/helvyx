@@ -2,11 +2,16 @@
   // For comparing text: no accents, no capitals, and the typographic apostrophe is the straight one.
   const fold = (text) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[’‘ʼ]/g, "'").toLowerCase();
 
-  const UNREAD = { kind: "task", title: "", event_title: "", date: null, day_named: false, time: null, end_time: null, rejected_end: null, recurrence: null, priority: null, tags: [], impossible: null };
+  const UNREAD = { kind: "task", words: [], date: null, day_named: false, time: null, end_time: null, rejected_end: null, recurrence: null, priority: null, tags: [], impossible: null };
+
+  // The typed words that no field says: those read into nothing, and those of a field that says something else by now (`changed`).
+  const wordsLeft = (said, changed) => said.words.filter(([, fields]) => !fields.length || fields.some((name) => changed[name])).map(([word]) => word).join(" ");
 
   // A range of hours kept as a task: a task has one hour, its title says the other.
-  function taskTitle({ title, end_time: end }) {
-    if (!title || !end) return title;
+  function taskTitle(said, changed) {
+    const title = wordsLeft(said, changed);
+    const end = said.end_time || said.rejected_end;
+    if (!title || !end || changed.time) return title;
     const [hour, minutes] = end.split(":");
     return `${title} ${t("(jusqu’à {0})", [lang() === "en" ? end : `${Number(hour)} h${minutes === "00" ? "" : ` ${minutes}`}`])}`;
   }

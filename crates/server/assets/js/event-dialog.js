@@ -314,7 +314,7 @@
         color: String(new FormData(form).get("color") || "") || null,
       };
       if (!editable) return send(`/api/events/${event.id}`, { method: "PATCH", body: JSON.stringify(own) }, t("Événement enregistré."));
-      const title = creating ? timed.update().event_title : text("title");
+      const title = creating ? (timed.update(), timed.title()) : text("title");
       if (!title) { errorBox.textContent = t("Donne un titre à l’événement."); return; }
       if (text("url") && !webLink(text("url"))) { errorBox.textContent = t("Le lien doit commencer par https:// ou http://."); return; }
       const when = span.body();
@@ -447,43 +447,44 @@
   // The task side of the panel: the title is read as a sentence, and what the user picks by hand wins over it.
   function bindTaskFields(form, seed, said) {
     const { due_date: date, due_time: time, category } = form.elements;
-    const touched = new Set(seed.due_at ? ["due"] : []);
+    const touched = new Set(seed.due_at ? ["day", "time"] : []);
     const preview = form.querySelector("#quickPreview");
+    const level = () => Number(form.querySelector('[name="priority"]:checked')?.value || 0);
+    // An hour without a day is not saved.
+    const title = (parsed) => taskTitle(parsed, { day: date.value !== (parsed.date || ""), time: (date.value && time.value) !== (parsed.time || ""), level: level() !== (parsed.priority ?? 0) });
     const update = () => {
       const parsed = said();
       if (form.closest("dialog").dataset.kind !== "task") return parsed;
-      if (!touched.has("due")) {
-        date.value = parsed.date || "";
-        time.value = parsed.time || "";
-      }
+      if (!touched.has("day")) date.value = parsed.date || "";
+      if (!touched.has("time")) time.value = parsed.time || "";
       if (!touched.has("priority")) form.querySelector(`[name="priority"][value="${parsed.priority ?? 0}"]`).checked = true;
       if (parsed.failed) showUnread(preview, parsed.failed);
-      else preview.innerHTML = `${parsed.text.trim() ? quickPreview({ ...parsed, title: taskTitle(parsed), date: date.value, time: time.value }, null) : ""}${parsed.impossible && !touched.has("due") ? `<span class="form-error">${t("« {0} » n’existe pas. La tâche sera ajoutée sans date.", [esc(parsed.impossible)])}</span>` : ""}`;
+      else preview.innerHTML = `${parsed.text.trim() ? quickPreview({ ...parsed, title: title(parsed), date: date.value, time: time.value, priority: level() || null }, null) : ""}${parsed.impossible && !touched.has("day") ? `<span class="form-error">${t("« {0} » n’existe pas. La tâche sera ajoutée sans date.", [esc(parsed.impossible)])}</span>` : ""}`;
       return parsed;
     };
-    for (const field of [date, time]) field.addEventListener("input", () => { touched.add("due"); update(); });
-    form.querySelectorAll('[name="priority"]').forEach((radio) => radio.addEventListener("change", () => touched.add("priority")));
+    for (const [name, field] of [["day", date], ["time", time]]) field.addEventListener("input", () => { touched.add(name); update(); });
+    form.querySelectorAll('[name="priority"]').forEach((radio) => radio.addEventListener("change", () => { touched.add("priority"); update(); }));
     form.querySelectorAll('[data-due-target="composer"] button').forEach((button) => button.addEventListener("click", () => {
-      touched.add("due");
+      touched.add("day");
       form.dataset.dirty = "1";
       date.value = button.dataset.date;
-      if (!button.dataset.date) time.value = "";
+      if (!button.dataset.date) { touched.add("time"); time.value = ""; }
       update();
     }));
     return {
       update,
-      byHand: () => touched.has("due"),
-      setDue: (when) => { touched.add("due"); date.value = when.date; time.value = when.time; },
+      byHand: () => touched.has("day") || touched.has("time"),
+      setDue: (when) => { touched.add("day").add("time"); date.value = when.date; time.value = when.time; },
       body: ({ notes, docs }) => {
         const parsed = update();
         // A task has no list of links: they are written as [[links]] at the end of its description.
         const names = [...notes, ...docs].map((entry) => `[[${entry.title}]]`).join("\n");
         const description = [form.elements.description.value.trim(), names].filter(Boolean).join("\n\n");
         return {
-          title: taskTitle(parsed),
+          title: title(parsed),
           ...duePatch(date.value, time.value),
           category: category.value.trim() || null,
-          priority: Number(form.querySelector('[name="priority"]:checked')?.value || 0),
+          priority: level(),
           ...(description ? { description } : {}),
           ...(parsed.tags.length ? { tags: parsed.tags } : {}),
           ...(parsed.recurrence ? { recurrence: parsed.recurrence } : {}),
@@ -493,7 +494,7 @@
     };
   }
 
-  // The event side of the same title: day, hours and repeat; an event has no level and no tag. What the user picks by hand wins over it.
+  // The event side of the same title: day, hours and repeat; an event has no level and no tag, so those words stay in it. What the user picks by hand wins over it.
   function bindEventTitle(form, span, reading) {
     const preview = form.querySelector("#quickPreview");
     const other = form.querySelector("[data-other-repeat]");
@@ -501,35 +502,44 @@
     let repeatPicked = false;
     let said = null;
     const shown = () => form.closest("dialog").dataset.kind === "event";
+    // The rule that the title says, null when the first day saved is not one of its days: then nothing repeats by itself.
+    const ruleRead = () => (said.recurrence ? eventRule(said.recurrence, new Date(`${span.get().date}T12:00`)) : null);
+    const repeatSaved = () => form.elements.rrule.value === ruleRead();
+    const title = () => {
+      const { date, time } = span.get();
+      return wordsLeft(said, { tag: true, level: true, day: date !== said.date, time: time !== said.time, end: form.elements.end.value !== (said.end_time || said.rejected_end), repeat: !repeatSaved() });
+    };
     const paint = () => {
       if (!said || !shown()) return;
       if (said.failed) return showUnread(preview, said.failed);
+      if (!repeatPicked) {
+        const rule = ruleRead() || "";
+        const known = repeats.find((radio) => radio.value === rule && !other.contains(radio));
+        other.hidden = Boolean(known);
+        if (!known) other.control.value = rule;
+        (known || other.control).checked = true;
+      }
       const { date, time, end } = span.get();
-      const chips = quickPreview({ ...said, title: said.event_title, priority: null, tags: [], date, time, until: end && timeLabel(`${date}T${end}`), recurrence: repeatPicked ? null : said.recurrence }, null);
+      const chips = quickPreview({ ...said, title: title(), priority: null, tags: [], date, time, until: end && timeLabel(`${date}T${end}`), recurrence: repeatSaved() ? said.recurrence : null }, null);
       preview.innerHTML = `${said.text.trim() ? chips : ""}${said.impossible ? `<span class="form-error">${t("« {0} » n’existe pas. Choisis la date plus bas.", [esc(said.impossible)])}</span>` : ""}`;
     };
     const update = () => {
       said = reading();
       if (!shown()) return said;
       span.read(said);
-      if (!repeatPicked) {
-        const rule = said.recurrence ? eventRule(said.recurrence, new Date(`${said.date}T12:00`)) : "";
-        const known = repeats.find((radio) => radio.value === rule && !other.contains(radio));
-        other.hidden = Boolean(known);
-        if (!known) other.control.value = rule;
-        (known || other.control).checked = true;
-      }
       paint();
       return said;
     };
-    repeats.forEach((radio) => radio.addEventListener("change", () => { repeatPicked = true; }));
+    // On click, which comes before "change" and also with the arrow keys: the paint of that click must not undo the pick.
+    repeats.forEach((radio) => radio.addEventListener("click", () => { repeatPicked = true; }));
     for (const type of ["input", "change", "click"]) form.addEventListener(type, paint); // after a pick by hand
-    return { update };
+    return { update, title };
   }
 
-  // The rule of a repeat read in the title: "FREQ=WEEKLY" when it falls on the first day, else with its days.
-  function eventRule({ freq, interval, weekdays = [] }, first) {
-    const days = weekdays.length === 1 && weekdays[0] === (first.getDay() || 7) ? [] : weekdays;
+  // The rule of a repeat read in the title, null when it does not fall on the first day. One weekday is that of the first day: "FREQ=WEEKLY".
+  function eventRule({ freq, interval, weekdays = [], month_day }, first) {
+    if ((weekdays.length && !weekdays.includes(first.getDay() || 7)) || (month_day && month_day !== first.getDate())) return null;
+    const days = weekdays.length === 1 ? [] : weekdays;
     return [`FREQ=${freq.toUpperCase()}`, interval > 1 ? `INTERVAL=${interval}` : "", days.length ? `BYDAY=${days.map((day) => ["MO", "TU", "WE", "TH", "FR", "SA", "SU"][day - 1]).join()}` : ""].filter(Boolean).join(";");
   }
 

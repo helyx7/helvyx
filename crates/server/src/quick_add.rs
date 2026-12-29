@@ -38,18 +38,18 @@ pub enum When {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Quick {
     pub kind: Kind,
-    pub title: String,
-    /// For the preview only: the title when a task is made an event by hand. An event has no tag and
-    /// no level, so those words stay in it.
+    /// The words that no field of a task holds.
+    pub task_title: String,
+    /// The same for an event, which has no tag and no level: those words stay too, at their place.
     pub event_title: String,
+    /// For the panel: each typed word, and the fields it was read into; none for a word of both titles.
+    pub words: Vec<(String, &'static [&'static str])>,
     /// Task: due date or time. Event: start.
     pub when: Option<When>,
     /// The text names a day or a repeat, not only an hour.
     pub day_named: bool,
-    /// Event only: local end time.
-    pub end: Option<NaiveDateTime>,
-    /// For the preview only: the second hour of a range that makes no event ("17h-1h", "14h-13h").
-    pub rejected_end: Option<NaiveTime>,
+    /// The second hour of a range, as written. Only an event has a field for it.
+    pub until: Option<NaiveTime>,
     pub tags: Vec<String>,
     /// 0..=3, as tasks store it. "!", "urgent" and "!1" give 3, "!2" gives 2, "!3" gives 1.
     pub priority: i64,
@@ -60,6 +60,23 @@ pub struct Quick {
 }
 
 impl Quick {
+    /// The title as saved. A task has one hour: its title says the end of a range.
+    fn title(&self, kind: Kind) -> String {
+        match (kind, self.until) {
+            (Kind::Event, _) => self.event_title.clone(),
+            (Kind::Task, Some(end)) if !self.task_title.is_empty() => {
+                let clock = end.format("%H:%M");
+                let hour = match end.minute() {
+                    0 => format!("{} h", end.hour()),
+                    m => format!("{} h {m:02}", end.hour()),
+                };
+                let said = tr!("(until {clock})", "(jusqu’à {hour})");
+                format!("{} {said}", self.task_title)
+            }
+            (Kind::Task, _) => self.task_title.clone(),
+        }
+    }
+
     /// What the user must know.
     fn warning(&self) -> Option<String> {
         let date = self.impossible.as_ref()?;
@@ -73,6 +90,7 @@ struct Tok<'a> {
     n: String,
 }
 
+#[derive(PartialEq, Eq)]
 enum Piece {
     Day(NaiveDate),
     Time(NaiveTime),
@@ -87,6 +105,7 @@ enum Piece {
 
 /// Parse one line, French or English: both are always read, whatever the language of the program. Times are local to `tz`; a time with no date goes to
 /// today, or tomorrow when it has already passed. A time range makes an event.
+/// No word is lost: one that no field holds stays in the title.
 pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
     let local_now = now.with_timezone(&tz).naive_local();
     let today = local_now.date();
@@ -111,14 +130,13 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         !is_midi(&toks[i]) && (time_at(&toks, i).is_some() || split_range(&toks[i].n).is_some())
     });
 
-    let mut kept: Vec<&str> = Vec::new();
-    let mut kept_by_event: Vec<&str> = Vec::new();
+    // What each group of words says, `None` for a word of the title.
+    let mut read: Vec<(&[Tok], Option<Piece>)> = Vec::new();
     let mut day: Option<NaiveDate> = None;
     // A written date wins over a weekday name: "lundi 5 mai", "5 mai 28 lundi".
     let mut day_is_weekday = false;
     let mut start: Option<NaiveTime> = None;
-    let mut end: Option<NaiveTime> = None;
-    let mut rejected_end: Option<NaiveTime> = None;
+    let mut range: Option<(NaiveTime, NaiveTime)> = None;
     let mut tags: Vec<String> = Vec::new();
     let mut priority = 0;
     let mut repeat: Option<Recurrence> = None;
@@ -136,24 +154,21 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
                 impossible.is_none() || matches!(piece, Piece::Tag(_) | Piece::Priority(_))
             });
         let Some((used, piece)) = found else {
-            kept.push(toks[i].orig);
-            kept_by_event.push(toks[i].orig);
+            read.push((&toks[i..=i], None));
             i += 1;
             continue;
         };
-        if matches!(piece, Piece::Tag(_) | Piece::Priority(_)) {
-            kept_by_event.extend(toks[i..i + used].iter().map(|t| t.orig));
-        }
-        match piece {
+        let words = &toks[i..i + used];
+        match &piece {
             Piece::Day(d) => {
-                let named = toks[i..i + used].iter().any(|t| weekday_of(&t.n).is_some());
+                let named = names_weekday(words);
                 if day.is_none() || (day_is_weekday && !named) {
-                    day = Some(d);
+                    day = Some(*d);
                     day_is_weekday = named;
                 }
             }
             Piece::Time(t) => {
-                start.get_or_insert(t);
+                start.get_or_insert(*t);
             }
             Piece::Evening => {
                 day = Some(today);
@@ -161,27 +176,82 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
                 evening = true;
             }
             Piece::Range(a, b) => {
-                start = Some(a);
-                // "22h-2h" is overnight (an evening start); "14h-13h" stays a plain task, as before.
-                let fits = b > a || (b < a && a.hour() >= 18);
-                end = fits.then_some(b);
-                rejected_end = (!fits).then_some(b);
+                range = Some((*a, *b));
             }
-            Piece::Tag(t) => tags.push(t),
-            Piece::Priority(p) => priority = priority.max(p),
+            Piece::Tag(t) => tags.push(t.clone()),
+            Piece::Priority(p) => priority = priority.max(*p),
             Piece::Repeat(rule, start) => {
-                repeat.get_or_insert(rule);
-                repeat_start = repeat_start.or(start);
+                repeat.get_or_insert_with(|| rule.clone());
+                repeat_start = repeat_start.or(*start);
             }
         }
+        read.push((words, Some(piece)));
         i += used;
     }
+    start = range.map(|(a, _)| a).or(start);
+    // "22h-2h" is overnight (an evening start); "14h-13h" stays a plain task, as before.
+    let end = range
+        .filter(|(a, b)| b > a || (b < a && a.hour() >= 18))
+        .map(|(_, b)| b);
 
     if evening {
         start = start.or_else(|| NaiveTime::from_hms_opt(19, 0, 0));
     }
-    let title = kept.join(" ");
-    let event_title = kept_by_event.join(" ");
+    // The saved date, written with its number ("5 mai", "18/12", not "dans 3 jours"), is the group `i`.
+    let written = |i: usize| {
+        read.get(i).is_some_and(|(words, piece)| {
+            matches!(piece, Some(Piece::Day(d)) if day == Some(*d))
+                && !matches!(words[0].n.as_str(), "dans" | "in")
+                && words
+                    .iter()
+                    .any(|t| t.n.starts_with(|c: char| c.is_ascii_digit()))
+        })
+    };
+    // Words leave the title only for the value that a field keeps: in "demain lundi" the date is that of
+    // "demain", and "lundi" stays unless it is that very day, or names the date beside it ("mercredi 5 mai").
+    let saved = |i: usize, words: &[Tok], piece: &Piece| match piece {
+        Piece::Day(d) => {
+            day == Some(*d)
+                || (names_weekday(words)
+                    && day.is_some_and(|x| x.weekday() == d.weekday())
+                    && (written(i + 1) || i.checked_sub(1).is_some_and(written)))
+        }
+        Piece::Time(t) => start == Some(*t),
+        Piece::Evening => start.is_some_and(|t| t.hour() >= 18),
+        Piece::Range(a, b) => range == Some((*a, *b)),
+        Piece::Tag(_) => true,
+        Piece::Priority(p) => priority == *p,
+        Piece::Repeat(rule, _) => repeat.as_ref() == Some(rule),
+    };
+    let title = |kind: Kind| {
+        let kept = read
+            .iter()
+            .enumerate()
+            .filter(|(i, (words, piece))| match piece {
+                Some(Piece::Tag(_) | Piece::Priority(_)) if kind == Kind::Event => true,
+                Some(piece) => !saved(*i, words, piece),
+                None => true,
+            });
+        let words: Vec<&str> = kept
+            .flat_map(|(_, (w, _))| w.iter().map(|t| t.orig))
+            .collect();
+        words.join(" ")
+    };
+    let (task_title, event_title) = (title(Kind::Task), title(Kind::Event));
+    let mut words = Vec::new();
+    for (i, (group, piece)) in read.iter().enumerate() {
+        let fields: &[&str] = match piece.as_ref().filter(|p| saved(i, group, p)) {
+            None => &[],
+            Some(Piece::Day(_)) => &["day"],
+            Some(Piece::Time(_)) => &["time"],
+            Some(Piece::Evening) => &["day", "time"],
+            Some(Piece::Range(..)) => &["time", "end"],
+            Some(Piece::Tag(_)) => &["tag"],
+            Some(Piece::Priority(_)) => &["level"],
+            Some(Piece::Repeat(..)) => &["repeat"],
+        };
+        words.extend(group.iter().map(|t| (t.orig.to_string(), fields)));
+    }
     // A repeat without a date starts on its first occurrence (next matching day), or today.
     let explicit_day = day.is_some();
     let day_named = explicit_day || repeat.is_some();
@@ -199,51 +269,30 @@ pub fn parse_quick_add(text: &str, now: DateTime<Utc>, tz: Tz) -> Quick {
         (None, Some(s)) if today.and_time(s) < local_now => today + Duration::days(1),
         _ => today,
     };
-    match (start, end) {
-        (Some(s), Some(e)) => Quick {
-            kind: Kind::Event,
-            title,
-            event_title,
-            when: Some(When::At(date.and_time(s))),
-            day_named,
-            end: Some(if e > s {
-                date.and_time(e)
-            } else {
-                date.and_time(e) + Duration::days(1)
-            }),
-            rejected_end,
-            tags,
-            priority,
-            recurrence: repeat.clone(),
-            impossible,
+    Quick {
+        kind: if end.is_some() {
+            Kind::Event
+        } else {
+            Kind::Task
         },
-        (Some(s), None) => Quick {
-            kind: Kind::Task,
-            title,
-            event_title,
-            when: Some(When::At(date.and_time(s))),
-            day_named,
-            end: None,
-            rejected_end,
-            tags,
-            priority,
-            recurrence: repeat.clone(),
-            impossible,
+        task_title,
+        event_title,
+        words,
+        when: match start {
+            Some(s) => Some(When::At(date.and_time(s))),
+            None => day.map(When::Day),
         },
-        (None, _) => Quick {
-            kind: Kind::Task,
-            title,
-            event_title,
-            when: day.map(When::Day),
-            day_named,
-            end: None,
-            rejected_end,
-            tags,
-            priority,
-            recurrence: repeat,
-            impossible,
-        },
+        day_named,
+        until: range.map(|(_, b)| b),
+        tags,
+        priority,
+        recurrence: repeat,
+        impossible,
     }
+}
+
+fn names_weekday(words: &[Tok]) -> bool {
+    words.iter().any(|t| weekday_of(&t.n).is_some())
 }
 
 /// The words as typed, without the punctuation that ends them.
@@ -506,13 +555,16 @@ fn filler_at(toks: &[Tok], i: usize, today: NaiveDate) -> Option<(usize, Piece)>
     if !matches!(word, "le" | "de" | "vers" | "a") {
         return None;
     }
-    // "a" without its accent is a filler only before an hour: "groupe A demain" keeps its A.
-    let bare_a = toks[i]
-        .orig
-        .trim_end_matches([',', ';', ':', '?', '.'])
-        .to_lowercase()
-        == "a";
+    // "a" without its accent is a filler only before an hour: "groupe a demain" keeps its a. A capital A names
+    // something ("groupe A 14h"), except as the first word ("A 14h dentiste").
+    let bare = toks[i].orig.trim_end_matches([',', ';', ':', '?', '.']);
+    if i > 0 && bare == "A" {
+        return None;
+    }
+    let bare_a = bare.eq_ignore_ascii_case("a");
     if let Some((used, piece)) = piece_at(toks, i + 1, today)
+        // "Parler de #budget": the tag does not hold the "de".
+        && !matches!(piece, Piece::Tag(_) | Piece::Priority(_))
         && (!bare_a || matches!(piece, Piece::Time(_) | Piece::Range(..)))
     {
         return Some((used + 1, piece));
@@ -1002,14 +1054,17 @@ fn read(
 #[derive(Serialize)]
 pub struct Preview {
     kind: Kind,
+    /// The title for `kind`. That of a task is without the end of a range: the page says it in its own language.
     title: String,
     /// The title when the panel is on "Event".
     event_title: String,
+    /// `[word, fields]`: the panel keeps in its title the words of a field that was picked by hand.
+    words: Vec<(String, &'static [&'static str])>,
     date: Option<NaiveDate>,
     day_named: bool,
     time: Option<String>,
     end_time: Option<String>,
-    /// The end that `kind` "task" leaves out, for a panel that is on "Event".
+    /// The end of a range that makes no event ("17h-1h"): a task says it in its title, a panel on "Event" saves it.
     rejected_end: Option<String>,
     recurrence: Option<Recurrence>,
     priority: Option<i64>,
@@ -1028,18 +1083,20 @@ pub async fn preview(
         Some(When::Day(d)) => (Some(d), None),
         None => (None, None),
     };
+    let until = read.until.map(|e| e.format("%H:%M").to_string());
     Ok(Json(Preview {
         kind: read.kind,
-        event_title: match read.kind {
-            Kind::Event => read.title.clone(),
-            Kind::Task => read.event_title,
+        title: match read.kind {
+            Kind::Task => read.task_title,
+            Kind::Event => read.event_title.clone(),
         },
-        title: read.title,
+        event_title: read.event_title,
+        words: read.words,
         date,
         day_named: read.day_named,
         time,
-        end_time: read.end.map(|e| e.format("%H:%M").to_string()),
-        rejected_end: read.rejected_end.map(|e| e.format("%H:%M").to_string()),
+        end_time: until.clone().filter(|_| read.kind == Kind::Event),
+        rejected_end: until.filter(|_| read.kind == Kind::Task),
         recurrence: read.recurrence,
         priority: (read.priority > 0).then_some(read.priority),
         tags: read.tags,
@@ -1064,7 +1121,7 @@ pub async fn create(
                 None => (None, None),
             };
             let body: TaskCreate = serde_json::from_value(json!({
-                "title": parsed.title,
+                "title": parsed.title(Kind::Task),
                 "due_at": due_at,
                 "due_date": due_date,
                 "tags": parsed.tags,
@@ -1091,9 +1148,9 @@ pub async fn create(
                 None => None,
             };
             let body: EventCreate = serde_json::from_value(json!({
-                "title": parsed.title,
+                "title": parsed.title(Kind::Event),
                 "start_at": local_rfc3339(tz, start)?,
-                "end_at": parsed.end.map(|e| local_rfc3339(tz, e)).transpose()?,
+                "end_at": parsed.until.map(|e| local_rfc3339(tz, end_after(start, e))).transpose()?,
                 "rrule": rrule,
             }))
             .map_err(|_| AppError::bad(tr("invalid text", "texte invalide")))?;
@@ -1102,6 +1159,12 @@ pub async fn create(
             Ok((status, Json(json!({ "kind": "event", "event": event }))))
         }
     }
+}
+
+/// An end earlier than the start is on the next day.
+fn end_after(start: NaiveDateTime, end: NaiveTime) -> NaiveDateTime {
+    let next = Duration::days(i64::from(end <= start.time()));
+    start.date().and_time(end) + next
 }
 
 fn local_rfc3339(tz: Tz, local: NaiveDateTime) -> Result<String, AppError> {
@@ -1133,9 +1196,10 @@ mod tests {
             Some(When::At(t)) => t.format("%Y-%m-%d %H:%M").to_string(),
         };
         let end = q
-            .end
+            .until
+            .filter(|_| q.kind == Kind::Event)
             .map(|e| match &q.when {
-                Some(When::At(s)) if s.date() != e.date() => {
+                Some(When::At(s)) if s.date() != end_after(*s, e).date() => {
                     format!(" -> {} (lendemain)", e.format("%H:%M"))
                 }
                 _ => format!(" -> {}", e.format("%H:%M")),
@@ -1161,7 +1225,10 @@ mod tests {
                 )
             })
             .unwrap_or_default();
-        format!("{kind} | {} | {when}{end}{tags}{prio}{rep}", q.title)
+        format!(
+            "{kind} | {} | {when}{end}{tags}{prio}{rep}",
+            q.title(q.kind)
+        )
     }
 
     #[test]
@@ -1199,7 +1266,7 @@ mod tests {
             ),
             (
                 "Sport 14h30-15h30 #sport",
-                "event | Sport | 2026-12-14 14:30 -> 15:30 #sport",
+                "event | Sport #sport | 2026-12-14 14:30 -> 15:30 #sport",
             ),
             (
                 "Réunion jeudi 9h - 10h",
@@ -1220,7 +1287,10 @@ mod tests {
                 "Dîner 19h-21h30 vendredi",
                 "event | Dîner | 2026-12-18 19:00 -> 21:30",
             ),
-            ("Revue 14h-13h", "task | Revue | 2026-12-14 14:00"),
+            (
+                "Revue 14h-13h",
+                "task | Revue (until 13:00) | 2026-12-14 14:00",
+            ),
             (
                 "Réunion à 14h #equipe",
                 "task | Réunion | 2026-12-14 14:00 #equipe",
@@ -1306,7 +1376,7 @@ mod tests {
                 parse_quick_add(fr, now(), TZ),
             );
             assert_eq!(show(&a), show(&b), "{en} / {fr}");
-            assert_eq!(a.title, "Call", "{en}");
+            assert_eq!(a.event_title, "Call", "{en}");
             assert!(a.when.is_some(), "{en}");
         }
         // Words that only look like a date stay in the title.
@@ -1317,13 +1387,13 @@ mod tests {
             "Second try",
         ] {
             let q = parse_quick_add(text, now(), TZ);
-            assert_eq!((q.title.as_str(), q.when.is_none()), (text, true));
+            assert_eq!((q.task_title.as_str(), q.when.is_none()), (text, true));
         }
     }
 
     #[test]
     fn every_sentence_of_the_table() {
-        // A case with an "end" is an event, any other one a task.
+        // A case with an "end" is an event, any other one a task. "title" is the one of that kind.
         let table: Vec<Value> =
             serde_json::from_str(include_str!("../../../scripts/quick-add-cases.json")).unwrap();
         let mut wrong = Vec::new();
@@ -1351,10 +1421,10 @@ mod tests {
                 }
                 s
             });
-            assert_eq!(q.kind == Kind::Event, q.end.is_some(), "{text}");
+            let end = q.until.filter(|_| q.kind == Kind::Event);
             for (key, got) in [
-                ("title", json!(q.title)),
-                ("end", json!(q.end.map(|e| e.format("%H:%M").to_string()))),
+                ("title", json!(q.title(q.kind))),
+                ("end", json!(end.map(|e| e.format("%H:%M").to_string()))),
                 ("date", json!(date)),
                 ("time", json!(time)),
                 ("repeat", json!(repeat)),
@@ -1369,6 +1439,178 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The words of `text` that are neither in the title of this kind nor the value of one of its saved fields.
+    /// Reads the fields only: it does not know how the parser found them.
+    fn lost(text: &str, q: &Quick, kind: Kind, today: NaiveDate) -> Vec<String> {
+        let title = q.title(kind);
+        let mut kept: Vec<&str> = title.split_whitespace().collect();
+        let (date, time) = match &q.when {
+            None => (None, None),
+            Some(When::Day(d)) => (Some(*d), None),
+            Some(When::At(t)) => (Some(t.date()), Some(t.time())),
+        };
+        let told = |t: NaiveTime| title.ends_with(&format!("(until {})", t.format("%H:%M")));
+        let end = q.until.filter(|t| kind == Kind::Event || told(*t));
+        let mut numbers = Vec::new();
+        for t in [time, end].into_iter().flatten() {
+            numbers.extend([t.hour(), t.hour12().1, t.minute()]);
+        }
+        let days = date.map_or(0, |d| (d - today).num_days() as u32);
+        let mut weekdays = Vec::new();
+        if let Some(d) = date {
+            let year = d.year() as u32;
+            numbers.extend([d.day(), d.month(), year, year % 100, days]);
+            if days.is_multiple_of(7) {
+                numbers.push(days / 7);
+            }
+            weekdays.push(d.weekday().number_from_monday() as u8);
+        }
+        if let Some(rule) = &q.recurrence {
+            numbers.extend([rule.interval, rule.month_day.unwrap_or(0).into()]);
+            weekdays.extend(&rule.weekdays);
+        }
+        let known = |word: &str| match word {
+            "midi" | "noon" => [time, end].contains(&NaiveTime::from_hms_opt(12, 0, 0)),
+            "aujourd" | "hui" | "auj" | "today" => days == 0,
+            "soir" | "tonight" => days == 0 && time.is_some_and(|t| t.hour() >= 18),
+            "demain" | "tomorrow" => days == 1 || days == 2,
+            _ => {
+                if let Some(number) = num(word) {
+                    numbers.contains(&number)
+                } else if let Some(day) = iso_day(word) {
+                    weekdays.contains(&day)
+                } else if let Some(month) = month_of(word) {
+                    date.is_some_and(|d| d.month() == month)
+                } else {
+                    // Words around a date, an hour or a repeat.
+                    " le la les ce de du des a vers the on at by from to of h er e st nd rd th am pm au dans in \
+                      after day days jour jours semaine semaines week weeks mois month tous toutes chaque every each \
+                      weekday next "
+                        .contains(&format!(" {word} "))
+                }
+            }
+        };
+        let typed: Vec<&str> = text.split_whitespace().collect();
+        // "5" or "mai" next to a weekday: the day that it names is written there.
+        let dated = |at: usize| {
+            [at.checked_sub(1), Some(at + 1)]
+                .into_iter()
+                .flatten()
+                .filter_map(|k| typed.get(k).map(|w| normalize(w)))
+                .any(|w| num(&w).is_some() || month_of(&w).is_some())
+        };
+        let read = |at: usize, word: &str| {
+            let n = normalize(word);
+            // The A of "groupe A".
+            if word == "A" && at > 0 {
+                return false;
+            }
+            // "de #budget", "le !2": the small word belongs to the title, not to the date elsewhere in the line.
+            if matches!(n.as_str(), "le" | "de" | "a" | "vers")
+                && typed.get(at + 1).is_some_and(|w| {
+                    tag_of(w).is_some() || w.starts_with('!') || normalize(w) == "urgent"
+                })
+            {
+                return false;
+            }
+            // Without a date beside it, a weekday is the next one, 1 to 7 days from today.
+            if let Some(day) = iso_day(&n)
+                && !(1..=7).contains(&days)
+                && !dated(at)
+            {
+                let repeated = q.recurrence.as_ref();
+                return repeated.is_some_and(|rule| rule.weekdays.contains(&day));
+            }
+            if let Some(tag) = word.strip_prefix('#') {
+                return kind == Kind::Task && q.tags.iter().any(|t| t == tag);
+            }
+            if n.contains('!') || n == "urgent" {
+                let level = match n.as_str() {
+                    "!2" => 2,
+                    "!3" => 1,
+                    _ => 3,
+                };
+                return kind == Kind::Task && q.priority == level;
+            }
+            // "14h30" is 14, h, 30.
+            let mut parts = vec![String::new()];
+            for c in n.chars() {
+                let last = parts.last_mut().unwrap();
+                let other = last
+                    .chars()
+                    .last()
+                    .is_some_and(|l| l.is_ascii_digit() != c.is_ascii_digit());
+                if !c.is_alphanumeric() {
+                    parts.push(String::new());
+                } else if other {
+                    parts.push(c.into());
+                } else {
+                    last.push(c);
+                }
+            }
+            date.is_some() && parts.iter().filter(|p| !p.is_empty()).all(|p| known(p))
+        };
+        let mut gone = Vec::new();
+        for (i, word) in typed.iter().enumerate() {
+            if let Some(at) = kept.iter().position(|k| k == word) {
+                kept.remove(at);
+            } else if !read(i, word) {
+                gone.push(word.to_string());
+            }
+        }
+        gone
+    }
+
+    #[test]
+    fn no_word_disappears_unless_a_field_keeps_it() {
+        let table: Vec<Value> =
+            serde_json::from_str(include_str!("../../../scripts/quick-add-cases.json")).unwrap();
+        let mut wrong = Vec::new();
+        for row in &table {
+            let text = row["text"].as_str().unwrap();
+            let now = row["now"].as_str().unwrap_or("2026-12-14T10:00");
+            let now = NaiveDateTime::parse_from_str(now, "%Y-%m-%dT%H:%M").unwrap();
+            let q = parse_quick_add(text, to_utc(TZ, now).unwrap(), TZ);
+            for kind in [Kind::Task, Kind::Event] {
+                // A task without a title is refused: nothing is saved, nothing is lost.
+                if kind == Kind::Task && q.task_title.is_empty() {
+                    continue;
+                }
+                let gone = lost(text, &q, kind, now.date());
+                if !gone.is_empty() {
+                    wrong.push(format!(
+                        "{text}, {kind:?}: {gone:?} lost, title {:?}",
+                        q.title(kind)
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn the_end_of_a_range_is_said_in_both_languages() {
+        for (text, en, fr) in [
+            (
+                "Cours 14h-16h",
+                "Cours (until 16:00)",
+                "Cours (jusqu’à 16 h)",
+            ),
+            (
+                "Cours 14h-16h05",
+                "Cours (until 16:05)",
+                "Cours (jusqu’à 16 h 05)",
+            ),
+        ] {
+            let q = parse_quick_add(text, now(), TZ);
+            assert_eq!(q.title(Kind::Task), en);
+            helvyx_core::lang::with_lang(helvyx_core::lang::Lang::Fr, || {
+                assert_eq!(q.title(Kind::Task), fr);
+            });
+            assert_eq!(q.title(Kind::Event), "Cours");
+        }
     }
 
     #[test]
@@ -1503,7 +1745,11 @@ mod tests {
     fn no_text_can_stop_the_server() {
         // The release build aborts on a panic: "Vitamine A" used to stop the whole server.
         for (input, title) in [("Vitamine A", "Vitamine A"), ("Aller à", "Aller à")] {
-            assert_eq!(parse_quick_add(input, now(), TZ).title, title, "{input}");
+            assert_eq!(
+                parse_quick_add(input, now(), TZ).task_title,
+                title,
+                "{input}"
+            );
         }
         let words = [
             "a", "à", "le", "de", "du", "vers", "chaque", "tous", "toutes", "les", "lundi", "au",

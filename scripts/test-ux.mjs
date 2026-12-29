@@ -1278,6 +1278,37 @@ try {
         await put({ title: `Sport ${width}a du lundi au vendredi 18h` });
         await enter();
         same("repeat read", (await saved(`Sport ${width}a`))?.[2], "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR");
+        // A repeat that does not fall on the saved day is not saved: its words stay in the title, and no chip says it. 5 May 2031 is a Monday.
+        const repeatCase = async (what, typed, wanted, act) => {
+          await openNew();
+          await put({ title: typed });
+          await act?.();
+          const shown = await evaluate(`[document.querySelector("#quickPreview .is-title").innerText.trim(), [...document.querySelectorAll("#quickPreview .preview-chip:not(.is-title)")].some((chip) => /tous les|chaque/.test(chip.innerText))]`);
+          await enter(); await until('!document.querySelector("#eventDialog[open]")');
+          const [title, date, rrule, chip] = wanted;
+          const found = (await get(`/api/events?from=${date}T00:00:00Z&to=${date}T23:59:59Z`)).filter((event) => event.title.includes(`${width}r`));
+          same(what, [shown, found.map((event) => [event.title, event.rrule || ""])], [[title, chip], [[title, rrule]]]);
+          for (const event of found) await evaluate(`fetch("/api/events/${event.id}", { method: "DELETE" }).then(() => 0)`);
+        };
+        const pickDay = (date) => () => put({ date });
+        const pickRepeat = (rule) => evaluate(`document.querySelector('#eventDialog label:has([name="rrule"][value="${rule}"])').click()`);
+        const [weekly, monthly] = [`Sport ${width}r tous les lundis 18h`, `Loyer ${width}r le 12 du mois 18h`];
+        await repeatCase("weekly, another weekday picked", weekly, [`Sport ${width}r tous les lundis`, "2031-05-07", "", false], pickDay("2031-05-07"));
+        await repeatCase("weekly, the same weekday picked", weekly, [`Sport ${width}r`, "2031-05-05", "FREQ=WEEKLY", true], pickDay("2031-05-05"));
+        await repeatCase("weekly, another day, then the right one", weekly, [`Sport ${width}r`, "2031-05-05", "FREQ=WEEKLY", true], async () => { await put({ date: "2031-05-07" }); await put({ date: "2031-05-05" }); });
+        await repeatCase("weekly, another date in the title", `Sport ${width}r 7 mai 2031 tous les lundis 18h`, [`Sport ${width}r tous les lundis`, "2031-05-07", "", false]);
+        await repeatCase("weekly, its own date in the title", `Sport ${width}r 5 mai 2031 tous les lundis 18h`, [`Sport ${width}r`, "2031-05-05", "FREQ=WEEKLY", true]);
+        await repeatCase("several weekdays, one of them picked", `Stand ${width}r du lundi au vendredi 18h`, [`Stand ${width}r`, "2031-05-07", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", false], pickDay("2031-05-07"));
+        await repeatCase("monthly, another day picked", monthly, [`Loyer ${width}r le 12 du mois`, "2031-05-20", "", false], pickDay("2031-05-20"));
+        await repeatCase("monthly, the same day picked", monthly, [`Loyer ${width}r`, "2031-05-12", "FREQ=MONTHLY", true], pickDay("2031-05-12"));
+        await repeatCase("monthly, another date in the title", `Loyer ${width}r 3 mars 2031 le 12 du mois 18h`, [`Loyer ${width}r le 12 du mois`, "2031-03-03", "", false]);
+        await repeatCase("a repeat picked by hand", weekly, [`Sport ${width}r tous les lundis`, "2031-05-07", "FREQ=DAILY", false], async () => { await put({ date: "2031-05-07" }); await pickRepeat("FREQ=DAILY"); });
+        await repeatCase("the repeat of the title picked by hand", weekly, [`Sport ${width}r`, "2031-05-05", "FREQ=WEEKLY", true], async () => { await put({ date: "2031-05-05" }); await pickRepeat("FREQ=WEEKLY"); });
+        // The server answers the 30th for "the 31st" in a month of 30 days: here April, whatever the month of the test.
+        await repeatCase("the 31st in a month of 30 days", `Revue ${width}r`, [`Revue ${width}r le 31 du mois`, "2031-04-30", "", false], async () => {
+          await evaluate(`(() => { const real = window.fetch; window.fetch = async (url, options) => { const answer = await real(url, options); return String(url).endsWith("/api/quick-add/preview") ? new Response(JSON.stringify({ ...(await answer.json()), date: "2031-04-30" }), { headers: { "Content-Type": "application/json" } }) : answer; }; })()`);
+          await put({ title: `Revue ${width}r le 31 du mois 14h-15h` });
+        });
 
         // The answers of the server come late: each one waits as long as the page says, for its own words.
         const slow = (rules) => evaluate(`(() => { window.askFetch ||= window.fetch; window.asked = []; window.fetch = async (url, options) => {
@@ -1315,10 +1346,37 @@ try {
         await type({ title: `Main ${width} demain 9h !1` }); await sleep(300);
         await type({ due_date: "2031-05-06" });
         await until("asked.length === 1"); await sleep(100);
-        same("a late answer leaves the date picked by hand", await read("due_date", "due_time"), ["2031-05-06", ""]);
+        same("a late answer leaves the date picked by hand", await read("due_date", "due_time"), ["2031-05-06", "09:00"]);
         await type({ title: `Main ${width} demain 9h !1 encore` });
         await until("asked.length === 2"); await sleep(100);
-        same("so does more typing", [await read("due_date", "due_time"), await evaluate(`document.querySelector('#eventDialog [name="priority"]:checked').value`)], [["2031-05-06", ""], "3"]);
+        same("so does more typing", [await read("due_date", "due_time"), await evaluate(`document.querySelector('#eventDialog [name="priority"]:checked').value`)], [["2031-05-06", "09:00"], "3"]);
+        // Only what is picked by hand wins: the hour typed is still saved, and the words that a pick overrides stay in the title.
+        const kinds = async (title) => { const task = await taskNamed(title); await drop(task); return task && [await evaluate(`(() => { const d = new Date("${task.due_at}"); return [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()].join(" "); })()`), task.priority]; };
+        const closed = () => until('!document.querySelector("#eventDialog[open]")');
+        await openTask(); await slow([["", 0]]);
+        await type({ due_date: "2031-05-06" });
+        await put({ title: `Dentiste ${width} 14h` });
+        same("the hour typed after a date picked by hand", await read("due_date", "due_time"), ["2031-05-06", "14:00"]);
+        await enter(); await closed();
+        same("saved with both", await kinds(`Dentiste ${width}`), ["2031 5 6 14 0", 0]);
+        await openTask();
+        await put({ title: `Rapport ${width} demain 9h !1` });
+        await type({ due_date: "2031-05-06", due_time: "10:30" });
+        await press('#eventDialog [name="priority"][value="1"]');
+        const held = await preview();
+        same("the preview says what was picked and keeps the words", [held.includes(`Rapport ${width} demain 9h !1`), held.includes("10:30"), held.includes("Basse"), held.includes("Très importante")], [true, true, true, false]);
+        await enter(); await closed();
+        same("saved as shown", await kinds(`Rapport ${width} demain 9h !1`), ["2031 5 6 10 30", 1]);
+        await openTask();
+        await put({ title: `Trajet ${width} demain 14h-16h` });
+        await press('#eventDialog [name="kind"][value="task"]');
+        await type({ due_date: tomorrow, due_time: "15:00" });
+        same("a range whose start is picked again stays whole", (await preview()).includes(`Trajet ${width} 14h-16h`) && !/demain|jusqu/.test((await preview()).split("·")[0]), true);
+        await openNew();
+        await put({ date: later });
+        await put({ title: `Oral ${width}a demain 12h30` });
+        await enter();
+        same("an event keeps them too", await saved(`Oral ${width}a demain`), [`${number(later)} 12 30`, `${number(later)} 13 30`, ""]);
         // A range of hours is an event, back to a task without it; never against a choice made by hand.
         await openTask(); await slow([["", 0]]);
         await put({ title: `Plage ${width}a demain 14h-16h` });
@@ -1339,6 +1397,7 @@ try {
         await openTask();
         await put({ title: `Garde ${width}a demain 17h-1h` });
         same("17h-1h is a task by itself", [await shownKind(), await read("due_date", "due_time")], ["task,task", [tomorrow, "17:00"]]);
+        same("17h-1h as a task: its title says the end", (await preview()).includes(`Garde ${width}a (jusqu’à 1 h)`), true);
         await press('#eventDialog [name="kind"][value="event"]');
         same("17h-1h, Event picked by hand", await when(), [tomorrow, "17:00", await day(2), "01:00"]);
         await enter();
