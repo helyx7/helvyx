@@ -3,6 +3,22 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.8.8] - 2026-12-29
+
+**Version**: +0.0.0.1, safer updates: a backup first, and a described way back.
+
+**Before you update**
+
+- `scripts/update.sh`, for a hub on your own computer, now makes a backup before it installs, and stops when that fails. It needs `pg_dump`, from the PostgreSQL client. `HELVYX_NO_BACKUP=1` updates without one.
+
+**What changed**
+
+- **SERVER.md** says how to go back to the version before an update: the program and the database together.
+- **DOCKER.md**: the update takes a fresh Rust image, because an old one no longer compiles Helvyx since 0.5.7.2.
+- **Widget**, forgotten in the text of 0.5.5.0: install the new `helvyx` on the computer with the bar first, then replace the script.
+
+**Coming soon**: an event that changes elsewhere while its panel is open.
+
 ## [0.5.8.7] - 2026-12-29
 
 **Version**: +0.0.0.1, a repair of the event panel.

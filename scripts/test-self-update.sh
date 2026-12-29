@@ -193,5 +193,17 @@ if desktop; then echo "FAIL desktop update without database.env: should exit non
 check "desktop update without database.env: old binary kept" "$d/home/.local/bin/helvyx" old
 [ ! -e "$d/calls" ] && echo "ok  desktop update without database.env: nothing pulled or restarted" || { echo "FAIL calls:"; cat "$d/calls"; exit 1; }
 mkdir -p "$d/home/.config/helvyx/secrets"; echo HELVYX_DATABASE_URL=x > "$d/home/.config/helvyx/secrets/database.env"
+# The backup comes before the new program: without one the running version stays.
+backup_ends() { printf '#!/bin/sh\necho backup >> "%s/calls"\nexit %s\n' "$d" "$1" > "$d/repo/scripts/backup.sh"; rm -f "$d/calls"; }
+backup_ends 1
+if desktop; then echo "FAIL desktop update with a failed backup: should exit non-zero"; exit 1; fi
+check "desktop update with a failed backup: old binary kept" "$d/home/.local/bin/helvyx" old
+if grep -q restart "$d/calls"; then echo "FAIL desktop update with a failed backup: restarted"; cat "$d/calls"; exit 1; fi
+backup_ends 0
 desktop || true
 check "desktop update with database.env: new binary" "$d/home/.local/bin/helvyx" new
+must grep -qx backup "$d/calls"; echo "ok  desktop update: a backup first"
+echo old > "$d/home/.local/bin/helvyx"; backup_ends 1
+HELVYX_NO_BACKUP=1 desktop || true
+check "desktop update with HELVYX_NO_BACKUP=1: new binary" "$d/home/.local/bin/helvyx" new
+if grep -qx backup "$d/calls"; then echo "FAIL HELVYX_NO_BACKUP=1 made a backup"; exit 1; fi
