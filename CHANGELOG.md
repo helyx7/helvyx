@@ -3,6 +3,20 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.7.2] - 2026-12-29
+
+**Version**: +0.0.0.1, an internal change: safer dependencies.
+
+**Before you update**
+
+- Helvyx is now compiled with Rust 1.94 or later. With rustup, the server fetches the right version by itself. Rustup 1.28.0 does not: run `rustup self update` first.
+
+**What changed**
+
+- **Security**: sqlx 0.9.1. `cargo audit` reports no known vulnerability any more (#166, #162).
+
+**Coming soon**: the text of PDF files in the search.
+
 ## [0.5.7.1] - 2026-12-29
 
 **Version**: +0.0.0.1, an internal change: types of columns in the database.
