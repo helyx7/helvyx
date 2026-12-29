@@ -3,6 +3,17 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.8.7] - 2026-12-29
+
+**Version**: +0.0.0.1, a repair of the event panel.
+
+Nothing to do before you update.
+
+- **Event panel**: Save keeps a colour that is not one of the six swatches. Before, it was erased without a word. The colour of the event is now a swatch of its own.
+- **PWA cache**: `helvyx-shell-v52`.
+
+**Coming soon**: an event that changes elsewhere while its panel is open.
+
 ## [0.5.8.6] - 2026-12-29
 
 **Version**: +0.0.0.1, a faster search for words with a sign.

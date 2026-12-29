@@ -767,6 +767,17 @@ try {
       await closed();
       check(`${width} px: half an hour typed where there was none: a message says so`, /not complete/.test(await toasted()), await toasted());
       for (const each of [trip, holiday, night, endless]) await api(`/api/events/${each}`, "DELETE");
+      // A colour that is not one of the six: Save keeps it, and it can be seen.
+      const { id: painted } = await api("/api/events", "POST", { title: "Painted", start_at: at("2031-03-10T09:00"), color: "#123456" });
+      await shows(painted);
+      const swatch = await js(`document.querySelector('#eventDialog [name="color"]:checked')?.value`);
+      await page.click(...await place(field("title")));
+      await page.type("!");
+      await press('#eventDialog[open] [type="submit"]');
+      await closed();
+      const kept = await event(painted);
+      check(`${width} px: Save keeps a colour that is not one of the six`, swatch === "#123456" && kept.color === "#123456" && kept.title.includes("!"), [swatch, kept.color, kept.title]);
+      await api(`/api/events/${painted}`, "DELETE");
       // Back to the first title after a change on both sides.
       await shows(other);
       await press(field("title"));
