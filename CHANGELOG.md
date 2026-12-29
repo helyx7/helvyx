@@ -3,6 +3,21 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.5.0] - 2026-12-29
+
+**Version**: +0.0.1.0, a new command: `helvyx widget`.
+
+**Before you update**
+
+- The Python script of the desktop widget is gone. Replace `~/.local/bin/helvyx-widget` with the two-line script of `docs/guides/WIDGET.md`. The widget speaks English by default: add `lang = fr` to `widget.conf` for French.
+- A hub behind a private HTTPS authority cannot be read by the widget: only public certificates are trusted.
+
+**What is new**
+
+- **Widget**: `helvyx widget` prints today's tasks and events for Waybar and SwiftBar, `helvyx widget --panel` for Noctalia. Python is no longer needed (#93).
+
+**Coming soon**: repairs of the interface.
+
 ## [0.5.4.0] - 2026-12-29
 
 **Version**: +0.0.1.0, a new command: `helvyx token`.
