@@ -105,9 +105,9 @@ Chaque champ a son propriétaire ([ADR-016](../decisions/DECISIONS.md#adr-016--�
 - Seul un changement d'échéance par l'utilisateur (`reschedule`, `PATCH` de la date, « Clore la
   journée ») lui donne la date. Un nouveau changement de la source est alors noté dans
   `source_due_at`, la date de l'utilisateur est gardée, et l'élément revient dans la Boîte de
-  réception (`items.status = 'new'`) pour que le changement ne passe pas inaperçu.
+  réception (`items.status = 'new'`) si la nouvelle date de la source est différente de la sienne.
 - Une nouvelle date de la source sur une tâche `late` : la tâche redevient `open` si la date est
-  dans le futur (prolongation) ou retirée, reste `late` si elle est passée. Un rappel demandé (`remind_at`) est gardé.
+  dans le futur (prolongation) ou retirée, reste `late` si elle est passée. Un rappel demandé (`remind_at`) est gardé. Une tâche `done` ou `dismissed` suit la date et garde son statut.
 
 | Situation dans Helvyx | Nouvelle date de la source | Test (`crates/ingest/src/lib.rs`) |
 |---|---|---|
