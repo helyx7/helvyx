@@ -3,6 +3,27 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.5.2] - 2026-12-29
+
+**Version**: +0.0.0.1, repairs of the everyday path: nothing typed or clicked is lost.
+
+Nothing to do before you update.
+
+**Nothing typed is lost**
+
+- A tick in the checklist of a task counts while another one is being saved, and the words typed for the next item stay.
+- Words typed while the page refreshes are no longer erased.
+- A due date typed by keyboard is saved once, when it is complete. Closing the sheet in the middle keeps the old date. A date the server refuses says so, even after the sheet is closed.
+
+**Moving in the page**
+
+- Back finds the place in the page again, also when a sync arrives. Scrolling during a refresh no longer jumps back.
+- By keyboard, a decision leads to the same button of the next task or past event. A key held down decides one only.
+- **Statistics**: the last bar is read at once. The mouse, or a finger that slides over the chart, reads the others.
+- **PWA cache**: `helvyx-shell-v49`.
+
+**Coming soon**: repeated events with more rules.
+
 ## [0.5.5.1] - 2026-12-29
 
 **Version**: +0.0.0.1, repairs of labels, large screens and words.
