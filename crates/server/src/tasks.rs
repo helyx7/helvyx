@@ -543,13 +543,21 @@ fn as_written(column: &str) -> String {
     }
 }
 
+/// Rows with the text `TEXT` as written in one of `columns`. The last condition finds no row and changes only the plan:
+/// without two letters or digits together (« C++ ») a trigram index gives every row, slower than reading the table. With
+/// them, PostgreSQL removes the condition when it plans.
+fn any_as_written(columns: &[&str]) -> String {
+    let any: Vec<String> = columns.iter().map(|column| as_written(column)).collect();
+    let first = columns[0];
+    format!(
+        "({} OR ({TEXT} !~ '[[:alnum:]]{{2}}' AND {first} IS DISTINCT FROM {first}))",
+        any.join(" OR ")
+    )
+}
+
 /// Rows with the text of the parameter `param` (`$1`) as written anywhere in one of `columns`.
 pub(crate) fn literal_sql(param: &str, columns: &[&str]) -> String {
-    let any: Vec<String> = columns
-        .iter()
-        .map(|column| as_written(column).replace(TEXT, param))
-        .collect();
-    format!("({})", any.join(" OR "))
+    any_as_written(columns).replace(TEXT, param)
 }
 
 /// Rows with every word of `param` in the stored vector `search`, or its text as written in one of `columns`.
@@ -574,14 +582,12 @@ pub(crate) fn push_search(qb: &mut QueryBuilder<Postgres>, text: &str, columns: 
             .push_bind(text)
             .push("))");
     }
-    for column in columns {
-        qb.push(" OR ");
-        for (nth, sql) in as_written(column).split(TEXT).enumerate() {
-            if nth > 0 {
-                qb.push_bind(text);
-            }
-            qb.push(sql);
+    qb.push(" OR ");
+    for (nth, sql) in any_as_written(columns).split(TEXT).enumerate() {
+        if nth > 0 {
+            qb.push_bind(text);
         }
+        qb.push(sql);
     }
     qb.push(")");
 }

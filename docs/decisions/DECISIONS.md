@@ -722,5 +722,12 @@ the whole table and folds (`unaccent`, `lower`) every text of it.
 **Rejected**: looking for the words first and checking the text as written after. The search also finds « oc-3 » inside
 « doc-32 », and texts where folding makes the sign (« ½ » is « 1/2 »): these results would be lost.
 
-**Known limits**: a text without three letters or digits in a useful place (« C++ », « a_ ») gives no trigram, so it still
-reads the whole table.
+**Measured** with 20,000 tasks, events and items and 3,000 notes, median of 20 runs: `GET /api/search` goes from 2,174 to 152 ms for
+« doc-32 », from 2,197 to 43 ms for « INF-204 », from 2,178 to 13 ms for « b204.pdf » and from 2,183 to 292 ms for « l'examen ». The
+indexes take 38 MB for 383 MB of data, and the migration takes 7 to 9 s.
+
+**Known limits**:
+
+- A text without two letters or digits together (« C++ », « R&D ») gives no useful trigram: it still reads the whole table, in the same time
+  as before. A condition that finds no row keeps PostgreSQL from choosing the index then.
+- « l'examen » costs more than « examen » when thousands of texts have the word: each one is folded for its rank.

@@ -521,17 +521,24 @@ mod tests {
             ("events", "events", vec!["title", "location", "description"]),
             ("documents", "items", vec!["summary", "body"]),
         ] {
-            let sql = format!(
-                "EXPLAIN {}",
-                search_all_sql(&[kind], Mode::Written, &Filters::default())
-            );
-            let plan: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
-                .bind("doc-32")
-                .bind(20_i64)
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-            let plan = plan.join("\n");
+            let plan = async |text: &str| {
+                let sql = format!(
+                    "EXPLAIN {}",
+                    search_all_sql(&[kind], Mode::Written, &Filters::default())
+                );
+                let plan: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
+                    .bind(text)
+                    .bind(20_i64)
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+                plan.join("\n")
+            };
+            // No trigram: the index would give every row.
+            let whole = plan("C++").await;
+            assert!(!whole.contains(&format!("{table}_title_trgm")), "{whole}");
+            assert!(whole.contains(&format!("Seq Scan on {table}")), "{whole}");
+            let plan = plan("doc-32").await;
             for index in indexes {
                 let scan = format!("Bitmap Index Scan on {table}_{index}_trgm");
                 assert!(plan.contains(&scan), "{scan}: {plan}");
