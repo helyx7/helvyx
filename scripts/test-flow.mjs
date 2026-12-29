@@ -5,7 +5,8 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-flow.mjs
 //
 // Throwaway server, database and browser profile. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks another binary.
-// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,lead,typing,date runs some parts.
+// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,lead,typing,event,pane,clock,date runs some parts.
+// CLOCK=24 gives Chromium a 24-hour clock, for the part "clock".
 // SHOTS=/some/folder writes screenshots there.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -35,15 +36,15 @@ const stop = (code) => {
   }, 500);
 };
 process.on("SIGTERM", () => stop(2));
-setTimeout(() => { console.log("FAIL timeout"); stop(2); }, 240000).unref();
+setTimeout(() => { console.log("FAIL timeout"); stop(2); }, 360000).unref();
 
 const failed = [];
 const check = (name, ok, seen = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ` ${JSON.stringify(seen)}`}`); if (!ok) failed.push(name); };
 
 // A date field follows the language of the computer: here month, day, year.
-const AMERICAN = { ...process.env, LC_ALL: "C.UTF-8", LANGUAGE: "en_US" };
+const AMERICAN = { ...process.env, LC_ALL: "C.UTF-8", LANGUAGE: process.env.CLOCK === "24" ? "en_GB" : "en_US" };
 // ---------- One hand for two browsers: DevTools in Chromium, WebDriver BiDi in Firefox ----------
-const KEYS = { Enter: ["\uE007", 13, "\r"], Escape: ["\uE00C", 27], Tab: ["\uE004", 9], ArrowLeft: ["\uE012", 37], ArrowRight: ["\uE014", 39], End: ["\uE010", 35], Home: ["\uE011", 36] };
+const KEYS = { Backspace: ["\uE003", 8], Enter: ["\uE007", 13, "\r"], Escape: ["\uE00C", 27], Tab: ["\uE004", 9], ArrowLeft: ["\uE012", 37], ArrowRight: ["\uE014", 39], End: ["\uE010", 35], Home: ["\uE011", 36] };
 async function connect(url) {
   const socket = new WebSocket(url);
   await new Promise((done, fail) => { socket.onopen = done; socket.onerror = () => fail(new Error(`no answer at ${url}`)); });
@@ -555,7 +556,325 @@ try {
     check("a focus asked before leaving the page is forgotten", !(await focused()).includes("decideEvent"), await focused());
   });
 
-  // ---------- 7. A date typed by keyboard is saved once, when it is complete ----------
+  // ---------- 7. An event that exists: closed without "Save", its changes come back with it ----------
+  await part("event", async () => {
+    const event = (id) => api(`/api/events/${id}`);
+    const field = (name) => `#eventDialog[open] [name="${name}"]`;
+    const values = (...names) => js(`${JSON.stringify(names)}.map((name) => document.querySelector("#eventDialog[open] form").elements[name].value)`);
+    const note = () => js(`document.querySelector("#eventDialog[open] #eventKept")?.textContent.trim() ?? ""`);
+    const shows = async (id) => { await js(`HelvyxUI.openEventDialog(${id ?? ""})`); await wait("the panel", `Boolean(document.querySelector("#eventDialog[open]"))`); await sleep(400); };
+    // The browser says "close" a moment after the panel is gone: a hand does not open another one before.
+    const closed = async () => { await wait("the panel closed", `!document.querySelector("#eventDialog[open]")`); await sleep(400); };
+    for (const [width, height] of [[390, 844], [1280, 800]]) {
+      const phone = width < 768;
+      // In the middle first: at the edge of the sheet, its foot covers the field.
+      const press = async (selector) => { await js(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: "center" })`); await (phone ? tap : click)(selector); };
+      const beside = async () => {
+        const at = await js(`(() => { const r = document.querySelector("#eventDialog[open]").getBoundingClientRect(); return r.top > 12 ? [innerWidth / 2, r.top / 2] : r.left > 12 ? [r.left / 2, innerHeight / 2] : [innerWidth / 2, (r.bottom + innerHeight) / 2]; })()`);
+        await (phone ? page.slide([at]) : page.click(...at));
+      };
+      const { id } = await api("/api/events", "POST", { title: "Meeting", start_at: "2031-03-10T10:00:00Z", end_at: "2031-03-10T11:00:00Z", location: "Room 1" });
+      await open(width, height, "calendar");
+      await shows(id);
+      check(`${width} px: an event just opened has nothing to drop`, await note() === "" && !await js(`document.querySelector("#eventDialog [data-empty]")?.checkVisibility() ?? false`), await note());
+      await press(field("title"));
+      await page.press("End");
+      let title = "Meeting";
+      for (const [how, close] of [["Escape", () => page.press("Escape")], ["a click beside", beside], ["Back", page.back]]) {
+        await page.type(" x");
+        title += " x";
+        await close();
+        await closed();
+        const kept = (await event(id)).title;
+        await shows(id);
+        check(`${width} px: after ${how} the words are back, and the panel says so`, (await values("title"))[0] === title && /unsaved changes are back/.test(await note()) && kept === "Meeting", [await values("title"), await note(), kept]);
+      }
+      await shot(`event-kept-${width}`);
+      // Another event and a new panel know nothing of it.
+      await page.press("Escape");
+      await closed();
+      await shows();
+      check(`${width} px: a new panel stays empty`, (await values("title"))[0] === "", await values("title"));
+      await page.press("Escape");
+      await closed();
+      // Changed elsewhere: the place, that is not touched here, is taken; the title, changed on both sides, is said.
+      await api(`/api/events/${id}`, "PATCH", { title: "Moved <b>", location: "Room 2" });
+      await shows(id);
+      const said = await note();
+      const both = await values("title", "location");
+      check(`${width} px: changed elsewhere meanwhile: both are seen`, both.join() === `${title},Room 2` && said.includes("Title “Moved <b>”") && said.includes("Place “Room 2”"), [both, said]);
+      await shot(`event-elsewhere-${width}`);
+      await page.press("Escape");
+      await closed();
+      await shows(id);
+      check(`${width} px: still said at the next opening`, (await note()).includes("Title “Moved <b>”"), await note());
+      check(`${width} px: nothing was sent`, (await event(id)).title === "Moved <b>", (await event(id)).title);
+      await press("#eventDialog[open] [data-empty]");
+      await wait("the event as it is", `document.querySelector("#eventDialog[open] #eventDialogTitle")?.value === "Moved <b>"`);
+      check(`${width} px: dropped: the event as it is`, await note() === "", await note());
+      await sleep(400);
+      await page.press("Escape");
+      await closed();
+      await shows(id);
+      check(`${width} px: and nothing comes back`, await note() === "" && (await values("title"))[0] === "Moved <b>", [await note(), await values("title")]);
+      // What is picked, not typed: a whole day of another date, a repeat and a reminder. Then saved from the panel that came back.
+      await press('#eventDialog[open] [name="all_day"]');
+      await press('#eventDialog[open] [data-due-target="event"] button:nth-child(2)');
+      await press('#eventDialog[open] label:has([name="rrule"][value="FREQ=WEEKLY"])');
+      await press('#eventDialog[open] [data-reminder="1440"]');
+      const picked = await values("date", "end_date", "rrule", "reminders");
+      await page.press("Escape");
+      await closed();
+      await shows(id);
+      const back = await values("date", "end_date", "rrule", "reminders");
+      const whole = await js(`[document.querySelector('#eventDialog[open] [name="all_day"]').checked, document.querySelector('#eventDialog[open] [name="start"]').checkVisibility(), Boolean(document.querySelector('#eventDialog[open] [data-reminder="1440"][aria-pressed="true"]'))]`);
+      check(`${width} px: what was picked is back too`, back.join() === picked.join() && picked[2] === "FREQ=WEEKLY" && picked[3] === "[1440]" && whole.join() === "true,false,true", [picked, back, whole]);
+      await press('#eventDialog[open] [type="submit"]');
+      await closed();
+      const saved = await event(id);
+      check(`${width} px: saved: all of it`, saved.all_day && saved.rrule === "FREQ=WEEKLY" && String(saved.reminders) === "1440" && saved.location === "Room 2", saved);
+      await shows(id);
+      check(`${width} px: once saved, nothing is kept`, await note() === "", await note());
+      await page.press("Escape");
+      await closed();
+      await api(`/api/events/${id}`, "DELETE");
+
+      // One part of a date or an hour is emptied: the field is half typed, and nothing else is lost.
+      const half = async (name) => {
+        await js(`document.querySelector(${JSON.stringify(field(name))}).scrollIntoView({ block: "center" })`);
+        const [, y] = await place(field(name));
+        await page.click(await js(`document.querySelector(${JSON.stringify(field(name))}).getBoundingClientRect().left`) + 20, y);
+        await page.press("Backspace");
+        await sleep(100);
+      };
+      const toasted = () => js(`document.querySelector("#helvyxToast.is-visible .toast-msg")?.textContent ?? ""`);
+      const refusal = () => js(`document.querySelector("#eventDialog[open] #editorError")?.textContent ?? ""`);
+      const tomorrow = '#eventDialog[open] [data-due-target="event"] button:nth-child(2)';
+      const { id: other } = await api("/api/events", "POST", { title: "First", start_at: "2031-03-10T10:00:00Z", end_at: "2031-03-10T11:00:00Z" });
+      const before = JSON.stringify(await event(other));
+      await shows(other);
+      const [end] = await values("end");
+      await press(tomorrow);
+      const [day] = await values("date");
+      await half("end");
+      const empty = (await values("end"))[0];
+      await page.press("Escape");
+      await closed();
+      const told = await toasted();
+      await shows(other);
+      let again = await values("date", "end_date", "end");
+      check(`${width} px: a changed day stays when the end hour is half typed`, empty === "" && again.join() === [day, day, end].join() && await note() !== "" && /not complete/.test(told), [empty, again, day, end, await note(), told]);
+      // The day itself, half typed after it was changed: the changed one, not the first one.
+      await half("date");
+      await page.press("Escape");
+      await closed();
+      await shows(other);
+      again = await values("date", "end_date", "end");
+      check(`${width} px: a changed day that is then half typed too`, again.join() === [day, day, end].join(), again);
+      // "Save" with half an hour.
+      await half("end");
+      await press('#eventDialog[open] [type="submit"]');
+      await sleep(600);
+      check(`${width} px: Save refuses half an hour, and sends nothing`, /not complete/.test(await refusal()) && JSON.stringify(await event(other)) === before, [await refusal(), await event(other)]);
+      await shot(`event-half-${width}`);
+      await half("end");
+      await page.press("Enter");
+      await sleep(600);
+      check(`${width} px: Enter in that hour too`, /not complete/.test(await refusal()) && JSON.stringify(await event(other)) === before, [await refusal(), await event(other)]);
+      // The hour is hidden by "whole day": it does not count any more.
+      await press('#eventDialog[open] [name="all_day"]');
+      await page.press("Escape");
+      await closed();
+      await shows(other);
+      const all = await js(`document.querySelector('#eventDialog[open] [name="all_day"]').checked`);
+      check(`${width} px: whole day over half an hour: both changes stay`, all && (await values("date"))[0] === day, [all, await values("date")]);
+      await press('#eventDialog[open] [name="all_day"]');
+      await half("end");
+      await press('#eventDialog[open] [name="all_day"]');
+      await press('#eventDialog[open] [type="submit"]');
+      await closed();
+      check(`${width} px: and it is saved, without a word of refusal`, (await event(other)).all_day && await toasted() === "Event saved.", [await event(other), await toasted()]);
+      // An event over several days, whose days and hours are half typed one after the other.
+      const local = (value) => new Date(value).toLocaleString("sv").slice(0, 16);
+      const at = (text) => new Date(text).toISOString();
+      const reopened = async (of) => { await page.press("Escape"); await closed(); await shows(of); return values("date", "start", "end_date", "end"); };
+      const into = async (name, text) => {
+        await js(`document.querySelector(${JSON.stringify(field(name))}).scrollIntoView({ block: "center" })`);
+        const [, y] = await place(field(name));
+        await page.click(await js(`document.querySelector(${JSON.stringify(field(name))}).getBoundingClientRect().left`) + 20, y);
+        for (const key of text) { await page.type(key); await sleep(20); }
+        await sleep(100);
+      };
+      const { id: trip } = await api("/api/events", "POST", { title: "Trip", start_at: at("2031-03-10T09:00"), end_at: at("2031-03-12T17:00") });
+      await shows(trip);
+      await into("date", "031020");
+      let span = await reopened(trip);
+      check(`${width} px: part of a year in the first day leaves the last day`, span.join() === "2031-03-10,09:00,2031-03-12,17:00", span);
+      await into("date", "03102032");
+      span = await values("date", "end_date");
+      check(`${width} px: once the year is complete, the last day moves by as many days`, span.join() === "2032-03-10,2032-03-12", span);
+      await into("date", "031020");
+      span = await reopened(trip);
+      check(`${width} px: part of another year after it: the last whole days stay`, span.join() === "2032-03-10,09:00,2032-03-12,17:00", span);
+      await half("end_date");
+      span = await reopened(trip);
+      check(`${width} px: a half-typed last day too`, span.join() === "2032-03-10,09:00,2032-03-12,17:00", span);
+      await page.press("Escape");
+      await closed();
+      const { id: holiday } = await api("/api/events", "POST", { title: "Whole", all_day: true, start_at: "2031-03-10", end_at: "2031-03-12" });
+      const length = JSON.stringify([(await event(holiday)).start_at, (await event(holiday)).end_at]);
+      await shows(holiday);
+      await into("date", "031020");
+      span = await reopened(holiday);
+      await press('#eventDialog[open] [type="submit"]');
+      await closed();
+      const after = await event(holiday);
+      check(`${width} px: a whole-day event keeps its length after Save`, span[0] === "2031-03-10" && span[2] === "2031-03-12" && JSON.stringify([after.start_at, after.end_at]) === length, [span, after.start_at, after.end_at, length]);
+      // A night: its last day follows from the two hours.
+      const { id: night } = await api("/api/events", "POST", { title: "Night", start_at: at("2031-03-10T22:00"), end_at: at("2031-03-11T10:00") });
+      for (const name of ["start", "end"]) {
+        await shows(night);
+        await half(name);
+        await press(field("location")); // left half typed
+        span = await reopened(night);
+        check(`${width} px: a night whose ${name} hour is half typed keeps its last day`, span.join() === "2031-03-10,22:00,2031-03-11,10:00", span);
+        await page.press("Escape");
+        await closed();
+      }
+      check(`${width} px: nothing of the night was sent`, local((await event(night)).end_at) === "2031-03-11 10:00", (await event(night)).end_at);
+      // Its last day emptied by hand: the night still ends on the next day, after Escape and with Enter.
+      const emptied = async () => {
+        await half("end_date");
+        for (let part = 0; part < 2; part++) { await page.press("ArrowRight"); await page.press("Backspace"); }
+        await sleep(100);
+        return (await values("end_date"))[0];
+      };
+      await shows(night);
+      const blank = await emptied();
+      span = await reopened(night);
+      check(`${width} px: a night whose last day is emptied has it again after Escape`, blank === "" && span.join() === "2031-03-10,22:00,2031-03-11,10:00", [blank, span]);
+      await emptied();
+      await page.press("Enter");
+      await sleep(600);
+      check(`${width} px: Enter in the emptied last day of a night saves the night`, await refusal() === "" && local((await event(night)).end_at) === "2031-03-11 10:00", [await refusal(), (await event(night)).end_at]);
+      if (await js(`Boolean(document.querySelector("#eventDialog[open]"))`)) { await page.press("Escape"); await closed(); }
+      // No end hour, and half of one typed: nothing to keep, but a word.
+      const { id: endless } = await api("/api/events", "POST", { title: "Open", start_at: at("2031-03-10T09:00") });
+      await js(`document.querySelector("#helvyxToast .toast-msg").textContent = ""`);
+      await shows(endless);
+      await into("end", "1");
+      await page.press("Escape");
+      await closed();
+      check(`${width} px: half an hour typed where there was none: a message says so`, /not complete/.test(await toasted()), await toasted());
+      for (const each of [trip, holiday, night, endless]) await api(`/api/events/${each}`, "DELETE");
+      // Back to the first title after a change on both sides.
+      await shows(other);
+      await press(field("title"));
+      await page.press("End");
+      await page.type("s");
+      await page.press("Escape");
+      await closed();
+      await api(`/api/events/${other}`, "PATCH", { title: "Theirs" });
+      await shows(other);
+      await press(field("title"));
+      await page.press("End");
+      await page.press("Backspace");
+      await page.press("Escape");
+      await closed();
+      await shows(other);
+      check(`${width} px: the first title, typed again after a change elsewhere, is kept`, (await values("title"))[0] === "First" && (await note()).includes("Title “Theirs”"), [await values("title"), await note()]);
+      await press("#eventDialog[open] [data-empty]");
+      await wait("the event as it is", `document.querySelector("#eventDialog[open] #eventDialogTitle")?.value === "Theirs"`);
+      await sleep(400);
+      await page.press("Escape");
+      await closed();
+      await api(`/api/events/${other}`, "DELETE");
+      // A new event: the same refusal.
+      await shows();
+      await press(field("title"));
+      await page.type("Brand new");
+      await sleep(800);
+      await half("end");
+      await press('#eventDialog[open] [type="submit"]');
+      await sleep(600);
+      const made = (await api(`/api/events?from=${inDays(-2)}&to=${inDays(3)}`)).filter((entry) => entry.title === "Brand new").length;
+      check(`${width} px: a new event with half an hour is refused`, /not complete/.test(await refusal()) && made === 0, [await refusal(), made]);
+      await page.press("Escape");
+      await closed();
+    }
+  });
+
+  // ---------- 8. Beside the list, a date typed in "Reschedule" outlives an Undo and a refusal ----------
+  await part("pane", async () => {
+    for (const [width, height, press] of [[1280, 800, click], [820, 1100, tap]]) {
+      const [first, second] = [await add("Pane A"), await add("Pane B")];
+      const date = `#reschedule-date-pane-${second}`;
+      const row = (id) => `#taskList .task-row[data-task-id="${id}"]`;
+      // A is finished, then a date is typed for B.
+      const type = async () => {
+        await open(width, height, "tasks");
+        await js(`(() => { const real = window.fetch; window.fetch = async (url, options) => String(url).includes("/api/tasks/${first}/action") ? new Response(JSON.stringify({ error: "Refused by the server" }), { status: 400, headers: { "Content-Type": "application/json" } }) : real(url, options); })()`);
+        await press(`${row(second)} .task-title`);
+        await wait("B beside the list", `document.querySelector("#taskInspector h2")?.textContent === "Pane B"`);
+        await press(`${row(first)} button.task-mark`);
+        await wait("A gone", `document.querySelector(${JSON.stringify(row(first))})?.hidden`);
+        await press("#taskInspector [onclick*=toggleReschedule]");
+        const [left, middle] = await js(`(() => { const box = document.querySelector("${date}").getBoundingClientRect(); return [box.left, box.top + box.height / 2]; })()`);
+        await page.click(left + 20, middle);
+        await page.type("0123");
+        await js(`window.typedIn = document.querySelector("${date}")`);
+        return js(`window.typedIn.value`);
+      };
+      const stays = (typed) => js(`(() => { const now = document.querySelector("${date}"); return [now === window.typedIn, now?.value === ${JSON.stringify(typed)}, now?.checkVisibility() ?? false, document.querySelector(${JSON.stringify(row(first))})?.hidden]; })()`);
+      let typed = await type();
+      await press("#helvyxToast .toast-action");
+      await wait("A back", `document.querySelector(${JSON.stringify(row(first))})?.hidden === false`);
+      let seen = await stays(typed);
+      check(`${width} px: the date typed beside the list stays after an Undo`, /-01-23T/.test(typed) && seen.join() === "true,true,true,false", [typed, seen]);
+      await press(`${row(second)} .task-title`);
+      seen = await stays(typed);
+      check(`${width} px: and after a click on the same task`, seen.join() === "true,true,true,false", seen);
+      typed = await type();
+      await wait("the refusal", `document.querySelector("#helvyxToast .toast-msg")?.textContent.includes("Refused by the server")`, 20000);
+      seen = await stays(typed);
+      check(`${width} px: and after a refusal of the server`, /-01-23T/.test(typed) && seen.join() === "true,true,true,false", [typed, seen]);
+      await press(`${row(first)} .task-title`);
+      check(`${width} px: another task takes its place`, await until(() => js(`document.querySelector("#taskInspector h2")?.textContent === "Pane A"`), 3000));
+      for (const id of [first, second]) await api(`/api/tasks/${id}`, "DELETE");
+    }
+  });
+
+  // ---------- 9. The hours of an event are read whole, AM or PM included ----------
+  await part("clock", async () => {
+    const { id } = await api("/api/events", "POST", { title: "Clock", start_at: "2031-03-10T10:00:00Z", end_at: "2031-03-10T21:30:00Z" });
+    const twelve = process.env.CLOCK !== "24";
+    for (const skin of ["retro", "acid"]) for (const [width, height] of [[320, 640], [360, 780], [390, 844], [1280, 800]]) {
+      await js(`localStorage.setItem("helvyx-skin", "${skin}")`);
+      await open(width, height, "calendar");
+      await js(`HelvyxUI.openEventDialog(${id})`);
+      await wait("the panel", `Boolean(document.querySelector("#eventDialog[open]"))`);
+      await sleep(400);
+      // [width of the field, width that all of its text and its button need, the same line as the day].
+      const seen = await js(`["start", "end"].map((name) => {
+        const field = document.querySelector('#eventDialog [name="' + name + '"]'), day = document.querySelector('#eventDialog [name="' + { start: "date", end: "end_date" }[name] + '"]');
+        const probe = field.cloneNode();
+        field.after(probe);
+        probe.style.cssText = "position: absolute; width: max-content; min-width: 0";
+        const need = probe.getBoundingClientRect().width;
+        probe.remove();
+        return [field.getBoundingClientRect().width, need, day.getBoundingClientRect().width, field.getBoundingClientRect().top === day.getBoundingClientRect().top];
+      })`);
+      const wide = await js(`(() => { const body = document.querySelector("#eventDialog .sheet-body"); return body.scrollWidth > body.clientWidth; })()`);
+      if (twelve) check(`${skin}, ${width} px: the hours are whole with AM or PM`, seen.every(([has, need]) => need > 120 && has >= need - 0.5) && !wide, [seen, wide]);
+      else check(`${skin}, ${width} px: the hours are whole with a 24-hour clock${width < 360 ? "" : ", in two columns, 3 for 2"}`, seen.every(([has, need, day, line]) => need < 120 && has >= need - 0.5 && (width < 360 ? !line : line && Math.abs(has * 1.5 - day) < 1)) && !wide, [seen, wide]);
+      await js(`document.querySelector('#eventDialog .event-span').scrollIntoView({ block: "center" })`);
+      await shot(`clock-${process.env.CLOCK || 12}-${skin}-${width}`);
+    }
+    await js(`localStorage.removeItem("helvyx-skin")`);
+    await api(`/api/events/${id}`, "DELETE");
+  });
+
+  // ---------- 10. A date typed by keyboard is saved once, when it is complete ----------
   await part("date", async () => {
     const year = new Date().getFullYear() + 1;
     const sent = () => js(`window.sent.length`);

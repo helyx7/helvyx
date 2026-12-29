@@ -76,6 +76,18 @@ Le titre d'un nouvel événement est lu comme celui d'une tâche ([tasks.md](tas
 - Un clic sur une heure vide de Jour l'ouvre sur « Événement », ce jour, à cette heure, pour une heure. Semaine n'affiche pas
   d'heures : la partie vide d'un jour donne ce jour, à 10:00. Un texte gardé prend le jour et l'heure cliqués.
 
+## Panneau d'un événement existant
+
+Fermé sans « Enregistrer » (clic à côté, Échap, Retour), il garde ce qui y a été changé, comme le panneau « Nouveau » :
+rien n'est envoyé au serveur, et les changements reviennent à la prochaine ouverture de cet événement seulement, avec un
+message et « Abandonner mes changements ». Si l'événement a changé ailleurs entre-temps, un champ que l'utilisateur n'a pas
+touché prend la nouvelle valeur ; un champ changé des deux côtés garde la sienne, le message donne celle du serveur, et
+« Enregistrer » la remplace. Le jour et les heures sont annoncés ensemble, comme un seul champ.
+
+Une date ou une heure incomplète ne fait perdre rien d'autre : à la fermeture, sa dernière valeur complète la remplace et un
+message le dit. « Enregistrer » (ou « Ajouter ») la refuse avec un message, et rien n'est envoyé. Les heures cachées par
+« Journée entière » ne comptent pas.
+
 ## Chevauchement
 
 `GET /api/events` marque `conflict = true` deux événements avec une heure qui partagent du temps. L'autre
