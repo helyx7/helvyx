@@ -329,7 +329,7 @@ fn kind_sql(kind: &str, mode: Mode, filters: &Filters) -> String {
         "tasks" => format!(
             "SELECT 'task' AS kind, id, title, category, false AS in_text, NULL::timestamptz AS start_at, due_at,
                     NULL AS lead, {TASK_BODY} AS body, {} AS rank
-             FROM tasks WHERE trashed_at IS NULL AND purged = 0 AND {}",
+             FROM tasks WHERE trashed_at IS NULL AND NOT purged AND {}",
             rank("search", "title", &["description", "json_list(labels)"]),
             found("search", "title", &["description", "json_list(labels)"]),
         ),
@@ -387,7 +387,7 @@ fn kind_sql(kind: &str, mode: Mode, filters: &Filters) -> String {
         "events" => format!(
             "SELECT 'event' AS kind, id, title, category, false AS in_text, start_at, NULL::timestamptz AS due_at,
                     location AS lead, description AS body, {} AS rank
-             FROM events WHERE trashed_at IS NULL AND purged = 0 AND archived = 0 AND hidden = 0 AND {}",
+             FROM events WHERE trashed_at IS NULL AND NOT purged AND NOT archived AND NOT hidden AND {}",
             rank("search", "title", &["location", "description"]),
             found("search", "title", &["location", "description"]),
         ),

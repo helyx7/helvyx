@@ -137,6 +137,19 @@ impl Note {
     }
 }
 
+/// A boolean that the API has always sent as 0 or 1 (#135).
+pub mod zero_one {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(flag: &bool, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_i64((*flag).into())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+        Ok(i64::deserialize(d)? != 0)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct Event {
     pub id: i64,
@@ -145,7 +158,8 @@ pub struct Event {
     pub title: String,
     pub start_at: Stamp,
     pub end_at: Option<Stamp>,
-    pub all_day: i64,
+    #[serde(with = "zero_one")]
+    pub all_day: bool,
     pub location: Option<String>,
     pub rrule: Option<String>,
     /// IANA zone the series is repeated in; `None`: the user's (see `recurrence::series_tz`).
@@ -161,12 +175,15 @@ pub struct Event {
     pub description: Option<String>,
     pub color: Option<String>,
     pub reminder_minutes: Option<i64>,
-    pub hidden: i64,
+    #[serde(with = "zero_one")]
+    pub hidden: bool,
     pub note: Option<String>,
-    pub manual: i64,
+    #[serde(with = "zero_one")]
+    pub manual: bool,
     pub updated_at: Option<Stamp>,
     pub trashed_at: Option<Stamp>,
-    pub archived: i64,
+    #[serde(with = "zero_one")]
+    pub archived: bool,
     /// Deleted occurrences of the series: JSON array of RFC3339 instants.
     pub exdates: Option<String>,
     /// Minutes before. `None`: the setting shared by every event; empty: no reminder.
@@ -199,10 +216,12 @@ pub struct Task {
     pub labels: Option<String>,
     pub status: TaskStatus,
     pub created_at: Stamp,
-    pub managed_by_source: i64,
+    #[serde(with = "zero_one")]
+    pub managed_by_source: bool,
     /// The user's description, else the linked item's body (see `TASK_COLUMNS`).
     pub description: Option<String>,
-    pub due_all_day: i64,
+    #[serde(with = "zero_one")]
+    pub due_all_day: bool,
     pub recurrence: Option<String>,
     pub estimate_minutes: Option<i64>,
     pub event_id: Option<i64>,

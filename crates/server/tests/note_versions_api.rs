@@ -193,7 +193,7 @@ async fn quick_saves_make_one_version_with_the_text_before_them() {
 #[tokio::test]
 async fn only_a_change_of_the_content_makes_a_version() {
     let app = App::new().await;
-    let event = app.scalar("INSERT INTO events (uid, title, start_at, manual) VALUES ('e', 'E', now(), 1) RETURNING id").await;
+    let event = app.scalar("INSERT INTO events (uid, title, start_at, manual) VALUES ('e', 'E', now(), true) RETURNING id").await;
     let (id, _) = app.note(json!({"title": "A", "body_md": "text"})).await;
     let uri = format!("/api/notes/{id}");
     for patch in [
@@ -222,7 +222,7 @@ async fn only_a_change_of_the_content_makes_a_version() {
 #[tokio::test]
 async fn a_deleted_note_comes_back_the_same() {
     let app = App::new().await;
-    let event = app.scalar("INSERT INTO events (uid, title, start_at, manual) VALUES ('e', 'E', now(), 1) RETURNING id").await;
+    let event = app.scalar("INSERT INTO events (uid, title, start_at, manual) VALUES ('e', 'E', now(), true) RETURNING id").await;
     let document = app
         .scalar("INSERT INTO documents (title, path, sha256) VALUES ('D', 'p', 's') RETURNING id")
         .await;
@@ -263,7 +263,7 @@ async fn a_deleted_note_comes_back_the_same() {
 #[tokio::test]
 async fn an_older_version_brings_back_the_pin_and_links_from_the_deletion() {
     let app = App::new().await;
-    let event = app.scalar("INSERT INTO events (uid, title, start_at, manual) VALUES ('e', 'E', now(), 1) RETURNING id").await;
+    let event = app.scalar("INSERT INTO events (uid, title, start_at, manual) VALUES ('e', 'E', now(), true) RETURNING id").await;
     let document = app
         .scalar("INSERT INTO documents (title, path, sha256) VALUES ('D', 'p', 's') RETURNING id")
         .await;
@@ -318,7 +318,7 @@ async fn an_older_version_brings_back_the_pin_and_links_from_the_deletion() {
 #[tokio::test]
 async fn links_to_something_removed_are_dropped() {
     let app = App::new().await;
-    let event = "INSERT INTO events (uid, title, start_at, manual) VALUES ('e' || (SELECT count(*) FROM events), 'E', now(), 1) RETURNING id";
+    let event = "INSERT INTO events (uid, title, start_at, manual) VALUES ('e' || (SELECT count(*) FROM events), 'E', now(), true) RETURNING id";
     let (gone, tombstone) = (app.scalar(event).await, app.scalar(event).await);
     let document = app
         .scalar("INSERT INTO documents (title, path, sha256) VALUES ('D', 'p', 's') RETURNING id")
@@ -330,7 +330,7 @@ async fn links_to_something_removed_are_dropped() {
         app.delete(id).await;
     }
     sqlx::raw_sql(&format!(
-        "DELETE FROM events WHERE id = {gone}; UPDATE events SET purged = 1 WHERE id = {tombstone};
+        "DELETE FROM events WHERE id = {gone}; UPDATE events SET purged = true WHERE id = {tombstone};
          DELETE FROM documents"
     ))
     .execute(app.pool())

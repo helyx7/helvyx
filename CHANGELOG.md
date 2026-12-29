@@ -3,6 +3,22 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.7.1] - 2026-12-29
+
+**Version**: +0.0.0.1, an internal change: types of columns in the database.
+
+The page and the answers of the API do not change.
+
+**Before you update**
+
+- Migration 0018 turns the yes/no columns of tasks and events into real booleans, in a few seconds. An older version cannot open the database afterwards: going back needs the backup made before the update.
+
+**What changed**
+
+- **Database**: a value that is neither yes nor no is refused (#135).
+
+**Coming soon**: no known vulnerability in the dependencies.
+
 ## [0.5.7.0] - 2026-12-29
 
 **Version**: +0.0.1.0, a new feature: the search knows English word forms.

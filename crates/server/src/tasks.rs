@@ -60,7 +60,8 @@ pub struct TaskView {
     pub checklist_total: usize,
     pub created_at: Stamp,
     pub updated_at: Option<Stamp>,
-    pub managed_by_source: i64,
+    #[serde(serialize_with = "helvyx_core::models::zero_one::serialize")]
+    pub managed_by_source: bool,
     pub trashed_at: Option<Stamp>,
     /// Days written in an Obsidian note: `2026-12-24`, or null.
     pub scheduled_date: Option<NaiveDate>,
@@ -108,7 +109,7 @@ fn view(t: Task, checklist: Vec<ChecklistItem>, tz: Tz) -> TaskView {
         description: t.description,
         due_at: t.due_at,
         remind_at: t.remind_at,
-        due_all_day: t.due_all_day != 0,
+        due_all_day: t.due_all_day,
         done_at: t.done_at,
         priority: t.priority,
         category: t.category,
@@ -603,7 +604,7 @@ fn push_filters<'a>(
     q: &'a TaskQuery,
     windows: RecentWindows,
 ) -> Result<(), AppError> {
-    qb.push(" WHERE trashed_at IS NULL AND purged = 0 AND ((")
+    qb.push(" WHERE trashed_at IS NULL AND NOT purged AND ((")
         .push(status_filter(q, windows)?)
         .push(")");
     if q.recent_done {
@@ -725,7 +726,7 @@ pub async fn tags(State(state): State<AppState>) -> Result<Json<Vec<Value>>, App
     let rows: Vec<(String, i64)> = sqlx::query_as(
         // Case-insensitive: "Urgent" and "urgent" are one tag (first spelling wins).
         "SELECT min(value COLLATE \"C\"), count(*) FROM tasks, json_list(tasks.labels) AS value
-         WHERE status IN ('open', 'late') AND trashed_at IS NULL AND purged = 0 GROUP BY lower(value) ORDER BY count(*) DESC, lower(value) LIMIT 200",
+         WHERE status IN ('open', 'late') AND trashed_at IS NULL AND NOT purged GROUP BY lower(value) ORDER BY count(*) DESC, lower(value) LIMIT 200",
     )
     .fetch_all(&state.pool)
     .await?;
@@ -833,7 +834,7 @@ pub async fn create(
         "INSERT INTO tasks
          (item_id, title, description, due_at, due_all_day, priority, category, labels, recurrence,
           estimate_minutes, event_id, status, managed_by_source, origin, position, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'open', 0, 'manual',
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'open', false, 'manual',
                  (SELECT coalesce(max(position), 0) + 1 FROM tasks),
                  now())
          RETURNING id",
@@ -842,7 +843,7 @@ pub async fn create(
     .bind(title)
     .bind(description)
     .bind(due.as_ref().map(|d| d.0.clone()))
-    .bind(due.as_ref().is_some_and(|d| d.1) as i64)
+    .bind(due.as_ref().is_some_and(|d| d.1))
     .bind(priority)
     .bind(category)
     .bind(tags)
@@ -955,7 +956,7 @@ pub async fn update(
         qb.push(", due_at = ")
             .push_bind(due.as_ref().map(|d| d.0.clone()));
         qb.push(", due_all_day = ")
-            .push_bind(due.as_ref().is_some_and(|d| d.1) as i64);
+            .push_bind(due.as_ref().is_some_and(|d| d.1));
         // A new date reopens a task kept "late" and drops its snooze.
         qb.push(", status = ").push_bind(transition(
             &task_state,
@@ -1009,7 +1010,7 @@ pub async fn update(
     }
     if content_edit {
         // The user owns this task now: source updates stop overwriting it.
-        qb.push(", managed_by_source = 0");
+        qb.push(", managed_by_source = false");
     }
     qb.push(" WHERE id = ").push_bind(id);
     // Together: a dropped « Me rappeler » whose push still waits would be taken for one to give back.
@@ -1032,7 +1033,7 @@ pub async fn delete(
 ) -> Result<Json<Value>, AppError> {
     let done = sqlx::query(
         "UPDATE tasks SET trashed_at = now(), remind_at = NULL
-         WHERE id = $1 AND trashed_at IS NULL AND purged = 0",
+         WHERE id = $1 AND trashed_at IS NULL AND NOT purged",
     )
     .bind(id)
     .execute(&state.pool)
@@ -1243,7 +1244,7 @@ pub async fn complete(pool: &PgPool, tz: Tz, task: &Task) -> Result<Option<i64>,
                  (title, description, due_at, due_all_day, priority, category, labels, recurrence,
                   estimate_minutes, event_id, status, managed_by_source, origin, position, updated_at)
                  SELECT title, description, $1, due_all_day, priority, category, labels, $2,
-                        estimate_minutes, NULL, 'open', 0, 'manual', position,
+                        estimate_minutes, NULL, 'open', false, 'manual', position,
                         now()
                  FROM tasks WHERE id = $3
                  RETURNING id",
@@ -1272,7 +1273,7 @@ pub async fn complete(pool: &PgPool, tz: Tz, task: &Task) -> Result<Option<i64>,
 // ---------- postpone ----------
 
 /// Move an active task to `due` (timed), reopen it if kept late, stop
-/// source updates (managed_by_source = 0: on purpose, otherwise the next
+/// source updates (managed_by_source = false: on purpose, otherwise the next
 /// sync would put the source's date back and undo the snooze), drop pending
 /// reminders and burn the lead reminder that
 /// would otherwise fire right away for the new date. The overdue push then
@@ -1287,8 +1288,8 @@ pub async fn reschedule_to(
     let status = transition(&task.state(), TaskAction::Reschedule, Utc::now())?;
     let mut tx = pool.begin().await?;
     let changed = sqlx::query(
-        "UPDATE tasks SET due_at = $1, due_all_day = 0, status = $2, done_at = NULL,
-         remind_at = NULL, managed_by_source = 0, updated_at = now()
+        "UPDATE tasks SET due_at = $1, due_all_day = false, status = $2, done_at = NULL,
+         remind_at = NULL, managed_by_source = false, updated_at = now()
          WHERE id = $3 AND status IN ('open', 'late')",
     )
     .bind(due)

@@ -2,7 +2,7 @@
 //!
 //! Synced rows (their source still has them) are never hard-deleted: the next
 //! sync would recreate them. "Delete for good" leaves a tombstone
-//! (`purged = 1`, plus `hidden = 1` / `status = 'dismissed'`) that no list
+//! (`purged = true`, plus `hidden = true` / `status = 'dismissed'`) that no list
 //! shows. Manual rows are really deleted. The sync never writes
 //! `trashed_at`, `decided_at`, `archived`, `purged` or `hidden`.
 
@@ -28,11 +28,11 @@ pub const RECENT_DONE_HOURS: i64 = 24;
 /// without an end lasts one day). One with extra dates (`RDATE`, read or not) may not be over. Table alias `e`;
 /// `$1` = now, `$2` = the start of the window (RFC 3339).
 pub const PAST_EVENT_FILTER: &str =
-    "e.rrule IS NULL AND e.rdates IS NULL AND NOT e.has_rdate AND e.hidden = 0 AND e.purged = 0
-    AND e.archived = 0 AND e.trashed_at IS NULL AND e.decided_at IS NULL
-    AND (CASE WHEN e.end_at IS NULL AND e.all_day = 1 THEN e.start_at + interval '1 day'
+    "e.rrule IS NULL AND e.rdates IS NULL AND NOT e.has_rdate AND NOT e.hidden AND NOT e.purged
+    AND NOT e.archived AND e.trashed_at IS NULL AND e.decided_at IS NULL
+    AND (CASE WHEN e.end_at IS NULL AND e.all_day THEN e.start_at + interval '1 day'
               ELSE coalesce(e.end_at, e.start_at) END) < $1
-    AND (CASE WHEN e.end_at IS NULL AND e.all_day = 1 THEN e.start_at + interval '1 day'
+    AND (CASE WHEN e.end_at IS NULL AND e.all_day THEN e.start_at + interval '1 day'
               ELSE coalesce(e.end_at, e.start_at) END) >= $2
     AND NOT EXISTS (SELECT 1 FROM tasks t
                     WHERE t.event_id = e.id OR (e.item_id IS NOT NULL AND t.item_id = e.item_id))";
@@ -49,8 +49,8 @@ pub async fn counts(pool: &PgPool, past_days: i64) -> Result<(i64, i64)> {
     .fetch_one(pool)
     .await?;
     let (trash,): (i64,) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM tasks WHERE trashed_at IS NOT NULL AND purged = 0)
-              + (SELECT count(*) FROM events WHERE trashed_at IS NOT NULL AND purged = 0)
+        "SELECT (SELECT count(*) FROM tasks WHERE trashed_at IS NOT NULL AND NOT purged)
+              + (SELECT count(*) FROM events WHERE trashed_at IS NOT NULL AND NOT purged)
               + (SELECT count(*) FROM items WHERE status = 'trashed')",
     )
     .fetch_one(pool)
@@ -77,13 +77,13 @@ pub async fn can_delete_for_good(
 ) -> Result<Option<bool>> {
     let row: Option<(bool,)> = match kind {
         "task" => sqlx::query_as(
-            "SELECT (trashed_at IS NOT NULL OR status IN ('done', 'dismissed')) FROM tasks WHERE id = $1 AND purged = 0 FOR UPDATE",
+            "SELECT (trashed_at IS NOT NULL OR status IN ('done', 'dismissed')) FROM tasks WHERE id = $1 AND NOT purged FOR UPDATE",
         )
         .bind(id)
         .fetch_optional(db)
         .await?,
         "event" => sqlx::query_as(
-            "SELECT (trashed_at IS NOT NULL OR archived = 1) FROM events WHERE id = $1 AND purged = 0 FOR UPDATE",
+            "SELECT (trashed_at IS NOT NULL OR archived) FROM events WHERE id = $1 AND NOT purged FOR UPDATE",
         )
         .bind(id)
         .fetch_optional(db)
@@ -120,8 +120,8 @@ pub async fn delete_task_for_good(db: &mut PgConnection, id: i64) -> Result<bool
         let state = TaskState::new(status, trashed_at, due_at);
         let status = transition(&state, TaskAction::DeleteForGood, Utc::now())?;
         sqlx::query(
-            "UPDATE tasks SET purged = 1, trashed_at = NULL, remind_at = NULL, status = $1,
-             managed_by_source = 0 WHERE id = $2",
+            "UPDATE tasks SET purged = true, trashed_at = NULL, remind_at = NULL, status = $1,
+             managed_by_source = false WHERE id = $2",
         )
         .bind(status)
         .bind(id)
@@ -133,21 +133,22 @@ pub async fn delete_task_for_good(db: &mut PgConnection, id: i64) -> Result<bool
 
 /// Delete an event for good: manual rows disappear, synced rows keep a tombstone.
 pub async fn delete_event_for_good(db: &mut PgConnection, id: i64) -> Result<bool> {
-    let Some((manual,)): Option<(i64,)> = sqlx::query_as("SELECT manual FROM events WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&mut *db)
-        .await?
+    let Some((manual,)): Option<(bool,)> =
+        sqlx::query_as("SELECT manual FROM events WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&mut *db)
+            .await?
     else {
         return Ok(false);
     };
     cancel_pending(&mut *db, "event", id).await?;
-    if manual != 0 {
+    if manual {
         sqlx::query("DELETE FROM events WHERE id = $1")
             .bind(id)
             .execute(&mut *db)
             .await?;
     } else {
-        sqlx::query("UPDATE events SET purged = 1, hidden = 1, trashed_at = NULL, archived = 0 WHERE id = $1")
+        sqlx::query("UPDATE events SET purged = true, hidden = true, trashed_at = NULL, archived = false WHERE id = $1")
             .bind(id)
             .execute(&mut *db)
             .await?;
@@ -205,7 +206,7 @@ async fn purge_older_than(pool: &PgPool, cond: &str) -> Result<usize> {
     let mut count = 0;
     let mut tx = pool.begin().await?;
     let tasks: Vec<i64> = sqlx::query_scalar(&format!(
-        "SELECT id FROM tasks WHERE trashed_at IS NOT NULL AND purged = 0 AND {cond}
+        "SELECT id FROM tasks WHERE trashed_at IS NOT NULL AND NOT purged AND {cond}
          ORDER BY id FOR UPDATE"
     ))
     .fetch_all(&mut *tx)
@@ -216,7 +217,7 @@ async fn purge_older_than(pool: &PgPool, cond: &str) -> Result<usize> {
     tx.commit().await?;
     let mut tx = pool.begin().await?;
     let events: Vec<i64> = sqlx::query_scalar(&format!(
-        "SELECT id FROM events WHERE trashed_at IS NOT NULL AND purged = 0 AND {cond}
+        "SELECT id FROM events WHERE trashed_at IS NOT NULL AND NOT purged AND {cond}
          ORDER BY id FOR UPDATE"
     ))
     .fetch_all(&mut *tx)
@@ -253,7 +254,7 @@ pub async fn archive_past_events(pool: &PgPool, now: DateTime<Utc>, days: i64) -
     .fetch_all(&mut *tx)
     .await?;
     let done = sqlx::query(&format!(
-        "UPDATE events AS e SET archived = 1, decided_at = $3
+        "UPDATE events AS e SET archived = true, decided_at = $3
          WHERE e.id = ANY($4) AND {PAST_EVENT_FILTER}"
     ))
     .bind(cutoff)
@@ -311,7 +312,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(archive_past_events(&pool, now, 2).await.unwrap(), 1);
-        let archived: Vec<(String,)> = sqlx::query_as("SELECT uid FROM events WHERE archived = 1")
+        let archived: Vec<(String,)> = sqlx::query_as("SELECT uid FROM events WHERE archived")
             .fetch_all(&pool)
             .await
             .unwrap();
@@ -347,7 +348,7 @@ mod tests {
         for (table, row) in [
             (
                 "events",
-                "(uid, title, start_at, manual, trashed_at) VALUES ('e', 'E', now(), 1,",
+                "(uid, title, start_at, manual, trashed_at) VALUES ('e', 'E', now(), true,",
             ),
             (
                 "tasks",

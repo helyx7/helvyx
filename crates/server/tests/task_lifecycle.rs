@@ -307,7 +307,7 @@ async fn task_description_falls_back_to_item_body_and_edits_keep_source_link() {
     .await
     .expect("insert item");
     let task_id = sqlx::query_scalar::<_, i64>(
-        "INSERT INTO tasks (item_id, title, status, managed_by_source) VALUES ($1, 'Devoir', 'open', 1) RETURNING id",
+        "INSERT INTO tasks (item_id, title, status, managed_by_source) VALUES ($1, 'Devoir', 'open', true) RETURNING id",
     )
     .bind(item_id)
     .fetch_one(&pool)
@@ -380,7 +380,7 @@ async fn task_description_falls_back_to_item_body_and_edits_keep_source_link() {
     .fetch_one(&pool)
     .await
     .expect("insert item");
-    sqlx::query("INSERT INTO tasks (item_id, title, status, managed_by_source) VALUES ($1, 'Autre', 'open', 1)")
+    sqlx::query("INSERT INTO tasks (item_id, title, status, managed_by_source) VALUES ($1, 'Autre', 'open', true)")
         .bind(other_item).execute(&pool).await.expect("insert task");
     let listed = list("active").await;
     let untouched = listed

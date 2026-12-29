@@ -284,7 +284,7 @@ async fn action_token_completes_or_postpones_once_without_login() {
     )
     .await;
     assert_eq!(r.status(), StatusCode::OK);
-    let (due, managed): (Stamp, i64) =
+    let (due, managed): (Stamp, bool) =
         sqlx::query_as("SELECT due_at, managed_by_source FROM tasks WHERE id = $1")
             .bind(b)
             .fetch_one(&state.pool)
@@ -296,7 +296,7 @@ async fn action_token_completes_or_postpones_once_without_login() {
         .with_timezone(&chrono_tz::Europe::Zurich);
     assert_eq!(local.format("%H:%M").to_string(), "11:00");
     assert!(chrono::DateTime::parse_from_rfc3339(&due).unwrap() > chrono::Utc::now());
-    assert_eq!(managed, 0);
+    assert!(!managed);
 
     // No immediate "Demain : B" push right after the user postponed it.
     let created =

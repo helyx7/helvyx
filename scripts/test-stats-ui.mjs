@@ -49,7 +49,7 @@ const DONE = [
 ];
 const DATA = `
   ${DONE.map(([ago, delay, category]) => `INSERT INTO tasks (title, status, done_at, due_at, due_all_day, category, origin) VALUES ('t', 'done', now() - interval '${ago} days',
-    ${delay === null ? "NULL" : `now() - interval '${ago + delay} days'`}, 1, ${category ? `'${category}'` : "NULL"}, 'manual');`).join("\n")}
+    ${delay === null ? "NULL" : `now() - interval '${ago + delay} days'`}, true, ${category ? `'${category}'` : "NULL"}, 'manual');`).join("\n")}
   INSERT INTO tasks (title, due_at, origin) VALUES ('retard', now() - interval '2 days', 'manual'), ('retard', now() - interval '9 days', 'manual'),
     ('à venir', now() + interval '1 day', 'manual'), ('à venir', now() + interval '3 days', 'manual'), ('à venir', now() + interval '3 days', 'manual'), ('loin', now() + interval '40 days', 'manual'), ('un jour', NULL, 'manual');
   INSERT INTO events (uid, title, start_at, end_at, category) VALUES ('a', 'Cours', now() - interval '3 days', now() - interval '3 days' + interval '90 minutes', 'Études'),

@@ -508,7 +508,7 @@ impl Engine {
             "DELETE FROM items WHERE id = ANY($1)
              AND id IN (SELECT item_id FROM events
                         WHERE start_at > now()
-                        AND trashed_at IS NULL AND archived = 0 AND purged = 0 AND hidden = 0
+                        AND trashed_at IS NULL AND NOT archived AND NOT purged AND NOT hidden
                         AND coalesce(note, '') = '')
              AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = items.id)
              AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.item_id = items.id)
@@ -612,7 +612,7 @@ impl Engine {
                 "UPDATE tasks SET source_missing_since = now(),
                         labels = ((labels::jsonb - $1::text) || jsonb_build_array($1::text))::text
                  WHERE item_id = ANY($2) AND origin = 'source' AND source_missing_since IS NULL
-                   AND status IN ('open', 'late') AND trashed_at IS NULL AND purged = 0
+                   AND status IN ('open', 'late') AND trashed_at IS NULL AND NOT purged
                  RETURNING item_id",
             )
             .bind(MISSING_LABEL)
@@ -847,7 +847,7 @@ impl Engine {
             .bind(&item.body_md)
             .bind(start_at)
             .bind(item.end_at)
-            .bind(item.all_day as i64)
+            .bind(item.all_day)
             .bind(&item.location)
             .bind(&category)
             .bind(&labels)
@@ -921,14 +921,14 @@ impl Engine {
                 let created_task: Option<i64> = sqlx::query_scalar(
                     "INSERT INTO tasks
                      (item_id, title, due_at, source_due_at, due_all_day, category, labels, managed_by_source)
-                     SELECT $1, $2, $3, $4, $5, $6, $7, 1
+                     SELECT $1, $2, $3, $4, $5, $6, $7, true
                      WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE item_id = $8) RETURNING id",
                 )
                 .bind(id)
                 .bind(&item.title)
                 .bind(due_at)
                 .bind(due_at)
-                .bind(item.all_day as i64)
+                .bind(item.all_day)
                 .bind(&category)
                 .bind(&labels)
                 .bind(id)
@@ -953,10 +953,10 @@ impl Engine {
                 self.follow_source_due(id, Some(due_at), item.all_day)
                     .await?;
                 // Title, category and labels follow the source until the user
-                // edits the task (managed_by_source = 0). The date has its own owner (#81).
+                // edits the task (managed_by_source = false). The date has its own owner (#81).
                 sqlx::query(
                     "UPDATE tasks SET title = $1, category = $2, labels = $3
-                     WHERE item_id = $4 AND managed_by_source = 1 AND status = 'open'
+                     WHERE item_id = $4 AND managed_by_source AND status = 'open'
                        AND (title IS DISTINCT FROM $5 OR category IS DISTINCT FROM $6
                             OR labels IS DISTINCT FROM $7)",
                 )
@@ -972,7 +972,7 @@ impl Engine {
                 if let Some(vault) = &item.vault {
                     sqlx::query(
                         "UPDATE tasks SET priority = $1, scheduled_date = $2, start_date = $3
-                         WHERE item_id = $4 AND managed_by_source = 1 AND status = 'open'
+                         WHERE item_id = $4 AND managed_by_source AND status = 'open'
                            AND (priority IS DISTINCT FROM $1 OR scheduled_date IS DISTINCT FROM $2
                                 OR start_date IS DISTINCT FROM $3)",
                     )
@@ -998,7 +998,7 @@ impl Engine {
             let open_task: Option<(i64, TaskStatus, Option<Stamp>, Option<Stamp>)> =
                 sqlx::query_as(
                     "SELECT id, status, trashed_at, due_at FROM tasks
-                     WHERE item_id = $1 AND managed_by_source = 1 AND status IN ('open', 'late')
+                     WHERE item_id = $1 AND managed_by_source AND status IN ('open', 'late')
                      LIMIT 1",
                 )
                 .bind(id)
@@ -1024,7 +1024,7 @@ impl Engine {
                      done_at = CASE WHEN $1 = 'done' THEN now() END,
                      dismissed_at = CASE WHEN $1 = 'dismissed' THEN now() END,
                      updated_at = now()
-                     WHERE id = $2 AND managed_by_source = 1 AND status IN ('open', 'late')",
+                     WHERE id = $2 AND managed_by_source AND status IN ('open', 'late')",
                 )
                 .bind(status)
                 .bind(task_id)
@@ -1068,7 +1068,7 @@ impl Engine {
             .await?;
         let task: Option<SourceTaskRow> = sqlx::query_as(
             "SELECT id, status, trashed_at, due_at, source_due_at FROM tasks
-                 WHERE item_id = $1 AND origin = 'source' AND purged = 0 LIMIT 1 FOR UPDATE",
+                 WHERE item_id = $1 AND origin = 'source' AND NOT purged LIMIT 1 FOR UPDATE",
         )
         .bind(item_id)
         .fetch_optional(&mut *tx)
@@ -1111,13 +1111,13 @@ impl Engine {
         sqlx::query(
             // The title too, by the rule of `upsert`: a push never shows the new date with the old title.
             "UPDATE tasks SET due_at = $1, source_due_at = $2, due_all_day = $3, status = $4,
-             title = CASE WHEN $1 IS NOT NULL AND managed_by_source = 1 AND $4 = 'open'
+             title = CASE WHEN $1 IS NOT NULL AND managed_by_source AND $4 = 'open'
                           THEN (SELECT title FROM items WHERE items.id = tasks.item_id) ELSE title END,
              updated_at = now() WHERE id = $5",
         )
         .bind(new_due)
         .bind(new_due)
-        .bind(all_day as i64 * new_due.is_some() as i64)
+        .bind(all_day && new_due.is_some())
         .bind(status)
         .bind(task_id)
         .execute(&mut *tx)
@@ -1164,7 +1164,7 @@ impl Engine {
     /// say it before its list of categories, and the language of the server decides last.
     async fn vault_category(&self) -> Result<String> {
         let used: Option<String> = sqlx::query_scalar(
-            "SELECT name FROM (SELECT category AS name, 0 AS rank FROM tasks WHERE purged = 0
+            "SELECT name FROM (SELECT category AS name, 0 AS rank FROM tasks WHERE NOT purged
                                UNION ALL SELECT name, 1 FROM categories) AS used
              WHERE name = ANY($1) ORDER BY rank, name <> $2 LIMIT 1",
         )
@@ -1591,7 +1591,7 @@ mod trash_sync_tests {
     async fn ticked_line_leaves_a_manual_task_alone() {
         let (engine, source) = engine().await;
         engine.upsert(&source, assignment("Mien")).await.unwrap();
-        sqlx::query("UPDATE tasks SET managed_by_source = 0")
+        sqlx::query("UPDATE tasks SET managed_by_source = false")
             .execute(&engine.pool)
             .await
             .unwrap();
@@ -1698,7 +1698,7 @@ mod trash_sync_tests {
         let (engine, source) = engine().await;
         engine.upsert(&source, due_in(5)).await.unwrap();
         let mine = api_date(&due_in(9));
-        sqlx::query("UPDATE tasks SET due_at = $1, managed_by_source = 0")
+        sqlx::query("UPDATE tasks SET due_at = $1, managed_by_source = false")
             .bind(&mine)
             .execute(&engine.pool)
             .await
@@ -1727,7 +1727,7 @@ mod trash_sync_tests {
         run(
             &engine.pool,
             "UPDATE tasks SET title = 'Mon titre', priority = 3, category = 'Urgent',
-             labels = '[\"x\"]', managed_by_source = 0",
+             labels = '[\"x\"]', managed_by_source = false",
         )
         .await;
         let mut moved = due_in(1);
@@ -1786,7 +1786,7 @@ mod trash_sync_tests {
     async fn a_date_the_user_sets_during_the_sync_wins() {
         let (engine, source) = engine().await;
         engine.upsert(&source, due_in(5)).await.unwrap();
-        let user = "UPDATE tasks SET due_at = '2099-01-01T08:00:00Z', managed_by_source = 0";
+        let user = "UPDATE tasks SET due_at = '2099-01-01T08:00:00Z', managed_by_source = false";
         let sync = engine.upsert(&source, due_in(2));
         helvyx_core::testdb::save_during(&engine.pool, user, sync)
             .await
@@ -2358,7 +2358,7 @@ mod trash_sync_tests {
         engine.upsert(&source, assignment("Devoir")).await.unwrap();
 
         // The user archived the event and trashed the task.
-        sqlx::query("UPDATE events SET archived = 1, decided_at = '2026-05-02T00:00:00Z', trashed_at = '2026-05-03T00:00:00Z', hidden = 1")
+        sqlx::query("UPDATE events SET archived = true, decided_at = '2026-05-02T00:00:00Z', trashed_at = '2026-05-03T00:00:00Z', hidden = true")
             .execute(pool).await.unwrap();
         sqlx::query("UPDATE tasks SET trashed_at = '2026-05-03T00:00:00Z'")
             .execute(pool)
@@ -2377,17 +2377,17 @@ mod trash_sync_tests {
 
         let (title, archived, decided, trashed, hidden): (
             String,
-            i64,
+            bool,
             Option<Stamp>,
             Option<Stamp>,
-            i64,
+            bool,
         ) = sqlx::query_as("SELECT title, archived, decided_at, trashed_at, hidden FROM events")
             .fetch_one(pool)
             .await
             .unwrap();
         assert_eq!(
             (title.as_str(), archived, hidden),
-            ("Cours (salle B)", 1, 1)
+            ("Cours (salle B)", true, true)
         );
         assert!(decided.is_some() && trashed.is_some());
         let tasks: Vec<(String, Option<Stamp>)> =
@@ -2425,15 +2425,16 @@ mod trash_sync_tests {
         engine.upsert(&source, event("Cours")).await.unwrap();
         engine.upsert(&source, assignment("Devoir")).await.unwrap();
         let (events, purged_events): (i64, i64) =
-            sqlx::query_as("SELECT count(*), sum(purged)::bigint FROM events")
+            sqlx::query_as("SELECT count(*), count(*) FILTER (WHERE purged) FROM events")
                 .fetch_one(pool)
                 .await
                 .unwrap();
-        let (tasks, purged_tasks, status): (i64, i64, String) =
-            sqlx::query_as("SELECT count(*), sum(purged)::bigint, max(status) FROM tasks")
-                .fetch_one(pool)
-                .await
-                .unwrap();
+        let (tasks, purged_tasks, status): (i64, i64, String) = sqlx::query_as(
+            "SELECT count(*), count(*) FILTER (WHERE purged), max(status) FROM tasks",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
         assert_eq!(
             (events, purged_events, tasks, purged_tasks, status.as_str()),
             (1, 1, 1, 1, "dismissed")
@@ -3285,8 +3286,8 @@ mod vault_sync_tests {
         vault
             .run(
                 "INSERT INTO tasks (id, item_id, title, due_at, source_due_at, due_all_day, managed_by_source)
-                 VALUES (901, 101, 'Rendre le dossier', '2099-12-20T22:59:00Z', '2099-12-16T22:59:00Z', 1, 0),
-                        (902, 102, 'Fini ⏫', '2099-12-17T22:59:00Z', '2099-12-17T22:59:00Z', 1, 1)",
+                 VALUES (901, 101, 'Rendre le dossier', '2099-12-20T22:59:00Z', '2099-12-16T22:59:00Z', true, false),
+                        (902, 102, 'Fini ⏫', '2099-12-17T22:59:00Z', '2099-12-17T22:59:00Z', true, true)",
             )
             .await;
         for _ in 0..2 {
@@ -3388,7 +3389,7 @@ mod vault_sync_tests {
         assert_eq!(vault.missing().await, [(1, false, false)]);
         // An edit in Helvyx wins over the note.
         vault
-            .run("UPDATE tasks SET title = 'Le mien', priority = 3, managed_by_source = 0")
+            .run("UPDATE tasks SET title = 'Le mien', priority = 3, managed_by_source = false")
             .await;
         vault.write("Ailleurs.md", "- [ ] Rapport final 🔽 📅 2099-12-08");
         vault.sync().await;

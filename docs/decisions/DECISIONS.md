@@ -311,7 +311,7 @@ garder en retard bloquait aussi la date, sans rien dire.
 - Une prolongation sur une tâche `late` la remet `open` (`TaskAction::SourceDueChange`).
 - Une date de l'utilisateur est gardée ; les deux dates sont conservées et l'élément revient dans
   la Boîte de réception, pour que le changement ignoré soit visible.
-- Titre, catégorie et étiquettes gardent l'ancienne règle (`managed_by_source = 1` et `open`).
+- Titre, catégorie et étiquettes gardent l'ancienne règle (`managed_by_source = true` et `open`).
 **Écarté :** la source gagne toujours (écraserait un choix explicite) ; demander à chaque fois
 (bruit pour le cas courant, où l'utilisateur n'a pas touché la date) ; garder un drapeau unique.
 **Tests :** un par situation, dans `crates/ingest/src/lib.rs` (tableau dans
@@ -369,7 +369,7 @@ commande qui copie une ancienne base.
   éléments et les notes : tous les mots doivent être présents, dans n'importe quel ordre.
 - Les listes JSON (`labels`, `tags`, `config`) restent en `text` : l'API les renvoie telles quelles, et une
   valeur abîmée ne doit pas bloquer une lecture (fonctions SQL `json_list` et `json_field`).
-- Les drapeaux 0/1 exposés par l'API restent des entiers.
+- Les drapeaux 0/1 exposés par l'API restent des entiers ; les colonnes sont des booléens depuis la migration 0018.
 - PostgreSQL refuse le caractère NUL dans un texte : il est retiré de ce qui vient d'une source.
 - L'adresse de la base contient un mot de passe : c'est un secret (`HELVYX_DATABASE_URL`, ou
   `secrets/database.env`), jamais écrit dans `config.toml` par le hub ni affiché.

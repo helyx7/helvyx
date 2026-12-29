@@ -63,7 +63,7 @@ async function serve(name, sample) {
       CREATE TEMP TABLE sample (uid, title, start_at, end_at, location, source_id) AS VALUES ('a', 'Networks', ${day(0, 9)}, ${day(0, 10.5)}, 'Room B204', 50), ('b', 'Statistics', ${day(0, 13)}, ${day(0, 15)}, 'Room A112', 50), ('c', 'Placement review', ${day(0, 14)}, ${day(0, 16)}, 'Video call', 51), ('d', 'Technical English', ${day(1, 10)}, ${day(1, 12)}, 'Room C021', 50), ('e', 'Evening session', ${day(1, 18)}, ${day(1, 20)}, 'Boulder hall', 52), ('f', 'Outdoor practice', ${day(2, 14)}, ${day(2, 17)}, 'Quarry wall', 52), ('h', 'Team stand-up', ${day(-1, 9)}, ${day(-1, 10)}, 'Video call', 51);
       INSERT INTO items (id, source_id, external_id, kind, title, status) SELECT 600 + row_number() OVER (), source_id, uid, 'event', title, 'read' FROM sample;
       INSERT INTO events (item_id, uid, title, start_at, end_at, location) SELECT items.id, uid, sample.title, sample.start_at, sample.end_at, sample.location FROM sample JOIN items ON external_id = uid AND kind = 'event';
-      INSERT INTO events (uid, title, start_at, end_at, location, manual) VALUES ('g', 'Dentist', ${day(0, 17)}, ${day(0, 18)}, 'Health centre', 1);`);
+      INSERT INTO events (uid, title, start_at, end_at, location, manual) VALUES ('g', 'Dentist', ${day(0, 17)}, ${day(0, 18)}, 'Health centre', true);`);
   }
   start(BIN, ["serve", "--port", String(port)], { env });
   const base = `http://127.0.0.1:${port}`;

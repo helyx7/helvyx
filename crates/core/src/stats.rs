@@ -241,15 +241,15 @@ pub async fn compute(
     })
 }
 
-/// done, due, due all day (0 or 1), category.
-type DoneRow = (DateTime<Utc>, Option<DateTime<Utc>>, i64, Option<String>);
+/// done, due, due all day, category.
+type DoneRow = (DateTime<Utc>, Option<DateTime<Utc>>, bool, Option<String>);
 
 /// The tasks finished in the period: their state is decided here only.
 async fn finished(pool: &PgPool, days: &Days) -> Result<(Punctuality, Vec<CategoryCount>)> {
     let rows: Vec<DoneRow> = sqlx::query_as(
         "SELECT done_at, due_at, due_all_day, NULLIF(trim(category), '') FROM tasks
          WHERE status = 'done' AND done_at >= $1 AND done_at < $2
-           AND trashed_at IS NULL AND purged = 0",
+           AND trashed_at IS NULL AND NOT purged",
     )
     .bind(days.midnight(days.from)?)
     .bind(days.midnight(days.today + Duration::days(1))?)
@@ -271,7 +271,7 @@ async fn finished(pool: &PgPool, days: &Days) -> Result<(Punctuality, Vec<Catego
     let mut total_delay = 0.0;
     for (done, due, all_day, category) in rows {
         let slot = &mut per_day[(local_date(done, days.tz) - days.from).num_days() as usize];
-        match due.map(|due| delay_days(days.tz, due, done, all_day != 0)) {
+        match due.map(|due| delay_days(days.tz, due, done, all_day)) {
             None => slot.no_due += 1,
             Some(delay) => {
                 total_delay += delay;
@@ -325,14 +325,14 @@ async fn finished(pool: &PgPool, days: &Days) -> Result<(Punctuality, Vec<Catego
 async fn coming(pool: &PgPool, days: &Days, hours: &[f64]) -> Result<Coming> {
     let (open, overdue): (i64, i64) = sqlx::query_as(
         "SELECT count(*), count(*) FILTER (WHERE due_at < $1) FROM tasks
-         WHERE status IN ('open', 'late') AND trashed_at IS NULL AND purged = 0",
+         WHERE status IN ('open', 'late') AND trashed_at IS NULL AND NOT purged",
     )
     .bind(days.now)
     .fetch_one(pool)
     .await?;
     let due: Vec<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT due_at FROM tasks
-         WHERE status IN ('open', 'late') AND trashed_at IS NULL AND purged = 0
+         WHERE status IN ('open', 'late') AND trashed_at IS NULL AND NOT purged
            AND due_at >= $1 AND due_at < $2",
     )
     .bind(days.now)
@@ -401,7 +401,7 @@ async fn hours(
     let rows: Vec<EventRow> = sqlx::query_as(
         "SELECT title, start_at, end_at, rrule, rrule_tz, rdates, has_rdate, NULLIF(trim(category), ''), exdates
          FROM events
-         WHERE hidden = 0 AND trashed_at IS NULL AND purged = 0 AND all_day = 0
+         WHERE NOT hidden AND trashed_at IS NULL AND NOT purged AND NOT all_day
            AND end_at > start_at AND (start_at < $1 OR rdates IS NOT NULL)
            AND (rrule IS NOT NULL OR rdates IS NOT NULL OR has_rdate OR end_at > $2)",
     )
@@ -544,7 +544,7 @@ mod tests {
         )
         .bind(status)
         .bind(due.map(|d| d.0))
-        .bind(due.is_some_and(|d| d.1) as i64)
+        .bind(due.is_some_and(|d| d.1))
         .bind(done)
         .bind(category)
         .fetch_one(pool)
@@ -663,7 +663,7 @@ mod tests {
             pool,
             &format!(
                 "UPDATE tasks SET trashed_at = now() WHERE id IN ({trashed}, {trashed_open});
-                 UPDATE tasks SET purged = 1 WHERE id = {purged};
+                 UPDATE tasks SET purged = true WHERE id = {purged};
                  UPDATE tasks SET remind_at = '2026-10-29T08:00:00Z' WHERE id IN ({snoozed_late}, {snoozed});"
             ),
         )
@@ -686,12 +686,12 @@ mod tests {
         }
         sql(
             pool,
-            r#"UPDATE events SET archived = 1 WHERE uid = 'Cours';
+            r#"UPDATE events SET archived = true WHERE uid = 'Cours';
                UPDATE events SET rrule = 'FREQ=WEEKLY;COUNT=2' WHERE uid = 'Veille';
                UPDATE events SET rrule = 'FREQ=WEEKLY', exdates = '["2026-10-12T06:00:00Z"]' WHERE uid = 'TP';
-               UPDATE events SET hidden = 1 WHERE uid = 'Masqué';
+               UPDATE events SET hidden = true WHERE uid = 'Masqué';
                UPDATE events SET trashed_at = now() WHERE uid = 'Jeté';
-               UPDATE events SET all_day = 1 WHERE uid = 'Congé';
+               UPDATE events SET all_day = true WHERE uid = 'Congé';
                UPDATE events SET end_at = NULL WHERE uid = 'Sans fin';
                INSERT INTO sources (kind, name, config, enabled, last_status) VALUES
                  ('ics', 'a', '1', true, 'ok'), ('ics', 'b', '2', true, 'error'), ('ics', 'c', '3', false, 'error');"#,
@@ -907,11 +907,11 @@ mod tests {
         crate::trash::archive_past_events(&pool, now(), 2)
             .await
             .unwrap();
-        let (archived,): (i64,) = sqlx::query_as("SELECT archived FROM events")
+        let (archived,): (bool,) = sqlx::query_as("SELECT archived FROM events")
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(archived, 1);
+        assert!(archived);
         let modules = stats(&pool, Period::Days7).await.time.modules.value;
         assert_eq!(modules[0].hours, 2.0);
     }

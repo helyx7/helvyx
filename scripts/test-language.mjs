@@ -60,7 +60,7 @@ try {
     INSERT INTO tasks (title, due_at, origin, category, priority) VALUES ('Call the bank', now() - interval '1 day', 'manual', 'Admin', 2), ('Read chapter 4', now() + interval '3 hours', 'manual', 'Studies', 1), ('Water the plants', now() + interval '6 days', 'manual', NULL, 0), ('Someday', NULL, 'manual', NULL, 0);
     INSERT INTO tasks (title, status, done_at, due_at, origin) SELECT 'Done ' || n, 'done', now() - n * interval '1 day', now() - n * interval '1 day', 'manual' FROM generate_series(0, 8) AS n;
     INSERT INTO events (item_id, uid, title, start_at, end_at, location, category) VALUES (501, 'e1', 'Networks', now() + interval '2 hours', now() + interval '4 hours', 'Room B204', 'Studies');
-    INSERT INTO events (uid, title, start_at, end_at, manual) VALUES ('m2', 'Dentist', now() + interval '1 day', now() + interval '25 hours', 1), ('m3', 'Lunch', now() - interval '3 days', now() - interval '71 hours', 1);
+    INSERT INTO events (uid, title, start_at, end_at, manual) VALUES ('m2', 'Dentist', now() + interval '1 day', now() + interval '25 hours', true), ('m3', 'Lunch', now() - interval '3 days', now() - interval '71 hours', true);
     INSERT INTO notes (title, body_md, category) VALUES ('Reading list', '# Books' || chr(10) || chr(10) || 'See [[Guide]].', 'Studies');`, DB);
   const start = (bin, args, options) => { const child = spawn(bin, args, { stdio: "ignore", detached: true, ...options }); running.push(child); };
   start(BIN, ["serve", "--port", String(port)], { env });

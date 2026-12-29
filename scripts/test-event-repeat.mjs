@@ -65,12 +65,12 @@ try {
     INSERT INTO sources (id, kind, name, config, enabled) VALUES (70, 'ics', 'Horaire', '{"n":70}', false), (71, 'ics', 'Sport', '{"n":71}', false), (72, 'ics', 'Famille', '{"n":72}', false);
     INSERT INTO items (id, source_id, kind, external_id, title) VALUES (970, 70, 'event', 'k70', 'Cours du matin'), (971, 71, 'event', 'k71', 'Natation'), (972, 72, 'event', 'k72', 'Repas'), (973, 72, 'event', 'k73', 'Chorale');
     INSERT INTO events (id, uid, item_id, title, start_at, end_at, all_day, rrule) VALUES
-      (970, 'k70', 970, 'Cours du matin', '2030-01-07T08:00:00Z', '2030-01-07T09:00:00Z', 0, 'FREQ=DAILY;BYHOUR=9,14'),
-      (971, 'k71', 971, 'Natation', '2030-01-08T08:00:00Z', '2030-01-08T09:00:00Z', 0, 'FREQ=WEEKLY'),
-      (972, 'k72', 972, 'Repas', '2030-01-09T10:00:00Z', '2030-01-09T11:00:00Z', 0, NULL),
-      (973, 'k73', 973, 'Chorale', '2030-01-10T17:00:00Z', '2030-01-10T18:00:00Z', 0, 'FREQ=WEEKLY'),
-      (980, 'k80', NULL, 'Garde', '${today(12)}', '${today(13)}', 0, 'FREQ=DAILY;BYHOUR=9,14'),
-      (981, 'k81', NULL, 'Courses', '${today(14)}', '${today(15)}', 0, NULL);`);
+      (970, 'k70', 970, 'Cours du matin', '2030-01-07T08:00:00Z', '2030-01-07T09:00:00Z', false, 'FREQ=DAILY;BYHOUR=9,14'),
+      (971, 'k71', 971, 'Natation', '2030-01-08T08:00:00Z', '2030-01-08T09:00:00Z', false, 'FREQ=WEEKLY'),
+      (972, 'k72', 972, 'Repas', '2030-01-09T10:00:00Z', '2030-01-09T11:00:00Z', false, NULL),
+      (973, 'k73', 973, 'Chorale', '2030-01-10T17:00:00Z', '2030-01-10T18:00:00Z', false, 'FREQ=WEEKLY'),
+      (980, 'k80', NULL, 'Garde', '${today(12)}', '${today(13)}', false, 'FREQ=DAILY;BYHOUR=9,14'),
+      (981, 'k81', NULL, 'Courses', '${today(14)}', '${today(15)}', false, NULL);`);
   chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--remote-debugging-port=${cdp}`, "--no-first-run", "--disable-gpu", "--window-size=1280,900", `--user-data-dir=${join(tmp, "chrome")}`, "about:blank"], { stdio: "ignore", detached: true });
   if (!await until(() => fetch(`http://127.0.0.1:${cdp}/json/version`).then(() => true, () => false), 20000)) throw new Error("chromium did not start");
 

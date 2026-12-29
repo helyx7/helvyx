@@ -215,7 +215,7 @@ async fn make_task(
         "INSERT INTO tasks
          (item_id, title, description, due_at, due_all_day, category, status,
           managed_by_source, origin, position, updated_at)
-         SELECT $1, $2, $3, $4, $5, $6, 'open', 0, 'manual',
+         SELECT $1, $2, $3, $4, $5, $6, 'open', false, 'manual',
                 (SELECT coalesce(max(position), 0) + 1 FROM tasks), {NOW}
          WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE item_id = $7)
          RETURNING id"
@@ -224,7 +224,7 @@ async fn make_task(
     .bind(title)
     .bind(summary)
     .bind(due.map(|d| d.0.clone()))
-    .bind(due.is_some_and(|d| d.1) as i64)
+    .bind(due.is_some_and(|d| d.1))
     .bind(category)
     .bind(id)
     .fetch_optional(&mut **tx)

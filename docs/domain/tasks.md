@@ -60,10 +60,10 @@ La synchro, la restauration et la suppression définitive agissent aussi sur une
 4. Une tâche `done`, `dismissed` ou à la corbeille n'envoie aucun rappel. `remind_at` est effacé, sauf
    quand la source termine ou retire la tâche (case cochée, ticket fermé, ligne annulée) : il reste
    alors en base, sans effet.
-5. Une pierre tombale (`purged = 1`) n'est jamais active.
+5. Une pierre tombale (`purged`) n'est jamais active.
 
 `dismissed_at` n'est pas un invariant : `reopen` ne l'efface pas, et les tâches retirées avant la
-migration 0018 ou supprimées pour de bon n'en ont pas toujours.
+migration SQLite 0018 ou supprimées pour de bon n'en ont pas toujours.
 
 ## Actions (`POST /api/tasks/{id}/action`)
 
@@ -116,9 +116,9 @@ Chaque champ a son propriétaire ([ADR-016](../decisions/DECISIONS.md#adr-016--�
 | `late` (« Garder en retard », ou rappel après l'échéance) | appliquée ; `open` si elle est dans le futur | `source_extension_takes_a_late_task_back_to_open` |
 
 - **Titre, catégorie, étiquettes**, et pour une note la priorité et les jours prévu et de début :
-  la synchro les met à jour seulement si `managed_by_source = 1` **et** `status = 'open'`.
+  la synchro les met à jour seulement si `managed_by_source` est vrai **et** `status = 'open'`.
 - `reschedule`, ou une modification (`PATCH`) du titre, de l'échéance, de la catégorie, de
-  la priorité ou des étiquettes, met `managed_by_source = 0`. Modifier la description, la
+  la priorité ou des étiquettes, met `managed_by_source` à `false`. Modifier la description, la
   liste de contrôle, la répétition, la durée estimée ou l'événement lié ne coupe pas le lien.
 - Une case cochée dans une note (`- [x]`) termine la tâche (`open` ou `late`) qui suit encore sa
   source. La rouvrir dans Helvyx n'est pas annulé à la synchro suivante, tant que l'élément ne
@@ -128,11 +128,11 @@ Chaque champ a son propriétaire ([ADR-016](../decisions/DECISIONS.md#adr-016--�
 
 ## Échéance
 
-`due_date` (date seule) est stockée à 23:59, heure locale, avec `due_all_day = 1`
+`due_date` (date seule) est stockée à 23:59, heure locale, avec `due_all_day` vrai
 (jamais affichée comme « 23:59 » dans les rappels ni le résumé du matin, #144 ; le Markdown de la description est retiré avant l'envoi, #155) ;
 `due_at` porte une heure. L'API refuse les deux ensemble. Heure locale =
 `calendar.timezone`. Modifier l'échéance par `PATCH` remet la tâche à `open`, accepte une date
-passée ou vide, et efface `remind_at`. `reschedule` prend une heure précise : `due_all_day` repasse à 0.
+passée ou vide, et efface `remind_at`. `reschedule` prend une heure précise : `due_all_day` repasse à `false`.
 
 ## Priorité
 

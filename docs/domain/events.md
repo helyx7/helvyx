@@ -5,7 +5,7 @@ Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/server
 
 ## Manuel ou synchronisé
 
-- Manuel (`manual = 1`) : tout est modifiable.
+- Manuel (`manual`) : tout est modifiable.
 - Synchronisé : seuls `hidden` (masquer), `note`, `reminders` et `color` sont modifiables.
   La synchro n'écrit jamais ces champs. Elle remplace en revanche titre, description,
   horaires, lieu, catégorie, étiquettes et répétition à chaque lecture.

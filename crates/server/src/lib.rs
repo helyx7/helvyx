@@ -857,12 +857,12 @@ async fn dashboard(State(state): State<AppState>) -> Result<Json<Value>, AppErro
            (SELECT count(*) FROM items WHERE status = 'new') AS unread,
            (SELECT count(*) FROM documents) AS documents,
            (SELECT count(*) FROM notes) AS notes,
-           (SELECT count(*) FROM events WHERE start_at >= $1 AND hidden = 0 AND archived = 0
-             AND trashed_at IS NULL AND purged = 0) AS events_upcoming,
+           (SELECT count(*) FROM events WHERE start_at >= $1 AND NOT hidden AND NOT archived
+             AND trashed_at IS NULL AND NOT purged) AS events_upcoming,
            (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
-             AND trashed_at IS NULL AND purged = 0) AS tasks_open,
+             AND trashed_at IS NULL AND NOT purged) AS tasks_open,
            (SELECT count(*) FROM tasks WHERE status IN ('open', 'late')
-             AND trashed_at IS NULL AND purged = 0
+             AND trashed_at IS NULL AND NOT purged
              AND due_at < $1
              AND (remind_at IS NULL OR remind_at <= $1)) AS tasks_overdue,
            0::bigint AS past_events, 0::bigint AS trash",
@@ -1203,8 +1203,8 @@ async fn task_action(
             }
             let mut tx = state.pool.begin().await?;
             sqlx::query(
-                "UPDATE tasks SET due_at = $1, due_all_day = 0, status = $2, done_at = NULL,
-                 remind_at = NULL, managed_by_source = 0 WHERE id = $3",
+                "UPDATE tasks SET due_at = $1, due_all_day = false, status = $2, done_at = NULL,
+                 remind_at = NULL, managed_by_source = false WHERE id = $3",
             )
             .bind(due_at)
             .bind(status)
@@ -1272,8 +1272,8 @@ async fn task_action(
                      managed_by_source = CASE
                          WHEN origin = 'source' AND item_id IS NOT NULL
                               AND EXISTS (SELECT 1 FROM items WHERE items.id = tasks.item_id)
-                         THEN 1 ELSE managed_by_source END,
-                     updated_at = now() WHERE id = $2 AND purged = 0",
+                         THEN true ELSE managed_by_source END,
+                     updated_at = now() WHERE id = $2 AND NOT purged",
                 )
                 .bind(status)
                 .bind(id)
@@ -1392,7 +1392,7 @@ async fn list_documents(
     let rows: Vec<DocumentRow> = qb.build_query_as().fetch_all(&state.pool).await?;
     let links: Vec<(i64, i64)> = sqlx::query_as(
         "SELECT l.document_id, l.event_id FROM event_documents l
-         JOIN events e ON e.id = l.event_id WHERE e.purged = 0 ORDER BY l.event_id",
+         JOIN events e ON e.id = l.event_id WHERE NOT e.purged ORDER BY l.event_id",
     )
     .fetch_all(&state.pool)
     .await?;
@@ -2345,7 +2345,7 @@ async fn calendar_feed(
         return Err(AppError::not_found());
     }
     // Manual and synced events, except the ones hidden locally.
-    let rows: Vec<Event> = sqlx::query_as(&format!("SELECT {} FROM events WHERE hidden = 0 AND trashed_at IS NULL AND purged = 0 ORDER BY start_at, id", events::EVENT_COLUMNS))
+    let rows: Vec<Event> = sqlx::query_as(&format!("SELECT {} FROM events WHERE NOT hidden AND trashed_at IS NULL AND NOT purged ORDER BY start_at, id", events::EVENT_COLUMNS))
         .fetch_all(&state.pool)
         .await?;
     // A moved occurrence (`<master>#<stamp>`) is exported only while its master is live.
@@ -2364,7 +2364,7 @@ async fn calendar_feed(
             location: e.location,
             start: e.start_at.at(),
             end: e.end_at.map(|d| d.at()),
-            all_day: e.all_day != 0,
+            all_day: e.all_day,
             rrule: e.rrule,
             rrule_tz: e.rrule_tz.and_then(|zone| zone.parse().ok()),
             rdates: helvyx_core::recurrence::parse_exdates(e.rdates.as_deref()).instants,

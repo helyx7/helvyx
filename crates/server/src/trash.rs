@@ -23,12 +23,12 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError
     let done_hours = c.done_task_days * 24;
     let retired_hours = c.retired_task_days * 24;
     let tasks: Vec<Task> = sqlx::query_as(&format!(
-        "{TASK_SELECT} WHERE trashed_at IS NOT NULL AND purged = 0 ORDER BY trashed_at DESC, id DESC LIMIT 500"
+        "{TASK_SELECT} WHERE trashed_at IS NOT NULL AND NOT purged ORDER BY trashed_at DESC, id DESC LIMIT 500"
     ))
     .fetch_all(pool)
     .await?;
     let done: Vec<Task> = sqlx::query_as(&format!(
-        "{TASK_SELECT} WHERE status = 'done' AND trashed_at IS NULL AND purged = 0
+        "{TASK_SELECT} WHERE status = 'done' AND trashed_at IS NULL AND NOT purged
          AND done_at < now() - interval '{done_hours} hours'
          ORDER BY done_at DESC, id DESC LIMIT 200"
     ))
@@ -36,19 +36,19 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, AppError
     .await?;
     // Retired tasks past their window (rows retired before the date was kept count as old).
     let dismissed: Vec<Task> = sqlx::query_as(&format!(
-        "{TASK_SELECT} WHERE status = 'dismissed' AND trashed_at IS NULL AND purged = 0
+        "{TASK_SELECT} WHERE status = 'dismissed' AND trashed_at IS NULL AND NOT purged
          AND (dismissed_at IS NULL OR dismissed_at < now() - interval '{retired_hours} hours')
          ORDER BY dismissed_at DESC NULLS LAST, id DESC LIMIT 200"
     ))
     .fetch_all(pool)
     .await?;
     let trashed: Vec<Event> = sqlx::query_as(&format!(
-        "{EVENT_SELECT} WHERE trashed_at IS NOT NULL AND purged = 0 ORDER BY trashed_at DESC, id DESC LIMIT 500"
+        "{EVENT_SELECT} WHERE trashed_at IS NOT NULL AND NOT purged ORDER BY trashed_at DESC, id DESC LIMIT 500"
     ))
     .fetch_all(pool)
     .await?;
     let archived: Vec<Event> = sqlx::query_as(&format!(
-        "{EVENT_SELECT} WHERE archived = 1 AND trashed_at IS NULL AND purged = 0
+        "{EVENT_SELECT} WHERE archived AND trashed_at IS NULL AND NOT purged
          ORDER BY start_at DESC, id DESC LIMIT 200"
     ))
     .fetch_all(pool)
@@ -98,7 +98,7 @@ pub async fn restore(
             // FOR UPDATE: the status must not change between the read and the write.
             let mut tx = state.pool.begin().await?;
             let (status, trashed_at, due_at) = sqlx::query_as(
-                "SELECT status, trashed_at, due_at FROM tasks WHERE id = $1 AND purged = 0 FOR UPDATE",
+                "SELECT status, trashed_at, due_at FROM tasks WHERE id = $1 AND NOT purged FOR UPDATE",
             )
             .bind(id)
             .fetch_optional(&mut *tx)
@@ -121,7 +121,7 @@ pub async fn restore(
             // Same series as trashing: the moved occurrences come back with it.
             let mut changed = 0;
             for row in crate::events::with_moved(&state.pool, id).await? {
-                changed += sqlx::query("UPDATE events SET trashed_at = NULL, archived = 0, decided_at = NULL WHERE id = $1 AND purged = 0")
+                changed += sqlx::query("UPDATE events SET trashed_at = NULL, archived = false, decided_at = NULL WHERE id = $1 AND NOT purged")
                     .bind(row)
                     .execute(&state.pool)
                     .await?

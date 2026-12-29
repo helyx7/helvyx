@@ -29,7 +29,7 @@ const SETTINGS_KEY: &str = "notes_settings";
 const NOTE_SELECT: &str =
     "SELECT n.id, n.item_id, n.document_id, n.title, n.body_md, n.tags, n.pinned,
     n.created_at, n.updated_at, n.event_id, n.category,
-    (SELECT e.title FROM events e WHERE e.id = n.event_id AND e.purged = 0) AS event_title,
+    (SELECT e.title FROM events e WHERE e.id = n.event_id AND NOT e.purged) AS event_title,
     (SELECT d.title FROM documents d WHERE d.id = n.document_id) AS document_title
     FROM notes n";
 
@@ -513,7 +513,7 @@ pub async fn restore(
              SELECT v.note_id, v.title, v.body_md, v.tags, v.category, last.pinned, v.created_at,
                  (SELECT i.id FROM items i WHERE i.id = last.item_id FOR KEY SHARE),
                  (SELECT d.id FROM documents d WHERE d.id = last.document_id FOR KEY SHARE),
-                 (SELECT e.id FROM events e WHERE e.id = last.event_id AND e.purged = 0 FOR KEY SHARE)
+                 (SELECT e.id FROM events e WHERE e.id = last.event_id AND NOT e.purged FOR KEY SHARE)
              FROM note_versions v JOIN note_versions last
                  ON last.id = (SELECT max(id) FROM note_versions WHERE note_id = v.note_id)
              WHERE v.id = $1",

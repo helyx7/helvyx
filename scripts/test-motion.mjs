@@ -63,7 +63,7 @@ const env = { ...process.env, HELVYX_CONFIG: join(tmp, "config.toml"), HELVYX_DA
 writeFileSync(env.HELVYX_CONFIG, `[server]\nbind = "127.0.0.1"\nport = ${port}\n`);
 execFileSync(BIN, ["user", "add", "ux", "--password-stdin"], { env, input: "ux-check-password\n", stdio: ["pipe", "ignore", "inherit"] });
 psql(`INSERT INTO tasks (title, due_at, origin, category) SELECT 'Tâche ' || n, now() + n * interval '7 hours', 'manual', 'Études' FROM generate_series(1, 24) n;
-  INSERT INTO events (uid, title, start_at, end_at, manual) SELECT 'e' || n, 'Rendez-vous ' || n, now() + (n - 12) * interval '9 hours', now() + (n - 12) * interval '9 hours' + interval '1 hour', 1 FROM generate_series(1, 30) n;`, DB);
+  INSERT INTO events (uid, title, start_at, end_at, manual) SELECT 'e' || n, 'Rendez-vous ' || n, now() + (n - 12) * interval '9 hours', now() + (n - 12) * interval '9 hours' + interval '1 hour', true FROM generate_series(1, 30) n;`, DB);
 const server = spawn(BIN, ["serve", "--port", String(port)], { env, stdio: "ignore" });
 const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", `--remote-debugging-port=${cdp}`, "--no-first-run", "--disable-gpu", "--hide-scrollbars", "--lang=fr", `--user-data-dir=${join(tmp, "chrome")}`, "about:blank"], { stdio: "ignore", detached: true });
 const stop = (code) => { try { process.kill(-chrome.pid, "SIGKILL"); } catch { /* gone */ } server.kill("SIGKILL"); setTimeout(() => { try { psql(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`); } catch { /* container already stopped */ } rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); process.exit(code); }, 500); };

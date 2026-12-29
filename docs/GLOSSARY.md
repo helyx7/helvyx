@@ -42,13 +42,13 @@ est fixée par l'[ADR-016](decisions/DECISIONS.md#adr-016--échéance--la-source
 - **Définition** : une tâche créée dans Helvyx, et non par la synchro.
 - **Exemple** : une tâche saisie à la main, créée depuis la Boîte de réception, ou née d'une répétition.
 - **Ce que ce n'est pas** : une tâche de source que tu as modifiée. Celle-ci garde
-  `origin = 'source'` et passe à `managed_by_source = 0`. Ce que la synchro change encore :
+  `origin = 'source'` et passe à `managed_by_source = false`. Ce que la synchro change encore :
   [tasks.md](domain/tasks.md#tâche-qui-suit-sa-source).
 
 ### Événement
 
 - **Interface** : « Événement » (Agenda)
-- **Code** : table `events`, `Event` ; `manual = 1` s'il est créé dans Helvyx
+- **Code** : table `events`, `Event` ; `manual = true` s'il est créé dans Helvyx
 - **Définition** : une chose qui a lieu à un moment donné.
 - **Exemple** : un cours mardi de 8 h à 10 h.
 - **Ce que ce n'est pas** : une échéance, qui est la date limite d'une tâche.
@@ -58,7 +58,7 @@ est fixée par l'[ADR-016](decisions/DECISIONS.md#adr-016--échéance--la-source
 ### Échéance
 
 - **Interface** : « Échéance »
-- **Code** : `tasks.due_at` ; `due_all_day = 1` si elle n'a pas d'heure
+- **Code** : `tasks.due_at` ; `due_all_day = true` si elle n'a pas d'heure
 - **Définition** : la date limite d'une tâche.
 - **Exemple** : vendredi 18 décembre à 17:00.
 - **Ce que ce n'est pas** : le moment où Helvyx te prévient.
@@ -172,7 +172,7 @@ est fixée par l'[ADR-016](decisions/DECISIONS.md#adr-016--échéance--la-source
 ### Archiver
 
 - **Interface** : « Archiver », « Événements archivés »
-- **Code** : `events.archived = 1` ; `items.status = 'archived'`
+- **Code** : `events.archived = true` ; `items.status = 'archived'`
 - **Définition** : ranger un événement passé ou un élément de la Boîte de réception, sans limite de durée.
 - **Exemple** : un cours de la semaine dernière qui ne demande rien de plus.
 - **Ce que ce n'est pas** : supprimer. Une tâche ne s'archive pas : elle se termine ou se retire.
@@ -180,7 +180,7 @@ est fixée par l'[ADR-016](decisions/DECISIONS.md#adr-016--échéance--la-source
 ### Supprimer pour de bon
 
 - **Interface** : « Supprimer définitivement », « Vider la corbeille »
-- **Code** : `DELETE /api/trash/{kind}/{id}`, `delete_*_for_good()` ; `purged = 1` si l'objet vient d'une
+- **Code** : `DELETE /api/trash/{kind}/{id}`, `delete_*_for_good()` ; `purged = true` si l'objet vient d'une
   source
 - **Définition** : faire disparaître quelque chose de Helvyx sans retour possible.
 - **Exemple** : vider la corbeille.

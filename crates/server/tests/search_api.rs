@@ -120,11 +120,11 @@ const ROWS: &str = r#"
     INSERT INTO events (id, uid, title, start_at, end_at, location, description) VALUES
         (1, 'a', 'Atelier réseau', '2026-12-24T09:00Z', '2026-12-24T10:00Z', 'Salle Curie', 'Apporter le câble doc-12'),
         (2, 'b', 'Dîner', '2026-12-24T09:30Z', '2026-12-24T11:00Z', NULL, NULL);
-    INSERT INTO tasks (id, title, trashed_at, purged) VALUES (3, 'Réseau jeté', now(), 0), (4, 'Réseau purgé', NULL, 1);
+    INSERT INTO tasks (id, title, trashed_at, purged) VALUES (3, 'Réseau jeté', now(), false), (4, 'Réseau purgé', NULL, true);
     INSERT INTO events (id, uid, title, start_at, trashed_at, purged, archived) VALUES
-        (3, 'c', 'Réseau jeté', '2026-12-24T09:00Z', now(), 0, 0),
-        (4, 'd', 'Réseau purgé', '2026-12-24T09:00Z', NULL, 1, 0),
-        (5, 'e', 'Réseau archivé', '2026-12-24T09:00Z', NULL, 0, 1);
+        (3, 'c', 'Réseau jeté', '2026-12-24T09:00Z', now(), false, false),
+        (4, 'd', 'Réseau purgé', '2026-12-24T09:00Z', NULL, true, false),
+        (5, 'e', 'Réseau archivé', '2026-12-24T09:00Z', NULL, false, true);
 "#;
 
 #[tokio::test]
@@ -550,9 +550,9 @@ async fn a_document_is_in_text_only_when_its_text_matches() {
 async fn hidden_events_stay_out_and_archived_ones_follow_the_list() {
     let app = App::with(
         "INSERT INTO events (uid, title, start_at, hidden, archived, trashed_at, purged) VALUES
-             ('a', 'Labo', '2026-12-24T09:00Z', 0, 0, NULL, 0), ('b', 'Labo caché', '2026-12-24T10:00Z', 1, 0, NULL, 0),
-             ('c', 'Labo archivé', '2026-12-24T11:00Z', 0, 1, NULL, 0), ('d', 'Labo jeté', '2026-12-24T12:00Z', 0, 0, now(), 0),
-             ('e', 'Labo purgé', '2026-12-24T13:00Z', 0, 0, NULL, 1);",
+             ('a', 'Labo', '2026-12-24T09:00Z', false, false, NULL, false), ('b', 'Labo caché', '2026-12-24T10:00Z', true, false, NULL, false),
+             ('c', 'Labo archivé', '2026-12-24T11:00Z', false, true, NULL, false), ('d', 'Labo jeté', '2026-12-24T12:00Z', false, false, now(), false),
+             ('e', 'Labo purgé', '2026-12-24T13:00Z', false, false, NULL, true);",
     )
     .await;
     assert_eq!(app.found("q=labo").await, ["event Labo"]);
