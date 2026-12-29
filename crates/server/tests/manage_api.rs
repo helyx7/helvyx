@@ -3086,6 +3086,7 @@ async fn an_edit_of_a_task_reaches_its_waiting_push() {
     let now = app.state.notifier.local_now().time();
     settings.quiet_start = (now - Duration::minutes(5)).format("%H:%M").to_string();
     settings.quiet_end = (now + Duration::minutes(10)).format("%H:%M").to_string();
+    settings.digest_enabled = false; // one more push when the tests run in its hours, in the morning
     app.state.notifier.apply_settings(&settings);
     let queued = async || -> Vec<String> {
         helvyx_ingest::run_cycle(pool, &app.state.notifier, "https://h.test")
