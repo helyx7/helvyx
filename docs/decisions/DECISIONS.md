@@ -689,3 +689,16 @@ What becomes of the pushes of the task is one more file, `crates/ingest/src/remi
   `ingest`.
 
 **Look again** when one rule of an event is written in two files, or when events get a real status.
+
+## ADR-028 — Tags and labels stay text, not jsonb
+
+**Date:** 2026-12-29. **Status:** accepted.
+
+**Measured** (#165) on 20,000 tasks and 3,000 notes, median of 20 runs on a busy machine: a rare label on tasks takes 292 ms
+as text, 168 ms when `json_list` parses twice instead of four times, 45 ms as `jsonb`, 5 ms with a GIN index on either type. The sync shows no gain.
+
+**Decision**: no conversion. It would change about 30 lines of Rust and remove none, and `jsonb` writes `["a", "b"]` with a
+space: the lists sent by the API and every note `version` would change. Migration 0020 makes `json_list` parse twice instead of four times, and the
+database now refuses a damaged list in `events.labels` and `items.labels` too.
+
+**Look again** when a label filter is slow on a real database. Try a GIN index on the text first: it needs no conversion.
