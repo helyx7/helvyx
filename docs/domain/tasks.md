@@ -188,6 +188,7 @@ verrou n'est gardé pendant l'envoi.
 
 Le résumé du matin est réécrit juste avant son envoi : il montre l'état du moment, pas celui de sa mise en file.
 S'il n'a plus aucune ligne, il n'est pas envoyé (`skipped`) et la journée n'en reçoit pas d'autre (#194).
+Un résumé qui attend encore à minuit, heure locale, n'est pas envoyé : le jour suivant a le sien.
 
 Clé de dédup du retard : `task:<id>:<AAAA-MM-JJTHH:MM:SS+00:00>:overdue` (`overdue_key()`,
 `crates/ingest/src/reminders.rs`). Ne pas changer ce format : les clés déjà en

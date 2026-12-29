@@ -1136,8 +1136,8 @@ pub async fn enqueue_daily_digest(
     };
     let result = sqlx::query(
         "INSERT INTO notifications
-         (kind, title, body, channel, priority, tags, click, dedupe_key, status)
-         VALUES ('digest', $1, $2, 'ntfy', $3, $4, $5, $6, 'pending')
+         (kind, title, body, channel, priority, tags, click, dedupe_key, expires_at, status)
+         VALUES ('digest', $1, $2, 'ntfy', $3, $4, $5, $6, $7, 'pending')
                  ON CONFLICT DO NOTHING",
     )
     .bind(&digest.title)
@@ -1146,6 +1146,11 @@ pub async fn enqueue_daily_digest(
     .bind(digest.tags())
     .bind(today_link(base_url))
     .bind(key)
+    // The next day has its own digest.
+    .bind(local_to_utc(
+        tz,
+        (local.date_naive() + Duration::days(1)).and_time(NaiveTime::MIN),
+    ))
     .execute(pool)
     .await?;
     Ok(result.rows_affected() > 0)
@@ -1297,9 +1302,10 @@ pub async fn dispatch_notifications(
 ) -> Result<(usize, usize)> {
     let now = Utc::now();
     drop_outdated(pool).await?;
-    // An event reminder that missed its event (e.g. held by quiet hours) is dropped, never late.
+    // An event reminder that missed its event (e.g. held by quiet hours) is dropped, never late. So is the
+    // digest of an earlier day.
     sqlx::query(
-        "UPDATE notifications SET status = 'skipped', error = $2
+        "UPDATE notifications SET status = 'skipped', error = CASE kind WHEN 'digest' THEN $3 ELSE $2 END
          WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= $1",
     )
     .bind(now)
@@ -1307,6 +1313,7 @@ pub async fn dispatch_notifications(
         "too late: the event has already started",
         "trop tard : événement déjà commencé",
     ))
+    .bind(tr("too late: its day is over", "trop tard : sa journée est finie"))
     .execute(pool)
     .await?;
     // A switch turned off also empties the queue, except what the user asked for by hand:
@@ -3548,6 +3555,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(status, "skipped");
+    }
+
+    /// The server was down since yesterday: today has its own digest, so the old one is not sent beside it.
+    #[tokio::test]
+    async fn a_waiting_digest_of_an_earlier_day_is_not_sent() {
+        let (url, seen) = fake_ntfy(vec!["200 OK"]);
+        let (pool, notifier) = setup(url).await;
+        let yesterday = Utc::now() - Duration::days(1);
+        add_task(&pool, "Overdue", yesterday - Duration::hours(1)).await;
+        let mut s = notifier.settings();
+        let local = yesterday.with_timezone(&notifier.timezone());
+        s.digest_time = local.format("%H:%M").to_string();
+        notifier.apply_settings(&s);
+        let queued = enqueue_daily_digest(&pool, &notifier, BASE, yesterday).await;
+        assert!(queued.unwrap());
+        let sent = dispatch_notifications(&pool, &notifier, BASE).await;
+        assert_eq!(sent.unwrap(), (0, 0));
+        assert!(seen.lock().unwrap().is_empty());
+        let row: (String, String) = sqlx::query_as("SELECT status, error FROM notifications")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(row, ("skipped".into(), "too late: its day is over".into()));
     }
 
     /// Queues a digest of two overdue tasks and gives the id of one of them.
