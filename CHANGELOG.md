@@ -3,6 +3,21 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.8.4] - 2026-12-29
+
+**Version**: +0.0.0.1, an internal change: labels are read faster and checked.
+
+**Before you update**
+
+- Migration 0020 runs in a moment. An older version cannot open the database afterwards: going back needs the backup made before the update.
+
+**What changed**
+
+- Filters and counts by label or tag are faster (#165).
+- A damaged list of labels is refused in events and items too; damaged ones become empty at the update (#165).
+
+**Coming soon**: an event panel that never loses a change.
+
 ## [0.5.8.3] - 2026-12-29
 
 **Version**: +0.0.0.1, a repair of reminders, and the rules of tasks in one place.
