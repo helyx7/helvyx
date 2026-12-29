@@ -69,6 +69,10 @@
 .kind-switch label { min-height: var(--tap); gap: 8px; }
 .event-span { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
 .event-span input { min-height: var(--tap); }
+/* AM or PM is never cut: the hour takes the room it needs, and a line of its own where the date would be cut instead. */
+.event-span.is-12h { grid-template-columns: minmax(0, 3fr) minmax(min-content, 2fr); }
+.event-span.is-12h input[type="time"] { min-width: max-content; }
+@media (max-width: 389px) { .event-span.is-12h { grid-template-columns: minmax(0, 1fr); } }
 .event-join { justify-self: start; }
 
 /* Chips to choose from: one (radios) or several (aria-pressed). The chosen ones are inked. */

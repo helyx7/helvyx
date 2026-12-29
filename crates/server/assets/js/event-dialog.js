@@ -2,6 +2,9 @@
   // synced ones keep the source as reference: hide, note, reminders and colour only.
   const EVENT_COLORS = ["#ff5268", "#ff7a4d", "#e09a4a", "#e0b44a", "#d6589c", "#9d6bd6"];
   const EVENT_REPEAT = [["", t("Ne se répète pas")], ["FREQ=DAILY", t("Chaque jour")], ["FREQ=WEEKLY", t("Chaque semaine")], ["FREQ=MONTHLY", t("Chaque mois")], ["FREQ=YEARLY", t("Chaque année")]];
+  // The clock of the browser, which its hour fields follow, not the one of the page's language.
+  // shortcut: Chrome on macOS and Windows may follow the system instead; measure the field if AM/PM is cut there.
+  const TWELVE_HOURS = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12;
   const webLink = (value) => (/^https?:\/\/[^\s/]/i.test(String(value || "")) ? String(value) : "");
 
   // ---------- Reminders: one chip each ----------
@@ -186,7 +189,7 @@
           <h3>${t("Quand")}</h3>
           ${event && repeatPartial(event) ? `<p class="repeat-partial is-note" tabindex="-1">${icons.alert}<span>${t("Helvyx ne lit pas toute la répétition de cet événement. Des dates peuvent manquer. Vérifie-les dans l’agenda d’origine.")}</span></p>` : ""}
           ${editable ? `<label class="switch-field is-inline"><span>${t("Journée entière")}</span><span class="switch"><input type="checkbox" role="switch" name="all_day" ${event?.all_day ? "checked" : ""}><span class="visually-hidden">${t("Journée entière")}</span></span></label>
-          <div class="event-span">
+          <div class="event-span${TWELVE_HOURS ? " is-12h" : ""}">
             ${field(t("Début"), `<input name="date" type="date" value="${dateInputValue(start)}">`)}
             ${field(t("Heure de début"), `<input name="start" type="time" value="${event?.all_day ? "09:00" : timeInputValue(start)}">`)}
             ${field(t("Fin"), `<input name="end_date" type="date" aria-describedby="eventEndDay" value="${lastDay}">`)}

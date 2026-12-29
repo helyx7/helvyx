@@ -5,7 +5,8 @@
 //   scripts/test-db.sh start && cargo build -p helvyx-cli && node scripts/test-flow.mjs
 //
 // Throwaway server, database and browser profile. Needs `chromium` (or CHROMIUM=/path); HELVYX_BIN picks another binary.
-// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,lead,typing,event,pane,date runs some parts.
+// BROWSER=firefox runs the same steps in Firefox (or FIREFOX=/path). UX_ONLY=click,place,stats,next,lead,typing,event,pane,clock,date runs some parts.
+// CLOCK=24 gives Chromium a 24-hour clock, for the part "clock".
 // SHOTS=/some/folder writes screenshots there.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -41,7 +42,7 @@ const failed = [];
 const check = (name, ok, seen = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ` ${JSON.stringify(seen)}`}`); if (!ok) failed.push(name); };
 
 // A date field follows the language of the computer: here month, day, year.
-const AMERICAN = { ...process.env, LC_ALL: "C.UTF-8", LANGUAGE: "en_US" };
+const AMERICAN = { ...process.env, LC_ALL: "C.UTF-8", LANGUAGE: process.env.CLOCK === "24" ? "en_GB" : "en_US" };
 // ---------- One hand for two browsers: DevTools in Chromium, WebDriver BiDi in Firefox ----------
 const KEYS = { Enter: ["\uE007", 13, "\r"], Escape: ["\uE00C", 27], Tab: ["\uE004", 9], ArrowLeft: ["\uE012", 37], ArrowRight: ["\uE014", 39], End: ["\uE010", 35], Home: ["\uE011", 36] };
 async function connect(url) {
@@ -680,7 +681,37 @@ try {
     }
   });
 
-  // ---------- 9. A date typed by keyboard is saved once, when it is complete ----------
+  // ---------- 9. The hours of an event are read whole, AM or PM included ----------
+  await part("clock", async () => {
+    const { id } = await api("/api/events", "POST", { title: "Clock", start_at: "2031-03-10T10:00:00Z", end_at: "2031-03-10T21:30:00Z" });
+    const twelve = process.env.CLOCK !== "24";
+    for (const skin of ["retro", "acid"]) for (const [width, height] of [[320, 640], [360, 780], [390, 844], [1280, 800]]) {
+      await js(`localStorage.setItem("helvyx-skin", "${skin}")`);
+      await open(width, height, "calendar");
+      await js(`HelvyxUI.openEventDialog(${id})`);
+      await wait("the panel", `Boolean(document.querySelector("#eventDialog[open]"))`);
+      await sleep(400);
+      // [width of the field, width that all of its text and its button need, the same line as the day].
+      const seen = await js(`["start", "end"].map((name) => {
+        const field = document.querySelector('#eventDialog [name="' + name + '"]'), day = document.querySelector('#eventDialog [name="' + { start: "date", end: "end_date" }[name] + '"]');
+        const probe = field.cloneNode();
+        field.after(probe);
+        probe.style.cssText = "position: absolute; width: max-content; min-width: 0";
+        const need = probe.getBoundingClientRect().width;
+        probe.remove();
+        return [field.getBoundingClientRect().width, need, day.getBoundingClientRect().width, field.getBoundingClientRect().top === day.getBoundingClientRect().top];
+      })`);
+      const wide = await js(`(() => { const body = document.querySelector("#eventDialog .sheet-body"); return body.scrollWidth > body.clientWidth; })()`);
+      if (twelve) check(`${skin}, ${width} px: the hours are whole with AM or PM`, seen.every(([has, need]) => need > 120 && has >= need - 0.5) && !wide, [seen, wide]);
+      else check(`${skin}, ${width} px: a 24-hour clock keeps its two columns, 3 for 2`, seen.every(([hour, need, day, line]) => need < 120 && line && Math.abs(hour * 1.5 - day) < 1) && !wide, [seen, wide]);
+      await js(`document.querySelector('#eventDialog .event-span').scrollIntoView({ block: "center" })`);
+      await shot(`clock-${process.env.CLOCK || 12}-${skin}-${width}`);
+    }
+    await js(`localStorage.removeItem("helvyx-skin")`);
+    await api(`/api/events/${id}`, "DELETE");
+  });
+
+  // ---------- 10. A date typed by keyboard is saved once, when it is complete ----------
   await part("date", async () => {
     const year = new Date().getFullYear() + 1;
     const sent = () => js(`window.sent.length`);
