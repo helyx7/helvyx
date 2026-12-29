@@ -18,15 +18,22 @@ pub async fn counts(pool: &PgPool) -> Result<(i64, i64)> {
     .await?)
 }
 
-/// Read items older than `days` leave the inbox as archived. Returns the count.
+/// Items archived by one statement. Each one also moves in the search indexes of its text (ADR-029): 8,000 took 3 s, and
+/// the hub stops a statement after 8 s.
+const ARCHIVE_BATCH: i64 = 5_000;
+
+/// Read items older than `days` leave the inbox as archived, the oldest first; the next pass takes the rest. Returns the count.
 pub async fn archive_read(pool: &PgPool, now: DateTime<Utc>, days: i64) -> Result<u64> {
     let cutoff = now - chrono::Duration::days(days);
     let done = sqlx::query(
         "UPDATE items SET status = 'archived', decided_at = $1
-         WHERE status = 'read' AND read_at IS NOT NULL AND read_at < $2",
+         -- The status again outside: an item sorted in the meantime stays as the user left it.
+         WHERE status = 'read' AND id IN (SELECT id FROM items WHERE status = 'read' AND read_at IS NOT NULL AND read_at < $2
+                      ORDER BY read_at LIMIT $3)",
     )
     .bind(now)
     .bind(cutoff)
+    .bind(ARCHIVE_BATCH)
     .execute(pool)
     .await?;
     Ok(done.rows_affected())
@@ -39,6 +46,25 @@ mod tests {
 
     async fn pool() -> PgPool {
         crate::testdb::pool().await
+    }
+
+    #[tokio::test]
+    async fn a_large_inbox_is_archived_in_several_passes() {
+        let pool = pool().await;
+        let now = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap();
+        sqlx::query(
+            "INSERT INTO items (external_id, title, status, read_at)
+             SELECT 'e' || i, 'x', 'read', $1::timestamptz - interval '9 days' - i * interval '1 minute' FROM generate_series(1, $2 + 3) i",
+        )
+        .bind(now)
+        .bind(ARCHIVE_BATCH)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let first = archive_read(&pool, now, 7).await.unwrap();
+        assert_eq!(first, ARCHIVE_BATCH as u64);
+        assert_eq!(archive_read(&pool, now, 7).await.unwrap(), 3);
+        assert_eq!(archive_read(&pool, now, 7).await.unwrap(), 0);
     }
 
     #[tokio::test]

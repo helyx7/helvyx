@@ -1169,13 +1169,7 @@ async fn list_documents(
                 .push("))");
         }
         if !tasks::only_words(text) {
-            for column in ["i.summary", "i.body_md"] {
-                qb.push(format!(
-                    " OR fold_text({column}) LIKE '%' || regexp_replace(fold_text("
-                ))
-                .push_bind(text)
-                .push(tasks::LIKE_ESCAPED);
-            }
+            tasks::push_literal(&mut qb, text, &["i.summary", "i.body_md"]);
         }
         qb.push(")");
         qb.push(" GROUP BY i.id))");

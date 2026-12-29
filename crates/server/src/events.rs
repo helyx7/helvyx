@@ -394,7 +394,7 @@ async fn matching(
     text: &str,
     include_archived: bool,
 ) -> Result<HashSet<i64>, sqlx::Error> {
-    // Words alone: the vector only, the text columns have no index.
+    // Words alone: the vector only, it finds them all.
     let columns: &[&str] = if only_words(text) {
         &[]
     } else {

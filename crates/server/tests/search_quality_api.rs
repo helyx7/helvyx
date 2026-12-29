@@ -181,6 +181,42 @@ async fn a_name_with_a_sign_stays_whole_in_the_lists() {
     }
 }
 
+/// The labels are searched one by one, as written, also with a sign that JSON writes in another way.
+#[tokio::test]
+async fn a_label_with_a_sign_is_found_alone() {
+    let app = App::with(
+        r#"INSERT INTO tasks (title, labels) VALUES ('Signes', '["doc-32","a\"b","c\\d","\u00c9t\u00e9/1"]'), ('Vide', '[]');
+           INSERT INTO notes (title, tags, pinned) VALUES ('Vide', '[]', false), ('Signes', '["doc-32","a\"b","c\\d","\u00c9t\u00e9/1"]', false);"#,
+    )
+    .await;
+    for (q, found) in [
+        ("doc-32", true),
+        ("OC-3", true),
+        ("a%22b", true),
+        ("c%5Cd", true),
+        ("ete/1", true),
+        // Two labels, or the signs of the JSON.
+        ("32a%22", false),
+        ("32Aa%22", false),
+        ("[%22", false),
+    ] {
+        let expected: &[&str] = if found { &["Signes"] } else { &[] };
+        for list in ["tasks", "notes"] {
+            assert_eq!(
+                app.titles(&format!("/api/{list}?q={q}")).await,
+                expected,
+                "{list} {q}"
+            );
+        }
+        let kinds: &[&str] = if found {
+            &["note Signes", "task Signes"]
+        } else {
+            &[]
+        };
+        assert_eq!(app.found(&format!("q={q}")).await, kinds, "{q}");
+    }
+}
+
 const TYPOS: &str = "
     INSERT INTO notes (title) VALUES ('Photosynthèse'), ('Photos de vacances'), ('Cours de mathématiques'), ('Courses');
     INSERT INTO events (uid, title, start_at, archived, hidden, trashed_at) VALUES

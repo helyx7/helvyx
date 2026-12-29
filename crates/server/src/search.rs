@@ -262,7 +262,7 @@ async fn close_titles(
     limit: i64,
     filters: &Filters,
 ) -> Result<Vec<Hit>, AppError> {
-    // The titles of the inbox have no trigram index: a search would read every item ever imported.
+    // Without the inbox, as before: its titles have a trigram index only since 0021, and nobody has asked for this yet.
     let kinds: Vec<&str> = kinds.iter().copied().filter(|k| *k != "inbox").collect();
     if kinds.is_empty() {
         return Ok(Vec::new());
@@ -492,6 +492,57 @@ mod tests {
                 plan.contains(&format!("Bitmap Index Scan on {index}")),
                 "{plan}"
             );
+            assert!(!plan.contains(&format!("Seq Scan on {table}")), "{plan}");
+        }
+    }
+
+    /// With a sign, one column without an index is enough to read the whole table.
+    #[tokio::test]
+    async fn a_word_with_a_sign_reads_its_indexes() {
+        let pool = helvyx_core::testdb::pool().await;
+        sqlx::raw_sql(
+            "INSERT INTO tasks (title, description, labels)
+                 SELECT md5(i::text), repeat(md5(i::text) || ' ', 20), '[\"cours\"]' FROM generate_series(1, 3000) i;
+             INSERT INTO notes (title, body_md, tags)
+                 SELECT md5(i::text), repeat(md5(i::text) || ' ', 20), '[\"cours\"]' FROM generate_series(1, 3000) i;
+             INSERT INTO events (uid, title, start_at, location, description)
+                 SELECT 'e' || i, md5(i::text), now(), 'B 204', repeat(md5(i::text) || ' ', 20) FROM generate_series(1, 3000) i;
+             INSERT INTO items (external_id, kind, title, summary, body_md)
+                 SELECT 'i' || i, 'document', md5(i::text), 'Cours', repeat(md5(i::text) || ' ', 20) FROM generate_series(1, 3000) i;
+             INSERT INTO documents (item_id, title, path, sha256) SELECT id, title, 'p', 'h' FROM items;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("VACUUM ANALYZE").execute(&pool).await.unwrap();
+        for (kind, table, indexes) in [
+            ("tasks", "tasks", vec!["title", "description", "labels"]),
+            ("notes", "notes", vec!["title", "body", "tags"]),
+            ("events", "events", vec!["title", "location", "description"]),
+            ("documents", "items", vec!["summary", "body"]),
+        ] {
+            let plan = async |text: &str| {
+                let sql = format!(
+                    "EXPLAIN {}",
+                    search_all_sql(&[kind], Mode::Written, &Filters::default())
+                );
+                let plan: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
+                    .bind(text)
+                    .bind(20_i64)
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+                plan.join("\n")
+            };
+            // No trigram: the index would give every row.
+            let whole = plan("C++").await;
+            assert!(!whole.contains(&format!("{table}_title_trgm")), "{whole}");
+            assert!(whole.contains(&format!("Seq Scan on {table}")), "{whole}");
+            let plan = plan("doc-32").await;
+            for index in indexes {
+                let scan = format!("Bitmap Index Scan on {table}_{index}_trgm");
+                assert!(plan.contains(&scan), "{scan}: {plan}");
+            }
             assert!(!plan.contains(&format!("Seq Scan on {table}")), "{plan}");
         }
     }
