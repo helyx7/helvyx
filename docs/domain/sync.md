@@ -75,4 +75,17 @@ chaque synchro ; une nouvelle prend « School » ou « École », celle que le h
 Une nouvelle tâche reçoit aussi l'étiquette « due » ou « échéance » selon cette langue, jamais les deux ; une tâche déjà importée garde la sienne.
 Format exact : `crates/ingest/src/sources/obsidian_parse.rs` (lecture) et `vault_tasks.rs` (suivi des lignes).
 
-Pour la recherche plein texte (#128), Helvyx extrait aussi le texte des fichiers Word (`.docx`) et des tableurs (`.xlsx`, `.ods`) jusqu'à 200 000 caractères (les anciens `.xls` et les PDF restent cherchés par titre seulement) (50 Mio décompressés et 5 000 entrées ZIP au plus ; 15 Mio en entrée, 8 feuilles et 50 000 cellules pour les tableurs). Un fichier corrompu, chiffré ou trop lourd est importé sans texte et n'arrête jamais la synchro.
+Pour la recherche plein texte (#128), Helvyx extrait aussi le texte des fichiers Word (`.docx`) et des tableurs (`.xlsx`, `.ods`) jusqu'à 200 000 caractères (les anciens `.xls` restent cherchés par titre seulement) (50 Mio décompressés et 5 000 entrées ZIP au plus ; 15 Mio en entrée, 8 feuilles et 50 000 cellules pour les tableurs). Un fichier corrompu, chiffré ou trop lourd est importé sans texte et n'arrête jamais la synchro.
+
+Le texte des PDF est lu par `pdftotext` (poppler), un programme à part, une seule fois, après la dernière source, quelle que soit la façon
+de synchroniser un dossier local : minuterie, page, une seule source ou CLI (ADR-025) :
+
+- 50 fichiers au plus par synchro, tous dossiers confondus, un à la fois, les plus récents d'abord ; après 10 secondes, aucun autre n'est commencé.
+  Les PDF importés avant cette fonction reçoivent leur texte de la même façon, sans nouvelle version ni notification.
+- Par fichier : 300 pages, 200 000 caractères, 15 secondes et 512 Mio de mémoire au plus.
+- Une lecture trop lente ou tuée par le système est retentée aux synchros suivantes, après les autres fichiers : trois essais
+  en tout pour un même contenu, puis le PDF reste sans texte.
+- Un PDF chiffré, abîmé, trop lourd en mémoire ou sans texte (un scan) reste sans texte dès le premier essai. La raison est dans le journal, comme
+  pour les autres fichiers. Il n'est relu que si son contenu change ou si une version de Helvyx améliore la lecture.
+- Quand le contenu change, l'ancien texte part à la même synchro.
+- Sans `pdftotext`, les PDF sont cherchés par titre ; ils sont lus dès qu'il est installé.

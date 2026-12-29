@@ -22,8 +22,11 @@ pub use reminders::{
     send_digest_now, send_now, test_notice,
 };
 
-use sources::vault_tasks::{self, Known};
 pub use sources::{IncomingDoc, IncomingItem, SourceFetcher, fetcher, kinds};
+use sources::{
+    pdf_text,
+    vault_tasks::{self, Known},
+};
 
 #[derive(Debug, Default, Clone)]
 pub struct SyncOutcome {
@@ -51,6 +54,19 @@ pub struct Engine {
 /// Readiness spawns tailscale and systemctl and runs database checks: the report
 /// is reused for this long, by the dot, the pane and the alert loop.
 const HEALTH_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// PDF files read at each sync, and the time after which no other one is started.
+const MAX_PDF_READS: usize = 50;
+const MAX_PDF_TIME: std::time::Duration = std::time::Duration::from_secs(10);
+/// Readings of one content that were stopped, before it stays without text.
+const MAX_PDF_TRIES: u32 = 3;
+
+/// `items.raw` of a PDF: the reader and the content, and the number of stopped readings if there will be
+/// another one. It ends with the hash: `drop_old_pdf_texts` reads it there.
+fn pdf_state(stopped: Option<u32>, sha: &str) -> String {
+    let tries = stopped.map(|n| format!("-try{n}")).unwrap_or_default();
+    format!(r#"{{"pdf_text":"v{}{tries}:{sha}"}}"#, pdf_text::VERSION)
+}
 
 /// Proof that the caller holds the sync lock: the in-process mutex plus an
 /// OS file lock on `<data_dir>/sync.lock`, so a separate `helvyx sync` and
@@ -183,7 +199,9 @@ impl Engine {
                 };
             }
         };
-        self.sync_source_locked(&guard, source).await
+        self.sync_sources_locked(&guard, std::slice::from_ref(source))
+            .await
+            .remove(0)
     }
 
     pub async fn sync_all(&self) -> Vec<(String, SyncOutcome)> {
@@ -207,11 +225,8 @@ impl Engine {
                 return Vec::new();
             }
         };
-        let mut out = Vec::new();
-        for source in sources {
-            let outcome = self.sync_source_locked(&guard, &source).await;
-            out.push((source.name.clone(), outcome));
-        }
+        let outcomes = self.sync_sources_locked(&guard, &sources).await;
+        let out = sources.into_iter().map(|s| s.name).zip(outcomes).collect();
         match self.prune_sync_runs().await {
             Ok(0) => {}
             Ok(n) => tracing::info!(
@@ -239,14 +254,142 @@ impl Engine {
         Ok(r.rows_affected())
     }
 
-    /// Sync one source while already holding the lock (see [`Engine::try_lock_sync`]).
-    /// A finished sync changes the facts, so the cached health report is dropped.
-    pub async fn sync_source_locked(&self, guard: &SyncGuard, source: &Source) -> SyncOutcome {
-        let outcome = self.sync_source_inner(guard, source).await;
+    /// Sync these sources while already holding the lock (see [`Engine::try_lock_sync`]): one outcome for
+    /// each, in the same order. A finished sync changes the facts, so the cached health report is dropped.
+    pub async fn sync_sources_locked(
+        &self,
+        guard: &SyncGuard,
+        sources: &[Source],
+    ) -> Vec<SyncOutcome> {
+        let mut outcomes = Vec::with_capacity(sources.len());
+        for source in sources {
+            outcomes.push(self.sync_source_inner(guard, source).await);
+        }
+        // After every source: a slow file makes none of them wait.
+        if sources.iter().any(|s| s.kind == "local") {
+            self.read_pdf_texts(guard, MAX_PDF_READS).await;
+        }
+        self.forget_health();
+        outcomes
+    }
+
+    fn forget_health(&self) {
         if let Ok(mut cache) = self.health_cache.lock() {
             *cache = None;
         }
-        outcome
+    }
+
+    /// Reads the PDF files of the local folders whose text is not known yet, for the search: a few at each
+    /// sync, one at a time. `raw` remembers the result (see [`pdf_state`]). Hash and dates of the item stay: to
+    /// the user nothing has changed.
+    async fn read_pdf_texts(&self, _guard: &SyncGuard, most: usize) {
+        if !pdf_text::installed() {
+            return;
+        }
+        let waiting: Vec<(i64, String, String, Option<String>)> = match sqlx::query_as(
+            "SELECT i.id, i.external_id, d.sha256, i.raw
+             FROM items i
+             JOIN sources s ON s.id = i.source_id AND s.kind = 'local' AND s.enabled
+             JOIN documents d ON d.id = (SELECT max(id) FROM documents WHERE item_id = i.id)
+             WHERE i.kind = 'document' AND i.status NOT IN ('trashed', 'purged')
+               AND d.mime = 'application/pdf'
+               AND i.raw IS DISTINCT FROM '{\"pdf_text\":\"v' || $1 || ':' || d.sha256 || '\"}'
+             -- A file that was stopped waits behind the others: it can take all the time of a sync.
+             ORDER BY (i.raw LIKE '{\"pdf_text\":\"v%-try%') IS TRUE, d.id DESC",
+        )
+        .bind(pdf_text::VERSION.to_string())
+        .fetch_all(&self.pool)
+        .await
+        {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!("list of the PDF files to read: {e}");
+                return;
+            }
+        };
+        let start = std::time::Instant::now();
+        let mut read = 0;
+        for (id, name, sha, raw) in waiting {
+            if read == most || start.elapsed() >= MAX_PDF_TIME {
+                break;
+            }
+            let file = match std::fs::File::open(self.cfg.blobs_dir().join(&sha)) {
+                Ok(file) => file,
+                // The next sync writes it again if the folder still has it.
+                Err(e) => {
+                    tracing::warn!("no text read from {name}: {e}");
+                    continue;
+                }
+            };
+            read += 1;
+            let mut state = pdf_state(None, &sha);
+            let text = match pdf_text::read(file).await {
+                pdf_text::Reading::Text(text) => Some(text),
+                pdf_text::Reading::NoText(reason) => {
+                    tracing::warn!("no text read from {name}: {reason}");
+                    None
+                }
+                pdf_text::Reading::Stopped(reason) => {
+                    let before = (1..MAX_PDF_TRIES)
+                        .find(|n| raw.as_deref() == Some(&pdf_state(Some(*n), &sha)));
+                    let tries = before.unwrap_or(0) + 1;
+                    tracing::warn!("no text read from {name}: {reason} ({tries}/{MAX_PDF_TRIES})");
+                    if tries < MAX_PDF_TRIES {
+                        state = pdf_state(Some(tries), &sha);
+                    }
+                    None
+                }
+                pdf_text::Reading::Unavailable(reason) => {
+                    tracing::warn!("PDF files are not read: {reason}");
+                    return;
+                }
+            };
+            if let Err(e) = self.save_pdf_text(id, &sha, &state, text).await {
+                tracing::warn!("text of {name} not saved: {e}");
+            }
+        }
+    }
+
+    /// Only if the item still has the content that was read, and was not thrown away meanwhile.
+    async fn save_pdf_text(
+        &self,
+        id: i64,
+        sha: &str,
+        state: &str,
+        text: Option<String>,
+    ) -> Result<(), sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        // Its own statement: one that waits for the row would then compare with the documents of before.
+        sqlx::query("SELECT id FROM items WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE items SET body_md = $1, raw = $2
+             WHERE id = $4 AND status NOT IN ('trashed', 'purged')
+               AND $3 = (SELECT sha256 FROM documents WHERE item_id = $4 ORDER BY id DESC LIMIT 1)",
+        )
+        .bind(text)
+        .bind(state)
+        .bind(sha)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await
+    }
+
+    /// The text of the earlier content of a PDF goes as soon as the file has another one.
+    async fn drop_old_pdf_texts(&self, source: &Source) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE items i SET body_md = NULL, raw = NULL
+             WHERE i.source_id = $1 AND i.raw LIKE '{\"pdf_text\":%'
+               AND right(i.raw, 66) IS DISTINCT FROM
+                   (SELECT sha256 FROM documents WHERE item_id = i.id ORDER BY id DESC LIMIT 1) || '\"}'",
+        )
+        .bind(source.id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     async fn sync_source_inner(&self, _guard: &SyncGuard, source: &Source) -> SyncOutcome {
@@ -363,6 +506,13 @@ impl Engine {
                         tracing::warn!("item failed: {e}");
                     }
                 }
+            }
+
+            if source.kind == "local"
+                && let Err(e) = self.drop_old_pdf_texts(source).await
+            {
+                outcome.failed += 1;
+                tracing::warn!("old texts of PDF files not removed: {e}");
             }
 
             let mut removal_ok = true;
@@ -3514,5 +3664,212 @@ mod vault_sync_tests {
         vault.write("Home.md", "- [ ] A 📅 2099-12-08");
         vault.sync().await;
         assert_eq!(categories(&vault).await, [is("A", "École")]);
+    }
+
+    impl Vault {
+        fn write_pdf(&self, name: &str, text: &str) {
+            let bytes = pdf_text::pdf(&[(50, 700, text)]);
+            std::fs::write(self.dir.join("notes").join(name), bytes).unwrap();
+        }
+
+        async fn texts(&self) -> Vec<(String, Option<String>)> {
+            sqlx::query_as("SELECT title, body_md FROM items ORDER BY title")
+                .fetch_all(&self.engine.pool)
+                .await
+                .unwrap()
+        }
+
+        /// PDF files that a sync has read, with or without a text.
+        async fn read(&self) -> i64 {
+            sqlx::query_scalar("SELECT count(*) FROM items WHERE raw LIKE '{\"pdf_text\":%'")
+                .fetch_one(&self.engine.pool)
+                .await
+                .unwrap()
+        }
+
+        /// The whole row, its place on the disk, its documents and the notifications.
+        async fn everything(&self) -> Vec<String> {
+            sqlx::query_scalar(
+                "SELECT ctid::text || xmin::text || row_to_json(items)::text FROM items
+                 UNION ALL SELECT row_to_json(documents)::text FROM documents
+                 UNION ALL SELECT row_to_json(notifications)::text FROM notifications",
+            )
+            .fetch_all(&self.engine.pool)
+            .await
+            .unwrap()
+        }
+    }
+
+    fn text(title: &str, body: Option<&str>) -> (String, Option<String>) {
+        (title.into(), body.map(String::from))
+    }
+
+    #[tokio::test]
+    async fn an_old_pdf_gets_its_text_and_nothing_else_changes() {
+        const REST: &str =
+            "SELECT (to_jsonb(items) - 'body_md' - 'raw' - 'search')::text FROM items";
+        let vault = Vault::new("pdf-text").await;
+        vault.write_pdf("cours.pdf", "photosynthese");
+        vault.sync().await;
+        // As an earlier version of Helvyx left it.
+        vault
+            .run("UPDATE items SET body_md = NULL, raw = NULL")
+            .await;
+        let rest = || sqlx::query_scalar::<_, String>(REST).fetch_one(&vault.engine.pool);
+        let before = rest().await.unwrap();
+        let outcome = vault.sync().await;
+        assert_eq!((outcome.new, outcome.updated, outcome.skipped), (0, 0, 1));
+        assert_eq!(
+            vault.texts().await,
+            [text("cours.pdf", Some("photosynthese"))]
+        );
+        assert_eq!(rest().await.unwrap(), before);
+
+        let before = vault.everything().await;
+        assert_eq!(before.len(), 2, "one item, one document, no notification");
+        vault.sync().await;
+        vault.engine.sync_all().await;
+        assert_eq!(vault.everything().await, before);
+    }
+
+    #[tokio::test]
+    async fn a_new_content_never_keeps_the_text_of_the_old_one() {
+        let vault = Vault::new("pdf-change").await;
+        vault.write_pdf("cours.pdf", "ancien");
+        vault.sync().await;
+        assert_eq!(vault.texts().await, [text("cours.pdf", Some("ancien"))]);
+        vault.write_pdf("cours.pdf", "nouveau");
+        // Before any file is read.
+        let guard = vault.engine.lock_sync().await.unwrap();
+        vault.engine.sync_source_inner(&guard, &vault.source).await;
+        assert_eq!(vault.texts().await, [text("cours.pdf", None)]);
+        vault.engine.read_pdf_texts(&guard, 10).await;
+        assert_eq!(vault.texts().await, [text("cours.pdf", Some("nouveau"))]);
+    }
+
+    #[tokio::test]
+    async fn a_text_is_not_written_on_an_item_that_changed_meanwhile() {
+        for change in [
+            "UPDATE items SET status = 'trashed'",
+            "UPDATE items SET status = 'purged'",
+            "INSERT INTO documents (item_id, title, path, mime, sha256, size)
+             SELECT id, 'cours.pdf', 'p', 'application/pdf', 'other', 1 FROM items",
+        ] {
+            let vault = Vault::new("pdf-race").await;
+            vault.write_pdf("cours.pdf", "photosynthese");
+            let guard = vault.engine.lock_sync().await.unwrap();
+            vault.engine.sync_source_inner(&guard, &vault.source).await;
+            // The row is held, so the text is read and its update waits for the change.
+            let mut tx = vault.engine.pool.begin().await.unwrap();
+            sqlx::query("SELECT id FROM items FOR UPDATE")
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            let other = async {
+                loop {
+                    let waits: bool = sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                         WHERE datname = current_database() AND wait_event_type = 'Lock')",
+                    )
+                    .fetch_one(&vault.engine.pool)
+                    .await
+                    .unwrap();
+                    if waits {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                sqlx::query(change).execute(&mut *tx).await.unwrap();
+                sqlx::query("UPDATE items SET priority = priority")
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+            };
+            tokio::join!(vault.engine.read_pdf_texts(&guard, 10), other);
+            assert_eq!(vault.texts().await, [text("cours.pdf", None)], "{change}");
+            assert_eq!(vault.read().await, 0, "{change}");
+        }
+    }
+
+    #[tokio::test]
+    async fn pdf_files_are_read_a_few_at_a_time_and_a_bad_one_only_once() {
+        let vault = Vault::new("pdf-many").await;
+        for i in 0..10 {
+            vault.write_pdf(&format!("{i}.pdf"), "photosynthese");
+        }
+        std::fs::write(vault.dir.join("notes/bad.pdf"), "%PDF-1.7 broken").unwrap();
+        let guard = vault.engine.lock_sync().await.unwrap();
+        vault.engine.sync_source_inner(&guard, &vault.source).await;
+        // The newest file is read first: the bad one comes before all the others.
+        vault
+            .run("UPDATE documents SET id = id + 100 WHERE title = 'bad.pdf'")
+            .await;
+        vault.engine.read_pdf_texts(&guard, 10).await;
+        assert_eq!(vault.read().await, 10);
+        vault.engine.read_pdf_texts(&guard, 10).await;
+        assert_eq!(vault.read().await, 11);
+        drop(guard);
+        let texts = vault.texts().await;
+        let without: Vec<_> = texts.iter().filter(|(_, body)| body.is_none()).collect();
+        assert_eq!(without, [&text("bad.pdf", None)]);
+        let before = vault.everything().await;
+        vault.sync().await;
+        assert_eq!(vault.everything().await, before, "not tried again");
+    }
+
+    #[tokio::test]
+    async fn a_stopped_reading_is_tried_three_times_for_each_content() {
+        let vault = Vault::new("pdf-retry").await;
+        let file = vault.dir.join("notes/slow.pdf");
+        let state = || {
+            sqlx::query_scalar::<_, String>("SELECT raw FROM items").fetch_one(&vault.engine.pool)
+        };
+        std::fs::write(&file, pdf_text::endless()).unwrap();
+        vault.sync().await;
+        let first = state().await.unwrap();
+        vault.sync().await;
+        let second = state().await.unwrap();
+        assert_ne!(first, second);
+
+        // A new content starts again: its first two tries are not the last one.
+        let mut other = pdf_text::endless();
+        other.push(b'\n');
+        std::fs::write(&file, other).unwrap();
+        let mut states = Vec::new();
+        for _ in 0..4 {
+            vault.sync().await;
+            states.push(state().await.unwrap());
+        }
+        assert!(
+            states[0] != states[1] && states[1] != states[2],
+            "{states:?}"
+        );
+        assert_eq!(states[2], states[3], "final after three tries");
+        let before = vault.everything().await;
+        vault.sync().await;
+        assert_eq!(vault.everything().await, before, "not read again");
+    }
+
+    #[tokio::test]
+    async fn a_file_to_try_again_comes_after_the_new_ones() {
+        let vault = Vault::new("pdf-retry-order").await;
+        std::fs::write(vault.dir.join("notes/slow.pdf"), pdf_text::endless()).unwrap();
+        vault.sync().await;
+        vault.write_pdf("cours.pdf", "photosynthese");
+        let guard = vault.engine.lock_sync().await.unwrap();
+        vault.engine.sync_source_inner(&guard, &vault.source).await;
+        // The newest file is read first, except one that was stopped before.
+        vault
+            .run("UPDATE documents SET id = id + 100 WHERE title = 'slow.pdf'")
+            .await;
+        vault.engine.read_pdf_texts(&guard, 1).await;
+        assert_eq!(
+            vault.texts().await,
+            [
+                text("cours.pdf", Some("photosynthese")),
+                text("slow.pdf", None)
+            ]
+        );
     }
 }

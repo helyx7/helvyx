@@ -6,9 +6,10 @@ COPY Cargo.toml Cargo.lock VERSION ./
 COPY crates crates
 RUN cargo build --release --locked -p helvyx-cli
 
+# poppler-utils: pdftotext reads the PDF files for the search (ADR-025).
 FROM debian:trixie-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl tzdata \
+    && apt-get install -y --no-install-recommends ca-certificates curl poppler-utils tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --user-group --home-dir /data --shell /usr/sbin/nologin helvyx \
     && install -d -o helvyx -g helvyx -m 750 /data

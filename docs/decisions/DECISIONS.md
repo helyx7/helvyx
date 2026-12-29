@@ -584,6 +584,57 @@ languages ("jury" and "juries", "colonies" and "colony"). Rarer French words wer
 **Consequence**: the migration rewrites `notes`, `tasks`, `documents`, `events` and `items` once, so the first start is longer:
 55 s for 20,000 items and 3,000 notes on a busy development machine. The search columns and their indexes grow by about 5 %.
 
+## ADR-025 — Text of PDF files read by pdftotext, in its own process
+
+**Date:** 2026-12-28. **Status:** accepted. Last step of #128.
+
+**Context**: the search found Word files, spreadsheets and text files by their content, but PDF files by their title only. A
+PDF comes from outside and its format is large: a reader can crash, run for ever or fill the memory. The release build aborts
+on a panic, so a reader inside the server could stop it.
+
+**Decision**: `pdftotext` of poppler reads the file as a separate process, once for each sync, after its last source. The
+timer, the page, the sync of one source and the CLI share this step (`sync_sources_locked`), so 50 files is the limit of the
+whole sync.
+
+- A shell sets the limits, then becomes `pdftotext`: 512 MiB of memory, 10 s of processor, no file written, no core dump. If
+  a limit cannot be set, nothing is read. Helvyx adds 15 s of real time, 300 pages and 1.6 MB of answer, then kills the whole
+  process group. A crash is only an exit code.
+- The process gets the file on its standard input, never its name. Its environment has only `PATH` and `LC_ALL`, so no
+  database address and no token. Its working folder is empty, private and removed afterwards.
+- `items.raw` remembers the SHA-256 of the content and the version of the reader. The hash, the dates and the status of the
+  item stay, so there is no new version and no notification. No migration.
+- A reading that is too slow or killed by the system may be the fault of a busy computer. It is tried three times in all, after
+  the other files, then it is final. The count is in `items.raw` too, so a new content starts at zero. Any other failure is
+  final at once.
+
+**Compared**, on invented files (December 2026):
+
+| | pdftotext 26.12 | pdf-extract 0.12.1 (Rust) |
+|---|---|---|
+| Two columns drawn line by line | one after the other | mixed |
+| Word cut at the end of a line | joined | stays cut, not found |
+| File with a broken index (xref) | read | refused |
+| 20 pages | 0.03 s, 18 MB | 0.03 s, 14 MB |
+| 680 MB of text in a 2 MB file | stopped by the memory limit | stopped by the memory limit |
+| A form that draws itself | read | stack overflow, abort |
+| Licence | GPL, a separate program | MIT |
+| Cost | a package, about 45 MB on Debian 13 | 2 MB test program, 78 crates, no C code |
+
+**Rejected**: `pdf-extract`, for the quality of its text; it would need a process of its own too. `pdf_oxide`: its build did
+not end in 10 minutes, so its text was not measured.
+
+**Known limits**:
+
+- Poppler is written in C++. The limits stop a crash, a loop and a large use of memory, not a security hole: code run through
+  one would have the rights of the Helvyx user, its data folder and the network included. There is no sandbox of its own.
+  Security updates come from the distribution, so the system must be kept up to date.
+- The system service (`deploy/helvyx.service`) already restricts all that Helvyx starts: `NoNewPrivileges`,
+  `ProtectSystem=strict` with only `/srv/helvyx` writable, `ProtectHome=read-only`, `PrivateTmp`, `RestrictNamespaces`,
+  `MemoryDenyWriteExecute` and `RestrictAddressFamilies`. In Docker, it is the container and its user 10001. The user service
+  (`deploy/helvyx-user.service`) has none of this.
+- A scan has no text: there is no text recognition in pictures.
+- The limits need Linux.
+
 ## ADR-026 — sqlx 0.9 and SQL text built at run time
 
 **Date:** 2026-12-29. **Status:** accepted.

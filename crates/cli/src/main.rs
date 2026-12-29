@@ -520,7 +520,10 @@ async fn sync(source: Option<i64>, quiet: bool) -> Result<()> {
             "sync lock unavailable",
             "verrou de synchronisation indisponible",
         ))?;
-        vec![(s.name.clone(), engine.sync_source_locked(&guard, &s).await)]
+        let outcomes = engine
+            .sync_sources_locked(&guard, std::slice::from_ref(&s))
+            .await;
+        outcomes.into_iter().map(|o| (s.name.clone(), o)).collect()
     } else {
         // A manual full sync counts for the schedule like an automatic one.
         let _ = helvyx_core::schedule::mark_full_sync(&pool, chrono::Utc::now()).await;
@@ -715,8 +718,28 @@ async fn doctor(json: bool) -> Result<()> {
     let cfg = Config::load()?;
     helvyx_core::lang::set_default(cfg.lang);
     let pool = db::connect(&cfg).await?;
-    let report = helvyx_core::readiness::check(&cfg, &pool).await;
+    let mut report = helvyx_core::readiness::check(&cfg, &pool).await;
     let health = helvyx_core::health::report(&cfg, &pool, chrono::Utc::now()).await;
+    if !helvyx_ingest::sources::pdf_text::installed() {
+        report.warnings += 1;
+        report.checks.push(helvyx_core::readiness::Check {
+            id: "pdf_text",
+            label: tr("PDF search", "Recherche PDF"),
+            status: helvyx_core::readiness::Status::Warn,
+            detail: tr(
+                "pdftotext is not installed: PDF files are found by their title only",
+                "pdftotext n'est pas installé : les PDF sont trouvés par leur titre seulement",
+            )
+            .into(),
+            action: Some(
+                tr(
+                    "Install poppler-utils (Debian, Ubuntu) or poppler (Arch). The next syncs read the files.",
+                    "Installer poppler-utils (Debian, Ubuntu) ou poppler (Arch). Les prochaines synchros lisent les fichiers.",
+                )
+                .into(),
+            ),
+        });
+    }
 
     if json {
         println!("{}", serde_json::to_string_pretty(&health)?);

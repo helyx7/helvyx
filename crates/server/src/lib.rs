@@ -1649,15 +1649,12 @@ async fn run_sync(
     let engine = state.engine.clone();
     let tx = state.tx.clone();
     let task = tokio::spawn(async move {
-        let mut out = Vec::new();
-        for source in sources {
-            let outcome = engine.sync_source_locked(&guard, &source).await;
-            out.push((
-                source.id,
-                source.name.clone(),
-                outcome_json(&source.kind, &outcome),
-            ));
-        }
+        let outcomes = engine.sync_sources_locked(&guard, &sources).await;
+        let out = sources
+            .into_iter()
+            .zip(outcomes)
+            .map(|(s, outcome)| (s.id, s.name, outcome_json(&s.kind, &outcome)))
+            .collect();
         // Release the lock before the caller can see the result, so a request
         // sent right after this response never meets a still-held lock (409).
         drop(guard);
