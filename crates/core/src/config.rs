@@ -1,5 +1,5 @@
 use crate::lang::tr;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -194,6 +194,13 @@ pub struct KindSettings {
     /// Days before a whole-day event, at `morning_hour`. 0 is the day itself.
     pub event_all_day_lead_days: Vec<i64>,
     pub digest_events: bool,
+}
+
+/// The flattened settings of config.toml, read on their own: only to find the line of a fault ([`Config::read`]).
+#[derive(Deserialize)]
+struct FlattenedSettings {
+    #[serde(rename = "notifications")]
+    _notifications: Option<KindSettings>,
 }
 
 impl Default for KindSettings {
@@ -545,9 +552,24 @@ impl Config {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };
-        toml::from_str(&text)
-            .map(Some)
-            .with_context(|| format!("parsing {}", path.display()))
+        toml::from_str(&text).map(Some).map_err(|e| {
+            // A wrong value in a flattened setting is reported at its section, not at its line: read those
+            // settings again without the flattening, which gives the line.
+            let e = toml::from_str::<FlattenedSettings>(&text).err().unwrap_or(e);
+            // Only the place: the TOML error quotes the line, and its message the value. Both may be a token.
+            let path = path.display();
+            let place = match e.span().and_then(|at| text.get(..at.start)) {
+                Some(before) => {
+                    let line = before.matches('\n').count() + 1;
+                    tr!("{path}: line {line}", "{path} : la ligne {line}")
+                }
+                None => path.to_string(),
+            };
+            anyhow!(tr!(
+                "{place} cannot be read (quote, bracket, or wrong kind of value). The text is not shown: it may hold a token",
+                "{place} est illisible (guillemet, crochet ou mauvais type de valeur). Le texte n'est pas affiché : il peut contenir un jeton"
+            ))
+        })
     }
 
     /// Whole or not at all where the folder allows it. The file may hold the calendar token:
@@ -998,6 +1020,62 @@ mod tests {
         let toml = toml::to_string_pretty(&cfg).unwrap();
         let back: NotificationsConfig = toml::from_str(&toml).unwrap();
         assert_eq!(back.kinds, cfg.kinds);
+    }
+
+    #[test]
+    fn a_faulty_config_names_the_line_and_never_its_text() {
+        let dir = scratch("faulty");
+        let conf = dir.join("config.toml");
+        for (text, line) in [
+            // Not TOML: a quote is missing, at the start, in the middle and on the last line.
+            ("calendar_token = \"zq7VALEUR\n", 1),
+            ("[calendar]\n\ntoken = \"zq7VALEUR\n[server]\n", 3),
+            ("lang = \"fr\"\n[calendar]\ntoken = \"zq7VALEUR", 3),
+            ("# été\n[calendar]\ntoken = zq7VALEUR\n", 3),
+            // TOML, but the value has the wrong kind: the message of the parser holds the value.
+            ("[server]\nport = \"zq7VALEUR\"\n", 2),
+            ("lang = \"zq7VALEUR\"\n", 1),
+            (
+                "[server]\nbind = \"a\"\ncalendar = \"zq7VALEUR\"\n[calendar]\ntoken = [\"zq7VALEUR\"]\n",
+                5,
+            ),
+            // The flattened settings: serde alone gives the line of the section, or of its first key.
+            (
+                "[notifications]\ndesktop = true\ntask_lead_minutes = \"zq7VALEUR\"\n",
+                3,
+            ),
+            (
+                "[notifications]\ntask_lead_minutes = [\n  30,\n  \"zq7VALEUR\",\n]\n",
+                4,
+            ),
+            (
+                "notifications.desktop = true\nnotifications.tasks_enabled = \"zq7VALEUR\"\n",
+                2,
+            ),
+            // The settings beside them keep their own line.
+            (
+                "[notifications]\ntasks_enabled = true\ndesktop = \"zq7VALEUR\"\n",
+                3,
+            ),
+        ] {
+            fs::write(&conf, text).unwrap();
+            let error = Config::read(&conf).unwrap_err();
+            // As printed by the CLI ({:?}, with the causes) and by the logs ({}, {:#}).
+            for said in [
+                format!("{error:?}"),
+                format!("{error:#}"),
+                error.to_string(),
+            ] {
+                assert!(!said.contains("VALEUR"), "{text:?}: {said}");
+                assert!(said.contains(&conf.display().to_string()), "{said}");
+                assert!(
+                    said.contains(&format!("line {line} "))
+                        || said.contains(&format!("ligne {line} ")),
+                    "{text:?}: {said}"
+                );
+            }
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     // Config::load reads process-wide environment variables: keep these tests in one place, one at a time.
