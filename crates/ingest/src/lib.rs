@@ -686,8 +686,19 @@ impl Engine {
         read_all: bool,
     ) -> Result<u64> {
         let mut tx = self.pool.begin().await?;
-        let rows: Vec<(i64, String, Option<DateTime<Utc>>, bool)> = sqlx::query_as(
-            "SELECT i.id, i.external_id, i.due_at,
+        type Row = (
+            i64,
+            String,
+            String,
+            Option<String>,
+            Option<DateTime<Utc>>,
+            bool,
+            bool,
+        );
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT i.id, i.external_id, i.title, i.raw, i.due_at,
+                    EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = i.id AND t.origin = 'source'
+                            AND t.status IN ('open', 'late') AND t.trashed_at IS NULL AND NOT t.purged),
                     EXISTS (SELECT 1 FROM tasks t WHERE t.item_id = i.id
                             AND t.source_missing_since IS NOT NULL)
              FROM items i WHERE i.source_id = $1 AND i.kind = 'task' ORDER BY i.id FOR UPDATE",
@@ -712,12 +723,17 @@ impl Engine {
         }
         let known: Vec<Known> = rows
             .into_iter()
-            .map(|(item_id, external_id, due_at, missing)| Known {
-                item_id,
-                external_id,
-                due_at,
-                missing,
-            })
+            .map(
+                |(item_id, external_id, title, raw, due_at, active, missing)| Known {
+                    item_id,
+                    external_id,
+                    title,
+                    raw,
+                    due_at,
+                    active,
+                    missing,
+                },
+            )
             // The lines of an unread note are unknown: its tasks take no part.
             .filter(|k| {
                 !keep
@@ -3560,6 +3576,49 @@ mod vault_sync_tests {
                 .unwrap();
             assert_eq!(labels, mine);
         }
+    }
+
+    /// #199: the sign of the priority is a part of the key, so no key and no date is left to follow.
+    #[tokio::test]
+    async fn a_line_keeps_its_task_when_its_date_and_its_priority_change_together() {
+        let vault = Vault::new("date-priority").await;
+        vault.write("Home.md", "- [ ] Report 📅 2099-01-10");
+        vault.sync().await;
+        vault.write("Home.md", "- [ ] Report ⏫ 📅 2099-01-12");
+        vault.sync().await;
+        assert_eq!(vault.tasks().await, [row(1, "Report", "open", "12.01")]);
+        assert_eq!(vault.missing().await, [(1, false)]);
+        // Finished here, then another line with the same title in its place: a new round, not the old one.
+        vault.run("UPDATE tasks SET status = 'done'").await;
+        vault.write("Home.md", "- [ ] Report 🔽 📅 2099-01-19");
+        vault.sync().await;
+        let tasks = [
+            row(1, "Report", "done", "12.01"),
+            row(2, "Report", "open", "19.01"),
+        ];
+        assert_eq!(vault.tasks().await, tasks);
+    }
+
+    /// Two lines with the same title: a line that may be either takes none of the two tasks.
+    #[tokio::test]
+    async fn a_line_that_may_be_either_of_two_tasks_makes_a_third() {
+        let vault = Vault::new("same-title").await;
+        vault.write(
+            "Home.md",
+            "- [ ] Report 📅 2099-01-10\n- [ ] Report ⏫ 📅 2099-01-20",
+        );
+        vault.sync().await;
+        let mut tasks = vec![
+            row(1, "Report", "open", "10.01"),
+            row(2, "Report", "open", "20.01"),
+        ];
+        assert_eq!(vault.tasks().await, tasks);
+        // One line is left, and nothing says which.
+        vault.write("Home.md", "- [ ] Report 🔺 📅 2099-01-30");
+        vault.sync().await;
+        tasks.push(row(3, "Report", "open", "30.01"));
+        assert_eq!(vault.tasks().await, tasks);
+        assert_eq!(vault.missing().await, [(1, true), (2, true), (3, false)]);
     }
 
     #[tokio::test]
