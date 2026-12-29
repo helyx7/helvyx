@@ -64,6 +64,8 @@ try {
       socket.send(JSON.stringify({ id: last, method, params }));
     });
     const js = async (expression) => (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }))?.result?.value;
+    // Before that, a sign-in is lost without a word: it runs in the empty page that comes first.
+    if (!await until(() => js(`(${url === "about:blank"} || location.href !== "about:blank") && document.readyState === "complete"`), 20000)) throw new Error("the page did not load");
     return { send, js, close: () => fetch(`http://127.0.0.1:${cdp}/json/close/${target.id}`) };
   };
   const add = (title, body_md = "début", more = {}) => api("/api/notes", "POST", { title, body_md, ...more });
