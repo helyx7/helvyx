@@ -1068,4 +1068,104 @@ mod tests {
             ]
         );
     }
+
+    /// 0020 on a database in use, with an empty search_path as in a restore: `json_list` gives the same lists as
+    /// before, and the four columns refuse what is not a list.
+    #[tokio::test]
+    async fn json_list_migration_keeps_every_list_and_checks_the_four_columns() {
+        let pool = PgPool::connect(&crate::testdb::url().await).await.unwrap();
+        let before = Migrator {
+            migrations: MIGRATOR
+                .iter()
+                .filter(|m| m.version < 20)
+                .cloned()
+                .collect(),
+            ..Migrator::DEFAULT
+        };
+        before.run(&pool).await.unwrap();
+        // The last two are lists for IS JSON, not for jsonb: they read as empty and stay as they are.
+        let lists = [
+            "[]",
+            r#"["b", "a","a"]"#,
+            r#"["École", "a\"b", "\u00c9", null, 1, {"x": [2]}, ["y"]]"#,
+            r#"["a", "\ud800"]"#,
+            r#"["a", "\u0000"]"#,
+        ];
+        let damaged = [r#"{"a":1}"#, "oops", "", r#"["a""#, "123", r#""a""#, "null"];
+        let raws: Vec<&str> = lists.into_iter().chain(damaged).collect();
+        sqlx::raw_sql("CREATE TABLE raws (id bigint GENERATED ALWAYS AS IDENTITY, raw text)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for sql in [
+            "INSERT INTO raws (raw) SELECT unnest($1::text[] || NULL::text)",
+            "INSERT INTO events (uid, title, start_at, labels)
+             SELECT 'u' || n, 'Réunion', now(), raw FROM unnest($1::text[]) WITH ORDINALITY AS t(raw, n)",
+            "INSERT INTO items (external_id, title, labels)
+             SELECT 'x' || n, 'Réunion', raw FROM unnest($1::text[]) WITH ORDINALITY AS t(raw, n)",
+        ] {
+            sqlx::query(sql).bind(&raws).execute(&pool).await.unwrap();
+        }
+        let read = async || -> Vec<(i64, Option<Vec<Option<String>>>)> {
+            sqlx::query_as(
+                "SELECT id, (SELECT array_agg(v ORDER BY n) FROM json_list(raw) WITH ORDINALITY AS t(v, n))
+                 FROM raws ORDER BY id",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        };
+        let old = read().await;
+        assert_eq!(old.len(), raws.len() + 1);
+        assert_eq!(old.iter().filter(|(_, list)| list.is_some()).count(), 2);
+
+        let migration = MIGRATOR.iter().find(|m| m.version == 20).expect("0020");
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "BEGIN; SET LOCAL search_path = ''; {}
+             CREATE TEMP TABLE no_path AS SELECT value FROM public.json_list('[\"a\"]') AS value; COMMIT;",
+            migration.sql.as_str()
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(read().await, old);
+
+        let expected: Vec<&str> = lists.into_iter().chain(damaged.map(|_| "[]")).collect();
+        for table in ["events", "items"] {
+            let labels: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT labels FROM {table} WHERE search @@ search_query('reunion') ORDER BY id"
+            )))
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(labels, expected, "{table}");
+        }
+        sqlx::raw_sql(
+            "INSERT INTO tasks (title) VALUES ('t'); INSERT INTO notes (title) VALUES ('n')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (table, column) in [
+            ("events", "labels"),
+            ("items", "labels"),
+            ("tasks", "labels"),
+            ("notes", "tags"),
+        ] {
+            for bad in damaged {
+                let error = sqlx::query(AssertSqlSafe(format!("UPDATE {table} SET {column} = $1")))
+                    .bind(bad)
+                    .execute(&pool)
+                    .await
+                    .expect_err(bad)
+                    .into_database_error()
+                    .unwrap();
+                assert_eq!(
+                    error.constraint(),
+                    Some(&*format!("{table}_{column}_json_array")),
+                    "{bad}"
+                );
+            }
+        }
+    }
 }
