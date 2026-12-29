@@ -1512,7 +1512,7 @@ pub fn test_notice(base_url: &str) -> Notice {
     .tag("white_check_mark")
     .click(today_link(base))
     .action(Action::View {
-        label: "Ouvrir".into(),
+        label: tr("Open", "Ouvrir").into(),
         url: today_link(base),
         clear: true,
     })
@@ -1540,7 +1540,7 @@ pub async fn send_digest_now(
         .tag("sunny")
         .click(link.clone())
         .action(Action::View {
-            label: "Ouvrir".into(),
+            label: tr("Open", "Ouvrir").into(),
             url: link,
             clear: true,
         });
