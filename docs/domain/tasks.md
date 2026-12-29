@@ -1,8 +1,8 @@
 # Tâches
 
 Les mots sont définis dans [GLOSSARY.md](../GLOSSARY.md). Code : `crates/core/src/task.rs`
-(statuts, transitions et heures de report, sans requête SQL), `crates/server/src/tasks.rs`, `task_action` et `snooze_until`
-(`crates/server/src/lib.rs`), `Engine::upsert` (`crates/ingest/src/lib.rs`).
+(statuts, transitions, actions demandées et heures de report, sans SQL ni HTTP), `crates/server/src/tasks.rs`
+(routes et SQL des tâches), `Engine::upsert` (`crates/ingest/src/lib.rs`).
 
 ## Statuts
 

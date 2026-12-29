@@ -1,6 +1,6 @@
 //! Task management: rich fields, checklist, filters, recurrence.
 
-use crate::{AppError, AppState, cancel_pending_task_reminders};
+use crate::{AppError, AppState};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -11,7 +11,9 @@ use helvyx_core::lang::tr;
 use helvyx_core::models::Task;
 use helvyx_core::recurrence::{Recurrence, to_utc};
 use helvyx_core::stamp::Stamp;
-use helvyx_core::task::{TaskAction, TaskRefusal, TaskStatus, transition};
+use helvyx_core::task::{
+    TaskAction, TaskActionRequest, TaskChange, TaskRefusal, TaskStatus, decide, transition,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool, Postgres, QueryBuilder};
@@ -1214,6 +1216,148 @@ pub async fn check_order(
     Ok(Json(
         load(&state.pool, state.notifier.timezone(), id).await?,
     ))
+}
+
+// ---------- actions ----------
+
+/// `POST /api/tasks/{id}/action`. The rules are in [`decide`].
+pub async fn action(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<TaskActionRequest>,
+) -> Result<Json<Value>, AppError> {
+    let current: Task = sqlx::query_as("SELECT * FROM tasks WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(AppError::not_found)?;
+    let tz = state.notifier.timezone();
+    let change = decide(&current.state(), &req, Utc::now(), tz)?;
+    let next_task_id = save(&state.pool, tz, &current, change).await?;
+
+    let task = load(&state.pool, tz, id).await?;
+    let _ = state.tx.send("refresh".into());
+    let mut value = serde_json::to_value(task).map_err(AppError::internal)?;
+    value["next_task_id"] = json!(next_task_id);
+    Ok(Json(value))
+}
+
+/// Writes what [`decide`] has decided. Returns the next task of a repeat, if one is created.
+async fn save(
+    pool: &PgPool,
+    tz: Tz,
+    current: &Task,
+    change: TaskChange,
+) -> Result<Option<i64>, AppError> {
+    let id = current.id;
+    match change {
+        TaskChange::Nothing => {}
+        TaskChange::Complete => return complete(pool, tz, current).await,
+        TaskChange::KeepOverdue(status) => {
+            let mut tx = pool.begin().await?;
+            sqlx::query("UPDATE tasks SET status = $1, remind_at = NULL WHERE id = $2")
+                .bind(status)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            cancel_pending_task_reminders(&mut *tx, id).await?;
+            tx.commit().await?;
+        }
+        TaskChange::Reschedule(status, due_at) => {
+            let mut tx = pool.begin().await?;
+            sqlx::query(
+                "UPDATE tasks SET due_at = $1, due_all_day = false, status = $2, done_at = NULL,
+                 remind_at = NULL, managed_by_source = false WHERE id = $3",
+            )
+            .bind(due_at)
+            .bind(status)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            cancel_pending_task_reminders(&mut *tx, id).await?;
+            tx.commit().await?;
+        }
+        TaskChange::Dismiss(status) => {
+            sqlx::query("UPDATE tasks SET status = $1, remind_at = NULL, dismissed_at = now() WHERE id = $2")
+                .bind(status)
+                .bind(id)
+                .execute(pool)
+                .await?;
+            cancel_pending_task_reminders(pool, id).await?;
+        }
+        TaskChange::Snooze(status, remind) => snooze_until(pool, id, status, remind).await?,
+        TaskChange::CancelReminder => {
+            let mut tx = pool.begin().await?;
+            sqlx::query("UPDATE tasks SET remind_at = NULL WHERE id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            cancel_pending_task_reminders(&mut *tx, id).await?;
+            tx.commit().await?;
+        }
+        TaskChange::Reopen(status) => {
+            // A repeating task's next occurrence (if any) is kept.
+            // A source task whose item still exists follows its source
+            // again (title/date updates), like before it was closed.
+            sqlx::query(
+                "UPDATE tasks SET status = $1, done_at = NULL, remind_at = NULL,
+                 managed_by_source = CASE
+                     WHEN origin = 'source' AND item_id IS NOT NULL
+                          AND EXISTS (SELECT 1 FROM items WHERE items.id = tasks.item_id)
+                     THEN true ELSE managed_by_source END,
+                 updated_at = now() WHERE id = $2 AND NOT purged",
+            )
+            .bind(status)
+            .bind(id)
+            .execute(pool)
+            .await?;
+        }
+    }
+    Ok(None)
+}
+
+/// Remind later: keep the due date, hide the task from the active lists until
+/// `remind`. `status` comes from [`TaskAction::Snooze`].
+pub(crate) async fn snooze_until(
+    pool: &PgPool,
+    task_id: i64,
+    status: TaskStatus,
+    remind: DateTime<Utc>,
+) -> Result<(), AppError> {
+    // Together: a push of before must not go out once the new reminder is saved.
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE tasks SET status = $1, remind_at = $2 WHERE id = $3")
+        .bind(status)
+        .bind(remind)
+        .bind(task_id)
+        .execute(&mut *tx)
+        .await?;
+    cancel_pending_task_reminders(&mut *tx, task_id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Stops every push of a task that is not out yet. One being sent keeps its row and its key, marked
+/// `skipped`: a send that fails does not put it back in the queue, a send that succeeds marks it `sent`.
+pub(crate) async fn cancel_pending_task_reminders(
+    db: impl sqlx::PgExecutor<'_>,
+    task_id: i64,
+) -> Result<(), sqlx::Error> {
+    // Locked first, in one statement: the dispatcher may take a push or give it back meanwhile.
+    sqlx::query(
+        "WITH unsent AS MATERIALIZED (
+             SELECT id, status FROM notifications
+             WHERE status IN ('pending', 'sending') AND dedupe_key LIKE $1 ORDER BY id FOR UPDATE),
+         dropped AS (
+             DELETE FROM notifications n USING unsent u WHERE n.id = u.id AND u.status = 'pending')
+         UPDATE notifications n SET status = 'skipped', error = $2
+         FROM unsent u WHERE n.id = u.id AND u.status = 'sending'",
+    )
+    .bind(format!("task:{task_id}:%"))
+    .bind(tr("the task has changed", "la tâche a changé"))
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 // ---------- completion + recurrence ----------
