@@ -1409,9 +1409,9 @@ pub async fn dispatch_notifications(
             Err(e) => {
                 tracing::warn!("notification {} failed: {e}", row.id);
                 let attempts = row.attempts + 1;
-                if attempts < MAX_ATTEMPTS {
+                // Still `sending`: the user has not stopped it meanwhile (#198).
+                let kept = if attempts < MAX_ATTEMPTS {
                     let retry = Utc::now() + Duration::minutes(10 * attempts);
-                    // Still `sending`: the user has not stopped it meanwhile (#198).
                     sqlx::query(
                         "UPDATE notifications SET status = 'pending', scheduled_at = $1, error = $2
                          WHERE id = $3 AND status = 'sending'",
@@ -1420,12 +1420,24 @@ pub async fn dispatch_notifications(
                     .bind(e.to_string())
                     .bind(row.id)
                     .execute(pool)
-                    .await?;
+                    .await?
                 } else {
                     sqlx::query(
-                        "UPDATE notifications SET status = 'failed', error = $1 WHERE id = $2",
+                        "UPDATE notifications SET status = 'failed', error = $1
+                         WHERE id = $2 AND status = 'sending'",
                     )
                     .bind(e.to_string())
+                    .bind(row.id)
+                    .execute(pool)
+                    .await?
+                };
+                if kept.rows_affected() == 0 {
+                    // Stopped, and nobody got it: its key is free when the next pass must decide again, for an event
+                    // or a task that has changed. A snoozed task has not: its key stays, so this push is over.
+                    sqlx::query(AssertSqlSafe(format!(
+                        "DELETE FROM notifications AS n WHERE id = $1 AND status = 'skipped'
+                           AND (n.dedupe_key LIKE 'event:%' OR NOT ({still_true}))"
+                    )))
                     .bind(row.id)
                     .execute(pool)
                     .await?;
@@ -1839,24 +1851,40 @@ pub async fn ignore_event_occurrence(
     .bind(occurrence)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(
-        "DELETE FROM notifications
-         WHERE status = 'pending' AND event_id = $1 AND occurrence_start = $2",
+    stop_unsent(
+        &mut *tx,
+        &format!("event:{event_id}:{}:", occurrence.to_rfc3339()),
     )
-    .bind(event_id)
-    .bind(occurrence)
-    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Drop pending reminders of an event (edited, moved by its source, hidden or deleted).
+/// Drop the reminders of an event that are not out yet (edited, moved by its source, hidden or deleted).
 pub async fn cancel_event_reminders(db: impl sqlx::PgExecutor<'_>, event_id: i64) -> Result<()> {
-    sqlx::query("DELETE FROM notifications WHERE status = 'pending' AND dedupe_key LIKE $1")
-        .bind(format!("event:{event_id}:%"))
-        .execute(db)
-        .await?;
+    Ok(stop_unsent(db, &format!("event:{event_id}:")).await?)
+}
+
+/// Stops every push not out yet whose key starts with `prefix`. One being sent keeps its row and its key, marked
+/// `skipped`: a send that succeeds marks it `sent`, one that fails does not put it back in the queue (#198).
+pub async fn stop_unsent(db: impl sqlx::PgExecutor<'_>, prefix: &str) -> sqlx::Result<()> {
+    // Locked first, in one statement: the dispatcher may take a push or give it back meanwhile.
+    sqlx::query(
+        "WITH unsent AS MATERIALIZED (
+             SELECT id, status FROM notifications
+             WHERE status IN ('pending', 'sending') AND dedupe_key LIKE $1 ORDER BY id FOR UPDATE),
+         dropped AS (
+             DELETE FROM notifications n USING unsent u WHERE n.id = u.id AND u.status = 'pending')
+         UPDATE notifications n SET status = 'skipped', error = $2
+         FROM unsent u WHERE n.id = u.id AND u.status = 'sending'",
+    )
+    .bind(format!("{prefix}%"))
+    .bind(tr(
+        "the task or the event has changed",
+        "la tâche ou l'événement a changé",
+    ))
+    .execute(db)
+    .await?;
     Ok(())
 }
 

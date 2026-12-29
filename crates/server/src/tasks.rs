@@ -1337,27 +1337,12 @@ pub(crate) async fn snooze_until(
     Ok(())
 }
 
-/// Stops every push of a task that is not out yet. One being sent keeps its row and its key, marked
-/// `skipped`: a send that fails does not put it back in the queue, a send that succeeds marks it `sent`.
+/// Stops every push of a task that is not out yet.
 pub(crate) async fn cancel_pending_task_reminders(
     db: impl sqlx::PgExecutor<'_>,
     task_id: i64,
 ) -> Result<(), sqlx::Error> {
-    // Locked first, in one statement: the dispatcher may take a push or give it back meanwhile.
-    sqlx::query(
-        "WITH unsent AS MATERIALIZED (
-             SELECT id, status FROM notifications
-             WHERE status IN ('pending', 'sending') AND dedupe_key LIKE $1 ORDER BY id FOR UPDATE),
-         dropped AS (
-             DELETE FROM notifications n USING unsent u WHERE n.id = u.id AND u.status = 'pending')
-         UPDATE notifications n SET status = 'skipped', error = $2
-         FROM unsent u WHERE n.id = u.id AND u.status = 'sending'",
-    )
-    .bind(format!("task:{task_id}:%"))
-    .bind(tr("the task has changed", "la tâche a changé"))
-    .execute(db)
-    .await?;
-    Ok(())
+    helvyx_ingest::reminders::stop_unsent(db, &format!("task:{task_id}:")).await
 }
 
 // ---------- completion + recurrence ----------
