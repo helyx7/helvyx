@@ -714,8 +714,8 @@ the whole table and folds (`unaccent`, `lower`) every text of it.
 **Decision** (migration 0021): each text searched as written has a trigram index on the same expression as the query, with
 `pg_trgm`, as the titles already had. The queries, the results and their order do not change.
 
-- Labels and tags are JSON. `fold_list(labels)` gives their folded elements as one text, with a capital `A` between them. A
-  folded text has no capital, so a question never matches across two labels.
+- Labels and tags are JSON. `fold_list(labels)` gives their folded elements as one text, for the index only. The query
+  still checks the elements one by one, so a question never matches across two labels.
 - `pg_trgm` stays optional: without it, the same results come from a read of the whole table.
 - A new column searched as written needs its index too. A test reads the plan of each kind.
 

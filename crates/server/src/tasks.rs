@@ -527,22 +527,27 @@ pub(crate) fn separate_words(text: &str) -> bool {
 /// Folded, then escaped: folding turns `％`, `＿` and `＼` into LIKE wildcards.
 pub(crate) const LIKE_ESCAPED: &str = r"), '([\\%_])', '\\\1', 'g') || '%'";
 
-/// What comes before the text of `column LIKE <text>`. `json_list(labels)`: its elements (`fold_list`), not the raw
-/// JSON, where `[` or `"` is in every row. Each expression has its trigram index (0005 to 0021): one column without
-/// an index and the search reads the whole table.
+/// Stands for the text searched in `as_written`.
+const TEXT: &str = "{text}";
+
+/// `column` has the text `TEXT` as written. `json_list(labels)`: one of its elements, not the raw JSON, where `[` or
+/// `"` is in every row. Each column has its trigram index (0005 to 0021): one without, and the search reads the whole
+/// table. `fold_list` is only for the index: it is slower than `EXISTS`, which comes first.
 fn as_written(column: &str) -> String {
-    let folded = match column.strip_prefix("json_list(") {
-        Some(list) => format!("fold_list({list}"),
-        None => format!("fold_text({column})"),
-    };
-    format!("{folded} LIKE '%' || regexp_replace(fold_text(")
+    let like = format!("LIKE '%' || regexp_replace(fold_text({TEXT}{LIKE_ESCAPED}");
+    match column.strip_prefix("json_list(") {
+        Some(list) => format!(
+            "(EXISTS (SELECT 1 FROM {column} AS v WHERE fold_text(v) {like}) AND fold_list({list} {like})"
+        ),
+        None => format!("fold_text({column}) {like}"),
+    }
 }
 
 /// Rows with the text of the parameter `param` (`$1`) as written anywhere in one of `columns`.
 pub(crate) fn literal_sql(param: &str, columns: &[&str]) -> String {
     let any: Vec<String> = columns
         .iter()
-        .map(|column| format!("{}{param}{LIKE_ESCAPED}", as_written(column)))
+        .map(|column| as_written(column).replace(TEXT, param))
         .collect();
     format!("({})", any.join(" OR "))
 }
@@ -570,9 +575,13 @@ pub(crate) fn push_search(qb: &mut QueryBuilder<Postgres>, text: &str, columns: 
             .push("))");
     }
     for column in columns {
-        qb.push(format!(" OR {}", as_written(column)))
-            .push_bind(text)
-            .push(LIKE_ESCAPED);
+        qb.push(" OR ");
+        for (nth, sql) in as_written(column).split(TEXT).enumerate() {
+            if nth > 0 {
+                qb.push_bind(text);
+            }
+            qb.push(sql);
+        }
     }
     qb.push(")");
 }

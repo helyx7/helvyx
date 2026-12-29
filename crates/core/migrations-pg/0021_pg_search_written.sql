@@ -2,11 +2,11 @@
 -- index was enough to read and fold every text of the table (ADR-029).
 -- Every name is qualified: a restore builds the indexes with an empty search_path.
 
--- The folded elements of a JSON list, as one text that an index can use. The capital « A » between them is in no folded
--- text, so a question never matches across two elements.
+-- The folded elements of a JSON list, as one text that an index can use. A text in one element is also in this one; the
+-- query still checks the elements one by one.
 CREATE FUNCTION public.fold_list(raw text) RETURNS text
 LANGUAGE sql IMMUTABLE AS $$
-    SELECT coalesce(string_agg(public.fold_text(value), 'A'), '') FROM public.json_list(raw) AS value
+    SELECT coalesce(string_agg(public.fold_text(value), E'\n'), '') FROM public.json_list(raw) AS value
 $$;
 
 -- Optional, as in 0005: speed only, the same rows without it.
