@@ -1361,8 +1361,12 @@ pub async fn dispatch_notifications(
     let mut sent = 0usize;
     let mut failed = 0usize;
     for row in rows {
-        if row.kind == "digest" {
-            refresh_digest(pool, notifier, row.id).await?;
+        if row.kind == "digest"
+            && let Err(e) = refresh_digest(pool, notifier, row.id).await
+        {
+            // A digest that cannot be written again must not hold the pushes after it.
+            tracing::error!("digest {}: {e:#}", row.id);
+            continue;
         }
         // The words come back from the claim: those are the ones it has just checked.
         let claimed: Option<(String, Option<String>, i64, Option<String>)> = sqlx::query_as(AssertSqlSafe(format!(
