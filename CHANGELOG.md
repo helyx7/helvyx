@@ -3,6 +3,20 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.0.2] - 2026-12-28
+
+A version of repairs. Nothing to do before you update.
+
+- **Reminders**: a waiting reminder always shows the current title, description, room and time. One that you cancel stays cancelled, and a "Remind me" is no longer lost when its task changes (#188).
+- **Security**: a faulty `config.toml` gives the path and the line, never the text, which could hold a token.
+- **Search**: the mouse wheel moves the rows of filters sideways (#188).
+- **Restore check**: an update keeps the weekly check off when you turned it off, and turns it on after an unfinished installation (#188).
+- **New Docker installs**: PostgreSQL data checksums are on, so a damaged page is noticed. `SERVER.md` and `DOCKER.md` say how to turn them on for an existing hub (#182).
+- **Release**: `scripts/release.sh` stops when the version is not ready on GitHub: branch, commit, changelog, checks, open pull requests (#187).
+- **PWA cache**: `helvyx-shell-v43`.
+
+**Coming soon**: a history for notes, one quick add for the whole hub, repeated events with more rules, and a search that knows English word forms.
+
 ## [0.5.0.1] - 2026-12-27
 
 **Before you update**
