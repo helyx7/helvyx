@@ -496,6 +496,50 @@ mod tests {
         }
     }
 
+    /// With a sign, one column without an index is enough to read the whole table.
+    #[tokio::test]
+    async fn a_word_with_a_sign_reads_its_indexes() {
+        let pool = helvyx_core::testdb::pool().await;
+        sqlx::raw_sql(
+            "INSERT INTO tasks (title, description, labels)
+                 SELECT md5(i::text), repeat(md5(i::text) || ' ', 20), '[\"cours\"]' FROM generate_series(1, 3000) i;
+             INSERT INTO notes (title, body_md, tags)
+                 SELECT md5(i::text), repeat(md5(i::text) || ' ', 20), '[\"cours\"]' FROM generate_series(1, 3000) i;
+             INSERT INTO events (uid, title, start_at, location, description)
+                 SELECT 'e' || i, md5(i::text), now(), 'B 204', repeat(md5(i::text) || ' ', 20) FROM generate_series(1, 3000) i;
+             INSERT INTO items (external_id, kind, title, summary, body_md)
+                 SELECT 'i' || i, 'document', md5(i::text), 'Cours', repeat(md5(i::text) || ' ', 20) FROM generate_series(1, 3000) i;
+             INSERT INTO documents (item_id, title, path, sha256) SELECT id, title, 'p', 'h' FROM items;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("VACUUM ANALYZE").execute(&pool).await.unwrap();
+        for (kind, table, indexes) in [
+            ("tasks", "tasks", vec!["title", "description", "labels"]),
+            ("notes", "notes", vec!["title", "body", "tags"]),
+            ("events", "events", vec!["title", "location", "description"]),
+            ("documents", "items", vec!["summary", "body"]),
+        ] {
+            let sql = format!(
+                "EXPLAIN {}",
+                search_all_sql(&[kind], Mode::Written, &Filters::default())
+            );
+            let plan: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
+                .bind("doc-32")
+                .bind(20_i64)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            let plan = plan.join("\n");
+            for index in indexes {
+                let scan = format!("Bitmap Index Scan on {table}_{index}_trgm");
+                assert!(plan.contains(&scan), "{scan}: {plan}");
+            }
+            assert!(!plan.contains(&format!("Seq Scan on {table}")), "{plan}");
+        }
+    }
+
     /// The query of the endpoint for close titles, with its threshold.
     #[tokio::test]
     async fn the_close_titles_read_their_indexes() {

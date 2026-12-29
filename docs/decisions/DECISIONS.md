@@ -702,3 +702,25 @@ space: the lists sent by the API and every note `version` would change. Migratio
 database now refuses a damaged list in `events.labels` and `items.labels` too.
 
 **Look again** when a label filter is slow on a real database. Try a GIN index on the text first: it needs no conversion.
+
+## ADR-029 — Text with a sign searched through trigram indexes
+
+**Date:** 2026-12-29. **Status:** accepted. Completes ADR-021.
+
+**Context**: a search for « doc-32 » looks for the words and also for the text as written, anywhere in a title, a text or a
+label. The words have an index, but most of the texts had none. One such column in an `OR` is enough: PostgreSQL then reads
+the whole table and folds (`unaccent`, `lower`) every text of it.
+
+**Decision** (migration 0021): each text searched as written has a trigram index on the same expression as the query, with
+`pg_trgm`, as the titles already had. The queries, the results and their order do not change.
+
+- Labels and tags are JSON. `fold_list(labels)` gives their folded elements as one text, with a capital `A` between them. A
+  folded text has no capital, so a question never matches across two labels.
+- `pg_trgm` stays optional: without it, the same results come from a read of the whole table.
+- A new column searched as written needs its index too. A test reads the plan of each kind.
+
+**Rejected**: looking for the words first and checking the text as written after. The search also finds « oc-3 » inside
+« doc-32 », and texts where folding makes the sign (« ½ » is « 1/2 »): these results would be lost.
+
+**Known limits**: a text without three letters or digits in a useful place (« C++ », « a_ ») gives no trigram, so it still
+reads the whole table.

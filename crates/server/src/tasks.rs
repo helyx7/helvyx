@@ -527,26 +527,22 @@ pub(crate) fn separate_words(text: &str) -> bool {
 /// Folded, then escaped: folding turns `％`, `＿` and `＼` into LIKE wildcards.
 pub(crate) const LIKE_ESCAPED: &str = r"), '([\\%_])', '\\\1', 'g') || '%'";
 
-/// Before and after the text of `column LIKE <text>`. `json_list(labels)`: one of its elements, not the raw
-/// JSON, where `[` or `"` is in every row.
-fn as_written(column: &str) -> (String, &'static str) {
-    let like = "LIKE '%' || regexp_replace(fold_text(";
-    if column.starts_with("json_list(") {
-        let from = format!("EXISTS (SELECT 1 FROM {column} AS v WHERE fold_text(v) {like}");
-        (from, ")")
-    } else {
-        (format!("fold_text({column}) {like}"), "")
-    }
+/// What comes before the text of `column LIKE <text>`. `json_list(labels)`: its elements (`fold_list`), not the raw
+/// JSON, where `[` or `"` is in every row. Each expression has its trigram index (0005 to 0021): one column without
+/// an index and the search reads the whole table.
+fn as_written(column: &str) -> String {
+    let folded = match column.strip_prefix("json_list(") {
+        Some(list) => format!("fold_list({list}"),
+        None => format!("fold_text({column})"),
+    };
+    format!("{folded} LIKE '%' || regexp_replace(fold_text(")
 }
 
 /// Rows with the text of the parameter `param` (`$1`) as written anywhere in one of `columns`.
 pub(crate) fn literal_sql(param: &str, columns: &[&str]) -> String {
     let any: Vec<String> = columns
         .iter()
-        .map(|column| {
-            let (before, after) = as_written(column);
-            format!("{before}{param}{LIKE_ESCAPED}{after}")
-        })
+        .map(|column| format!("{}{param}{LIKE_ESCAPED}", as_written(column)))
         .collect();
     format!("({})", any.join(" OR "))
 }
@@ -574,11 +570,9 @@ pub(crate) fn push_search(qb: &mut QueryBuilder<Postgres>, text: &str, columns: 
             .push("))");
     }
     for column in columns {
-        let (before, after) = as_written(column);
-        qb.push(format!(" OR {before}"))
+        qb.push(format!(" OR {}", as_written(column)))
             .push_bind(text)
-            .push(LIKE_ESCAPED)
-            .push(after);
+            .push(LIKE_ESCAPED);
     }
     qb.push(")");
 }
