@@ -3,6 +3,18 @@
 Les versions suivent `X.Y.Z.W` (voir [docs/guides/VERSIONS.md](docs/guides/VERSIONS.md)). Les plus récentes
 sont en haut.
 
+## [0.5.8.9] - 2026-12-29
+
+**Version**: +0.0.0.1, a rare repair of reminders.
+
+Nothing to do before you update.
+
+- **Reminders**: when you moved a date, took it back and then snoozed the task, all while its reminder was being sent and the send failed, the same reminder came again. The snooze is now the last word (#198).
+
+This case was found by a model checker that tries every order of events, not by a user.
+
+**Coming soon**: two lines of a note with the same title that never swap their tasks.
+
 ## [0.5.8.8] - 2026-12-29
 
 **Version**: +0.0.0.1, safer updates: a backup first, and a described way back.
